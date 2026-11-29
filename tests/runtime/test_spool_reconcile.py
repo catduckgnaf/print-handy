@@ -271,7 +271,7 @@ def test_reconcile_reports_stale_lane_link_without_overwriting_it(tmp_path):
         result = spool_sync.reconcile(PID, client=fake, mr=mr, state_path=state,
                                       pending_path=tmp_path / "pending.json")
 
-    conflict = "\\n".join(result["conflicts"])
+    conflict = "\n".join(result["conflicts"])
     assert "screen lane still names spool #19" in conflict
     assert "actual filament needs operator confirmation" in conflict
     assert "run `/spool sync`" in conflict
