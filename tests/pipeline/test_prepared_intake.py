@@ -1430,6 +1430,120 @@ def test_cached_linked_maker_profile_and_plate_reach_slice_offline(env, monkeypa
     assert len(env.sliced) == 1 and env.starts == []
 
 
+def test_cached_maker_inventory_and_source_replay_zero_network_calls(env, monkeypatch):
+    """Real maker_inventory + maker_download via prepare_link make zero network calls on valid cache."""
+    url = 'https://makerworld.com/en/models/3382409-miniature-baroque-frame#profileId-3848581'
+    rows = [
+        {'instance_id': 3848581, 'title': 'Linked profile'},
+        {'instance_id': 3873478, 'title': 'Other profile'},
+    ]
+    cached = env.tmp / 'cached' / 'source.3mf'
+    cached.parent.mkdir(parents=True)
+    cached.write_bytes(source(env.tmp).read_bytes())
+    prior = env.tmp / 'archive' / 'prior' / 'JOB.json'
+    prior.parent.mkdir(parents=True)
+    prior.write_text(json.dumps({
+        'site': 'makerworld',
+        'model_id': '3382409',
+        'slug': 'frame',
+        'title': 'Frame',
+        'sources': rows,
+        'selected_source': {'instance_id': 3848581, 'title': 'Linked profile'},
+        'downloaded_file': str(cached),
+    }))
+    network_calls = []
+
+    def spy_request_json(*args, **kwargs):
+        network_calls.append((args, kwargs))
+        raise AssertionError('cached MakerWorld replay must not call request_json')
+
+    monkeypatch.setattr(jobs_sources, 'request_json', spy_request_json)
+    event = S(source=S(chat_id='c1', thread_id=None, user_id='u'),
+              message_id='cached-inventory-plate', text=url + ' print plate 1')
+    adapter = Adapter([2, 0, 1, 2])
+    asyncio.run(prepared_intake.prepare_link(event, adapter, state(), env.root, timeout=1))
+    assert network_calls == []
+    job_path = max((env.tmp / 'archive').glob('*/JOB.json'), key=lambda p: p.stat().st_mtime_ns)
+    job = json.loads(job_path.read_text())
+    assert job['selected_source']['instance_id'] == 3848581
+    assert job['selected_plates'] == ['1']
+    assert not any('print profiles' in q['question'] for q in adapter.questions)
+    assert len(env.sliced) == 1 and env.starts == []
+
+
+def test_maker_inventory_falls_back_to_network_when_cache_unusable(env, monkeypatch):
+    """Corrupt, incomplete, stale, or uncached-profile cache entries safely fall back to network."""
+    base_url = 'https://makerworld.com/en/models/3382409-miniature-baroque-frame'
+    monkeypatch.setattr(jobs_sources, 'maker_headers', lambda: {'Authorization': 'Bearer test'})
+    network_calls = []
+
+    def fake_request_json(req_url, **_kwargs):
+        network_calls.append(req_url)
+        return {
+            'title': 'Live Frame',
+            'slug': 'live-frame',
+            'instances': [
+                {'id': 3848581, 'title': 'Linked profile', 'extention': {'modelInfo': {'plates': [{}], 'compatibility': {}}}},
+                {'id': 3873478, 'title': 'Other profile', 'extention': {'modelInfo': {'plates': [{}], 'compatibility': {}}}},
+            ],
+        }
+
+    monkeypatch.setattr(jobs_sources, 'request_json', fake_request_json)
+    archive = env.tmp / 'archive'
+
+    # 1. Corrupt JOB.json
+    (archive / 'corrupt').mkdir(parents=True)
+    (archive / 'corrupt' / 'JOB.json').write_text('{not-json')
+    inv = jobs_sources.maker_inventory(base_url + '#profileId-3848581')
+    assert len(network_calls) == 1 and inv['title'] == 'Live Frame'
+
+    # 2. Missing downloaded_file
+    (archive / 'missing-file').mkdir(parents=True)
+    (archive / 'missing-file' / 'JOB.json').write_text(json.dumps({
+        'site': 'makerworld', 'model_id': '3382409',
+        'sources': [{'instance_id': 3848581, 'title': 'Linked'}],
+        'selected_source': {'instance_id': 3848581},
+        'downloaded_file': str(env.tmp / 'does-not-exist.3mf'),
+    }))
+    inv = jobs_sources.maker_inventory(base_url + '#profileId-3848581')
+    assert len(network_calls) == 2
+
+    # 3. Empty downloaded_file and missing sources
+    empty_file = env.tmp / 'empty.3mf'
+    empty_file.write_bytes(b'')
+    (archive / 'empty-file').mkdir(parents=True)
+    (archive / 'empty-file' / 'JOB.json').write_text(json.dumps({
+        'site': 'makerworld', 'model_id': '3382409',
+        'sources': [{'instance_id': 3848581, 'title': 'Linked'}],
+        'selected_source': {'instance_id': 3848581},
+        'downloaded_file': str(empty_file),
+    }))
+    (archive / 'no-sources').mkdir(parents=True)
+    (archive / 'no-sources' / 'JOB.json').write_text(json.dumps({
+        'site': 'makerworld', 'model_id': '3382409',
+        'selected_source': {'instance_id': 3848581},
+        'downloaded_file': str(empty_file),
+    }))
+    inv = jobs_sources.maker_inventory(base_url + '#profileId-3848581')
+    assert len(network_calls) == 3
+
+    # 4. Valid cache for 3848581, but URL asks for uncached profileId-3873478
+    valid_file = env.tmp / 'valid.3mf'
+    valid_file.write_bytes(b'3mf-bytes')
+    (archive / 'valid-3848581').mkdir(parents=True)
+    (archive / 'valid-3848581' / 'JOB.json').write_text(json.dumps({
+        'site': 'makerworld', 'model_id': '3382409',
+        'sources': [
+            {'instance_id': 3848581, 'title': 'Linked'},
+            {'instance_id': 3873478, 'title': 'Other'},
+        ],
+        'selected_source': {'instance_id': 3848581},
+        'downloaded_file': str(valid_file),
+    }))
+    inv = jobs_sources.maker_inventory(base_url + '#profileId-3873478')
+    assert len(network_calls) == 4 and inv['title'] == 'Live Frame'
+
+
 def test_unavailable_linked_maker_profile_refuses_without_fallback(env, monkeypatch):
     url = 'https://makerworld.com/en/models/3382409-miniature-baroque-frame#profileId-9999999'
     rows = [{'instance_id': 3848581, 'title': 'Available profile'}]

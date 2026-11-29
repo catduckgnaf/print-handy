@@ -69,8 +69,86 @@ def maker_id(url):
     return m.group(1)
 
 
+def _maker_profile_id(url):
+    m = re.fullmatch(r'profileId-(\d+)', urllib.parse.urlsplit(url or "").fragment or "")
+    return m.group(1) if m else None
+
+
+def _usable_cached_file(path):
+    if not isinstance(path, (str, os.PathLike)) or not path:
+        return None
+    f = Path(path)
+    try:
+        if f.is_file() and f.stat().st_size > 0:
+            return f
+    except OSError:
+        return None
+    return None
+
+
+def _cached_maker_inventory(model_id, profile_id=None):
+    """Return cached MakerWorld inventory when usable source and metadata exist in ARCHIVE."""
+    if profile_id is not None and _cached_maker_source(profile_id) is None:
+        return None
+    best_mtime = None
+    best_doc = None
+    for jp in ARCHIVE.glob("*/JOB.json"):
+        try:
+            d = json.loads(jp.read_text())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(d, dict) or d.get("site") != "makerworld":
+            continue
+        if str(d.get("model_id") or "") != str(model_id):
+            continue
+        raw_sources = d.get("sources")
+        if not isinstance(raw_sources, list) or not raw_sources:
+            continue
+        if not all(isinstance(r, dict) and r.get("instance_id") is not None
+                   and not isinstance(r.get("instance_id"), bool) for r in raw_sources):
+            continue
+        sel = d.get("selected_source")
+        if not isinstance(sel, dict) or sel.get("instance_id") is None:
+            continue
+        sel_id = str(sel.get("instance_id"))
+        if not any(str(r.get("instance_id")) == sel_id for r in raw_sources):
+            continue
+        if _usable_cached_file(d.get("downloaded_file")) is None:
+            continue
+        if profile_id is not None:
+            matches = [r for r in raw_sources if str(r.get("instance_id")) == str(profile_id)]
+            if len(matches) != 1:
+                continue
+        try:
+            mtime = jp.stat().st_mtime
+        except OSError:
+            continue
+        if best_mtime is None or mtime > best_mtime:
+            best_mtime = mtime
+            best_doc = d
+    if best_doc is None:
+        return None
+    rows = json.loads(json.dumps(best_doc["sources"]))
+    needs_annotate = [r for r in rows if "bambu_profiles" not in r and "recommended_profile" not in r]
+    if needs_annotate:
+        from ..core.makerworld_profiles import annotate as annotate_maker_profiles
+        annotate_maker_profiles(needs_annotate)
+    return {
+        "site": "makerworld",
+        "model_id": str(model_id),
+        "title": str(best_doc.get("title") or "").strip() or f"makerworld-{model_id}",
+        "slug": str(best_doc.get("slug") or "").strip() or str(model_id),
+        "license": best_doc.get("license"),
+        "summary": str(best_doc.get("summary") or ""),
+        "sources": rows,
+    }
+
+
 def maker_inventory(url):
     mid=maker_id(url)
+    cached=_cached_maker_inventory(mid, profile_id=_maker_profile_id(url))
+    if cached is not None:
+        return cached
     try:
         d=request_json(f"https://api.bambulab.com/v1/design-service/design/{mid}",headers=maker_headers())
     except urllib.error.HTTPError as exc:
