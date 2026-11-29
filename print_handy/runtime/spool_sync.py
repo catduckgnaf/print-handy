@@ -1998,6 +1998,9 @@ def _reconcile_finish(pid: str, result: dict[str, Any], assignments: dict[int, i
                 try:
                     readable, linked_id = _lane_spool_id(mr, slot)
                 except Exception:
+                    logging.getLogger(__name__).warning(
+                        "Could not verify lane spool ID for slot %s after reconciliation", slot,
+                        exc_info=True)
                     readable, linked_id = False, None
                 expected_id = assignments[slot]
                 if (readable and linked_id is not None and str(linked_id).isdigit()
