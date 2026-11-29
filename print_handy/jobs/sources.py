@@ -4,6 +4,7 @@ file links, with the public-address and redirect guards.
 """
 import base64, html, ipaddress, json, os, re, shutil, socket, time, zipfile
 import http.client
+import stat
 import urllib.request
 from pathlib import Path
 
@@ -74,16 +75,64 @@ def _maker_profile_id(url):
     return m.group(1) if m else None
 
 
-def _usable_cached_file(path):
+def _read_cached_job(path):
+    """Archive metadata is optional: unreadable or malformed jobs are cache misses."""
+    try:
+        doc = json.loads(path.read_text())
+    except (OSError, ValueError, RecursionError):
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def _cached_file_info(path):
+    """Return a non-empty regular file and one stat snapshot, or a cache miss."""
     if not isinstance(path, (str, os.PathLike)) or not path:
         return None
-    f = Path(path)
     try:
-        if f.is_file() and f.stat().st_size > 0:
-            return f
-    except OSError:
+        f = Path(path)
+        info = f.stat()
+    except (OSError, ValueError, TypeError):
         return None
+    if stat.S_ISREG(info.st_mode) and info.st_size > 0:
+        return f, info
     return None
+
+
+def _cache_id(value):
+    # IDs in saved jobs may be JSON strings or integers, but never containers
+    # or booleans. Do not stringify arbitrary malformed metadata.
+    if isinstance(value, str) and value:
+        return value
+    if isinstance(value, int) and not isinstance(value, bool):
+        return str(value)
+    return None
+
+
+def _valid_cached_maker_rows(rows):
+    """Check raw profile fields used by annotation and profile selection."""
+    if not isinstance(rows, list) or not rows:
+        return False
+    seen = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            return False
+        instance = _cache_id(row.get("instance_id"))
+        if instance is None or not instance.isdecimal() or instance in seen:
+            return False
+        seen.add(instance)
+        compatibility = row.get("compatibility")
+        if compatibility is not None and not isinstance(compatibility, dict):
+            return False
+        for key in ("other_compatibility", "plates", "filaments", "source_parts"):
+            values = row.get(key, [])
+            if key == "other_compatibility" and values is None:
+                continue
+            if not isinstance(values, list) or not all(isinstance(v, dict) for v in values):
+                return False
+        materials = row.get("materials", [])
+        if not isinstance(materials, list) or not all(isinstance(v, str) for v in materials):
+            return False
+    return True
 
 
 def _cached_maker_inventory(model_id, profile_id=None):
@@ -93,34 +142,30 @@ def _cached_maker_inventory(model_id, profile_id=None):
     best_mtime = None
     best_doc = None
     for jp in ARCHIVE.glob("*/JOB.json"):
-        try:
-            d = json.loads(jp.read_text())
-        except (OSError, ValueError):
+        d = _read_cached_job(jp)
+        if d is None or d.get("site") != "makerworld":
             continue
-        if not isinstance(d, dict) or d.get("site") != "makerworld":
-            continue
-        if str(d.get("model_id") or "") != str(model_id):
+        if _cache_id(d.get("model_id")) != str(model_id):
             continue
         raw_sources = d.get("sources")
-        if not isinstance(raw_sources, list) or not raw_sources:
-            continue
-        if not all(isinstance(r, dict) and r.get("instance_id") is not None
-                   and not isinstance(r.get("instance_id"), bool) for r in raw_sources):
+        if not _valid_cached_maker_rows(raw_sources):
             continue
         sel = d.get("selected_source")
-        if not isinstance(sel, dict) or sel.get("instance_id") is None:
+        if not isinstance(sel, dict):
             continue
-        sel_id = str(sel.get("instance_id"))
-        if not any(str(r.get("instance_id")) == sel_id for r in raw_sources):
+        sel_id = _cache_id(sel.get("instance_id"))
+        if not any(_cache_id(r.get("instance_id")) == sel_id for r in raw_sources):
             continue
-        if _usable_cached_file(d.get("downloaded_file")) is None:
+        if _cached_file_info(d.get("downloaded_file")) is None:
             continue
-        if profile_id is not None:
-            matches = [r for r in raw_sources if str(r.get("instance_id")) == str(profile_id)]
-            if len(matches) != 1:
-                continue
+        if profile_id is not None and not any(
+                _cache_id(r.get("instance_id")) == str(profile_id) for r in raw_sources):
+            continue
+        if any(d.get(key) is not None and not isinstance(d[key], str)
+               for key in ("title", "slug", "summary")):
+            continue
         try:
-            mtime = jp.stat().st_mtime
+            mtime = jp.stat().st_mtime_ns
         except OSError:
             continue
         if best_mtime is None or mtime > best_mtime:
@@ -128,18 +173,19 @@ def _cached_maker_inventory(model_id, profile_id=None):
             best_doc = d
     if best_doc is None:
         return None
-    rows = json.loads(json.dumps(best_doc["sources"]))
-    needs_annotate = [r for r in rows if "bambu_profiles" not in r and "recommended_profile" not in r]
-    if needs_annotate:
-        from ..core.makerworld_profiles import annotate as annotate_maker_profiles
-        annotate_maker_profiles(needs_annotate)
+    # Derived recommendations belong to the current printer configuration.
+    # Rebuild them from validated raw metadata: JSON round-trips turn rank
+    # tuples into lists, which cannot be sorted alongside fresh tuple ranks.
+    rows = [dict(row) for row in best_doc["sources"]]
+    from ..core.makerworld_profiles import annotate as annotate_maker_profiles
+    annotate_maker_profiles(rows)
     return {
         "site": "makerworld",
         "model_id": str(model_id),
-        "title": str(best_doc.get("title") or "").strip() or f"makerworld-{model_id}",
-        "slug": str(best_doc.get("slug") or "").strip() or str(model_id),
+        "title": (best_doc.get("title") or "").strip() or f"makerworld-{model_id}",
+        "slug": (best_doc.get("slug") or "").strip() or str(model_id),
         "license": best_doc.get("license"),
-        "summary": str(best_doc.get("summary") or ""),
+        "summary": best_doc.get("summary") or "",
         "sources": rows,
     }
 
@@ -181,26 +227,32 @@ def maker_inventory(url):
 
 
 def _cached_source(site, key, value, model_id=None):
-    """Newest earlier download of the same site file, so re-runs never hit the site again (rate limits, captcha)."""
-    if value is None: return None
-    best=None
+    """Newest earlier usable download of the same site file."""
+    wanted = _cache_id(value)
+    if wanted is None:
+        return None
+    best = None
+    best_mtime = None
     for jp in ARCHIVE.glob("*/JOB.json"):
-        try:
-            d=json.loads(jp.read_text())
-        except (OSError, ValueError):
+        d = _read_cached_job(jp)
+        if d is None or d.get("site") != site:
             continue
-        if not isinstance(d, dict):
-            continue
-        if d.get("site")!=site or (model_id is not None and str(d.get("model_id"))!=str(model_id)):
+        if model_id is not None and _cache_id(d.get("model_id")) != _cache_id(model_id):
             continue
         # A multi-file job records each file's own download in selected_sources.
-        rows=[(d.get("selected_source") or {}, d.get("downloaded_file"))]+[
-            (r, r.get("downloaded_file")) for r in d.get("selected_sources") or [] if isinstance(r, dict)]
+        rows = [(d.get("selected_source"), d.get("downloaded_file"))]
+        selected = d.get("selected_sources")
+        if isinstance(selected, list):
+            rows.extend((r, r.get("downloaded_file")) for r in selected if isinstance(r, dict))
         for sel, path in rows:
-            f=Path(path or "")
-            if (isinstance(sel, dict) and str(sel.get(key))==str(value)
-                    and f.is_file() and f.stat().st_size>0):
-                if best is None or f.stat().st_mtime>best.stat().st_mtime: best=f
+            if not isinstance(sel, dict) or _cache_id(sel.get(key)) != wanted:
+                continue
+            cached = _cached_file_info(path)
+            if cached is None:
+                continue
+            f, info = cached
+            if best_mtime is None or info.st_mtime_ns > best_mtime:
+                best, best_mtime = f, info.st_mtime_ns
     return best
 
 

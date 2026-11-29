@@ -1451,6 +1451,24 @@ def test_cached_maker_inventory_and_source_replay_zero_network_calls(env, monkey
         'selected_source': {'instance_id': 3848581, 'title': 'Linked profile'},
         'downloaded_file': str(cached),
     }))
+    # Malformed paths and nested selections must not hide the valid cache.
+    for index, fields in enumerate([
+        {'downloaded_file': {'path': str(cached)}},
+        {'downloaded_file': [str(cached)]},
+        {'downloaded_file': True},
+        {'downloaded_file': 'bad\x00path'},
+        {'downloaded_file': str(cached), 'selected_source': [], 'selected_sources': 7},
+        {'downloaded_file': None, 'selected_sources': [
+            None, 42, {'instance_id': 3848581, 'downloaded_file': {'bad': 'path'}},
+        ]},
+    ]):
+        invalid = env.tmp / 'archive' / f'bad-fields-{index}' / 'JOB.json'
+        invalid.parent.mkdir(parents=True)
+        invalid.write_text(json.dumps({
+            'site': 'makerworld', 'model_id': '3382409',
+            'selected_source': {'instance_id': 3848581},
+            'sources': rows, **fields,
+        }))
     # Non-object archive documents must not prevent replay of a usable entry.
     for index, value in enumerate([[], 'not a job', None, 42, 3.5, True]):
         invalid = env.tmp / 'archive' / f'invalid-{index}' / 'JOB.json'
