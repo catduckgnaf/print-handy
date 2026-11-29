@@ -262,6 +262,23 @@ def test_reconcile_seed_rolls_back_a_partial_spoolman_write(tmp_path):
     assert any("could not be written" in line for line in result["conflicts"])
 
 
+def test_reconcile_reports_stale_lane_link_without_overwriting_it(tmp_path):
+    fake = FakeSpoolman([_spool(16, "Black", "PLA", "161616", ph_slot="ad5x:1")])
+    state = _state_file(tmp_path, {})
+    mr = _mr()
+    with (mock.patch.object(spool_sync, "_lane_spool_id", return_value=(True, 19)) as read_link,
+          mock.patch.object(spool_sync, "_toolhead_lane_namespace", return_value=False)):
+        result = spool_sync.reconcile(PID, client=fake, mr=mr, state_path=state,
+                                      pending_path=tmp_path / "pending.json")
+
+    conflict = "\\n".join(result["conflicts"])
+    assert "screen lane still names spool #19" in conflict
+    assert "actual filament needs operator confirmation" in conflict
+    assert "run `/spool sync`" in conflict
+    read_link.assert_called_once_with(mr, 1)
+    assert result["assignments"] == {1: 16}
+
+
 def test_reconcile_rebuilds_the_cache_from_spoolman(tmp_path):
     fake = FakeSpoolman([
         _spool(11, ph_slot="ad5x:1"),

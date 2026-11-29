@@ -1989,6 +1989,23 @@ def _reconcile_finish(pid: str, result: dict[str, Any], assignments: dict[int, i
             note = (screen_fallback_note(rec.get("material") or "", adapter)
                     if pushed in ("pushed", "deferred") else None)
             result["screens"].append(f"Slot {slot}: {pushed}" + (f" ({note})" if note else ""))
+            # CHANGE_ZCOLOR may rewrite screen metadata while retaining a stale
+            # spool_id. Detect that link disagreement, but do not overwrite it
+            # during background reconciliation: the lane may reflect a physical
+            # spool change that Print Handy cannot verify. An operator can use
+            # the explicit /spool sync action after confirming the slot.
+            if pushed == "pushed" and not _toolhead_lane_namespace(pid):
+                try:
+                    readable, linked_id = _lane_spool_id(mr, slot)
+                except Exception:
+                    readable, linked_id = False, None
+                expected_id = assignments[slot]
+                if (readable and linked_id is not None and str(linked_id).isdigit()
+                        and int(linked_id) != int(expected_id)):
+                    result["conflicts"].append(
+                        f"Slot {slot}: screen lane still names spool #{linked_id}, while Print Handy "
+                        f"records spool #{expected_id}; it was not relinked because the actual "
+                        "filament needs operator confirmation. Confirm the slot, then run `/spool sync`.")
         except Exception:
             result["screens"].append(f"Slot {slot}: the screen could not be updated — try again")
     result.pop("_records", None)
