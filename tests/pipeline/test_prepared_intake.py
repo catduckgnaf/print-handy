@@ -1451,6 +1451,11 @@ def test_cached_maker_inventory_and_source_replay_zero_network_calls(env, monkey
         'selected_source': {'instance_id': 3848581, 'title': 'Linked profile'},
         'downloaded_file': str(cached),
     }))
+    # Non-object archive documents must not prevent replay of a usable entry.
+    for index, value in enumerate([[], 'not a job', None, 42, 3.5, True]):
+        invalid = env.tmp / 'archive' / f'invalid-{index}' / 'JOB.json'
+        invalid.parent.mkdir(parents=True)
+        invalid.write_text(json.dumps(value))
     network_calls = []
 
     def spy_request_json(*args, **kwargs):
@@ -1469,6 +1474,27 @@ def test_cached_maker_inventory_and_source_replay_zero_network_calls(env, monkey
     assert job['selected_plates'] == ['1']
     assert not any('print profiles' in q['question'] for q in adapter.questions)
     assert len(env.sliced) == 1 and env.starts == []
+
+
+@pytest.mark.parametrize('value', [[], 'not a job', None, 42, 3.5, True])
+def test_maker_inventory_falls_back_for_non_object_archive(env, monkeypatch, value):
+    """Valid JSON of the wrong top-level type must not abort a profile-linked lookup."""
+    invalid = env.tmp / 'archive' / 'invalid' / 'JOB.json'
+    invalid.parent.mkdir(parents=True)
+    invalid.write_text(json.dumps(value))
+    monkeypatch.setattr(jobs_sources, 'maker_headers', lambda: {'Authorization': 'Bearer test'})
+    network_calls = []
+
+    def fake_request_json(req_url, **_kwargs):
+        network_calls.append(req_url)
+        return {'title': 'Live Frame', 'instances': []}
+
+    monkeypatch.setattr(jobs_sources, 'request_json', fake_request_json)
+    url = 'https://makerworld.com/en/models/3382409-miniature-baroque-frame#profileId-3848581'
+    inv = jobs_sources.maker_inventory(url)
+    assert inv['title'] == 'Live Frame'
+    assert inv['model_id'] == '3382409'
+    assert network_calls == ['https://api.bambulab.com/v1/design-service/design/3382409']
 
 
 def test_maker_inventory_falls_back_to_network_when_cache_unusable(env, monkeypatch):
