@@ -189,6 +189,8 @@ def _cached_source(site, key, value, model_id=None):
             d=json.loads(jp.read_text())
         except (OSError, ValueError):
             continue
+        if not isinstance(d, dict):
+            continue
         if d.get("site")!=site or (model_id is not None and str(d.get("model_id"))!=str(model_id)):
             continue
         # A multi-file job records each file's own download in selected_sources.
