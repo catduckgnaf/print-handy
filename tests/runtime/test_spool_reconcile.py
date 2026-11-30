@@ -265,8 +265,15 @@ def test_reconcile_seed_rolls_back_a_partial_spoolman_write(tmp_path):
 def test_reconcile_reports_stale_lane_link_without_overwriting_it(tmp_path):
     fake = FakeSpoolman([_spool(16, "Black", "PLA", "161616", ph_slot="ad5x:1")])
     state = _state_file(tmp_path, {})
-    mr = _mr()
-    with (mock.patch.object(spool_sync, "_lane_spool_id", return_value=(True, 19)) as read_link,
+    base_mr = _mr()
+
+    def moonraker(method, path, body=None):
+        if method == "GET" and path == spool_sync.LANE_DATA_PATH:
+            return {"result": {"value": {"lane1": {"spool_id": 19}}}}
+        return base_mr(method, path, body)
+
+    mr = mock.Mock(side_effect=moonraker)
+    with (mock.patch.object(spool_sync, "_lane_spool_id", wraps=spool_sync._lane_spool_id) as read_link,
           mock.patch.object(spool_sync, "_toolhead_lane_namespace", return_value=False)):
         result = spool_sync.reconcile(PID, client=fake, mr=mr, state_path=state,
                                       pending_path=tmp_path / "pending.json")
@@ -276,6 +283,13 @@ def test_reconcile_reports_stale_lane_link_without_overwriting_it(tmp_path):
     assert "actual filament needs operator confirmation" in conflict
     assert "run `/spool sync`" in conflict
     read_link.assert_called_once_with(mr, 1)
+    mr.assert_any_call("GET", spool_sync.LANE_DATA_PATH, None)
+    assert any("Slot 1: pushed" in line for line in result["screens"])
+    # Screen G-code and usage updates are allowed; database mutations are not.
+    assert not [
+        call for call in mr.call_args_list
+        if call.args[0] != "GET" and call.args[1].startswith("/server/database/item")
+    ]
     assert result["assignments"] == {1: 16}
 
 
