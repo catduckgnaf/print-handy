@@ -2008,8 +2008,9 @@ def _reconcile_finish(pid: str, result: dict[str, Any], assignments: dict[int, i
                 if readable and linked_id is not None and str(linked_id).isdigit():
                     try:
                         parsed_id = int(str(linked_id))
-                    except ValueError:
-                        pass
+                    except ValueError as exc:
+                        logging.getLogger(__name__).debug(
+                            "Could not parse lane spool ID for slot %s: %s", slot, exc)
                 expected_id = assignments[slot]
                 if parsed_id is not None and parsed_id != int(expected_id):
                     result["conflicts"].append(
