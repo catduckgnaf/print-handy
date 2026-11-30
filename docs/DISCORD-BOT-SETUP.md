@@ -388,13 +388,19 @@ Once the bot is running, this is the whole conversation for one print. Every ste
 
 ![Print complete post with timelapse](https://raw.githubusercontent.com/catduckgnaf/print-handy/main/assets/screenshots/discord-04-print-complete.png)
 
+### Camera watchdog example
+
 **The camera watchdog** only alerts, unless you enable `visual_watch.auto_pause_early`, which can pause the printer after two independent suspicious early-layer views (it never cancels; set it back to `false` to turn it off). Every other printer action is your tap. The in-print watch covers Moonraker (Klipper) and Bambu Lab printers only; `bot check` names each printer's coverage on its camera watch row.
 
 The built-in [local failure detector](SETTINGS.md#local-failure-detector) uses [PrintGuard Standard](https://github.com/oliverbravery/PrintGuard) by Oliver Bravery. Scoring locally does not submit frames for training. To donate frames to PrintGuard, use [PrintGuard Hub’s review-and-send flow](https://github.com/oliverbravery/PrintGuard/blob/main/docs/feedback.md).
 
-![Illustrated Discord camera alert with Pause, It's fine and Stop asking for this print](https://raw.githubusercontent.com/catduckgnaf/print-handy/main/assets/screenshots/discord-05-camera-watchdog.png)
+**Live alert from the Discord mirror.** The [Print Handy Discord](https://discord.gg/mT2Ht3nqZu) mirrors the maintainer’s personal Print Handy feed as a carbon copy, including starts, completions, failures, and camera watchdog alerts. This excerpt shows a real layer-one alert reporting possible spaghetti at 86% confidence. It does not identify the model version or confirm the print outcome. The screenshot was cropped to the alert text for privacy.
 
-*Illustrated example with sample data, not a live alert. The [Print Handy Discord](https://discord.gg/mT2Ht3nqZu) also mirrors selected print activity from the maintainer’s setup, including failure detection alerts.*
+![Sanitized live Discord alert: possible spaghetti at layer one, 86 percent confidence](https://raw.githubusercontent.com/catduckgnaf/print-handy/main/assets/screenshots/discord-live-local-detector-redacted.png)
+
+**Illustrated controls.** This separate example uses sample data to show the alert buttons:
+
+![Illustrated Discord camera alert with Pause, It's fine and Stop asking for this print](https://raw.githubusercontent.com/catduckgnaf/print-handy/main/assets/screenshots/discord-05-camera-watchdog.png)
 
 **Pause and filament runout.** The spool question always has a Cancel print button.
 

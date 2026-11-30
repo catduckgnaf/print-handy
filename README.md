@@ -178,6 +178,8 @@ Don't see your printer at all? The [printer support guide](docs/PRINTER-SUPPORT.
 
 For the complete setup and command references, use the [documentation home](docs/README.md) or [documentation site](https://catduckgnaf.github.io/print-handy-docs/). For humans with problems, there's the [Discord server](https://discord.gg/mT2Ht3nqZu) and [GitHub issues](https://github.com/catduckgnaf/print-handy/issues). Code contributions go through [CONTRIBUTING.md](CONTRIBUTING.md).
 
+The public Discord includes a live, carbon-copy mirror of catduck’s personal Print Handy feed: print starts, completions, failures, and camera watchdog alerts. See a [sanitized alert from the live feed](docs/DISCORD-BOT-SETUP.md#camera-watchdog-example).
+
 ### Thanks, seriously
 
 The FlashForge community has done a remarkable amount of work convincing these printers to speak something other than corporate. Print Handy builds on those efforts; it isn't their firmware and doesn't claim to maintain it.
@@ -186,6 +188,8 @@ The FlashForge community has done a remarkable amount of work convincing these p
 - **[OpenCreator](https://github.com/FlashForge-C5-Modding-Group/OpenCreator)** and the [FlashForge Creator 5 Modding Group](https://github.com/FlashForge-C5-Modding-Group) for their alternative Creator 5 firmware and documentation.
 - **[Reforge / Klipper4FlashForge](https://github.com/Klipper4FlashForge/firmware)** for another independent Creator 5 custom firmware, and for documenting its print pipeline well enough that a [Print Handy profile](docs/REFORGE.md) could be built from it. Built from their docs, **not** yet tested on a real printer.
 - **[OrcaSlicer](https://github.com/OrcaSlicer/OrcaSlicer)**, **[Spoolman](https://github.com/Donkie/Spoolman)**, **[Klipper](https://github.com/Klipper3d/klipper)**, **[Moonraker](https://github.com/Arksine/moonraker)**, **[OpenSCAD](https://github.com/openscad/openscad)** and **[go2rtc](https://github.com/AlexxIT/go2rtc)** for the tools that make slicing, spools, printer control, design and cameras possible.
+
+- **[PrintGuard](https://github.com/oliverbravery/PrintGuard)** and **Oliver Bravery** for PrintGuard Standard, the model behind Print Handy’s built-in local camera failure detection.
 
 Thanks also to everyone filing hardware reports, testing strange combinations, fixing bugs and contributing code. If your printer works because somebody spent a weekend deciphering a protocol, they deserve a credit and probably a nap. Third-party licenses and component details are in [Component provenance](docs/COMPONENTS.md).
 
