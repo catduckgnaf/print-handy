@@ -2002,9 +2002,16 @@ def _reconcile_finish(pid: str, result: dict[str, Any], assignments: dict[int, i
                         "Could not verify lane spool ID for slot %s after reconciliation", slot,
                         exc_info=True)
                     readable, linked_id = False, None
+                # Digit-like Unicode strings and oversized integers may fail
+                # conversion. The lane check is advisory, not a screen failure.
+                parsed_id = None
+                if readable and linked_id is not None and str(linked_id).isdigit():
+                    try:
+                        parsed_id = int(str(linked_id))
+                    except ValueError:
+                        pass
                 expected_id = assignments[slot]
-                if (readable and linked_id is not None and str(linked_id).isdigit()
-                        and int(linked_id) != int(expected_id)):
+                if parsed_id is not None and parsed_id != int(expected_id):
                     result["conflicts"].append(
                         f"Slot {slot}: screen lane still names spool #{linked_id}, while Print Handy "
                         f"records spool #{expected_id}; it was not relinked because the actual "

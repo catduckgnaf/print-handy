@@ -264,14 +264,15 @@ def test_reconcile_seed_rolls_back_a_partial_spoolman_write(tmp_path):
     assert any("could not be written" in line for line in result["conflicts"])
 
 
-def test_reconcile_reports_stale_lane_link_without_overwriting_it(tmp_path):
+@pytest.mark.parametrize("linked_id", [19, "19", "\u0661\u0669"])
+def test_reconcile_reports_stale_lane_link_without_overwriting_it(tmp_path, linked_id):
     fake = FakeSpoolman([_spool(16, "Black", "PLA", "161616", ph_slot="ad5x:1")])
     state = _state_file(tmp_path, {})
     base_mr = _mr()
 
     def moonraker(method, path, body=None):
         if method == "GET" and path == spool_sync.LANE_DATA_PATH:
-            return {"result": {"value": {"lane1": {"spool_id": 19}}}}
+            return {"result": {"value": {"lane1": {"spool_id": linked_id}}}}
         return base_mr(method, path, body)
 
     mr = mock.Mock(side_effect=moonraker)
@@ -281,7 +282,7 @@ def test_reconcile_reports_stale_lane_link_without_overwriting_it(tmp_path):
                                       pending_path=tmp_path / "pending.json")
 
     conflict = "\n".join(result["conflicts"])
-    assert "screen lane still names spool #19" in conflict
+    assert f"screen lane still names spool #{linked_id}" in conflict
     assert "actual filament needs operator confirmation" in conflict
     assert "run `/spool sync`" in conflict
     read_link.assert_called_once_with(mr, 1)
@@ -304,11 +305,15 @@ def test_reconcile_reports_stale_lane_link_without_overwriting_it(tmp_path):
         {"result": {"value": {"lane1": {}}}},
         {"result": {"value": {"lane1": {"spool_id": None}}}},
         {"result": {"value": {"lane1": {"spool_id": "unknown"}}}},
+        {"result": {"value": {"lane1": {"spool_id": "\u00b2"}}}},
+        {"result": {"value": {"lane1": {"spool_id": "16"}}}},
+        {"result": {"value": {"lane1": {"spool_id": "\u0661\u0666"}}}},
         {"result": {"value": {"lane1": {"spool_id": 16}}}},
         OSError("lane database unavailable"),
     ],
     ids=["missing-response", "malformed-result", "missing-lane", "missing-id",
-         "null-id", "invalid-id", "matching-id", "read-error"],
+         "null-id", "invalid-id", "non-convertible-digit", "matching-string-id",
+         "matching-unicode-id", "matching-id", "read-error"],
 )
 def test_reconcile_does_not_report_stale_link_without_readable_mismatch(tmp_path, lane_response):
     fake = FakeSpoolman([_spool(16, ph_slot="ad5x:1")])
@@ -329,7 +334,8 @@ def test_reconcile_does_not_report_stale_link_without_readable_mismatch(tmp_path
 
     assert result["ok"] is True
     assert result["assignments"] == {1: 16}
-    assert any("Slot 1: pushed" in line for line in result["screens"])
+    assert len(result["screens"]) == 1
+    assert result["screens"][0].startswith("Slot 1: pushed")
     mr.assert_any_call("GET", spool_sync.LANE_DATA_PATH, None)
     assert not any("screen lane still names spool" in line for line in result["conflicts"])
     assert not [
