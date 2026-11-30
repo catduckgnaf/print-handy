@@ -10,6 +10,8 @@ import copy
 import json
 from unittest import mock
 
+import pytest
+
 from print_handy.runtime import spool_sync
 
 PID = "ad5x"
@@ -291,6 +293,49 @@ def test_reconcile_reports_stale_lane_link_without_overwriting_it(tmp_path):
         if call.args[0] != "GET" and call.args[1].startswith("/server/database/item")
     ]
     assert result["assignments"] == {1: 16}
+
+
+@pytest.mark.parametrize(
+    "lane_response",
+    [
+        None,
+        {"result": "unexpected"},
+        {"result": {"value": {}}},
+        {"result": {"value": {"lane1": {}}}},
+        {"result": {"value": {"lane1": {"spool_id": None}}}},
+        {"result": {"value": {"lane1": {"spool_id": "unknown"}}}},
+        {"result": {"value": {"lane1": {"spool_id": 16}}}},
+        OSError("lane database unavailable"),
+    ],
+    ids=["missing-response", "malformed-result", "missing-lane", "missing-id",
+         "null-id", "invalid-id", "matching-id", "read-error"],
+)
+def test_reconcile_does_not_report_stale_link_without_readable_mismatch(tmp_path, lane_response):
+    fake = FakeSpoolman([_spool(16, ph_slot="ad5x:1")])
+    state = _state_file(tmp_path, {})
+    base_mr = _mr()
+
+    def moonraker(method, path, body=None):
+        if method == "GET" and path == spool_sync.LANE_DATA_PATH:
+            if isinstance(lane_response, Exception):
+                raise lane_response
+            return lane_response
+        return base_mr(method, path, body)
+
+    mr = mock.Mock(side_effect=moonraker)
+    with mock.patch.object(spool_sync, "_toolhead_lane_namespace", return_value=False):
+        result = spool_sync.reconcile(PID, client=fake, mr=mr, state_path=state,
+                                      pending_path=tmp_path / "pending.json")
+
+    assert result["ok"] is True
+    assert result["assignments"] == {1: 16}
+    assert any("Slot 1: pushed" in line for line in result["screens"])
+    mr.assert_any_call("GET", spool_sync.LANE_DATA_PATH, None)
+    assert not any("screen lane still names spool" in line for line in result["conflicts"])
+    assert not [
+        call for call in mr.call_args_list
+        if call.args[0] != "GET" and call.args[1].startswith("/server/database/item")
+    ]
 
 
 def test_reconcile_rebuilds_the_cache_from_spoolman(tmp_path):
