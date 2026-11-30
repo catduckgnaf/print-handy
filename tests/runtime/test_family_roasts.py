@@ -86,7 +86,7 @@ def test_prusalink_completion_post_carries_a_roast_and_no_quip(rig, tmp_path):
     assert text.startswith(FACTS + "\n\n")  # facts, a blank line, the roast
     line = text[len(FACTS) + 2:]
     assert line and "\n" not in line
-    assert "quip" not in text  # one voice per post
+    assert " quip]" not in text  # one voice per post
     (url, value), = sent
     assert url == "http://prusa1:7125"  # the posting listener's own printer
     assert value["title"] == line
@@ -106,7 +106,7 @@ def test_bambu_completion_post_carries_a_roast_and_no_quip(rig):
     _drain()
     (text, _kwargs), = posts
     assert text.startswith(FACTS + "\n\n")
-    assert "quip" not in text
+    assert " quip]" not in text
     (url, value), = sent
     assert url == "http://bambu1:7125"
     assert value["title"] == text[len(FACTS) + 2:]
@@ -124,7 +124,7 @@ def test_bambu_error_post_draws_from_the_failed_bank(rig):
     sink("error", {"status": {"state": "error", "filename": REMOTE}})
     _drain()
     (text, _kwargs), = posts
-    assert text.startswith(FACTS + "\n\n") and "quip" not in text
+    assert text.startswith(FACTS + "\n\n") and " quip]" not in text
     (_url, value), = sent
     assert value["details"] == (
         "Your last print, Benchy, stopped with an error. 1h 15m, Purple PLA, 12 g.")
@@ -142,6 +142,16 @@ def test_cancelled_post_draws_its_own_bank_and_details_carry_no_grams(rig, tmp_p
     (_url, value), = sent
     assert value["details"] == "Your last print, Benchy, was cancelled. 1h 15m, Purple PLA."
     assert "12 g" not in value["details"]
+
+
+def test_roast_containing_quip_substring_is_not_a_status_quip(rig, monkeypatch):
+    posts, _sent = rig
+    line = "The printer consumed 12 grams, almost a rounding error on the equipment bill."
+    monkeypatch.setattr(roast_post, "roast_for_print", lambda *a, **kw: line)
+    assert family_control.post_family_event("complete", REMOTE, printer_id="prusa1")
+    (text, _kwargs), = posts
+    assert text == FACTS + "\n\n" + line
+    assert " quip]" not in text
 
 
 def test_roasts_off_the_terminal_post_is_exactly_todays(rig, monkeypatch):
