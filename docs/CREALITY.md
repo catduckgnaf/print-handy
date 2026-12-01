@@ -21,7 +21,7 @@ Bed sizes are the pinned Orca profiles' printable areas, the values slicing enfo
 
 ## Set up the profiles
 
-Print Handy ships no Creality slicer profiles (OrcaSlicer's Creality profiles are AGPL-3.0). Generate them from your own OrcaSlicer v2.5.2 installation (the one shipped slicer; the 2.5 line since #356; its Creality profiles are unchanged from v2.5.1, so a 2.5.2 install verifies against the recorded 2.5.1 identities):
+Print Handy ships no Creality slicer profiles (OrcaSlicer's Creality profiles are AGPL-3.0). Generate them from your own OrcaSlicer v2.5.3 installation (the one shipped slicer; the 2.5 line since #356; its Creality profiles are unchanged from v2.5.1, so a 2.5.2 install verifies against the recorded 2.5.1 identities):
 
 ```bash
 python3 scripts/creality-templates.py --printer k1 --resources <OrcaSlicer resources folder>

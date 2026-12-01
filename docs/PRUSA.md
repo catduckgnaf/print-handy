@@ -15,7 +15,7 @@ Select one with `printer.model: prusa.mk4s` (etc.). The MK3.9S/MK3.5S upgrade pa
 
 ## Set up the profiles
 
-Print Handy ships no Prusa slicer profiles (OrcaSlicer's Prusa profiles are AGPL-3.0). Generate them from your own OrcaSlicer v2.5.2 installation (the shipped slicer; the 2.5 line; v2.5.1 records its own identities at vendor profiles 02.04.00.19, its checked profiles flattening to the v2.5.0 final's hashes; v2.5.2 records its own at vendor profiles 02.04.00.20, where upstream moved the CORE One process overhang speeds, so only the CORE One process hashes changed):
+Print Handy ships no Prusa slicer profiles (OrcaSlicer's Prusa profiles are AGPL-3.0). Generate them from your own OrcaSlicer v2.5.3 installation (the shipped slicer; the 2.5 line; v2.5.1 records its own identities at vendor profiles 02.04.00.19, its checked profiles flattening to the v2.5.0 final's hashes; v2.5.2 records its own at vendor profiles 02.04.00.20, where upstream moved the CORE One process overhang speeds, so only the CORE One process hashes changed):
 
 ```bash
 python3 scripts/prusa-templates.py --printer mk4s --resources <OrcaSlicer resources folder>

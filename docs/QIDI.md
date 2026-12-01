@@ -18,7 +18,7 @@ Bed sizes are the pinned Orca profiles' printable areas; the values slicing enfo
 
 ## Set up the profiles
 
-Print Handy ships no Qidi slicer profiles (OrcaSlicer's Qidi profiles are AGPL-3.0). Generate them from your own OrcaSlicer v2.5.2 installation (the one shipped slicer; the 2.5 line since #356; its Qidi profiles are unchanged from v2.5.1, so a 2.5.2 install verifies against the recorded 2.5.1 identities):
+Print Handy ships no Qidi slicer profiles (OrcaSlicer's Qidi profiles are AGPL-3.0). Generate them from your own OrcaSlicer v2.5.3 installation (the one shipped slicer; the 2.5 line since #356; its Qidi profiles are unchanged from v2.5.1, so a 2.5.2 install verifies against the recorded 2.5.1 identities):
 
 ```bash
 python3 scripts/qidi-templates.py --printer q1pro --resources <OrcaSlicer resources folder>

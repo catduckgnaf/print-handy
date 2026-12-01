@@ -1,9 +1,9 @@
 {
  "meta": {
-  "filament_presets": 7637,
+  "filament_presets": 7677,
   "format": 1,
-  "orca_revision": "f92a7c065c5718b8ef1baac1cd704df2911238f4",
-  "orca_version": "2.5.2",
+  "orca_revision": "40c05129f566f3aef354ef4f9a6b3761fc678365",
+  "orca_version": "2.5.3",
   "own_brands": {
    "Afinia": "Afinia",
    "Anker": "AnkerMake",
@@ -37,8 +37,8 @@
    "iQ": "iQ Materials",
    "re3D": "re3D"
   },
-  "printer_presets": 1194,
-  "source_digest": "7959e26a7861375125d22deebbcf70dd4af072e99d2320316ff47e0b4ef5e431",
+  "printer_presets": 1201,
+  "source_digest": "19b5c237861a4cde4ac5d6f19075a6a658694adb3cbef28336113824c9953c06",
   "vendors": [
    "Afinia",
    "Anker",
@@ -305,6 +305,34 @@
    "extruders": 1,
    "nozzle_diameter": 0.8,
    "printer_model": "Anycubic Kobra 3 Max",
+   "variant": "0.8",
+   "vendor": "Anycubic"
+  },
+  "Anycubic Kobra 3 Max V2 0.25 nozzle": {
+   "extruders": 1,
+   "nozzle_diameter": 0.25,
+   "printer_model": "Anycubic Kobra 3 Max V2",
+   "variant": "0.25",
+   "vendor": "Anycubic"
+  },
+  "Anycubic Kobra 3 Max V2 0.4 nozzle": {
+   "extruders": 1,
+   "nozzle_diameter": 0.4,
+   "printer_model": "Anycubic Kobra 3 Max V2",
+   "variant": "0.4",
+   "vendor": "Anycubic"
+  },
+  "Anycubic Kobra 3 Max V2 0.6 nozzle": {
+   "extruders": 1,
+   "nozzle_diameter": 0.6,
+   "printer_model": "Anycubic Kobra 3 Max V2",
+   "variant": "0.6",
+   "vendor": "Anycubic"
+  },
+  "Anycubic Kobra 3 Max V2 0.8 nozzle": {
+   "extruders": 1,
+   "nozzle_diameter": 0.8,
+   "printer_model": "Anycubic Kobra 3 Max V2",
    "variant": "0.8",
    "vendor": "Anycubic"
   },
@@ -5052,6 +5080,27 @@
    "nozzle_diameter": 0.8,
    "printer_model": "Prusa MK4S HF",
    "variant": "0.8",
+   "vendor": "Prusa"
+  },
+  "Prusa MK4S MMU3 0.4 nozzle": {
+   "extruders": 1,
+   "nozzle_diameter": 0.4,
+   "printer_model": "Prusa MK4S MMU3",
+   "variant": "0.4",
+   "vendor": "Prusa"
+  },
+  "Prusa MK4S MMU3 0.6 nozzle": {
+   "extruders": 1,
+   "nozzle_diameter": 0.6,
+   "printer_model": "Prusa MK4S MMU3",
+   "variant": "0.6",
+   "vendor": "Prusa"
+  },
+  "Prusa MK4S MMU3 HF0.4 nozzle": {
+   "extruders": 1,
+   "nozzle_diameter": 0.4,
+   "printer_model": "Prusa MK4S MMU3 HF",
+   "variant": "0.4",
    "vendor": "Prusa"
   },
   "Prusa XL 0.25 nozzle": {

@@ -36,8 +36,8 @@ defaults:
 # these). ORCA_BUNDLE_VERSION is the one build docker/orca-prebuilt.sh ships (the stable channel);
 # tests/test_orca_pins.py fails when the two disagree or a pin is copied into a job.
 env:
-  ORCA_BUNDLE_VERSION: 2.5.2
-  ORCA_BUNDLE_SHA256: cd973644cfa056652d00ff03881591bdfa548776acbbfd32b59f0ecaf2bc7516
+  ORCA_BUNDLE_VERSION: 2.5.3
+  ORCA_BUNDLE_SHA256: d962ba1d1c34a5806aa940d891977d6836729023c13e238cdb481715e182e365
   ORCA_RUNTIME_REF: runtime/org.gnome.Platform/x86_64/50
   # Flathub ostree commit of that runtime (Build of the GNOME Runtime from 50.6-18-g0ed65ce92,
   # 2026-10-28), recorded from `flatpak remote-info flathub runtime/org.gnome.Platform/x86_64/50`.

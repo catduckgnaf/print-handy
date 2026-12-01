@@ -566,7 +566,7 @@ These configure the Compose deployment, not Print Handy itself. Set them in `.en
 
 | Variable | Default | What it does |
 |---|---|---|
-| `PRINT_HANDY_ORCA_CHANNEL` | `stable` | Selects the one bundled OrcaSlicer at startup; Print Handy ships a single build (v2.5.2), any other value, including the removed `preview` and `alpha`, stops the container |
+| `PRINT_HANDY_ORCA_CHANNEL` | `stable` | Selects the one bundled OrcaSlicer at startup; Print Handy ships a single build (v2.5.3), any other value, including the removed `preview` and `alpha`, stops the container |
 | `PRINT_HANDY_USER_CONFIG` | `$HOME/.config/print-handy/settings.yaml` | Your own settings file, layered over `PRINT_HANDY_CONFIG` and under environment variables. Optional (the default location may be absent), but a path set here must exist or startup stops; image updates never replace it. In Docker `HOME=/data`, so it is `/data/.config/print-handy/settings.yaml`, which is `.config/print-handy/settings.yaml` in the Unraid Appdata folder (Compose maps it to `dot-config` under its data folder) |
 | `PRINT_HANDY_BUNDLED_SPOOLMAN` | `true` | `true` runs the bundled Spoolman API; `false` uses `services.spoolman_url` only |
 | `SPOOLMAN_HOST` | `127.0.0.1` | Bundled Spoolman bind address; widen it only together with an approved port mapping, see docs/DOCKER.md |
@@ -581,15 +581,15 @@ Image build inputs (`docker build --build-arg NAME=value`), not runtime settings
 | Argument | Default | What it does |
 |---|---|---|
 | `APP_CHANNEL` | `development` | Application provenance label, `stable` or `development`; it does not change the source checkout |
-| `WITH_ORCA` | `false` | `true` installs the one pinned official prebuilt OrcaSlicer release (v2.5.2, SHA256 verified in `docker/orca-prebuilt.sh`; the single bundled build - earlier two-channel builds pinned v2.5.0-alpha in #356 and v2.5.0-beta after it); OrcaSlicer is never built from source; `false` omits it and slicing fails closed |
-| `WITH_GO2RTC` | `true` | `true` installs the pinned official go2rtc prebuilt (v1.9.15, SHA256 verified in `docker/go2rtc-prebuilt.sh`) and the VAAPI driver stack for in-container timelapse capture; the published images set it; `false` omits both |
+| `WITH_ORCA` | `false` | `true` installs the one pinned official prebuilt OrcaSlicer release (v2.5.3, SHA256 verified in `docker/orca-prebuilt.sh`; the single bundled build - earlier two-channel builds pinned v2.5.0-alpha in #356 and v2.5.0-beta after it); OrcaSlicer is never built from source; `false` omits it and slicing fails closed |
+| `WITH_GO2RTC` | `true` | `true` installs the pinned official go2rtc prebuilt (v1.10.0, SHA256 verified in `docker/go2rtc-prebuilt.sh`) and the VAAPI driver stack for in-container timelapse capture; the published images set it; `false` omits both |
 | `ORT_FLAVOR` | `cpu` | ONNX Runtime flavor for the local failure detector: `cpu` is the published build and changes nothing; `openvino` (amd64 only) swaps in `onnxruntime-openvino` for Intel GPU inference; `cuda` swaps in `onnxruntime-gpu` with its CUDA/cuDNN extras as a separate large image. See [GPU and the local failure detector](DOCKER.md#gpu-passthrough-and-supported-combinations) |
 | `SPOOLMAN_REF` | `ff8efd517b76a4b2783f29c89e9b9fbcd8cd167b` | Pinned Spoolman v0.27.1 source commit; only its Python API backend is installed, never the web UI |
 | `ORCA_BUILD_JOBS` | `auto` | Bambu Studio source build only: parallel compile jobs, `auto` (memory-aware, below the CPU count) or a whole number from 1 to 64 |
 | `ORCA_BUILD_MEM_PER_JOB_MIB` | `2560` | Bambu Studio source build only: memory budgeted per job by `auto`, at least 256 |
 | `ORCA_CCACHE_MAXSIZE` | `5G` | Bambu Studio source build only: size cap of the compiler cache inside the build cache |
 | `WITH_BAMBU` | `false` | `true` builds Bambu Studio from pinned source into `/usr/bin/bambu-studio`; `false` omits it and Bambu Lab slicing fails closed |
-| `BAMBU_REF` | `56a57d00a591360cf41bf21383915ee5bf357be5` | Pinned Bambu Studio 02.09.01.70 source commit |
+| `BAMBU_REF` | `23a33758933e712c6041e1f8f135f7d6b50004aa` | Pinned Bambu Studio 02.09.02.62 source commit |
 | `BAMBU_BUILD_PROFILE` | `release-static-fhs` | Names the Bambu Studio build options; rename it to reset the build trees |
 | `IMAGE_TAG` | empty | The image tag the diagnostics bundle reports, exposed as `PRINT_HANDY_IMAGE_TAG`; the publish, develop and nightly workflows pass the version they label the image with (#1332), and a local build leaves it empty ("not recorded") |
 | `IMAGE_SHA` | empty | The source commit the diagnostics bundle reports, exposed as `PRINT_HANDY_IMAGE_SHA`; the same workflows pass the commit they label the image with |
