@@ -148,7 +148,8 @@ def classify_failure(exc) -> tuple[str, str]:
     """``(kind, sentence)`` for a slice that did not produce a file."""
     detail = public_detail(exc)
     low = detail.casefold()
-    if "fit" in low and "bed" in low:
+    bed_miss = any(word in low for word in ("fit", "larger", "too big", "exceed", "oversize"))
+    if "bed" in low and bed_miss:
         lead = "The model does not fit the bed."
         kind = "fit"
     elif any(word in low for word in ("not a zip", "not a 3mf", "not an stl",
