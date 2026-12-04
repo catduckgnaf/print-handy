@@ -171,7 +171,7 @@ def test_moonraker_walkthrough_probe_then_apply(tmp_path):
     assert "Ready to add this printer" in reply
     assert "Live test: **passed**" in reply and "the printer answered" in reply
     assert "K1 Bench" in reply and "`k1-bench`" in reply
-    reply = say(st, "apply", onboard_apply=lambda answers: applied.append(answers) or "written.")
+    reply = say(st, "apply shared", onboard_apply=lambda answers: applied.append(answers) or "written.")
     assert "Printer onboarding complete" in reply and "written." in reply
     assert applied[0]["model"] == "creality.k1"
     assert applied[0]["moonraker_url"] == "http://k1.local:7125"
@@ -338,10 +338,10 @@ def test_apply_failure_keeps_the_session_at_review(tmp_path):
     walk(st, ["creality.k1", "K1", "skip"], probe_runner=ok_probe)
     def refuse(answers):
         raise RuntimeError("the settings file could not be rewritten")
-    reply = say(st, "apply", onboard_apply=refuse)
+    reply = say(st, "apply shared", onboard_apply=refuse)
     assert "was not added" in reply
     assert st.get("k")["status"] == "onboard_review"
-    reply = say(st, "apply", onboard_apply=lambda answers: "written.")
+    reply = say(st, "apply shared", onboard_apply=lambda answers: "written.")
     assert "Printer onboarding complete" in reply
 
 
@@ -432,7 +432,7 @@ def test_review_model_key_switches_the_model_and_redoes_connection_steps(tmp_pat
     reply = say(st, "test", probe_runner=ok_probe)
     assert st.get("k")["status"] == "onboard_review"
     assert "Generic Klipper" in reply or "klipper.generic" in reply
-    reply = say(st, "apply", onboard_apply=lambda answers: "written.")
+    reply = say(st, "apply shared", onboard_apply=lambda answers: "written.")
     assert "Printer onboarding complete" in reply
 
 

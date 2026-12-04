@@ -171,18 +171,83 @@ def printers_page(handler, notice=None, error=None, code=200):
         settings.printers(handler._walkthrough_data()), form_token=handler._form_token(),
         notice=notice or done or None, error=error, theme=handler._theme(),
         screen_for=screen_for,
-        screen_touch=controls_module.controls_enabled(data)),
+        screen_touch=controls_module.controls_enabled(data),
+        show_restore=_activation_pending(handler)),
         "text/html; charset=utf-8")
 
 def printers_post(handler, form):
-    """POST /printers: append one printer through the roster writer."""
-    ok, message = printers_page_module.add(
-        form, settings.printers(handler._walkthrough_data()),
-        environ=handler.server.webui_environ)
+    """POST /printers: preview, apply, restore, or an optional slot choice.
+
+    Apply writes the roster only. It does not restart firmware or send a
+    printer command. Restore copies the activation backup back over the
+    settings file.
+    """
+    from .. import second_printer
+
+    stage = ((form.get("stage") or ["preview"])[0]).strip()
+    roster = settings.printers(handler._walkthrough_data())
+    environ = handler.server.webui_environ
+    if stage == "restore":
+        try:
+            record = second_printer.fail_activation(_settings_path(handler))
+        except RuntimeError as exc:
+            handler._printers_page(error=str(exc), code=400)
+            return
+        handler._redirect("/printers?done=" + quote(
+            "Action needed. Restored the previous roster from "
+            + ", ".join(record["restored"]) + ". Printer firmware was not updated.",
+            safe=""))
+        return
+    if stage == "slots":
+        decision = {
+            "printer_id": ((form.get("slot_printer") or [""])[0]).strip(),
+            "slot": ((form.get("slot") or [""])[0]).strip(),
+            "choice": ((form.get("slot_choice") or [""])[0]).strip(),
+            "spool_id": ((form.get("slot_spool") or [""])[0]).strip(),
+            "confirmed": ((form.get("slot_confirm") or [""])[0]).strip() == "yes",
+        }
+        # Registration already happened, or has not. This step never blocks it
+        # and never reduces stock. Spoolman is not contacted from here.
+        outcome = second_printer.slot_intake([decision] if decision["choice"] else [])
+        if not decision["choice"]:
+            handler._printers_page(notice="No slot choice was recorded. Stock was not reduced.")
+            return
+        if not outcome["ok"]:
+            detail = "; ".join(outcome["conflicts"] + [
+                f"slot {item['slot']} on {item['printer_id']} already has spool {item['replaces']}; "
+                "confirm the replacement"
+                for item in outcome["needs_confirmation"]])
+            handler._printers_page(error=detail or "The slot choice was not recorded.", code=400)
+            return
+        handler._printers_page(notice=(
+            "Slot choice recorded. Stock was not reduced. "
+            + (outcome["warning"] or "Printer registration is not blocked.")))
+        return
+    if stage != "apply":
+        ok, message = printers_page_module.preview(form, roster, environ=environ)
+        if ok:
+            handler._printers_page(notice=message)
+        else:
+            handler._printers_page(error=message, code=400)
+        return
+    ok, message = printers_page_module.add(form, roster, environ=environ)
     if ok:
         handler._redirect("/printers?done=" + quote(message, safe=""))
     else:
         handler._printers_page(error=message, code=400)
+
+
+def _activation_pending(handler):
+    from .. import second_printer
+    try:
+        return second_printer.load_activation(_settings_path(handler)) is not None
+    except Exception:
+        return False
+
+
+def _settings_path(handler):
+    from .config import settings_file_path
+    return settings_file_path(handler.server.webui_environ)
 
 def screen_page(handler, printer_id):
     """GET /printers/<id>/screen: the printer screen view (#1303).

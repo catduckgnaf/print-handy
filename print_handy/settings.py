@@ -1136,14 +1136,17 @@ _MIXED_ENV_DEFAULTED = (("PRINT_HANDY__BAMBU__LAN_ACCESS_CODE_ENV", "BAMBU_LAN_P
                         ("PRINT_HANDY__PRUSA__API_KEY_ENV", "PRUSA_LINK_API_KEY"))
 
 
-def _check_mixed_shape(extra, environ):
-    """Refuse a config that declares [[printers]] AND sets legacy per-printer locations.
+def legacy_locations(extra, environ):
+    """Legacy per-printer locations set in one operator layer, names only.
 
-    Only the operator's own layers are checked — the local file and the
-    environment. The shipped defaults tree (config/home.yaml) always carries
-    legacy values; those are the base the roster replaces, not a second
-    roster. The refusal names every offending location.
+    File keys look like ``[services] moonraker_url``. Environment keys look
+    like ``$PRINT_HANDY__SERVICES__MOONRAKER_URL``. Values are never included:
+    a legacy location can hold a secret. An empty result means this layer
+    does not fight a declared roster.
     """
+    extra = extra if isinstance(extra, dict) else {}
+    environ = environ or {}
+
     def section(name):
         values = extra.get(name)
         return values if isinstance(values, dict) else {}
@@ -1184,6 +1187,18 @@ def _check_mixed_shape(extra, environ):
         value = environ.get(name)
         if value and value != default:
             offenders.append(f"${name}")
+    return offenders
+
+
+def _check_mixed_shape(extra, environ):
+    """Refuse a config that declares [[printers]] AND sets legacy per-printer locations.
+
+    Only the operator's own layers are checked — the local file and the
+    environment. The shipped defaults tree (config/home.yaml) always carries
+    legacy values; those are the base the roster replaces, not a second
+    roster. The refusal names every offending location.
+    """
+    offenders = legacy_locations(extra, environ)
     if offenders:
         raise SettingsError("[[printers]] is declared, so the legacy per-printer settings must be "
                             "absent or empty; move these into the [[printers]] entry they belong to: "

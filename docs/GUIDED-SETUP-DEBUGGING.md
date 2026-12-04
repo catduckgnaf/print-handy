@@ -122,17 +122,38 @@ until `apply` at the review step.
    step lists each proposal with its evidence. Reply `all`, `none`, or the numbers to keep.
    Confirmed facts are saved for this printer only, at `apply`. OctoPrint printers cannot
    be probed, and a busy or failed probe proposes nothing.
-6. **Review and `apply`**: the review names the printer, its id, its connection and whether
+6. **Channel.** Reply `apply shared` or `apply dedicated` plus the id of a channel
+   that already exists. Shared keeps the new printer on this install's current
+   channel: a new job there asks which printer, and a job that already belongs
+   to a printer stays on that printer. Dedicated claims only the channel you
+   name. Apply does not create a channel and does not change approvers. A bare
+   `apply` writes nothing.
+7. **Review and apply**: the review names the printer, its id, its connection and whether
    the live test passed. Applying appends the entry to the `printers:` roster in the
-   settings file (a legacy single-printer file is converted into the roster first; the
-   printer you already run becomes entry 1 with its connection values unchanged; a
-   timestamped backup of the file is always kept, and the rewrite does not preserve
-   comments) and creates the new printer's first hardware record. No `chat_id` is written:
-   the new printer serves the same shared channel under its name.
+   settings file. A legacy single-printer file is converted into the roster first; the
+   printer you already run becomes entry 1 with its connection values unchanged. When
+   that connection lives in your own settings file instead, and that file is writable,
+   the same apply moves the legacy keys onto the roster entry and removes them from
+   your file. A read-only file or a value that is set in the environment is refused
+   with the layer and the key names (never the values) and the exact change to make;
+   nothing is written. A timestamped backup of every file that changes is kept, and
+   the rewrite does not preserve comments. The new printer's first hardware record
+   is created at the same time.
+8. **Activation.** The reply says **Saved. Restart required.** Restart Print Handy
+   (the app or the container), not the printer firmware. The Web UI Printers page
+   shows the same state and a restore action. Restoring puts the backup back. It
+   does not update firmware, heat, move, or start a job. After the restart, both
+   listeners connected is **Ready**. A listener that does not connect is **Action
+   needed**: restore the previous roster and routing.
+9. **Slots, optional.** After the printer is saved you may mark each slot as an
+   existing spool, a new spool, empty, or unknown. Print Handy does not infer a
+   spool from a label. Replacing a spool already in the slot asks first. The same
+   spool on two printers is refused. Stock is not reduced. If Spoolman is down,
+   the page warns and the printer is still registered.
 
-Applying never restarts anything. Restart Print Handy afterwards to bring the new printer
-live; until then it has no listener and health checks report it missing, which the review
-and completion messages call out as expected rather than a failure.
+Applying never restarts anything. Until you restart Print Handy the new printer
+has no listener, which the completion message calls out as restart required
+rather than a failure.
 
 ## Debugging
 

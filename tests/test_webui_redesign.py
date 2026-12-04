@@ -24,7 +24,7 @@ def test_add_printer_appends_through_the_roster_writer(tmp_path):
     roster = settings.printers(settings.load(local=path, environ=environ))
     ok, message = printers_page.add(
         {"name": ["Garage AD5X"], "model": ["flashforge.ad5x"],
-         "address": ["http://192.168.1.62:7125"]}, roster, environ=environ)
+         "address": ["http://192.168.1.62:7125"], "routing": ["shared"]}, roster, environ=environ)
     assert ok, message
     after = settings.printers(settings.load(local=path, environ=environ))
     assert [entry["id"] for entry in after][0] == "workshop-ad5x"
