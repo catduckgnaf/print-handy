@@ -920,7 +920,7 @@ jobs:
       - name: Install Bambu Studio from Flathub at the pinned commit
         run: |
           set -euo pipefail
-          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          sh scripts/flathub-remote.sh
           if ! flatpak info --user --show-ref "$BAMBU_FLATPAK_APP_ID" >/dev/null 2>&1; then
             flatpak install --user -y --noninteractive flathub "$BAMBU_FLATPAK_APP_ID"
           fi

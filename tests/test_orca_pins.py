@@ -11,6 +11,8 @@ the next bump will miss it.
 
 import pathlib
 import re
+import shutil
+import subprocess
 import unittest
 
 import yaml
@@ -82,6 +84,49 @@ class OrcaPins(unittest.TestCase):
         self.assertIn('test "$deployed" = "$ORCA_RUNTIME_COMMIT"', script)
         self.assertIn('sha256sum --check', script)
         self.assertNotRegex(script, r"[0-9a-f]{40}")
+
+
+class FlathubRemoteContract(unittest.TestCase):
+    """CI adds Flathub from the vendored key, never by fetching flathub.flatpakrepo.
+
+    On 2026-12-04 dl.flathub.org answered /repo/flathub.flatpakrepo with a 301 to
+    itself, and every real-slicer leg failed in setup while the repository itself
+    served normally. The remote now comes from the repo URL and Flathub's signing
+    key, checked against its pinned fingerprint.
+    """
+
+    HELPER = ROOT / "scripts" / "flathub-remote.sh"
+    KEY = ROOT / "scripts" / "flathub.gpg"
+    FINGERPRINT = "6E5C05D979C76DAF93C081354184DD4D907A7CAE"
+
+    def test_no_ci_surface_fetches_the_flatpakrepo_descriptor(self):
+        surfaces = [WORKFLOW_PATH, INSTALLER] + sorted((ROOT / ".github" / "workflows").glob("*.yml"))
+        for path in surfaces:
+            with self.subTest(path=path.name):
+                self.assertNotIn("flathub.flatpakrepo", path.read_text().replace(
+                    "without fetching flathub.flatpakrepo", ""))
+
+    def test_every_flathub_remote_goes_through_the_helper(self):
+        self.assertIn('sh "$(dirname "$0")/flathub-remote.sh"', INSTALLER.read_text())
+        self.assertIn("sh scripts/flathub-remote.sh", WORKFLOW_PATH.read_text())
+        for path in [WORKFLOW_PATH, INSTALLER]:
+            self.assertNotIn("flatpak remote-add", path.read_text())
+
+    def test_helper_trusts_only_the_pinned_key(self):
+        script = self.HELPER.read_text()
+        self.assertIn(f'FLATHUB_KEY_FINGERPRINT="{self.FINGERPRINT}"', script)
+        self.assertIn('--gpg-import="$key"', script)
+        self.assertIn('FLATHUB_URL="https://dl.flathub.org/repo/"', script)
+        self.assertTrue(script.startswith("#!/bin/sh"))
+
+    def test_vendored_key_is_the_pinned_flathub_key(self):
+        gpg = shutil.which("gpg")
+        if gpg is None:
+            self.skipTest("gpg is not installed")
+        result = subprocess.run([gpg, "--show-keys", "--with-colons", str(self.KEY)],
+                                capture_output=True, text=True, check=True)
+        fingerprints = [line.split(":")[9] for line in result.stdout.splitlines() if line.startswith("fpr:")]
+        self.assertEqual(fingerprints[0], self.FINGERPRINT)
 
 
 class SingleChannelPins(unittest.TestCase):
