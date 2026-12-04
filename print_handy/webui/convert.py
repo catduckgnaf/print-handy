@@ -17,7 +17,8 @@ import secrets
 import zipfile
 from pathlib import Path
 
-from .. import settings
+from .. import printers, settings
+from ..gcode.artifact import file_sha256
 from ..jobs.store import human_dur
 
 logger = logging.getLogger(__name__)
@@ -131,7 +132,8 @@ def readable_reason(path: Path):
         return "The file cannot be read."
     if suffix == ".stl":
         try:
-            head = path.read_bytes()[:80]
+            with path.open("rb") as handle:
+                head = handle.read(80)
         except OSError:
             return "The file cannot be read."
         if head.lstrip().lower().startswith(b"solid") or size >= 84:
@@ -171,10 +173,10 @@ def load_printer_state(printer_id):
     return printer_state.load(printer_id)
 
 
-def run_slice(source, folder, state, *, preserve_layout, edits, filament_slot):
+def run_slice(source, folder, state, *, adapter, preserve_layout, edits, filament_slot):
     """Slice with the printer's configured slicer. Tests replace this."""
     from ..core.orca_adapter import slice_model
-    kwargs = {}
+    kwargs = {"adapter": adapter}
     if preserve_layout:
         kwargs["preserve_layout"] = True
     if edits:
@@ -187,7 +189,8 @@ def run_slice(source, folder, state, *, preserve_layout, edits, filament_slot):
 def send_to_printer(gcode_path, *, bed_clear):
     """The existing start path. Called only after an explicit confirm."""
     from ..launch.print_now import print_now
-    return print_now(str(gcode_path), bed_clear=bed_clear)
+    # Launch uses the owning record to select both the control lock and printer.
+    return print_now(str(gcode_path.parent.parent / "JOB.json"), bed_clear=bed_clear)
 
 
 def _new_id() -> str:
@@ -248,27 +251,25 @@ def _override_lines(*, is_3mf, quality, layer_mm, material_choice, provenance):
     return lines
 
 
-def _plate_rows(folder: Path, primary):
-    paths = sorted(p for p in folder.glob("plate_*.gcode") if p.is_file())
-    if not paths and primary is not None:
-        paths = [Path(primary)]
+def _plate_row(folder: Path, primary):
+    """Describe only the artifact the slicer actually finalized and checked."""
+    if primary is None:
+        return None
+    path = Path(primary)
+    if path.parent.resolve() != folder.resolve() or path.suffix.lower() != ".gcode":
+        return None
+    if not _inside(folder, path) or not path.stat().st_size:
+        return None
     from ..runtime.discord_print_summary import gcode_metadata
-    rows = []
-    for index, path in enumerate(paths):
+    try:
         seconds, grams = gcode_metadata(path)
-        thumb = None
-        for candidate in (path.with_suffix(".png"), path.with_suffix(".jpg")):
-            if candidate.is_file():
-                thumb = candidate.name
-                break
-        rows.append({
-            "index": index,
-            "name": path.name,
-            "seconds": seconds,
-            "grams": grams,
-            "thumbnail": thumb,
-        })
-    return rows
+    except ValueError:
+        # Estimates are optional; a malformed metadata comment is not a toolpath failure.
+        seconds, grams = None, None
+    thumb = next((p.name for p in (path.with_suffix(".png"), path.with_suffix(".jpg"))
+                  if _inside(folder, p)), None)
+    return {"index": 0, "name": path.name, "seconds": seconds, "grams": grams,
+            "thumbnail": thumb, "sha256": file_sha256(path)}
 
 
 def _cost_text(data, printer_id, grams, seconds):
@@ -321,6 +322,7 @@ def convert_saved(data, source: Path, *, printer_id, quality, material):
         _save_record(data, record)
         return record
     record["printer_name"] = printer["name"]
+    printer_model = settings.by_id(printer_id, data)["model"]
     reason = readable_reason(source)
     if reason:
         record["error"] = reason
@@ -332,7 +334,12 @@ def convert_saved(data, source: Path, *, printer_id, quality, material):
         record["error_kind"] = "quality"
         _save_record(data, record)
         return record
+    if record["preserve_layout"]:
+        from ..core.orca_adapter import _source_plate_count
+        if _source_plate_count(source) > 1:
+            return _multiple_plates(data, record)
     try:
+        adapter = printers.get(printer_model, settings.view_for(printer_id, data))
         state = load_printer_state(printer_id)
     except Exception as exc:
         logger.warning("convert: printer state unavailable", exc_info=True)
@@ -356,7 +363,7 @@ def convert_saved(data, source: Path, *, printer_id, quality, material):
     slice_dir = folder / "sliced"
     try:
         output, provenance, _configs = run_slice(
-            source, slice_dir, state,
+            source, slice_dir, state, adapter=adapter,
             preserve_layout=record["preserve_layout"],
             edits=edits,
             filament_slot=slot if isinstance(slot, int) else None)
@@ -367,23 +374,45 @@ def convert_saved(data, source: Path, *, printer_id, quality, material):
         record["error_kind"] = kind
         _save_record(data, record)
         return record
-    plates = _plate_rows(slice_dir, output)
-    if not plates:
+    try:
+        row = _plate_row(slice_dir, output)
+    except OSError:
+        row = None
+    if row and any(path.name != row["name"] for path in slice_dir.glob("plate_*.gcode")):
+        return _multiple_plates(data, record)
+    if not row:
         record["error"] = "The slicer failed. It finished without a print file."
         record["error_kind"] = "slicer"
         _save_record(data, record)
         return record
+    provenance = provenance if isinstance(provenance, dict) else {}
+    # Keep a private owning record for normal launch routing and launch checks.
+    # This is not a workflow job and is not added to the archive.
+    job = {"printer_id": printer_id, "printer_model": printer_model,
+           "gcode": str((slice_dir / row["name"]).resolve()),
+           "title": source.stem, "downloaded_file": str(source.resolve()),
+           "provenance": provenance}
+    if isinstance(slot, int):
+        slots = state.get("filament_slots") or {}
+        job["filament_selection"] = {**(slots.get(str(slot)) or slots.get(slot) or {}), "slot": slot}
+    from ..core.printer_state import atomic_write_json
+    atomic_write_json(folder / "JOB.json", job)
     record["overrides"] = _override_lines(
         is_3mf=record["preserve_layout"], quality=quality, layer_mm=layer,
-        material_choice=chosen, provenance=provenance if isinstance(provenance, dict) else {})
-    record["plates"] = plates
-    seconds = [row["seconds"] for row in plates if row.get("seconds")]
-    grams = [row["grams"] for row in plates if row.get("grams") is not None]
-    record["seconds"] = sum(seconds) if seconds else None
-    record["grams"] = round(sum(grams), 2) if grams else None
+        material_choice=chosen, provenance=provenance)
+    record["plates"] = [row]
+    record["seconds"] = row["seconds"]
+    record["grams"] = row["grams"]
     record["cost"] = _cost_text(data, printer_id, record["grams"], record["seconds"])
     record["status"] = "ready"
     record["error"] = ""
+    _save_record(data, record)
+    return record
+
+
+def _multiple_plates(data, record):
+    record["error"] = "This model needs more than one plate. Use the full workflow to slice and check each plate."
+    record["error_kind"] = "plates"
     _save_record(data, record)
     return record
 
@@ -397,76 +426,49 @@ def _inside(folder: Path, path: Path) -> bool:
 
 
 def file_for(data, conversion_id, rest):
-    """``(path, content_type, download_name)`` for a conversion file, or None.
-
-    ``rest`` is empty (first plate), ``all.zip``, ``<index>``, or
-    ``thumb/<index>``. Nothing outside that conversion's folder is served.
-    """
+    """Serve the checked plate or its preview, never other slicer output."""
     record = load_record(data, conversion_id)
-    if record is None or record.get("status") != "ready":
+    if record is None or not ready_plate(record):
         return None
-    folder = convert_root(data) / conversion_id
-    plates = record.get("plates") or []
+    folder = convert_root(data) / conversion_id / "sliced"
+    row = record["plates"][0]
     piece = (rest or "").strip("/")
-    first_name = plates[0]["name"] if plates else ""
-    if plates and piece in ("", "0", first_name):
-        index = 0
-    elif piece == "all.zip":
-        archive = folder / "all-plates.zip"
-        names = []
-        for row in plates:
-            path = folder / "sliced" / row["name"]
-            if _inside(folder, path):
-                names.append(path)
-        if len(names) < 2:
-            return None
-        if not archive.is_file():
-            with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as handle:
-                for path in names:
-                    handle.write(path, arcname=path.name)
-        return archive, "application/zip", f"{record['filename']}-plates.zip"
-    elif piece.startswith("thumb/"):
-        raw = piece.split("/", 1)[1]
-        if not raw.isdigit():
-            return None
-        index = int(raw)
-        if index < 0 or index >= len(plates):
-            return None
-        thumb = plates[index].get("thumbnail")
-        if not thumb:
-            return None
-        path = folder / "sliced" / thumb
-        if not _inside(folder, path):
-            return None
-        kind = "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
-        return path, kind, path.name
-    elif piece.isdigit():
-        index = int(piece)
-    else:
-        return None
-    if index < 0 or index >= len(plates):
-        return None
-    path = folder / "sliced" / plates[index]["name"]
-    if not _inside(folder, path):
-        return None
-    return path, "application/octet-stream", plates[index]["name"]
+    if piece == "thumb/0" and row.get("thumbnail"):
+        path = folder / row["thumbnail"]
+        if _inside(folder, path):
+            kind = "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
+            return path, kind, path.name
+    elif piece in ("", "0", row["name"]):
+        path = plate_path(data, record, 0)
+        if path:
+            return path, "application/octet-stream", path.name
+    return None
+
+
+def ready_plate(record):
+    plates = record.get("plates") or []
+    return (record.get("status") == "ready" and len(plates) == 1
+            and bool(plates[0].get("sha256")))
 
 
 def plate_path(data, record, index):
-    """The sliced file for one plate, or None."""
-    plates = record.get("plates") or []
-    if index < 0 or index >= len(plates):
+    """The exact checked slice, or None if it disappeared or changed."""
+    if index != 0 or not ready_plate(record):
         return None
-    path = convert_root(data) / record["id"] / "sliced" / plates[index]["name"]
-    if not _inside(convert_root(data) / record["id"], path):
-        return None
-    return path
+    row = record["plates"][0]
+    folder = convert_root(data) / record["id"] / "sliced"
+    path = folder / row["name"]
+    try:
+        if _inside(folder, path) and file_sha256(path) == row["sha256"]:
+            return path
+    except OSError:
+        pass
+    return None
 
 
 def _workflow_link() -> str:
-    return (f'<p><a href="{WORKFLOW_HREF}">Open this file in the full workflow</a> '
-            "if you need questions, colors or a different setup. "
-            "The upload is in the inbox.</p>")
+    return (f'<p><a href="{WORKFLOW_HREF}">Open the full workflow</a> '
+            'for a different setup, or start it for this file from the <a href="/upload">upload inbox</a>.</p>')
 
 
 def _time_text(seconds):
@@ -528,10 +530,10 @@ def render_result(data, record, *, form_token, notice=None, error=None):
         parts.append(f'<p class="error">{_esc(error)}</p>')
     title = _esc(record.get("filename") or "model")
     printer = _esc(record.get("printer_name") or record.get("printer_id") or "")
-    if record.get("status") != "ready":
+    if not ready_plate(record):
         parts.append(f"<h2>Could not convert {title}</h2>")
         parts.append(f"<p>Printer: {printer}.</p>")
-        parts.append(f'<p class="error">{_esc(record.get("error") or "The conversion failed.")}</p>')
+        parts.append(f'<p class="error">{_esc(record.get("error") or "Convert the model again to get a checked print file.")}</p>')
         parts.append(_workflow_link())
         parts.append('<p><a href="/convert">Convert another file</a></p>')
         return shell.page("Convert", "".join(parts), path="/convert",
@@ -571,17 +573,6 @@ def render_result(data, record, *, form_token, notice=None, error=None):
             f'<p><a href="/convert/file/{conversion_id}/{row["index"]}">'
             f'Download plate {row["index"] + 1}</a> '
             f'({_esc(row["name"])})</p>')
-    if len(plates) > 1:
-        parts.append(
-            f'<p><a href="/convert/file/{conversion_id}/all.zip">'
-            "Download every plate (zip)</a></p>")
-    plate_select = ""
-    if len(plates) > 1:
-        choices = "".join(
-            f'<option value="{row["index"]}">Plate {row["index"] + 1}</option>'
-            for row in plates)
-        plate_select = ('<div class="field"><label for="c-plate">Plate to send</label>'
-                        f'<select id="c-plate" name="plate">{choices}</select></div>')
     parts.append(
         "<h3>Send to the printer</h3>"
         "<p>Nothing is sent unless you confirm. The printer's own safety "
@@ -589,10 +580,9 @@ def render_result(data, record, *, form_token, notice=None, error=None):
         '<form method="post" action="/convert/send">'
         f'<input type="hidden" name="_csrf" value="{_esc(form_token)}">'
         f'<input type="hidden" name="id" value="{_esc(conversion_id)}">'
-        f"{plate_select}"
-        '<div class="field"><label><input type="checkbox" name="confirm" value="yes"> '
-        "Send this file to the printer</label></div>"
-        '<div class="field"><label><input type="checkbox" name="bed_clear" value="yes"> '
+        '<div class="field"><label><input type="checkbox" name="confirm" value="yes" required> '
+        f"Send this file and start printing on {printer}</label></div>"
+        '<div class="field"><label><input type="checkbox" name="bed_clear" value="yes" required> '
         "The bed is clear</label></div>"
         '<button type="submit">Send to printer</button></form>'
         '<p><a href="/convert">Convert another file</a></p>')

@@ -6,6 +6,7 @@ slicer or talks to a printer.
 import http.client
 import io
 import re
+import shutil
 import tempfile
 import threading
 import unittest
@@ -15,6 +16,9 @@ from unittest import mock
 from urllib.parse import urlencode
 
 from print_handy import settings
+from print_handy.core import start_truth
+from print_handy.gcode.artifact import file_sha256
+from print_handy.launch import print_now as launch
 from print_handy.webui import convert, server, upload
 
 
@@ -34,7 +38,10 @@ def _settings(tmp):
         "printers:\n"
         "  - id: bench\n"
         "    name: Bench\n"
-        "    model: flashforge.ad5x\n")
+        "    model: flashforge.ad5x\n"
+        "  - id: spare\n"
+        "    name: Spare\n"
+        "    model: flashforge.ad5m\n")
     return settings.load(local=local, environ={"WEBUI_ACCESS_TOKEN": TOKEN})
 
 
@@ -64,16 +71,19 @@ def _multipart(fields, filename, content):
     return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
 
 
-def _zip_3mf():
+def _zip_3mf(*plates):
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as handle:
         handle.writestr("3D/3dmodel.model", "<model/>")
+        for plate in plates:
+            handle.writestr(f"Metadata/plate_{plate}.png", b"preview")
     return buffer.getvalue()
 
 
 class ConvertRouteTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.data = _settings(self.tmp)
         self.httpd = server.make_server(
             self.data, environ={"WEBUI_ACCESS_TOKEN": TOKEN}, port=0,
@@ -85,7 +95,7 @@ class ConvertRouteTests(unittest.TestCase):
         self.port = self.httpd.server_address[1]
         self.calls = []
 
-        def slice_model(source, folder, state, *, preserve_layout, edits, filament_slot):
+        def slice_model(source, folder, state, *, preserve_layout, edits, filament_slot, adapter=None):
             self.calls.append({
                 "name": Path(source).name,
                 "preserve_layout": preserve_layout,
@@ -98,13 +108,13 @@ class ConvertRouteTests(unittest.TestCase):
             first = folder / "plate_1.gcode"
             first.write_text(GCODE)
             (folder / "plate_1.png").write_bytes(b"\x89PNG\r\n")
-            if Path(source).suffix.lower() == ".3mf":
-                (folder / "plate_2.gcode").write_text(GCODE)
             return first, {
                 "author_notes": ["bed shape replaced with the printer's bed"],
                 "project_settings_rewritten": ["printable_area"],
             }, []
 
+        self.real_slice = convert.run_slice
+        self.real_send = convert.send_to_printer
         self.slice_patch = mock.patch.object(convert, "run_slice", slice_model)
         self.state_patch = mock.patch.object(convert, "load_printer_state", _state)
         self.send_patch = mock.patch.object(convert, "send_to_printer")
@@ -188,8 +198,38 @@ class ConvertRouteTests(unittest.TestCase):
         self.assertIn("PLA", result)
         self.assertIn("bed shape replaced", result)
         self.assertIn("printable_area", result)
-        self.assertIn("all.zip", result)
-        self.assertIn("Download plate 2", result)
+        self.assertIn("Download plate 1", result)
+
+    def test_secondary_output_is_not_advertised_as_print_ready(self):
+        cookie, csrf, _page = self.session()
+
+        def fake_slice(source, folder, state, **kwargs):
+            folder.mkdir(parents=True)
+            plate = folder / "plate_1.gcode"
+            plate.write_text(GCODE)
+            (folder / "plate_2.gcode").write_text(GCODE)
+            return plate, {}, []
+
+        with mock.patch.object(convert, "run_slice", side_effect=fake_slice):
+            code, headers, _ = self._post_file(cookie, csrf, "plates.3mf", _zip_3mf())
+        location, page = self._result(cookie, code, headers)
+        self.assertTrue("more than one plate" in page)
+        self.assertNotIn("Download plate", page)
+        self.assertNotIn('action="/convert/send"', page)
+        self.assertIn('href="/workflow"', page)
+        conversion_id = location.split("id=", 1)[1]
+        status, _, _ = self.request(
+            "GET", f"/convert/file/{conversion_id}/all.zip", headers={"Cookie": cookie})
+        self.assertEqual(status, 404)
+
+    def test_declared_multi_plate_source_goes_to_the_workflow(self):
+        cookie, csrf, _page = self.session()
+        code, headers, _ = self._post_file(cookie, csrf, "plates.3mf", _zip_3mf(1, 2))
+        _, page = self._result(cookie, code, headers)
+        self.assertTrue("more than one plate" in page)
+        self.assertIn('href="/workflow"', page)
+        self.assertFalse(self.calls)
+        self.send.assert_not_called()
 
     def test_a_missing_material_or_a_bad_file_or_a_bed_miss_names_the_workflow(self):
         cookie, csrf, _page = self.session()
@@ -219,6 +259,81 @@ class ConvertRouteTests(unittest.TestCase):
         self.assertNotIn("/home/", result)
         self.send.assert_not_called()
 
+    def test_selected_printer_owns_the_slice_and_confirmed_launch(self):
+        from print_handy.core import orca_adapter
+
+        def fake_slice(source, folder, state, **kwargs):
+            folder.mkdir(parents=True)
+            plate = folder / "plate_1.gcode"
+            plate.write_text(GCODE)
+            return plate, {}, []
+
+        cookie, csrf, _page = self.session()
+        with mock.patch.object(convert, "run_slice", wraps=self.real_slice), \
+             mock.patch.object(orca_adapter, "slice_model", side_effect=fake_slice) as slicer:
+            code, headers, _ = self._post_file(cookie, csrf, "clip.stl", b"solid clip\n", printer="spare")
+        location, page = self._result(cookie, code, headers)
+        match = re.search(r'name="_csrf" value="([^"]+)"', page)
+        assert match is not None
+        token = match.group(1)
+        conversion_id = location.split("id=", 1)[1]
+        with mock.patch.object(convert, "send_to_printer", wraps=self.real_send), \
+             mock.patch.object(launch, "_print_now_control_lock") as lock, \
+             mock.patch.object(launch, "_record_intake_receipt_started"), \
+             mock.patch.object(launch, "_print_now_locked", return_value={"started": True}) as start:
+            code, _, raw = self.request(
+                "POST", "/convert/send",
+                urlencode({"_csrf": token, "id": conversion_id, "confirm": "yes", "bed_clear": "yes"}),
+                {"Cookie": cookie, "Content-Type": "application/x-www-form-urlencoded"})
+        self.assertEqual(code, 200)
+        self.assertIn(b"print was started", raw)
+        target = lock.call_args.args[0]
+        with self.subTest(stage="slice"):
+            self.assertEqual(getattr(slicer.call_args.kwargs.get("adapter"), "key", None), "flashforge.ad5m")
+        with self.subTest(stage="launch"):
+            self.assertEqual(target.printer_id, "spare")
+            self.assertEqual(target.job["printer_model"], "flashforge.ad5m")
+        self.assertEqual(target.gcode, convert.convert_root(self.data) / conversion_id / "sliced" / "plate_1.gcode")
+        self.assertEqual(start.call_args.kwargs["locked_printer_id"], "spare")
+        self.assertEqual(target.sha, file_sha256(target.gcode))
+
+    def test_changed_output_is_not_sent(self):
+        cookie, csrf, _page = self.session()
+        status, headers, _ = self._post_file(cookie, csrf, "clip.stl", b"solid clip\n")
+        location, page = self._result(cookie, status, headers)
+        match = re.search(r'name="_csrf" value="([^"]+)"', page)
+        assert match is not None
+        conversion_id = location.split("id=", 1)[1]
+        plate = convert.convert_root(self.data) / conversion_id / "sliced" / "plate_1.gcode"
+        plate.write_text(GCODE.replace("X1", "X2"))
+        status, _, raw = self.request(
+            "POST", "/convert/send",
+            urlencode({"_csrf": match.group(1), "id": conversion_id, "confirm": "yes", "bed_clear": "yes"}),
+            {"Cookie": cookie, "Content-Type": "application/x-www-form-urlencoded"})
+        self.assertEqual(status, 200)
+        self.assertTrue(b"Nothing was sent" in raw)
+        self.send.assert_not_called()
+        status, _, _ = self.request("GET", f"/convert/file/{conversion_id}/0", headers={"Cookie": cookie})
+        self.assertEqual(status, 404)
+
+    def test_missing_or_empty_slicer_output_is_not_ready(self):
+        cookie, csrf, _page = self.session()
+        for empty in (False, True):
+            with self.subTest(empty=empty):
+                def fake_slice(source, folder, state, **kwargs):
+                    folder.mkdir(parents=True)
+                    plate = folder / "plate_1.gcode"
+                    if empty:
+                        plate.touch()
+                    return plate, {}, []
+
+                with mock.patch.object(convert, "run_slice", side_effect=fake_slice):
+                    code, headers, _ = self._post_file(cookie, csrf, "clip.stl", b"solid clip\n")
+                _, page = self._result(cookie, code, headers)
+                self.assertIn("finished without a print file", page)
+                self.assertNotIn("Download plate", page)
+                self.assertNotIn('action="/convert/send"', page)
+
     def test_send_does_nothing_until_both_boxes_are_ticked(self):
         cookie, csrf, _page = self.session()
         code, headers, _body = self._post_file(cookie, csrf, "clip.stl", b"solid clip\n")
@@ -244,13 +359,26 @@ class ConvertRouteTests(unittest.TestCase):
         self.assertIn("bed is clear", raw.decode())
         self.send.assert_not_called()
 
+        self.send.return_value = {"started": True, "phase": start_truth.PHASE_EXECUTING}
         code, _headers, raw = post(confirm="yes", bed_clear="yes")
         self.assertEqual(code, 200)
         self.assertIn("Sent.", raw.decode())
         self.send.assert_called_once()
         sent_path, sent_kwargs = self.send.call_args[0][0], self.send.call_args[1]
         self.assertTrue(str(sent_path).endswith("plate_1.gcode"))
-        self.assertEqual(sent_kwargs, {"bed_clear": True})
+        self.assertEqual(sent_kwargs, {"bed_clear": file_sha256(sent_path)})
+
+        for phase, started, expected in (
+            (start_truth.PHASE_PREPARING, True, "preparing"),
+            (start_truth.PHASE_AWAITING, False, "could not confirm"),
+            (start_truth.PHASE_UNRESOLVED, False, "could not confirm"),
+        ):
+            with self.subTest(phase=phase):
+                self.send.return_value = {"started": started, "phase": phase}
+                code, _, raw = post(confirm="yes", bed_clear="yes")
+                self.assertEqual(code, 200)
+                self.assertIn(expected, raw.decode())
+                self.assertNotIn("the print was started", raw.decode())
 
         self.send.side_effect = SystemExit("REFUSED: the printer is busy")
         code, _headers, raw = post(confirm="yes", bed_clear="yes")

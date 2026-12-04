@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 from urllib.parse import parse_qs, urlparse
 
+from ..core import start_truth
 from . import convert as convert_module
 from . import upload as upload_module
 
@@ -97,7 +98,7 @@ def convert_send_post(handler, form):
     data = handler.server.settings_data
     conversion_id = _field(form, "id").strip()
     record = convert_module.load_record(data, conversion_id)
-    if record is None or record.get("status") != "ready":
+    if record is None or not convert_module.ready_plate(record):
         handler._html_refusal(404, "that conversion is not ready to send", "/convert")
         return
     token = handler._form_token()
@@ -114,21 +115,33 @@ def convert_send_post(handler, form):
         show(error="Nothing was sent. Confirm the bed is clear first.")
         return
     raw = _field(form, "plate") or "0"
-    if not str(raw).isdigit():
+    if raw != "0":
         show(error="Nothing was sent. Pick a plate from this conversion.")
         return
-    path = convert_module.plate_path(data, record, int(raw))
+    path = convert_module.plate_path(data, record, 0)
     if path is None:
-        show(error="Nothing was sent. That plate is not in this conversion.")
+        show(error="Nothing was sent. That plate is missing or has changed. Convert the model again.")
         return
     try:
-        convert_module.send_to_printer(path, bed_clear=True)
+        outcome = convert_module.send_to_printer(path, bed_clear=record["plates"][0]["sha256"])
     except SystemExit as exc:
         logger.info("convert: send refused: %s", exc)
-        show(error="The printer was not started. " + convert_module.public_detail(exc))
+        detail = convert_module.public_detail(exc)
+        if detail.startswith("REFUSED:"):
+            show(error="The printer was not started. " + detail)
+        else:
+            show(error="Could not confirm a start. Check the printer before trying again. " + detail)
         return
     except Exception:
         logger.exception("convert: send failed")
-        show(error="The printer was not started. The send could not be completed.")
+        show(error="Could not confirm a start. Check the printer before trying again.")
         return
-    show(notice="Sent. The printer's safety checks passed and the print was started.")
+    outcome = outcome or {}
+    phase = outcome.get("phase")
+    if phase == start_truth.PHASE_PREPARING:
+        show(notice="The printer accepted the request and is preparing to print.")
+    elif phase not in start_truth.PENDING_PHASES and outcome.get("started") is True:
+        show(notice="Sent. The printer's safety checks passed and the print was started.")
+    else:
+        show(error="The request was handled, but Print Handy could not confirm a start. "
+                   "Check the printer before trying again.")

@@ -44,7 +44,7 @@ The YAML file remains the only source of truth. The Web UI does not keep a secon
 | `POST /chat/upload` | The Chat page's twin of `/designs/upload`: upload a part and start its design edit in the chat conversation |
 | `GET /convert` | Simple conversion: upload an `.stl` or `.3mf`, pick a printer, and download a print-ready file. No chat and no workflow. `?id=` is one conversion's result |
 | `POST /convert` | Receive one model file (the same upload save as `/upload`) and slice it for the chosen printer |
-| `GET /convert/file/<id>/<plate>` | Download one sliced plate, `all.zip` for every plate, or `thumb/<plate>` for its preview |
+| `GET /convert/file/<id>/<plate>` | Download the checked plate (`0`) or its preview (`thumb/0`) |
 | `POST /convert/send` | Send one plate to the printer. Refuses unless the send box and the bed-clear box are both ticked, then uses the existing start path and its safety checks |
 | `POST /designs/choice` | One button of the design's open question (Slice it / Change it / Cancel) |
 | `POST /designs/new` | Start a fresh design conversation; the previous design is left as it is |
@@ -119,13 +119,13 @@ The page can mint an **upload link**, `/u/<token>`: a no-login address that open
 
 `/convert` is the short path: one `.stl` or `.3mf`, one printer, and a download. It does not open a chat, ask the workflow's questions, or send anything to the printer.
 
-The form takes the file, the printer (the roster; the default printer starts selected), an optional quality (printer default, fine at 0.12 mm, standard at 0.20 mm, or draft at 0.28 mm) and an optional material. Leave material blank to slice with whatever is loaded. A material that is not loaded is refused, with a link to the workflow page, and nothing is sliced. An STL is oriented, centered and arranged with the slicer's usual defaults. A 3MF keeps its plates and settings; anything the slicer has to change for the chosen printer is listed on the result. Quality or material you set on a 3MF is listed there too, because each one replaces what the file asked for.
+The form takes the file, the printer (the roster; the default printer starts selected), an optional quality (printer default, fine at 0.12 mm, standard at 0.20 mm, or draft at 0.28 mm) and an optional material. Leave material blank to slice with whatever is loaded. A material that is not loaded is refused, with a link to the workflow page, and nothing is sliced. An STL is oriented, centered and arranged with the slicer's usual defaults. A single-plate 3MF keeps its layout and compatible settings; anything the slicer has to change for the chosen printer is listed on the result. Use the full workflow for multi-plate models so every plate is finalized and checked. Quality or material you set on a 3MF is listed there too, because each one replaces what the file asked for.
 
-The file is saved with the same receive, size and inbox rules as the [upload page](#upload-page-and-upload-links), then sliced with that printer's configured slicer, the same one intake uses. The result shows estimated time, filament, a cost when the [print cost page](#print-cost-page) can price the grams and the time, the plate count, and a preview when the slicer wrote one. Each plate has its own download. More than one plate also has a zip of all of them.
+The file is saved with the same receive, size and inbox rules as the [upload page](#upload-page-and-upload-links), then sliced with that printer's configured slicer, the same one intake uses. The result shows estimated time, filament, a cost when the [print cost page](#print-cost-page) can price the grams and the time, the plate count, and a preview when the slicer wrote one. The download contains the plate the slicer finalized and checked.
 
 A file that cannot be read, a model that does not fit the bed, a missing material, or a slicer failure is said in one sentence, with a link to the [workflow page](#workflow-page). The upload stays in the inbox.
 
-**Send to the printer** is a separate form on the result. It does nothing unless **Send this file to the printer** and **The bed is clear** are both ticked. That posts to the same start path a confirmed print uses, including its safety checks. A refused start leaves the file unsent and says why. Converting never starts a print by itself.
+**Send to the printer** is a separate form on the result. It does nothing unless **Send this file and start printing on [printer name]** and **The bed is clear** are both ticked. That posts to the same start path a confirmed print uses, including its safety checks. Send targets the same printer and exact file used by the conversion. The result distinguishes a refusal, a printer still preparing, an unconfirmed start, and a confirmed start. If the start could not be confirmed, check the printer before trying again. Converting never starts a print by itself.
 
 ### Model sources page
 
