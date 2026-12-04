@@ -46,6 +46,7 @@ import shutil
 import tempfile
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import printers as printer_registry
 from . import settings, setup_wizard
@@ -274,10 +275,22 @@ def _refusal(reason):
 
 
 def _endpoint(entry):
-    """The connection a preview may show. Secret values are not fields here."""
+    """Show only the connection origin, never URL credentials, paths or queries."""
     for key in ("moonraker_url", "octoprint_url", "lan_host", "link_host", "host"):
         if entry.get(key):
-            return str(entry[key])
+            value = str(entry[key])
+            try:
+                has_scheme = "://" in value
+                parsed = urlsplit(value if has_scheme else "//" + value)
+                hostname = parsed.hostname
+                port = parsed.port
+                if not hostname or any(c.isspace() for c in hostname):
+                    return "(endpoint hidden)"
+                host = f"[{hostname}]" if ":" in hostname else hostname
+                origin = f"{parsed.scheme}://{host}" if has_scheme else host
+                return f"{origin}:{port}" if port is not None else origin
+            except ValueError:
+                return "(endpoint hidden)"
     return "none"
 
 
