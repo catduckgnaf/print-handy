@@ -320,7 +320,7 @@ class ConvertRouteTests(unittest.TestCase):
         cookie, csrf, _page = self.session()
         for empty in (False, True):
             with self.subTest(empty=empty):
-                def fake_slice(source, folder, state, **kwargs):
+                def fake_slice(source, folder, state, *, empty=empty, **kwargs):
                     folder.mkdir(parents=True)
                     plate = folder / "plate_1.gcode"
                     if empty:
