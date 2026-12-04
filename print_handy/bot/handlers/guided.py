@@ -16,6 +16,34 @@ SETUP_ONLY_NOTICE_S = 600
 _SETUP_ONLY_NOTICED = {}
 
 
+async def _verify_discord_channel(adapter, source, target):
+    """Read the channel and bot permissions; never send a test message."""
+    from discord import ChannelType
+
+    if (_platform_value(source) != 'discord' or len(target) > 20
+            or not target.isascii() or not target.isdecimal()):
+        return None
+    host = getattr(adapter, '_host', None) or adapter
+    client = getattr(host, 'client', None) or getattr(host, '_client', None)
+    if client is None:
+        return None
+    try:
+        origin = client.get_channel(int(source.chat_id))
+        guild = getattr(origin, 'guild', None)
+        if guild is None:
+            return None
+        channel = client.get_channel(int(target)) or await client.fetch_channel(int(target))
+        # Routing claims a channel, not a thread within that channel.
+        if (getattr(getattr(channel, 'guild', None), 'id', None) != guild.id
+                or getattr(channel, 'type', None) not in (ChannelType.text, ChannelType.news)):
+            return None
+        perms = channel.permissions_for(guild.me)
+        return target if perms.view_channel and perms.send_messages else None
+    except Exception:
+        logger.debug('could not verify dedicated Discord channel', exc_info=True)
+        return None
+
+
 async def guided_dispatch(event, gateway, **kwargs):
     """/print-handy setup|debugging|status|cancel, plus plain replies to an open setup checklist (#162).
 
@@ -155,12 +183,18 @@ async def guided_dispatch(event, gateway, **kwargs):
                 secret_step = flow[existing['step']].key in ('webui_password', 'webui_confirm')
     except Exception:
         secret_step = False
+    verified_channel = None
+    if existing and existing.get('status') == 'onboard_review':
+        choice = guided._onboard_apply_choice(text) or {}
+        if choice.get('choice') == 'dedicated':
+            verified_channel = await _verify_discord_channel(adapter, source, choice['chat_id'])
     try:
         reply = await asyncio.to_thread(guided.handle_text, key, text, store=store,
                                         token_env=token_env, report=report, bundle=bundle,
                                         debug=debug, setup_only=setup_only,
                                         access_data=cfg_now,
-                                        can_delete_secrets=can_delete_secrets)
+                                        can_delete_secrets=can_delete_secrets,
+                                        verified_channel=verified_channel)
     except Exception:
         logger.exception('guided setup/debugging failed')
         reply = 'That guided step failed and nothing was changed. Try `/print-handy status`, or `/print-handy cancel` to pause setup.'

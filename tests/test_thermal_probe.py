@@ -385,7 +385,7 @@ def test_onboarding_proposes_thermal_facts_and_carries_only_confirmed_ones(tmp_p
     assert "Ready to add this printer" in reply
     assert "1 of 2 confirmed (chamber_sensor_fresh_reading yes)" in reply
     applied = []
-    reply = say("apply", onboard_apply=lambda answers: applied.append(answers) or "written.")
+    reply = say("apply shared", onboard_apply=lambda answers: applied.append(answers) or "written.")
     assert "Printer onboarding complete" in reply
     assert applied[0]["thermal"] == [_PROPOSALS[0]]
 
@@ -396,7 +396,7 @@ def test_onboarding_none_records_nothing_and_no_proposals_skips_the_step(tmp_pat
     reply = say("none")
     assert "0 of 2 confirmed (none)" in reply
     applied = []
-    say("apply", onboard_apply=lambda answers: applied.append(answers) or "written.")
+    say("apply shared", onboard_apply=lambda answers: applied.append(answers) or "written.")
     assert applied[0]["thermal"] == []
 
     st2, say2 = _walk_to_test(tmp_path / "b", _runner([], note="OctoPrint has no chamber channel"))
