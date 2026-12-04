@@ -1186,6 +1186,11 @@ def _env_legacy_offenders(environ):
     return offenders
 
 
+def legacy_locations(extra, environ):
+    """Return legacy file keys and environment names, never their values."""
+    return _legacy_offenders(extra) + _env_legacy_offenders(environ or {})
+
+
 def _same_path(left, right):
     """True when two settings paths are the same file. A missing path is not the same as anything."""
     if not left or not right:
@@ -1206,9 +1211,7 @@ def _check_mixed_shape(extra, environ, sources=None):
     is the same kind of base when the roster comes from the operator's file.
 
     ``sources``, when given, is ``[(label, mapping), ...]`` so the refusal
-    names the file each key was read from. Print Handy does not rewrite those
-    files: a printer connection that still lives outside ``[[printers]]`` is a
-    break, not something loading or add-printer will migrate.
+    names the file each key was read from. Loading does not migrate keys.
     """
     offenders = []
     if sources is None:

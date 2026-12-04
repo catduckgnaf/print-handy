@@ -486,6 +486,12 @@ def _per_tool_filament_settings(text):
     return out
 
 
+def _start_record_job(gcode):
+    job, path = _job_record_for_gcode(gcode)
+    # Convert keeps a JOB.json beside the slice, outside the workflow archive.
+    return (job, path) if path is not None else _owning_job(gcode)
+
+
 def record_start(gcode_path, moonraker_name=None, started_at=None, print_number=None):
     """Write the JSON start record plus the completion sidecar for a started print.
 
@@ -497,7 +503,7 @@ def record_start(gcode_path, moonraker_name=None, started_at=None, print_number=
     # start is recorded. bind/unbind only set a ContextVar and cannot raise.
     correlation_token = None
     try:
-        job, job_json = _job_record_for_gcode(Path(gcode_path).expanduser().resolve())
+        job, job_json = _start_record_job(Path(gcode_path).expanduser().resolve())
     except OSError:
         logger.warning("start record: job lookup for the correlation id failed", exc_info=True)
         job, job_json = None, None
@@ -515,7 +521,10 @@ def record_start(gcode_path, moonraker_name=None, started_at=None, print_number=
 def _record_start_with_context(gcode_path, moonraker_name=None, started_at=None, print_number=None):
     print_records = _external.load("print_records")
     g=Path(gcode_path).expanduser().resolve(); text=g.read_text(errors="ignore")
-    job=_job_for_gcode(g)
+    job = _job_for_gcode(g)
+    local_job_path = None
+    if job is None:
+        job, local_job_path = _owning_job(g)
     st=printer_state.load(_job_printer_id(job))
     def cfg(key):
         m=re.search(rf'^; {re.escape(key)} = (.+)$', text, re.M); return m.group(1).strip() if m else None
@@ -569,7 +578,7 @@ def _record_start_with_context(gcode_path, moonraker_name=None, started_at=None,
         # job: the first plate to start claims it in JOB.json with its own
         # print number (#988 mints one per launch); later ones read it back.
         try:
-            job_json_path = _job_record_for_gcode(g)[1]
+            job_json_path = local_job_path or _job_record_for_gcode(g)[1]
             claimed = print_records.claim_project_number(job_json_path, ctx.get('print_number'))
         except Exception as exc:
             print(f"WARNING: project number not claimed: {exc}")
@@ -577,7 +586,7 @@ def _record_start_with_context(gcode_path, moonraker_name=None, started_at=None,
         if claimed:
             ctx['project_number'] = claimed
     mapped = None
-    current = printers.current()
+    current = _job_adapter(job) if local_job_path else printers.current()
     if current.multi_slot:
         # Only a native adapter has an embedded mapping to lift; a multi_slot
         # adapter without the native contract (Bambu AMS, #671 — the stock
