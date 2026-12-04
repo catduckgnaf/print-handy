@@ -124,8 +124,17 @@ def add(form, roster, *, environ=None):
     except roster_write.RosterWriteError as exc:
         return False, str(exc)
     if result.get("backup"):
-        second_printer.record_activation(
-            result, before_ids=[item["id"] for item in roster], choice=choice)
+        try:
+            second_printer.record_activation(
+                result, before_ids=[item["id"] for item in roster], choice=choice)
+        except OSError:
+            failures = second_printer.rollback_save(result)
+            if failures:
+                instructions = "; ".join(
+                    f"restore {path} from {backup}" for path, backup in failures)
+                return False, ("Activation recording failed and rollback could not restore "
+                               f"all settings; {instructions} before restarting.")
+            return False, "Activation recording failed; the previous settings were restored. Nothing was restarted."
     secret = ""
     for key in ("lan_access_code_env", "api_key_env"):
         if entry.get(key):
@@ -265,9 +274,8 @@ def render(roster, *, form_token, notice=None, error=None, theme=shell.DEFAULT_T
         '<button type="submit" name="stage" value="preview">Preview</button> '
         '<button type="submit" name="stage" value="apply" class="accent">Apply</button></form>'
         '<h2>Slot intake (optional)</h2>'
-        '<p>After the printer is saved you can mark each slot. This does not register the '
-        'printer, and it never reduces stock. If Spoolman is down, leave the slot unknown; '
-        'registration is not blocked.</p>'
+        '<p>Slot choices cannot be saved here yet. Submitting this form will not change '
+        'slot assignments or reduce stock. Printer registration is not blocked.</p>'
         '<form method="post" action="/printers">'
         f'<input type="hidden" name="{CSRF_FIELD}" value="{esc(form_token)}">'
         '<input type="hidden" name="stage" value="slots">'
@@ -286,7 +294,7 @@ def render(roster, *, form_token, notice=None, error=None, theme=shell.DEFAULT_T
         '<input id="s-spool" name="slot_spool"></div>'
         '<label><input type="checkbox" name="slot_confirm" value="yes"> '
         'Replace the spool already in this slot</label> '
-        '<button type="submit">Record slot choice</button></form>')
+        '<button type="submit">Check slot choice (not saved)</button></form>')
     if show_restore:
         parts.append(
             '<h2>Activation</h2>'

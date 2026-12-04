@@ -1316,13 +1316,20 @@ def _apply_onboarding(answers):
     after the append rolls the append back (P2-218): the review's 'nothing
     was written' stays true, and the retry does not die on the duplicate
     id its own first attempt left behind."""
-    from .. import roster_write
+    from .. import roster_write, second_printer
     from ..core import printer_state
 
     entry = _onboard_entry(answers)
     routing = answers.get("routing") or {}
-    if routing.get("choice") == "dedicated" and routing.get("chat_id"):
-        entry["chat_id"] = routing["chat_id"]
+    if routing.get("choice") == "dedicated":
+        current = settings.load()
+        home = roster_write._home_channel(current)
+        claimed = [row.get("chat_id") for row in current.get("printers") or []]
+        routed, refusal = second_printer.route_entry(
+            entry, "dedicated", routing.get("chat_id"), home_channel=home, claimed=claimed)
+        if routed is None:
+            raise ValueError(refusal or "Invalid routing choice. Nothing was written.")
+        entry = routed
     elif routing.get("choice") == "shared":
         entry.pop("chat_id", None)
     result = roster_write.add_printer(entry)

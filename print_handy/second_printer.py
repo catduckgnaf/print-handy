@@ -16,8 +16,10 @@ firmware update.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
+import tempfile
 from pathlib import Path
 
 from . import roster_write
@@ -128,8 +130,33 @@ def record_activation(result, *, before_ids, choice):
         record["backups"].append(
             {"path": str(result["user_path"]), "backup": str(result["user_backup"])})
     path = activation_path(result["path"])
-    path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    text = json.dumps(record, indent=2) + "\n"
+    fd, temporary = tempfile.mkstemp(prefix=".printer-activation.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
     return record
+
+
+def rollback_save(result):
+    """Best-effort restore of every file changed by a failed activation save.
+
+    Do not touch the marker: atomic recording left any previous one intact.
+    Return each destination and backup that still needs manual restoration.
+    """
+    failures = []
+    for path_key, backup_key in (("path", "backup"), ("user_path", "user_backup")):
+        path, backup = result.get(path_key), result.get(backup_key)
+        if path and backup:
+            try:
+                shutil.copyfile(backup, path)
+            except OSError:
+                failures.append((path, backup))
+    return failures
 
 
 def load_activation(settings_path):

@@ -219,8 +219,10 @@ def printers_post(handler, form):
                 for item in outcome["needs_confirmation"]])
             handler._printers_page(error=detail or "The slot choice was not recorded.", code=400)
             return
+        # slot_intake only plans changes; it does not persist or apply them.
         handler._printers_page(notice=(
-            "Slot choice recorded. Stock was not reduced. "
+            "Slot choice was not saved; saving slot choices is not supported yet. "
+            "Stock was not reduced. "
             + (outcome["warning"] or "Printer registration is not blocked.")))
         return
     if stage != "apply":
