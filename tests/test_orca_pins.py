@@ -9,6 +9,7 @@ an Orca bump updates one side and not the other, or when a pin is copied back in
 the next bump will miss it.
 """
 
+import os
 import pathlib
 import re
 import shutil
@@ -118,6 +119,30 @@ class FlathubRemoteContract(unittest.TestCase):
         self.assertIn('--gpg-import="$key"', script)
         self.assertIn('FLATHUB_URL="https://dl.flathub.org/repo/"', script)
         self.assertTrue(script.startswith("#!/bin/sh"))
+
+    def test_flathub_pulls_retry_but_keep_their_pins(self):
+        # #1993: a transient Flathub 5xx is retried a bounded number of times;
+        # the pinned commit and the deployed-commit proof stay exactly as before.
+        script = INSTALLER.read_text()
+        self.assertIn('flathub-retry.sh" flatpak update --user -y --noninteractive '
+                      '--commit="$ORCA_RUNTIME_COMMIT" "$ORCA_RUNTIME_REF"', script)
+        self.assertIn('test "$deployed" = "$ORCA_RUNTIME_COMMIT"', script)
+        ci = WORKFLOW_PATH.read_text()
+        self.assertIn('sh scripts/flathub-retry.sh flatpak update --user -y --noninteractive '
+                      '--commit="$BAMBU_FLATPAK_COMMIT"', ci)
+        self.assertIn('test "$deployed" = "$BAMBU_FLATPAK_COMMIT"', ci)
+        retry = (ROOT / "scripts" / "flathub-retry.sh").read_text()
+        self.assertIn('attempts="${FLATHUB_ATTEMPTS:-4}"', retry)
+
+    def test_retry_gives_up_after_the_bounded_attempts(self):
+        script = str(ROOT / "scripts" / "flathub-retry.sh")
+        ok = subprocess.run(["sh", script, "true"], env=dict(os.environ, FLATHUB_ATTEMPTS="2"),
+                            capture_output=True, text=True)
+        self.assertEqual(ok.returncode, 0)
+        bad = subprocess.run(["sh", script, "false"], env=dict(os.environ, FLATHUB_ATTEMPTS="1"),
+                             capture_output=True, text=True)
+        self.assertEqual(bad.returncode, 1)
+        self.assertIn("giving up after 1 attempts", bad.stderr)
 
     def test_vendored_key_is_the_pinned_flathub_key(self):
         gpg = shutil.which("gpg")
