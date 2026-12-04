@@ -445,6 +445,15 @@ class ConvertRouteTests(unittest.TestCase):
         self.assertIn("Sent.", page)
         self.assertEqual(self.send.call_count, 2)
 
+    def test_a_send_that_exits_with_no_message_is_saved_not_a_500(self):
+        cookie, csrf, _page = self.session()
+        token, conversion_id = self._ready_conversion(cookie, csrf)
+        self.send.side_effect = SystemExit()
+        code, _, page = self._send(cookie, token, conversion_id, confirm="yes", bed_clear="yes")
+        self.assertEqual(code, 303)
+        self.assertIn("Could not confirm a start", page)
+        self.assertEqual(convert.load_record(self.data, conversion_id)["send"]["outcome"], "unconfirmed")
+
     def test_a_send_that_raises_is_saved_as_unconfirmed_and_not_repeated(self):
         cookie, csrf, _page = self.session()
         token, conversion_id = self._ready_conversion(cookie, csrf)
@@ -471,6 +480,13 @@ class ConvertHelperTests(unittest.TestCase):
         problem, _chosen = convert.match_material(state, "PETG")
         self.assertEqual(problem, "missing")
         self.assertEqual(convert.match_material(state, ""), (None, None))
+
+    def test_a_failure_with_no_message_is_still_readable(self):
+        for exc in (RuntimeError(), SystemExit(), None):
+            with self.subTest(exc=repr(exc)):
+                self.assertEqual(convert.public_detail(exc), "")
+                kind, sentence = convert.classify_failure(exc)
+                self.assertTrue(sentence)
 
     def test_a_bed_failure_is_not_called_a_slicer_crash(self):
         kind, sentence = convert.classify_failure(

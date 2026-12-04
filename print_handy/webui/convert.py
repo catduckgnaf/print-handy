@@ -47,7 +47,9 @@ def _esc(value) -> str:
 
 def public_detail(text) -> str:
     """One sentence safe to show: no filesystem path, and not a traceback."""
-    cleaned = _PATH_TOKEN.sub("[path]", str(text or "").splitlines()[0] if text else "")
+    # An exception can be truthy and still print as nothing (RuntimeError(), SystemExit()).
+    first = (str(text or "").splitlines() or [""])[0]
+    cleaned = _PATH_TOKEN.sub("[path]", first)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     return cleaned[:400]
 
@@ -189,6 +191,8 @@ def run_slice(source, folder, state, *, adapter, preserve_layout, edits, filamen
 def send_to_printer(gcode_path, *, bed_clear):
     """The existing start path. Called only after an explicit confirm."""
     from ..launch.print_now import print_now
+    # bed_clear is the plate's SHA-256, not a flag: the start path accepts a digest as a
+    # confirmation bound to exactly that G-code and re-hashes the file at launch.
     # Launch uses the owning record to select both the control lock and printer.
     return print_now(str(gcode_path.parent.parent / "JOB.json"), bed_clear=bed_clear)
 
@@ -573,7 +577,8 @@ def render_result(data, record, *, form_token, notice=None, error=None):
     parts.append(f"<dt>Plates</dt><dd>{len(plates)}</dd>")
     quality = record.get("quality") or ""
     if quality:
-        parts.append(f"<dt>Quality</dt><dd>{_esc(quality)}</dd>")
+        label = dict(QUALITIES).get(quality, quality)
+        parts.append(f"<dt>Quality</dt><dd>{_esc(label)}</dd>")
     parts.append("</dl>")
     if record.get("preserve_layout"):
         overrides = record.get("overrides") or []

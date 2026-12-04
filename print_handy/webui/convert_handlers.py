@@ -8,6 +8,7 @@ does nothing unless the confirm box is ticked.
 from __future__ import annotations
 
 import logging
+import re
 import threading
 from urllib.parse import parse_qs, urlparse
 
@@ -91,7 +92,8 @@ def convert_file_route(handler, rest):
     path, content_type, name = found
     headers = [("Cache-Control", "no-store")]
     if not content_type.startswith("image/"):
-        headers.insert(0, ("Content-Disposition", f'attachment; filename="{name}"'))
+        safe = re.sub(r'[\x00-\x1f\x7f"\\;]', "_", str(name))
+        headers.insert(0, ("Content-Disposition", f'attachment; filename="{safe}"'))
     handler._send_file(path, content_type, headers=headers)
 
 
@@ -131,7 +133,10 @@ def convert_send_post(handler, form):
         return
     with _SEND_LOCK:
         # Reload under the lock: a second post of the same form must see the first one.
-        record = convert_module.load_record(data, conversion_id) or record
+        record = convert_module.load_record(data, conversion_id)
+        if record is None or not convert_module.ready_plate(record):
+            handler._html_refusal(404, "that conversion is not ready to send", "/convert")
+            return
         if convert_module.send_blocked(record):
             handler._redirect(back)
             return
