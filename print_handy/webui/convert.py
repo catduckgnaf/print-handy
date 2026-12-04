@@ -336,7 +336,15 @@ def convert_saved(data, source: Path, *, printer_id, quality, material):
         return record
     if record["preserve_layout"]:
         from ..core.orca_adapter import _source_plate_count
-        if _source_plate_count(source) > 1:
+        try:
+            plate_count = _source_plate_count(source)
+        except Exception:
+            logger.warning("convert: cannot inspect 3MF plates for %s", source.name, exc_info=True)
+            record["error"] = "This 3MF cannot be read. Check the file or use the full workflow."
+            record["error_kind"] = "read"
+            _save_record(data, record)
+            return record
+        if plate_count > 1:
             return _multiple_plates(data, record)
     try:
         adapter = printers.get(printer_model, settings.view_for(printer_id, data))

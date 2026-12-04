@@ -222,6 +222,20 @@ class ConvertRouteTests(unittest.TestCase):
             "GET", f"/convert/file/{conversion_id}/all.zip", headers={"Cookie": cookie})
         self.assertEqual(status, 404)
 
+    def test_uninspectable_3mf_returns_a_saved_failure_with_workflow(self):
+        cookie, csrf, _page = self.session()
+        with mock.patch("print_handy.core.orca_adapter._source_plate_count",
+                        side_effect=NotImplementedError("unsupported ZIP compression")):
+            code, headers, _ = self._post_file(cookie, csrf, "broken.3mf", _zip_3mf())
+        location, page = self._result(cookie, code, headers)
+        self.assertIn("cannot be read", page)
+        self.assertIn('href="/workflow"', page)
+        self.assertFalse(self.calls)
+        self.send.assert_not_called()
+        record = convert.load_record(self.data, location.split("id=", 1)[1])
+        self.assertEqual(record["status"], "failed")
+        self.assertEqual(record["error_kind"], "read")
+
     def test_declared_multi_plate_source_goes_to_the_workflow(self):
         cookie, csrf, _page = self.session()
         code, headers, _ = self._post_file(cookie, csrf, "plates.3mf", _zip_3mf(1, 2))
