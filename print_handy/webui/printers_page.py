@@ -11,6 +11,7 @@ variable that carries them, as onboarding does.
 
 from __future__ import annotations
 
+from pathlib import Path
 from urllib.parse import quote
 
 from .. import printers
@@ -73,22 +74,11 @@ def _routed_entry(form, roster, environ):
         return None, error or "Nothing to add."
     choice = _choice(form, "routing")
     channel = _choice(form, "channel")
-    home = ""
-    claimed = []
-    if environ is not None:
-        try:
-            current = settings.load(environ=environ)
-            for section, key in (("discord", "chat_id"), ("telegram", "chat_id"), ("matrix", "room_id")):
-                value = str((current.get(section) or {}).get(key) or "")
-                if value and not home:
-                    home = value
-            for item in current.get("printers") or []:
-                if item.get("chat_id"):
-                    claimed.append(str(item["chat_id"]))
-        except settings.SettingsError:
-            return None, "Could not load the current printer settings. Nothing was changed."
-    routed, refusal = second_printer.route_entry(
-        entry, choice, channel, home_channel=home, claimed=claimed)
+    try:
+        current = settings.load(environ=environ) if choice == "dedicated" else {}
+    except settings.SettingsError:
+        return None, "Could not load the current printer settings. Nothing was changed."
+    routed, refusal = second_printer.route_from_settings(entry, choice, channel, current)
     if refusal:
         return None, refusal
     return routed, None
@@ -124,8 +114,19 @@ def add(form, roster, *, environ=None):
     except roster_write.RosterWriteError as exc:
         return False, str(exc)
     if result.get("backup"):
-        second_printer.record_activation(
-            result, before_ids=[item["id"] for item in roster], choice=choice)
+        try:
+            second_printer.record_activation(
+                result, before_ids=[row["id"] for row in result["before"]], choice=choice)
+        except OSError:
+            backups = second_printer.roster_backups(result)
+            try:
+                second_printer.restore_roster_files(backups)
+            except (OSError, RuntimeError):
+                names = ", ".join(Path(item["backup"]).name for item in backups)
+                return False, ("Could not save activation state or restore every settings file. "
+                               f"Do not restart Print Handy. Restore the backups: {names}.")
+            return False, ("Could not save activation state. The previous settings were restored. "
+                           "Nothing was restarted.")
     secret = ""
     for key in ("lan_access_code_env", "api_key_env"):
         if entry.get(key):
@@ -260,33 +261,13 @@ def render(roster, *, form_token, notice=None, error=None, theme=shell.DEFAULT_T
         'A dedicated channel for this printer</label>'
         '<input id="p-channel" name="channel" placeholder="Existing channel id (dedicated only)">'
         '<p class="help">Shared: a new job in the current channel asks which printer, and an '
-        'existing job stays on its printer. Dedicated: name a channel that already exists. '
+        'existing job stays on its printer. Dedicated: use an existing channel the bot can access; '
+        'the Web UI checks the ID format and existing claims, not access. '
         'Apply does not create a channel and does not change approvers.</p></fieldset>'
         '<button type="submit" name="stage" value="preview">Preview</button> '
         '<button type="submit" name="stage" value="apply" class="accent">Apply</button></form>'
-        '<h2>Slot intake (optional)</h2>'
-        '<p>After the printer is saved you can mark each slot. This does not register the '
-        'printer, and it never reduces stock. If Spoolman is down, leave the slot unknown; '
-        'registration is not blocked.</p>'
-        '<form method="post" action="/printers">'
-        f'<input type="hidden" name="{CSRF_FIELD}" value="{esc(form_token)}">'
-        '<input type="hidden" name="stage" value="slots">'
-        '<div class="field"><label for="s-printer">Printer id</label>'
-        '<input id="s-printer" name="slot_printer"></div>'
-        '<div class="field"><label for="s-slot">Slot</label>'
-        '<input id="s-slot" name="slot"></div>'
-        '<div class="field"><label for="s-choice">Choice</label>'
-        '<select id="s-choice" name="slot_choice">'
-        '<option value="">Skip</option>'
-        '<option value="existing">Existing spool</option>'
-        '<option value="new">New spool</option>'
-        '<option value="empty">Empty</option>'
-        '<option value="unknown">Unknown</option></select></div>'
-        '<div class="field"><label for="s-spool">Spool id (existing only)</label>'
-        '<input id="s-spool" name="slot_spool"></div>'
-        '<label><input type="checkbox" name="slot_confirm" value="yes"> '
-        'Replace the spool already in this slot</label> '
-        '<button type="submit">Record slot choice</button></form>')
+        '<p>After activation, use the printer’s Spools page to manage filament assignments. '
+        'Adding a printer does not assign filament or reduce stock.</p>')
     if show_restore:
         parts.append(
             '<h2>Activation</h2>'

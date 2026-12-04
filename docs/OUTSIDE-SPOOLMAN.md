@@ -2,7 +2,7 @@
 
 Print Handy keeps its filament inventory in Spoolman: which spools exist, which one is loaded in which slot, and how much is left on each. The Spoolman it talks to does not have to be the one bundled with Print Handy. This page covers the three places Spoolman can live, and the one rule that keeps filament accounting correct in all of them: **one accounting authority per printer**.
 
-Adding a printer does not assign filament. After the printer is saved, slot intake is optional: for each slot choose an existing spool, a new spool, empty, or unknown. The screen shows material, colors and weight when they are already known, and which printer and slot a spool is on now. A slot label is not an assignment. Replacing a spool that is already in the slot asks you to confirm. The same spool on two printers is reported and not applied. Nothing in that step reduces stock. If Spoolman is down, Add a printer warns and still registers the printer. Sync (`/spool sync`, the Web UI Sync button, or `POST /api/printers/<id>/spools/sync`) is how the two sides converge afterwards; it is not part of adding the printer.
+Adding a printer does not assign filament or reduce stock, and does not depend on Spoolman being reachable. After activation, manage assignments on the printer’s **Spools** page. Sync (`/spool sync`, the Web UI Sync button, or `POST /api/printers/<id>/spools/sync`) is how the two sides converge afterwards; it is not part of adding the printer.
 
 ## The one rule: one accounting authority per printer
 

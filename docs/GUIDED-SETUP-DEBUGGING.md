@@ -126,8 +126,11 @@ until `apply` at the review step.
    that already exists. Shared keeps the new printer on this install's current
    channel: a new job there asks which printer, and a job that already belongs
    to a printer stays on that printer. Dedicated claims only the channel you
-   name. Apply does not create a channel and does not change approvers. A bare
-   `apply` writes nothing.
+   name. Discord guided setup verifies that the bot can use that text channel in
+   the same server. It refuses a malformed, already claimed, or unverifiable
+   channel before writing. For a dedicated channel on other platforms, use the
+   Web UI, which checks ID format and existing claims but cannot check bot access.
+   Apply does not create channels or change approvers. A bare `apply` writes nothing.
 7. **Review and apply**: the review names the printer, its id, its connection and whether
    the live test passed. Applying appends the entry to the `printers:` roster in the
    settings file. A legacy single-printer file is converted into the roster first; the
@@ -141,15 +144,15 @@ until `apply` at the review step.
    is created at the same time.
 8. **Activation.** The reply says **Saved. Restart required.** Restart Print Handy
    (the app or the container), not the printer firmware. The Web UI Printers page
-   shows the same state and a restore action. Restoring puts the backup back. It
-   does not update firmware, heat, move, or start a job. After the restart, both
-   listeners connected is **Ready**. A listener that does not connect is **Action
-   needed**: restore the previous roster and routing.
-9. **Slots, optional.** After the printer is saved you may mark each slot as an
-   existing spool, a new spool, empty, or unknown. Print Handy does not infer a
-   spool from a label. Replacing a spool already in the slot asks first. The same
-   spool on two printers is refused. Stock is not reduced. If Spoolman is down,
-   the page warns and the printer is still registered.
+   offers a restore action after the settings are saved. If the Web UI cannot
+   save that restore record, it attempts to roll back both settings files and
+   identifies the backups if it cannot restore them. After restart, check the
+   listeners before using either printer. If one does not connect, you can
+   restore the previous roster and routing. Restore does not update firmware,
+   heat, move, or start a job.
+9. **Slots, optional.** After activation, open the printer’s **Spools** page to
+   manage assignments. Setup does not save slot choices, infer a spool from a
+   label, or reduce stock. Spoolman availability does not block registration.
 
 Applying never restarts anything. Until you restart Print Handy the new printer
 has no listener, which the completion message calls out as restart required

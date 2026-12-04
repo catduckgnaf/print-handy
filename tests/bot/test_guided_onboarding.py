@@ -345,6 +345,97 @@ def test_apply_failure_keeps_the_session_at_review(tmp_path):
     assert "Printer onboarding complete" in reply
 
 
+@pytest.mark.parametrize(("channel", "verified", "message"), [
+    ("bad/channel", True, "id of a channel that already exists"),
+    ("123456", True, "already claimed"),
+    ("234567", True, "already claimed"),
+    ("345678", False, "could not verify"),
+])
+def test_guided_review_refuses_unusable_dedicated_channel(tmp_path, monkeypatch,
+                                                          channel, verified, message):
+    from print_handy import roster_write
+
+    st = store(tmp_path)
+    start(st, now=1000)
+    walk(st, ["creality.k1", "K1", "skip"], probe_runner=ok_probe)
+    monkeypatch.setattr(guided.settings, "load", lambda: {
+        "discord": {"chat_id": "123456"}, "printers": [{"chat_id": "234567"}],
+    })
+    writes = []
+
+    def add(entry):
+        writes.append(entry)
+        raise RuntimeError("unexpected write")
+
+    monkeypatch.setattr(roster_write, "add_printer", add)
+    # Pass the transport's read-only verification result for this exact channel.
+    if verified:
+        reply = say(st, f"apply dedicated {channel}", verified_channel=channel)
+    else:
+        reply = say(st, f"apply dedicated {channel}")
+    assert message in reply
+    assert not writes
+    session = st.get("k")
+    assert session is not None and session["status"] == "onboard_review"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["usable", "missing", "no_send", "other_server"])
+async def test_discord_review_only_saves_a_verified_text_channel(tmp_path, monkeypatch, case):
+    from types import SimpleNamespace as NS
+    from discord import ChannelType
+    from print_handy import roster_write
+    from print_handy.bot.handlers import guided as handlers
+    from print_handy.core import printer_state, thermal_probe
+
+    source = NS(platform=NS(value="discord"), chat_id="123456", thread_id=None, user_id="1")
+    key = "123456::1"
+    st = guided.SetupStore(tmp_path / guided.STORE_NAME)
+    saved = dict(_review_session({"ok": True}), key=key, flow="onboard", updated_at=handlers.time.time())
+    st.save(saved)
+    monkeypatch.setattr(handlers, "_state_dir", lambda: tmp_path)
+    cfg = {"discord": {"chat_id": source.chat_id}, "printers": []}
+    monkeypatch.setattr(handlers._config, "cfg", lambda: cfg)
+    monkeypatch.setattr(guided.settings, "load", lambda: cfg)
+    monkeypatch.setattr(guided.settings, "view_for", lambda *_: {})
+    monkeypatch.setattr(printer_state, "seed_hardware_record", lambda *_: False)
+    monkeypatch.setattr(thermal_probe, "record_confirmed", lambda *_: 0)
+    entries = []
+
+    def add(entry):
+        entries.append(entry)
+        return {"path": tmp_path / "local.yaml", "backup": tmp_path / "backup.yaml",
+                "converted": False}
+
+    monkeypatch.setattr(roster_write, "add_printer", add)
+    guild = NS(id=1, me=object())
+    looked_up = []
+    replies = []
+
+    async def fetch(channel_id):
+        looked_up.append(channel_id)
+        if case == "missing":
+            raise LookupError
+        return NS(guild=NS(id=2) if case == "other_server" else guild, type=ChannelType.text,
+                  permissions_for=lambda _: NS(view_channel=True, send_messages=case != "no_send"))
+
+    async def send(**kwargs):
+        replies.append(kwargs["content"])
+
+    client = NS(get_channel=lambda channel_id: NS(guild=guild) if channel_id == 123456 else None,
+                fetch_channel=fetch)
+    monkeypatch.setattr(handlers, "_adapter_for", lambda *_: NS(client=client, send=send))
+    event = NS(source=source, text="apply dedicated 345678")
+    await handlers.guided_dispatch(event, NS(_is_user_authorized_for_source=lambda _: True))
+    assert looked_up == [345678]
+    if case == "usable":
+        assert len(entries) == 1 and entries[0]["chat_id"] == "345678"
+        assert "Printer onboarding complete" in replies[-1]
+    else:
+        assert not entries
+        assert "could not verify" in replies[-1]
+
+
 def test_apply_rolls_back_the_roster_write_when_a_later_step_fails(tmp_path, monkeypatch):
     """P2-218: add_printer commits the roster entry before the follow-up
     steps run. When one of them fails (here the hardware-record seed, e.g.

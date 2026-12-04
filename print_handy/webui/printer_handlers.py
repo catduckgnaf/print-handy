@@ -190,6 +190,10 @@ def printers_post(handler, form):
     if stage == "restore":
         try:
             record = second_printer.fail_activation(_settings_path(handler))
+        except OSError:
+            handler._printers_page(error="Could not restore every settings file. "
+                                         "Do not restart Print Handy; check the backups.", code=400)
+            return
         except RuntimeError as exc:
             handler._printers_page(error=str(exc), code=400)
             return
@@ -199,29 +203,9 @@ def printers_post(handler, form):
             safe=""))
         return
     if stage == "slots":
-        decision = {
-            "printer_id": ((form.get("slot_printer") or [""])[0]).strip(),
-            "slot": ((form.get("slot") or [""])[0]).strip(),
-            "choice": ((form.get("slot_choice") or [""])[0]).strip(),
-            "spool_id": ((form.get("slot_spool") or [""])[0]).strip(),
-            "confirmed": ((form.get("slot_confirm") or [""])[0]).strip() == "yes",
-        }
-        # Registration already happened, or has not. This step never blocks it
-        # and never reduces stock. Spoolman is not contacted from here.
-        outcome = second_printer.slot_intake([decision] if decision["choice"] else [])
-        if not decision["choice"]:
-            handler._printers_page(notice="No slot choice was recorded. Stock was not reduced.")
-            return
-        if not outcome["ok"]:
-            detail = "; ".join(outcome["conflicts"] + [
-                f"slot {item['slot']} on {item['printer_id']} already has spool {item['replaces']}; "
-                "confirm the replacement"
-                for item in outcome["needs_confirmation"]])
-            handler._printers_page(error=detail or "The slot choice was not recorded.", code=400)
-            return
-        handler._printers_page(notice=(
-            "Slot choice recorded. Stock was not reduced. "
-            + (outcome["warning"] or "Printer registration is not blocked.")))
+        # An already open setup form can still submit this old action.
+        handler._printers_page(notice="No slot choice was saved. Use the printer’s Spools page "
+                                     "after activation to manage assignments.")
         return
     if stage != "apply":
         ok, message = printers_page_module.preview(form, roster, environ=environ)

@@ -1309,33 +1309,36 @@ def _rollback_roster_write(result):
                        result["path"], exc_info=True)
 
 
-def _apply_onboarding(answers):
+def _apply_onboarding(answers, *, verified_channel=None):
     """The onboarding apply: roster write (converting a legacy config on the
     way), then the new printer's first hardware record. Raises on failure;
     the handler keeps the session at review so nothing is lost. A failure
     after the append rolls the append back (P2-218): the review's 'nothing
     was written' stays true, and the retry does not die on the duplicate
     id its own first attempt left behind."""
-    from .. import roster_write
+    from .. import roster_write, second_printer
     from ..core import printer_state
 
-    entry = _onboard_entry(answers)
     routing = answers.get("routing") or {}
-    if routing.get("choice") == "dedicated" and routing.get("chat_id"):
-        entry["chat_id"] = routing["chat_id"]
-    elif routing.get("choice") == "shared":
-        entry.pop("chat_id", None)
+    choice = routing.get("choice") or "shared"
+    entry, refusal = second_printer.route_from_settings(
+        _onboard_entry(answers), choice, routing.get("chat_id"),
+        settings.load() if choice == "dedicated" else {})
+    if entry is None:
+        raise RuntimeError(refusal)
+    if choice == "dedicated" and entry["chat_id"] != verified_channel:
+        raise RuntimeError("Print Handy could not verify that it can use that channel. "
+                           "Choose shared or check the channel and the bot's permissions.")
     result = roster_write.add_printer(entry)
     try:
         view = settings.view_for(entry["id"], settings.load())
         seeded = printer_state.seed_hardware_record(entry["id"], view)
         from ..core import thermal_probe
         confirmed = thermal_probe.record_confirmed(entry["id"], entry["model"], answers.get("thermal"))
-        from .. import second_printer
         if result.get("backup"):
             second_printer.record_activation(
                 result, before_ids=[row["id"] for row in result.get("before") or []],
-                choice=(routing.get("choice") or "shared"))
+                choice=choice)
     except Exception:
         _rollback_roster_write(result)
         raise
@@ -1650,7 +1653,8 @@ def _onboard_apply_choice(raw):
                       "that already exists. Print Handy will not create a channel.")}
 
 
-def _onboard_review_answer(session, raw, *, store, now, onboard_apply=None):
+def _onboard_review_answer(session, raw, *, store, now, onboard_apply=None,
+                           verified_channel=None):
     choice = _onboard_apply_choice(raw)
     if choice is not None:
         if choice.get("missing"):
@@ -1660,9 +1664,10 @@ def _onboard_review_answer(session, raw, *, store, now, onboard_apply=None):
         if choice.get("error"):
             return f"**The printer was not added.** {choice['error']}\nNothing was written."
         session["ob_answers"]["routing"] = choice
-        apply_fn = onboard_apply or _apply_onboarding
         try:
-            detail = apply_fn(session["ob_answers"])
+            answers = session["ob_answers"]
+            detail = (onboard_apply(answers) if onboard_apply is not None else
+                      _apply_onboarding(answers, verified_channel=verified_channel))
         except Exception as exc:  # the roster writer refused: stay at review
             return (f"**The printer was not added.** {exc}\nNothing was "
                     "written and your answers are kept. Reply `apply shared` to try "
@@ -2206,7 +2211,7 @@ def _handle_text(key, text, *, store, now=None, token_env="DISCORD_BOT_TOKEN",
                 apply_config=None, report=None, bundle=None, debug=None,
                 probe_runner=None, onboard_apply=None, config_loader=None,
                 setup_only=False, access_data=None, access_environ=None,
-                can_delete_secrets=True):
+                can_delete_secrets=True, verified_channel=None):
     """One message in the guided flows. Returns the reply text, or None when not ours.
 
     ``key`` identifies one person's session in one channel/thread. ``report`` is a zero-arg
@@ -2413,7 +2418,8 @@ def _handle_text(key, text, *, store, now=None, token_env="DISCORD_BOT_TOKEN",
     if session.get("flow") == "onboard":
         if session["status"] == "onboard_review":
             return _onboard_review_answer(session, raw, store=store, now=now,
-                                          onboard_apply=onboard_apply)
+                                          onboard_apply=onboard_apply,
+                                          verified_channel=verified_channel)
         return _onboard_answer(session, raw, store=store, now=now,
                                probe_runner=probe_runner)
 

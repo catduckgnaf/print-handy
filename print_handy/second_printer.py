@@ -53,6 +53,14 @@ def route_entry(entry, choice, channel, *, home_channel="", claimed=()):
     return entry, None
 
 
+def route_from_settings(entry, choice, channel, current):
+    """Check both the install-level channels and all existing printer claims."""
+    claimed = [(item or {}).get("chat_id") for item in current.get("printers") or []]
+    claimed.extend((current.get(section) or {}).get(key) for section, key in (
+        ("discord", "chat_id"), ("telegram", "chat_id"), ("matrix", "room_id")))
+    return route_entry(entry, choice, channel, claimed=claimed)
+
+
 def routing_effect(choice, rows):
     """One sentence for the preview: who claims the channel, and what a new job does."""
     groups = {}
@@ -113,6 +121,13 @@ def activation_path(settings_path):
     return Path(settings_path).with_name(ACTIVATION_NAME)
 
 
+def roster_backups(result):
+    backups = [{"path": str(result["path"]), "backup": str(result["backup"])}]
+    if result.get("user_path") and result.get("user_backup"):
+        backups.append({"path": str(result["user_path"]), "backup": str(result["user_backup"])})
+    return backups
+
+
 def record_activation(result, *, before_ids, choice):
     """Remember a save so a later check can tell restart-required from ready."""
     record = {
@@ -122,13 +137,10 @@ def record_activation(result, *, before_ids, choice):
         "choice": choice,
         "restart_requested": False,
         "checked": False,
-        "backups": [{"path": str(result["path"]), "backup": str(result["backup"])}],
+        "backups": roster_backups(result),
     }
-    if result.get("user_path") and result.get("user_backup"):
-        record["backups"].append(
-            {"path": str(result["user_path"]), "backup": str(result["user_backup"])})
-    path = activation_path(result["path"])
-    path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    from .setup_wizard import _atomic_write
+    _atomic_write(activation_path(result["path"]), json.dumps(record, indent=2) + "\n", 0o600)
     return record
 
 
@@ -176,18 +188,25 @@ def restore(record):
     backups = (record or {}).get("backups") or []
     if not backups:
         raise RuntimeError("there is no activation backup to restore")
-    restored = []
-    for item in backups:
-        src = Path(item["backup"])
-        dest = Path(item["path"])
-        if not src.is_file():
-            raise RuntimeError(f"the backup {src.name} is missing, so nothing was restored")
-        shutil.copyfile(src, dest)
-        restored.append(dest.name)
+    restored = restore_roster_files(backups)
     marker = activation_path(backups[0]["path"])
     if marker.is_file():
         marker.unlink()
     return {"restored": restored, "before_ids": list(record.get("before_ids") or [])}
+
+
+def restore_roster_files(backups):
+    """Restore settings files without modifying any previous activation marker."""
+    for item in backups:
+        src = Path(item["backup"])
+        if not src.is_file():
+            raise RuntimeError(f"the backup {src.name} is missing, so nothing was restored")
+    restored = []
+    for item in backups:
+        dest = Path(item["path"])
+        shutil.copyfile(item["backup"], dest)
+        restored.append(dest.name)
+    return restored
 
 
 def fail_activation(settings_path):
