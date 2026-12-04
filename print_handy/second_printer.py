@@ -209,6 +209,17 @@ def restore_roster_files(backups):
     return restored
 
 
+def rollback_save(backups):
+    """Try every changed file even if one cannot be restored. Keep the prior marker."""
+    failures = []
+    for item in backups:
+        try:
+            shutil.copyfile(item["backup"], item["path"])
+        except OSError:
+            failures.append(item)
+    return failures
+
+
 def fail_activation(settings_path):
     """A failed activation restores the previous roster and routing."""
     record = load_activation(settings_path)

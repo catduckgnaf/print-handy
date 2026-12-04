@@ -204,8 +204,8 @@ def printers_post(handler, form):
         return
     if stage == "slots":
         # An already open setup form can still submit this old action.
-        handler._printers_page(notice="No slot choice was saved. Use the printer’s Spools page "
-                                     "after activation to manage assignments.")
+        handler._printers_page(notice="No slot choice was saved. Stock was not reduced. "
+                                     "Use the printer’s Spools page after activation.")
         return
     if stage != "apply":
         ok, message = printers_page_module.preview(form, roster, environ=environ)

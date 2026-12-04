@@ -116,13 +116,11 @@ def add(form, roster, *, environ=None):
     if result.get("backup"):
         try:
             second_printer.record_activation(
-                result, before_ids=[row["id"] for row in result["before"]], choice=choice)
+                result, before_ids=[row["id"] for row in result.get("before", roster)], choice=choice)
         except OSError:
-            backups = second_printer.roster_backups(result)
-            try:
-                second_printer.restore_roster_files(backups)
-            except (OSError, RuntimeError):
-                names = ", ".join(Path(item["backup"]).name for item in backups)
+            failures = second_printer.rollback_save(second_printer.roster_backups(result))
+            if failures:
+                names = ", ".join(Path(item["backup"]).name for item in failures)
                 return False, ("Could not save activation state or restore every settings file. "
                                f"Do not restart Print Handy. Restore the backups: {names}.")
             return False, ("Could not save activation state. The previous settings were restored. "
