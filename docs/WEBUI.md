@@ -4,7 +4,7 @@
 
 The Web UI is for more than watching a status indicator change color. It gives you a browser route through much of the Print Handy workflow, without needing to keep Discord open just to change a setting.
 
-- **Print workflow and chat:** paste a model link or upload an STL/3MF, answer the job questions and work with the same bot logic in your browser.
+- **Print workflow and chat:** paste a model link or upload an STL/3MF, answer the job questions and work with the same bot logic in your browser. For a file and nothing else, [Convert](#convert-page) slices it for one printer and lets you download the result.
 - **Printers and spools:** see printer status, manage the roster and review filament information.
 - **Slices and history:** browse/download sliced plates, print records and the Pasta Wrapped recap.
 - **Optional design workshop:** describe a part and iterate on its OpenSCAD model when an AI design endpoint is configured.
@@ -42,6 +42,10 @@ The YAML file remains the only source of truth. The Web UI does not keep a secon
 | `POST /designs` | The conversation's message box: the first message starts a design, later ones change it or answer its question, all through web chat |
 | `POST /designs/upload` | Upload a part (.stl, .3mf or .scad) to edit it in the design conversation: the file is saved to the inbox and submitted as a `/print-design` edit, with the form's optional change as its first turn |
 | `POST /chat/upload` | The Chat page's twin of `/designs/upload`: upload a part and start its design edit in the chat conversation |
+| `GET /convert` | Simple conversion: upload an `.stl` or `.3mf`, pick a printer, and download a print-ready file. No chat and no workflow. `?id=` is one conversion's result |
+| `POST /convert` | Receive one model file (the same upload save as `/upload`) and slice it for the chosen printer |
+| `GET /convert/file/<id>/<plate>` | Download one sliced plate, `all.zip` for every plate, or `thumb/<plate>` for its preview |
+| `POST /convert/send` | Send one plate to the printer. Refuses unless the send box and the bed-clear box are both ticked, then uses the existing start path and its safety checks |
 | `POST /designs/choice` | One button of the design's open question (Slice it / Change it / Cancel) |
 | `POST /designs/new` | Start a fresh design conversation; the previous design is left as it is |
 | `POST /designs/<id>/continue` | Reopen one of this browser's own design conversations |
@@ -110,6 +114,18 @@ Upload limits:
 - **Names:** the saved name loses any folder path, control and format characters (a newline, a terminal escape, a right-to-left override), and leading dots and spaces, and is shortened to 120 characters with its extension kept. A clash gets a numeric suffix instead of overwriting.
 
 The page can mint an **upload link**, `/u/<token>`: a no-login address that opens an upload form and nothing else (no navigation, no other page honors it), for handing to someone who should send a model file to this inbox. Only a digest of the token is kept, in `webui_upload_links.json` in the state folder, written with mode `0600`. The full link is shown once when it is created. A link expires 7 days after it was made, can be revoked on the upload page, and every link is revoked when the Web UI login is set or changed (a password saved in the walkthrough or from chat, or a changed access token): the link store records the credential its links were minted under, and a link is refused under any other. Links made by a release before 2.2.9 recorded no credential, so they stop working after the upgrade; mint new ones. Files sent through a link land in the same inbox under the same rules.
+
+### Convert page
+
+`/convert` is the short path: one `.stl` or `.3mf`, one printer, and a download. It does not open a chat, ask the workflow's questions, or send anything to the printer.
+
+The form takes the file, the printer (the roster; the default printer starts selected), an optional quality (printer default, fine at 0.12 mm, standard at 0.20 mm, or draft at 0.28 mm) and an optional material. Leave material blank to slice with whatever is loaded. A material that is not loaded is refused, with a link to the workflow page, and nothing is sliced. An STL is oriented, centered and arranged with the slicer's usual defaults. A 3MF keeps its plates and settings; anything the slicer has to change for the chosen printer is listed on the result. Quality or material you set on a 3MF is listed there too, because each one replaces what the file asked for.
+
+The file is saved with the same receive, size and inbox rules as the [upload page](#upload-page-and-upload-links), then sliced with that printer's configured slicer, the same one intake uses. The result shows estimated time, filament, a cost when the [print cost page](#print-cost-page) can price the grams and the time, the plate count, and a preview when the slicer wrote one. Each plate has its own download. More than one plate also has a zip of all of them.
+
+A file that cannot be read, a model that does not fit the bed, a missing material, or a slicer failure is said in one sentence, with a link to the [workflow page](#workflow-page). The upload stays in the inbox.
+
+**Send to the printer** is a separate form on the result. It does nothing unless **Send this file to the printer** and **The bed is clear** are both ticked. That posts to the same start path a confirmed print uses, including its safety checks. A refused start leaves the file unsent and says why. Converting never starts a print by itself.
 
 ### Model sources page
 
