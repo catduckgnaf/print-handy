@@ -197,14 +197,14 @@ class ConvertRouteTests(unittest.TestCase):
             cookie, csrf, "clip.stl", b"solid clip\n", material="PETG")
         _location, result = self._result(cookie, code, headers)
         self.assertEqual(self.calls, [])
-        self.assertIn("isn't loaded", result)
+        self.assertIn("is not loaded", result)
         self.assertIn('href="/workflow"', result)
         self.send.assert_not_called()
 
         code, headers, _body = self._post_file(cookie, csrf, "notes.stl", b"nope")
         _location, result = self._result(cookie, code, headers)
         self.assertEqual(self.calls, [])
-        self.assertIn("can't be read", result)
+        self.assertIn("cannot be read", result)
         self.assertIn('href="/workflow"', result)
 
         def refuse(*_args, **_kwargs):
@@ -214,7 +214,7 @@ class ConvertRouteTests(unittest.TestCase):
         with mock.patch.object(convert, "run_slice", refuse):
             code, headers, _body = self._post_file(cookie, csrf, "big.stl", b"solid big\n")
         _location, result = self._result(cookie, code, headers)
-        self.assertIn("doesn't fit the bed", result)
+        self.assertIn("does not fit the bed", result)
         self.assertIn('href="/workflow"', result)
         self.assertNotIn("/home/", result)
         self.send.assert_not_called()
@@ -277,4 +277,4 @@ class ConvertHelperTests(unittest.TestCase):
         kind, sentence = convert.classify_failure(
             RuntimeError("does not fit the 235 mm bed"))
         self.assertEqual(kind, "fit")
-        self.assertIn("doesn't fit the bed", sentence)
+        self.assertIn("does not fit the bed", sentence)

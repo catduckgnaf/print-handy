@@ -126,22 +126,22 @@ def readable_reason(path: Path):
     try:
         size = path.stat().st_size
     except OSError:
-        return "The file can't be read."
+        return "The file cannot be read."
     if size <= 0:
-        return "The file can't be read. It is empty."
+        return "The file cannot be read."
     if suffix == ".stl":
         try:
             head = path.read_bytes()[:80]
         except OSError:
-            return "The file can't be read."
+            return "The file cannot be read."
         if head.lstrip().lower().startswith(b"solid") or size >= 84:
             return None
-        return "The file can't be read. It is not an STL."
+        return "The file cannot be read. It is not an STL."
     if suffix == ".3mf":
         if zipfile.is_zipfile(path):
             return None
-        return "The file can't be read. It is not a 3MF archive."
-    return "The file can't be read. Use an .stl or a .3mf file."
+        return "The file cannot be read. It is not a 3MF archive."
+    return "The file cannot be read. Use an .stl or a .3mf file."
 
 
 def classify_failure(exc) -> tuple[str, str]:
@@ -149,12 +149,12 @@ def classify_failure(exc) -> tuple[str, str]:
     detail = public_detail(exc)
     low = detail.casefold()
     if "fit" in low and "bed" in low:
-        lead = "The model doesn't fit the bed."
+        lead = "The model does not fit the bed."
         kind = "fit"
     elif any(word in low for word in ("not a zip", "not a 3mf", "not an stl",
-                                      "can't be read", "cannot be read",
-                                      "could not be read", "unreadable")):
-        lead = "The file can't be read."
+                                      "cannot be read", "could not be read",
+                                      "unreadable")):
+        lead = "The file cannot be read."
         kind = "read"
     else:
         lead = "The slicer failed."
@@ -344,7 +344,7 @@ def convert_saved(data, source: Path, *, printer_id, quality, material):
     problem, chosen = match_material(state, material)
     if problem == "missing":
         record["error"] = (
-            f"{record['material']} isn't loaded on this printer. "
+            f"{record['material']} is not loaded on this printer. "
             "Leave material blank to use what is loaded, or load that material first.")
         record["error_kind"] = "material"
         _save_record(data, record)
