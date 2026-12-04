@@ -461,8 +461,8 @@ def plate_path(data, record, index):
     try:
         if _inside(folder, path) and file_sha256(path) == row["sha256"]:
             return path
-    except OSError:
-        pass
+    except OSError as exc:
+        logger.warning("Could not verify converted plate: %s", exc)
     return None
 
 
