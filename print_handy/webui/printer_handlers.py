@@ -241,7 +241,8 @@ def _activation_pending(handler):
     from .. import second_printer
     try:
         return second_printer.load_activation(_settings_path(handler)) is not None
-    except Exception:
+    except Exception as exc:
+        log.warning("Could not load printer activation state: %s", type(exc).__name__)
         return False
 
 

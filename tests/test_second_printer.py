@@ -60,12 +60,15 @@ def test_user_file_legacy_moonraker_is_moved_onto_the_roster(tmp_path):
     assert claims["111"] == ["garage-ad5x", "bench-u1"]
 
 
-def test_read_only_user_file_names_the_layer_and_writes_nothing(tmp_path):
+def test_read_only_user_file_names_the_layer_and_writes_nothing(tmp_path, monkeypatch):
     local = _write(tmp_path, 'discord:\n  chat_id: "111"\n')
     user = _write(tmp_path, "services:\n  moonraker_url: http://192.0.2.10:7125\n"
                   "printer:\n  model: flashforge.ad5x\n  name: Garage AD5X\n",
                   name="user.yaml")
     os.chmod(user, 0o444)
+    real_access = os.access
+    monkeypatch.setattr(os, "access", lambda path, mode: False if path == user and mode == os.W_OK
+                        else real_access(path, mode))
     before_local, before_user = local.read_text(), user.read_text()
     env = {"PRINT_HANDY_USER_CONFIG": str(user)}
     with pytest.raises(roster_write.RosterWriteError) as err:
@@ -76,6 +79,25 @@ def test_read_only_user_file_names_the_layer_and_writes_nothing(tmp_path):
     assert "192.0.2.10" not in text
     assert local.read_text() == before_local
     assert user.read_text() == before_user
+
+
+def test_failed_restore_reports_backup_instead_of_claiming_no_changes(tmp_path, monkeypatch):
+    local = _write(tmp_path, "original")
+    user = _write(tmp_path, "original user", name="user.yaml")
+    def fail_write(*args, **kwargs):
+        raise OSError("write failed")
+    copyfile = roster_write.shutil.copyfile
+    def fail_restore(src, dst):
+        if dst == local:
+            raise OSError("restore failed")
+        return copyfile(src, dst)
+    monkeypatch.setattr(roster_write.setup_wizard, "_atomic_write", fail_write)
+    monkeypatch.setattr(roster_write.shutil, "copyfile", fail_restore)
+    with pytest.raises(roster_write.RosterWriteError) as err:
+        roster_write._commit(local, {}, user, {}, "20261203-120000")
+    assert err.value.outcome == "restore_failed"
+    assert "backup" in str(err.value)
+    assert "Nothing was changed" not in str(err.value)
 
 
 def test_environment_refusal_names_the_variable_and_not_its_value(tmp_path):

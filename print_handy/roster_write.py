@@ -298,7 +298,7 @@ def _user_layer(environ, target):
     import yaml
     try:
         loose = yaml.safe_load(text) or {}
-    except Exception:
+    except yaml.YAMLError:
         loose = None
     if not isinstance(loose, dict):
         loose = {}
@@ -371,8 +371,11 @@ def _commit(target, candidate, user_path, user_candidate, stamp):
         try:
             if backup.is_file():
                 shutil.copyfile(backup, target)
-        except OSError:
-            pass
+        except OSError as restore_exc:
+            raise RosterWriteError(
+                f"The settings write failed and the original could not be restored "
+                f"({restore_exc.strerror or restore_exc}). Restore {target} from "
+                f"the backup {backup} before restarting.", outcome="restore_failed") from restore_exc
         raise _refusal(f"{target} could not be written ({exc.strerror or exc})") from None
     return backup, user_backup
 

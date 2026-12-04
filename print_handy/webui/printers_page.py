@@ -85,8 +85,8 @@ def _routed_entry(form, roster, environ):
             for item in current.get("printers") or []:
                 if item.get("chat_id"):
                     claimed.append(str(item["chat_id"]))
-        except Exception:
-            home = ""
+        except settings.SettingsError:
+            return None, "Could not load the current printer settings. Nothing was changed."
     routed, refusal = second_printer.route_entry(
         entry, choice, channel, home_channel=home, claimed=claimed)
     if refusal:
