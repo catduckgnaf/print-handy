@@ -20,12 +20,15 @@ in the codebase:
    file is always kept next to it.
 3. The new entry is appended to the declared roster. When the file has no
    roster yet — the common case, an existing single-printer install — the
-   legacy per-printer settings are first converted: the printer exactly as
-   it resolves today becomes entry 1 (its connection values carried over,
-   derived URLs and schema defaults left derived/defaulted), the legacy
-   keys are removed from the file, and the new printer becomes entry 2.
-   Without the conversion the result would be the mixed shape
-   ``settings._check_mixed_shape`` refuses at startup.
+   legacy per-printer settings in **this file** are first converted: the
+   printer exactly as it resolves today becomes entry 1 (its connection
+   values carried over, derived URLs and schema defaults left
+   derived/defaulted), the legacy keys are removed from this file, and the
+   new printer becomes entry 2. Without that conversion the result would be
+   the mixed shape ``settings._check_mixed_shape`` refuses at startup.
+   Legacy keys in a writable, safely rewritable user settings file are moved
+   in the same apply, with a backup. Environment keys and user files that
+   cannot be safely rewritten are refused and the locations are named.
 4. The whole candidate is validated by writing it to a temp file and
    running the real ``settings.load()`` over it (with the caller's home
    layer and environment, so environment offenders surface with the
@@ -177,6 +180,20 @@ def _backup(target, stamp):
     return backup
 
 
+def _user_layer_for_validation(target, environ):
+    """The user-settings argument for validating a candidate.
+
+    When the file being rewritten is itself the user settings file, the
+    on-disk copy still has the legacy keys the candidate already stripped.
+    Passing it in again would refuse a conversion of the only file. A
+    different user settings file is left for the loader to name.
+    """
+    user_path = settings.user_config_path(environ)
+    if user_path is not None and settings._same_path(user_path, target):
+        return False
+    return None
+
+
 def _validate_candidate(candidate, target, *, home, environ, user_text=None, user_dir=None):
     """Run the candidate mapping through the real settings loader, written
     to a temp file the loader reads; the loader's own message on failure.
@@ -192,7 +209,8 @@ def _validate_candidate(candidate, target, *, home, environ, user_text=None, use
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(text)
-        kwargs = {"home": home, "local": Path(tmp), "environ": environ}
+        kwargs = {"home": home, "local": Path(tmp), "environ": environ,
+                  "user": _user_layer_for_validation(target, environ)}
         if user_text is not None:
             parent = user_dir or target.parent
             ufd, user_tmp = tempfile.mkstemp(prefix=".roster-user.", suffix=".yaml",

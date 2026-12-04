@@ -296,6 +296,44 @@ def test_environment_legacy_offender_surfaces_on_conversion(tmp_path):
     assert path.read_text() == LEGACY_MOONRAKER
 
 
+def test_legacy_key_in_writable_user_settings_file_is_migrated(tmp_path):
+    path = _write(tmp_path, LEGACY_MOONRAKER)
+    user = tmp_path / "settings.yaml"
+    user.write_text("services:\n  moonraker_url: http://192.0.2.10:7125\n")
+    env = {"PRINT_HANDY_USER_CONFIG": str(user)}
+    result = _add(path, {"id": "bench-ender", "model": "creality.ender3v3ke", "name": "Bench Ender",
+                         "moonraker_url": "http://192.0.2.11:7125"}, environ=env)
+    assert result["converted"] is True
+    assert "moonraker_url" not in (yaml.safe_load(user.read_text()).get("services") or {})
+    data = settings.load(home=HOME, local=path, environ=env)
+    assert data["printers"][0]["moonraker_url"] == "http://192.0.2.10:7125"
+
+
+def test_user_settings_without_printer_keys_still_convert(tmp_path):
+    path = _write(tmp_path, LEGACY_MOONRAKER)
+    user = tmp_path / "settings.yaml"
+    user.write_text("webui:\n  port: 9000\n")
+    before = user.read_text()
+    result = _add(path, {"id": "bench-ender", "model": "creality.ender3v3ke", "name": "Bench Ender",
+                         "moonraker_url": "http://192.0.2.11:7125"},
+                  environ={"PRINT_HANDY_USER_CONFIG": str(user)})
+    assert result["converted"] is True
+    assert result["printer_ids"] == ["garage-ad5x", "bench-ender"]
+    assert user.read_text() == before
+
+
+def test_load_names_the_user_settings_file_for_a_legacy_printer_key(tmp_path):
+    local = _write(tmp_path, ROSTER_ONE)
+    user = tmp_path / "settings.yaml"
+    user.write_text("services:\n  moonraker_url: http://192.0.2.10:7125\n")
+    with pytest.raises(settings.SettingsError, match="not moved for you") as err:
+        settings.load(home=HOME, local=local, environ={"PRINT_HANDY_USER_CONFIG": str(user)})
+    message = str(err.value)
+    assert f"[services] moonraker_url in {user}" in message
+    assert local.read_text() == ROSTER_ONE
+    assert "moonraker_url" in user.read_text()
+
+
 # ---------------------------------------------------------------------- hardware seed
 
 def test_seed_hardware_record_creates_a_minimal_truthful_record(tmp_path, monkeypatch):
