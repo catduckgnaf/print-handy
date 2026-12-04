@@ -127,7 +127,10 @@ until `apply` at the review step.
    settings file (a legacy single-printer file is converted into the roster first; the
    printer you already run becomes entry 1 with its connection values unchanged; a
    timestamped backup of the file is always kept, and the rewrite does not preserve
-   comments) and creates the new printer's first hardware record. No `chat_id` is written:
+   comments). A printer connection that still lives in the user settings file, or in
+   an environment variable, is not moved there. Apply is refused, both files are left
+   unchanged, and the message names the file or variable to edit by hand. Applying
+   also creates the new printer's first hardware record. No `chat_id` is written:
    the new printer serves the same shared channel under its name.
 
 Applying never restarts anything. Restart Print Handy afterwards to bring the new printer

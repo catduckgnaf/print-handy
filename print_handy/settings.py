@@ -1136,16 +1136,10 @@ _MIXED_ENV_DEFAULTED = (("PRINT_HANDY__BAMBU__LAN_ACCESS_CODE_ENV", "BAMBU_LAN_P
                         ("PRINT_HANDY__PRUSA__API_KEY_ENV", "PRUSA_LINK_API_KEY"))
 
 
-def _check_mixed_shape(extra, environ):
-    """Refuse a config that declares [[printers]] AND sets legacy per-printer locations.
-
-    Only the operator's own layers are checked — the local file and the
-    environment. The shipped defaults tree (config/home.yaml) always carries
-    legacy values; those are the base the roster replaces, not a second
-    roster. The refusal names every offending location.
-    """
+def _legacy_offenders(extra):
+    """Legacy per-printer keys set in one settings mapping, as ``[section] key``."""
     def section(name):
-        values = extra.get(name)
+        values = extra.get(name) if isinstance(extra, dict) else None
         return values if isinstance(values, dict) else {}
 
     offenders = []
@@ -1177,6 +1171,11 @@ def _check_mixed_shape(extra, environ):
         offenders.append("[elegoo_sdcp] host")
     if section("flashforge_stock").get("host"):
         offenders.append("[flashforge_stock] host")
+    return offenders
+
+
+def _env_legacy_offenders(environ):
+    offenders = []
     for name in _MIXED_ENV_NAMES:
         if environ.get(name):
             offenders.append(f"${name}")
@@ -1184,10 +1183,45 @@ def _check_mixed_shape(extra, environ):
         value = environ.get(name)
         if value and value != default:
             offenders.append(f"${name}")
+    return offenders
+
+
+def _same_path(left, right):
+    """True when two settings paths are the same file. A missing path is not the same as anything."""
+    if not left or not right:
+        return False
+    try:
+        return Path(left).resolve() == Path(right).resolve()
+    except OSError:
+        return os.path.abspath(left) == os.path.abspath(right)
+
+
+def _check_mixed_shape(extra, environ, sources=None):
+    """Refuse a config that declares [[printers]] AND sets legacy per-printer locations.
+
+    Only the operator's own layers are checked — the settings file, the user
+    settings file, and the environment. The shipped defaults tree
+    (config/home.yaml) always carries legacy values; those are the base the
+    roster replaces, not a second roster. The image's shipped docker config
+    is the same kind of base when the roster comes from the operator's file.
+
+    ``sources``, when given, is ``[(label, mapping), ...]`` so the refusal
+    names the file each key was read from. Print Handy does not rewrite those
+    files: a printer connection that still lives outside ``[[printers]]`` is a
+    break, not something loading or add-printer will migrate.
+    """
+    offenders = []
+    if sources is None:
+        offenders.extend(_legacy_offenders(extra))
+    else:
+        for label, layer in sources:
+            offenders.extend(f"{item} in {label}" for item in _legacy_offenders(layer))
+    offenders.extend(_env_legacy_offenders(environ or {}))
     if offenders:
-        raise SettingsError("[[printers]] is declared, so the legacy per-printer settings must be "
-                            "absent or empty; move these into the [[printers]] entry they belong to: "
-                            + ", ".join(offenders))
+        raise SettingsError(
+            "[[printers]] is declared, so the legacy per-printer settings are not used "
+            "and are not moved for you. Delete them where they are set and put the values "
+            "on the [[printers]] entry they belong to: " + ", ".join(offenders))
 
 
 # [vision] watch_source (#455): which route judges the camera watchdog's
@@ -2426,15 +2460,20 @@ def load(home=None, local=None, environ=None, user=None):
         _reject_toml(user)
     user_extra = _read(user) if user else {}
     shipped = bool(local) and Path(local).resolve() in SHIPPED_DOCKER_CONFIGS
-    operator = _merge({} if shipped else extra, user_extra)
     extra = _merge(extra, user_extra)
     declared = _merge(home_data, extra).get("printers")
     if declared is not None:
         # A declared roster replaces the legacy per-printer locations; setting both is refused
-        # with the offenders named (#333). Only the operator's layers are checked: home.yaml's
-        # own legacy values are the defaults base, not a second roster, and so are the image's
-        # shipped docker config's when the roster comes from the operator's own file.
-        _check_mixed_shape(operator, environ)
+        # with the offenders named, including which file holds each one (#333, #1987). Only the
+        # operator's layers are checked: home.yaml's own legacy values are the defaults base, not
+        # a second roster, and so are the image's shipped docker config's when the roster comes
+        # from the operator's own file. Keys are not migrated out of the user settings file.
+        sources = []
+        if local and not shipped:
+            sources.append((str(local), local_layer))
+        if user and not _same_path(local, user):
+            sources.append((str(user), user_extra))
+        _check_mixed_shape({}, environ, sources=sources)
     def pick(name):
         return (environ.get(f"PRINT_HANDY__PRINTER__{name.upper()}") or extra.get("printer", {}).get(name)
                 or home_data.get("printer", {}).get(name))
