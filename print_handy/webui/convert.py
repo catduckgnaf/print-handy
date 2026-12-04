@@ -214,7 +214,7 @@ def load_record(data, conversion_id):
     return record
 
 
-def _save_record(data, record) -> None:
+def save_record(data, record) -> None:
     folder = convert_root(data) / record["id"]
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / "record.json"
@@ -319,7 +319,7 @@ def convert_saved(data, source: Path, *, printer_id, quality, material):
     if printer is None:
         record["error"] = "That printer is not configured."
         record["error_kind"] = "printer"
-        _save_record(data, record)
+        save_record(data, record)
         return record
     record["printer_name"] = printer["name"]
     printer_model = settings.by_id(printer_id, data)["model"]
@@ -327,12 +327,12 @@ def convert_saved(data, source: Path, *, printer_id, quality, material):
     if reason:
         record["error"] = reason
         record["error_kind"] = "read"
-        _save_record(data, record)
+        save_record(data, record)
         return record
     if quality and quality not in LAYER_MM:
         record["error"] = "That quality preset is not one this page offers."
         record["error_kind"] = "quality"
-        _save_record(data, record)
+        save_record(data, record)
         return record
     if record["preserve_layout"]:
         from ..core.orca_adapter import _source_plate_count
@@ -342,7 +342,7 @@ def convert_saved(data, source: Path, *, printer_id, quality, material):
             logger.warning("convert: cannot inspect 3MF plates for %s", source.name, exc_info=True)
             record["error"] = "This 3MF cannot be read. Check the file or use the full workflow."
             record["error_kind"] = "read"
-            _save_record(data, record)
+            save_record(data, record)
             return record
         if plate_count > 1:
             return _multiple_plates(data, record)
@@ -355,7 +355,7 @@ def convert_saved(data, source: Path, *, printer_id, quality, material):
             "That printer has no saved setup to slice with. "
             + public_detail(exc)).strip()
         record["error_kind"] = "printer"
-        _save_record(data, record)
+        save_record(data, record)
         return record
     problem, chosen = match_material(state, material)
     if problem == "missing":
@@ -363,7 +363,7 @@ def convert_saved(data, source: Path, *, printer_id, quality, material):
             f"{record['material']} is not loaded on this printer. "
             "Leave material blank to use what is loaded, or load that material first.")
         record["error_kind"] = "material"
-        _save_record(data, record)
+        save_record(data, record)
         return record
     layer = LAYER_MM.get(quality or "")
     edits = {"layer_height": layer} if layer is not None else None
@@ -380,7 +380,7 @@ def convert_saved(data, source: Path, *, printer_id, quality, material):
         kind, sentence = classify_failure(exc)
         record["error"] = sentence
         record["error_kind"] = kind
-        _save_record(data, record)
+        save_record(data, record)
         return record
     try:
         row = _plate_row(slice_dir, output)
@@ -391,7 +391,7 @@ def convert_saved(data, source: Path, *, printer_id, quality, material):
     if not row:
         record["error"] = "The slicer failed. It finished without a print file."
         record["error_kind"] = "slicer"
-        _save_record(data, record)
+        save_record(data, record)
         return record
     provenance = provenance if isinstance(provenance, dict) else {}
     # Keep a private owning record for normal launch routing and launch checks.
@@ -414,14 +414,14 @@ def convert_saved(data, source: Path, *, printer_id, quality, material):
     record["cost"] = _cost_text(data, printer_id, record["grams"], record["seconds"])
     record["status"] = "ready"
     record["error"] = ""
-    _save_record(data, record)
+    save_record(data, record)
     return record
 
 
 def _multiple_plates(data, record):
     record["error"] = "This model needs more than one plate. Use the full workflow to slice and check each plate."
     record["error_kind"] = "plates"
-    _save_record(data, record)
+    save_record(data, record)
     return record
 
 
@@ -457,6 +457,15 @@ def ready_plate(record):
     plates = record.get("plates") or []
     return (record.get("status") == "ready" and len(plates) == 1
             and bool(plates[0].get("sha256")))
+
+
+# A send that reached the printer, or that nobody can confirm either way, is not repeated
+# from this page. Only a refusal (nothing started) may be tried again.
+_SEND_FINAL = ("sending", "started", "preparing", "unconfirmed")
+
+
+def send_blocked(record):
+    return ((record.get("send") or {}).get("outcome")) in _SEND_FINAL
 
 
 def plate_path(data, record, index):
@@ -536,6 +545,10 @@ def render_result(data, record, *, form_token, notice=None, error=None):
         parts.append(f'<p class="notice">{_esc(notice)}</p>')
     if error:
         parts.append(f'<p class="error">{_esc(error)}</p>')
+    sent = record.get("send") or {}
+    if sent.get("message") and not notice and not error:
+        css = "notice" if sent.get("kind") == "notice" else "error"
+        parts.append(f'<p class="{css}">{_esc(sent["message"])}</p>')
     title = _esc(record.get("filename") or "model")
     printer = _esc(record.get("printer_name") or record.get("printer_id") or "")
     if not ready_plate(record):
@@ -581,6 +594,11 @@ def render_result(data, record, *, form_token, notice=None, error=None):
             f'<p><a href="/convert/file/{conversion_id}/{row["index"]}">'
             f'Download plate {row["index"] + 1}</a> '
             f'({_esc(row["name"])})</p>')
+    if send_blocked(record):
+        parts.append('<p>This file was already sent from this page. To print it again, '
+                     '<a href="/convert">convert it again</a>.</p>')
+        return shell.page("Convert", "".join(parts), path="/convert",
+                          heading="Convert a model")
     parts.append(
         "<h3>Send to the printer</h3>"
         "<p>Nothing is sent unless you confirm. The printer's own safety "

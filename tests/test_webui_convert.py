@@ -299,8 +299,8 @@ class ConvertRouteTests(unittest.TestCase):
                 "POST", "/convert/send",
                 urlencode({"_csrf": token, "id": conversion_id, "confirm": "yes", "bed_clear": "yes"}),
                 {"Cookie": cookie, "Content-Type": "application/x-www-form-urlencoded"})
-        self.assertEqual(code, 200)
-        self.assertIn(b"print was started", raw)
+        self.assertEqual(code, 303)
+        self.assertIn(b"print was started", self.request("GET", f"/convert?id={conversion_id}", headers={"Cookie": cookie})[2])
         target = lock.call_args.args[0]
         with self.subTest(stage="slice"):
             self.assertEqual(getattr(slicer.call_args.kwargs.get("adapter"), "key", None), "flashforge.ad5m")
@@ -348,58 +348,115 @@ class ConvertRouteTests(unittest.TestCase):
                 self.assertNotIn("Download plate", page)
                 self.assertNotIn('action="/convert/send"', page)
 
-    def test_send_does_nothing_until_both_boxes_are_ticked(self):
-        cookie, csrf, _page = self.session()
-        code, headers, _body = self._post_file(cookie, csrf, "clip.stl", b"solid clip\n")
+    def _ready_conversion(self, cookie, csrf):
+        code, headers, _ = self._post_file(cookie, csrf, "clip.stl", b"solid clip\n")
         location, result = self._result(cookie, code, headers)
         match = re.search(r'name="_csrf" value="([^"]+)"', result)
         self.assertIsNotNone(match)
-        csrf = match.group(1)
-        conversion_id = location.split("id=", 1)[1]
+        return match.group(1), location.split("id=", 1)[1]
 
-        def post(**fields):
-            return self.request(
-                "POST", "/convert/send",
-                urlencode({"_csrf": csrf, "id": conversion_id, **fields}),
-                {"Cookie": cookie, "Content-Type": "application/x-www-form-urlencoded"})
+    def _send(self, cookie, csrf, conversion_id, **fields):
+        """POST /convert/send; returns the status, the Location header and the page after any redirect."""
+        code, headers, raw = self.request(
+            "POST", "/convert/send",
+            urlencode({"_csrf": csrf, "id": conversion_id, **fields}),
+            {"Cookie": cookie, "Content-Type": "application/x-www-form-urlencoded"})
+        location = headers.get("Location")
+        if code == 303:
+            _, _, raw = self.request("GET", location, headers={"Cookie": cookie})
+        return code, location, raw.decode()
 
-        code, _headers, raw = post()
+    def test_send_does_nothing_until_both_boxes_are_ticked(self):
+        cookie, csrf, _page = self.session()
+        csrf, conversion_id = self._ready_conversion(cookie, csrf)
+
+        code, _location, page = self._send(cookie, csrf, conversion_id)
         self.assertEqual(code, 200)
-        self.assertIn("Nothing was sent", raw.decode())
+        self.assertIn("Nothing was sent", page)
         self.send.assert_not_called()
 
-        code, _headers, raw = post(confirm="yes")
+        code, _location, page = self._send(cookie, csrf, conversion_id, confirm="yes")
         self.assertEqual(code, 200)
-        self.assertIn("bed is clear", raw.decode())
+        self.assertIn("bed is clear", page)
         self.send.assert_not_called()
 
         self.send.return_value = {"started": True, "phase": start_truth.PHASE_EXECUTING}
-        code, _headers, raw = post(confirm="yes", bed_clear="yes")
-        self.assertEqual(code, 200)
-        self.assertIn("Sent.", raw.decode())
+        code, location, page = self._send(cookie, csrf, conversion_id, confirm="yes", bed_clear="yes")
+        self.assertEqual(code, 303)
+        self.assertEqual(location, f"/convert?id={conversion_id}")
+        self.assertIn("Sent.", page)
         self.send.assert_called_once()
         sent_path, sent_kwargs = self.send.call_args[0][0], self.send.call_args[1]
         self.assertTrue(str(sent_path).endswith("plate_1.gcode"))
         self.assertEqual(sent_kwargs, {"bed_clear": file_sha256(sent_path)})
 
+    def test_each_send_outcome_is_saved_and_named(self):
+        cookie, csrf, _page = self.session()
         for phase, started, expected in (
             (start_truth.PHASE_PREPARING, True, "preparing"),
             (start_truth.PHASE_AWAITING, False, "could not confirm"),
             (start_truth.PHASE_UNRESOLVED, False, "could not confirm"),
         ):
             with self.subTest(phase=phase):
+                self.send.reset_mock(return_value=True, side_effect=True)
+                token, conversion_id = self._ready_conversion(cookie, csrf)
                 self.send.return_value = {"started": started, "phase": phase}
-                code, _, raw = post(confirm="yes", bed_clear="yes")
-                self.assertEqual(code, 200)
-                self.assertIn(expected, raw.decode())
-                self.assertNotIn("the print was started", raw.decode())
+                code, _, page = self._send(cookie, token, conversion_id, confirm="yes", bed_clear="yes")
+                self.assertEqual(code, 303)
+                self.assertIn(expected, page)
+                self.assertNotIn("the print was started", page)
+                self.assertNotIn('action="/convert/send"', page)
+                saved = convert.load_record(self.data, conversion_id)
+                self.assertIn(saved["send"]["outcome"], ("preparing", "unconfirmed"))
 
+    def test_a_reload_or_second_post_does_not_send_the_same_plate_again(self):
+        cookie, csrf, _page = self.session()
+        token, conversion_id = self._ready_conversion(cookie, csrf)
+        self.send.return_value = {"started": True, "phase": start_truth.PHASE_EXECUTING}
+        code, location, page = self._send(cookie, token, conversion_id, confirm="yes", bed_clear="yes")
+        self.assertEqual(code, 303)
+        self.assertIn("Sent.", page)
+        self.assertNotIn('action="/convert/send"', page)
+        self.assertEqual(convert.load_record(self.data, conversion_id)["send"]["outcome"], "started")
+        # Reloading the result page is a GET and sends nothing.
+        code, _, raw = self.request("GET", location, headers={"Cookie": cookie})
+        self.assertEqual(code, 200)
+        self.assertIn("Sent.", raw.decode())
+        # Posting the same confirmed form again (a resubmit or a second tab) is not repeated.
+        code, _, page = self._send(cookie, token, conversion_id, confirm="yes", bed_clear="yes")
+        self.assertEqual(code, 303)
+        self.assertIn("already sent", page)
+        self.send.assert_called_once()
+
+    def test_a_refused_send_is_saved_and_may_be_tried_again(self):
+        cookie, csrf, _page = self.session()
+        token, conversion_id = self._ready_conversion(cookie, csrf)
         self.send.side_effect = SystemExit("REFUSED: the printer is busy")
-        code, _headers, raw = post(confirm="yes", bed_clear="yes")
-        page = raw.decode()
+        code, _, page = self._send(cookie, token, conversion_id, confirm="yes", bed_clear="yes")
+        self.assertEqual(code, 303)
         self.assertIn("was not started", page)
         self.assertIn("printer is busy", page)
         self.assertNotIn("Sent.", page)
+        self.assertEqual(convert.load_record(self.data, conversion_id)["send"]["outcome"], "refused")
+        self.assertIn('action="/convert/send"', page)
+        self.send.side_effect = None
+        self.send.return_value = {"started": True, "phase": start_truth.PHASE_EXECUTING}
+        code, _, page = self._send(cookie, token, conversion_id, confirm="yes", bed_clear="yes")
+        self.assertIn("Sent.", page)
+        self.assertEqual(self.send.call_count, 2)
+
+    def test_a_send_that_raises_is_saved_as_unconfirmed_and_not_repeated(self):
+        cookie, csrf, _page = self.session()
+        token, conversion_id = self._ready_conversion(cookie, csrf)
+        self.send.side_effect = RuntimeError("boom")
+        code, _, page = self._send(cookie, token, conversion_id, confirm="yes", bed_clear="yes")
+        self.assertEqual(code, 303)
+        self.assertIn("Could not confirm a start", page)
+        self.assertNotIn("boom", page)
+        self.assertEqual(convert.load_record(self.data, conversion_id)["send"]["outcome"], "unconfirmed")
+        code, _, page = self._send(cookie, token, conversion_id, confirm="yes", bed_clear="yes")
+        self.assertIn("already sent", page)
+        self.send.assert_called_once()
 
 
 class ConvertHelperTests(unittest.TestCase):

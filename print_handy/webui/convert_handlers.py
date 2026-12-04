@@ -8,6 +8,7 @@ does nothing unless the confirm box is ticked.
 from __future__ import annotations
 
 import logging
+import threading
 from urllib.parse import parse_qs, urlparse
 
 from ..core import start_truth
@@ -94,6 +95,15 @@ def convert_file_route(handler, rest):
     handler._send_file(path, content_type, headers=headers)
 
 
+_SEND_LOCK = threading.Lock()
+
+
+def _remember_send(data, record, outcome, kind, message):
+    """Save what a send attempt did, so a reload shows it instead of sending again."""
+    record["send"] = {"outcome": outcome, "kind": kind, "message": message}
+    convert_module.save_record(data, record)
+
+
 def convert_send_post(handler, form):
     data = handler.server.settings_data
     conversion_id = _field(form, "id").strip()
@@ -101,11 +111,12 @@ def convert_send_post(handler, form):
     if record is None or not convert_module.ready_plate(record):
         handler._html_refusal(404, "that conversion is not ready to send", "/convert")
         return
-    token = handler._form_token()
+    back = f"/convert?id={conversion_id}"
 
-    def show(error=None, notice=None):
+    def show(error=None):
+        # Nothing was attempted: the page renders in place and a reload sends nothing.
         handler._send(200, convert_module.render_result(
-            data, record, form_token=token, error=error, notice=notice),
+            data, record, form_token=handler._form_token(), error=error),
             "text/html; charset=utf-8")
 
     if _field(form, "confirm") != "yes":
@@ -118,30 +129,47 @@ def convert_send_post(handler, form):
     if raw != "0":
         show(error="Nothing was sent. Pick a plate from this conversion.")
         return
-    path = convert_module.plate_path(data, record, 0)
-    if path is None:
-        show(error="Nothing was sent. That plate is missing or has changed. Convert the model again.")
-        return
-    try:
-        outcome = convert_module.send_to_printer(path, bed_clear=record["plates"][0]["sha256"])
-    except SystemExit as exc:
-        logger.info("convert: send refused: %s", exc)
-        detail = convert_module.public_detail(exc)
-        if detail.startswith("REFUSED:"):
-            show(error="The printer was not started. " + detail)
+    with _SEND_LOCK:
+        # Reload under the lock: a second post of the same form must see the first one.
+        record = convert_module.load_record(data, conversion_id) or record
+        if convert_module.send_blocked(record):
+            handler._redirect(back)
+            return
+        path = convert_module.plate_path(data, record, 0)
+        if path is None:
+            show(error="Nothing was sent. That plate is missing or has changed. Convert the model again.")
+            return
+        # Marked before the start is attempted, so a crash or a second tab cannot repeat it.
+        _remember_send(data, record, "sending", "error",
+                       "A send was started and not confirmed. Check the printer before converting again.")
+        try:
+            outcome = convert_module.send_to_printer(path, bed_clear=record["plates"][0]["sha256"])
+        except SystemExit as exc:
+            logger.info("convert: send refused: %s", exc)
+            detail = convert_module.public_detail(exc)
+            if detail.startswith("REFUSED:"):
+                _remember_send(data, record, "refused", "error", "The printer was not started. " + detail)
+            else:
+                _remember_send(data, record, "unconfirmed", "error",
+                               "Could not confirm a start. Check the printer before trying again. " + detail)
+            handler._redirect(back)
+            return
+        except Exception:
+            logger.exception("convert: send failed")
+            _remember_send(data, record, "unconfirmed", "error",
+                           "Could not confirm a start. Check the printer before trying again.")
+            handler._redirect(back)
+            return
+        outcome = outcome or {}
+        phase = outcome.get("phase")
+        if phase == start_truth.PHASE_PREPARING:
+            _remember_send(data, record, "preparing", "notice",
+                           "The printer accepted the request and is preparing to print.")
+        elif phase not in start_truth.PENDING_PHASES and outcome.get("started") is True:
+            _remember_send(data, record, "started", "notice",
+                           "Sent. The printer's safety checks passed and the print was started.")
         else:
-            show(error="Could not confirm a start. Check the printer before trying again. " + detail)
-        return
-    except Exception:
-        logger.exception("convert: send failed")
-        show(error="Could not confirm a start. Check the printer before trying again.")
-        return
-    outcome = outcome or {}
-    phase = outcome.get("phase")
-    if phase == start_truth.PHASE_PREPARING:
-        show(notice="The printer accepted the request and is preparing to print.")
-    elif phase not in start_truth.PENDING_PHASES and outcome.get("started") is True:
-        show(notice="Sent. The printer's safety checks passed and the print was started.")
-    else:
-        show(error="The request was handled, but Print Handy could not confirm a start. "
-                   "Check the printer before trying again.")
+            _remember_send(data, record, "unconfirmed", "error",
+                           "The request was handled, but Print Handy could not confirm a start. "
+                           "Check the printer before trying again.")
+    handler._redirect(back)
