@@ -28,3 +28,14 @@ def test_footer_is_present_without_chrome_too():
 def test_footer_comes_after_the_page_body():
     out = shell.page("Status", "<p>marker-body</p>", path="/")
     assert out.index("marker-body") < out.index('<footer class="site-footer">')
+
+
+def test_footer_credits_printguard_and_oliver_bravery():
+    # #1965: the bundled PrintGuard Standard weights are AGPL-3.0-only with a
+    # Section 7(b) term asking that any legal notice the software displays
+    # credit PrintGuard and Oliver Bravery; the source offer is that notice.
+    for out in (shell.page("Status", "<p>body</p>", path="/"),
+                shell.page("log in", "<p>body</p>", path="/login", chrome=False)):
+        footer = out[out.index('<footer class="site-footer">'):]
+        assert 'href="https://github.com/oliverbravery/PrintGuard"' in footer
+        assert "PrintGuard</a> Standard model by Oliver Bravery" in footer

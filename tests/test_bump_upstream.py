@@ -22,6 +22,7 @@ import json
 import sys
 import tempfile
 import unittest
+import urllib.error
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -1844,6 +1845,7 @@ class OrcaProfileDatabase(unittest.TestCase):
 class PrintGuardBumpTests(unittest.TestCase):
     VALID_META = {
         "name": "Standard",
+        "license": "AGPL-3.0-only OR LicenseRef-PrintGuard-Commercial",
         "output": "probability",
         "input": {"layout": "NCHW", "shape": [1, 3, 224, 224], "dtype": "float32"},
         "preprocessing": {
@@ -1875,42 +1877,87 @@ class PrintGuardBumpTests(unittest.TestCase):
         with self.assertRaises(bump.BumpError):
             bump.verify_printguard_metadata(bad_shape)
 
-    def test_plan_printguard_updates_all_pinned_surfaces(self):
+    def _printguard_tree(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
-        for rel in (bump.PRINTGUARD_FILE, "Dockerfile", bump.DOC_COMPONENTS, bump.DOC_SETTINGS):
+        for rel in (bump.PRINTGUARD_FILE, "Dockerfile", bump.DOC_COMPONENTS, bump.DOC_SETTINGS,
+                    "NOTICE", bump.PRINTGUARD_LICENSE_COPY):
             dst = root / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_text((ROOT / rel).read_text(encoding="utf-8"), encoding="utf-8")
+        return root
 
-        new_commit = "f" * 40
-        new_weights = b"new-printguard-onnx-weights"
-        expected_sha = bump.hashlib.sha256(new_weights).hexdigest()
-        meta_url = f"https://raw.githubusercontent.com/{bump.PRINTGUARD_REPO}/{new_commit}/{bump.PRINTGUARD_META_PATH}"
-        model_url = f"https://raw.githubusercontent.com/{bump.PRINTGUARD_REPO}/{new_commit}/{bump.PRINTGUARD_MODEL_PATH}"
+    def _printguard_api(self, new_commit, new_weights, meta, licence):
+        base = f"https://raw.githubusercontent.com/{bump.PRINTGUARD_REPO}/{new_commit}/"
 
         class FakeApi:
             def get_latest_release(self, repo):
-                return make_release("3.0.2", age_days=10)
+                return make_release("3.2.0", age_days=10)
 
             def resolve_tag_commit(self, repo, tag):
                 return new_commit
 
             def download(self, url):
-                if url == meta_url:
-                    return json.dumps(PrintGuardBumpTests.VALID_META).encode("utf-8")
-                if url == model_url:
+                if url == base + bump.PRINTGUARD_META_PATH:
+                    return json.dumps(meta).encode("utf-8")
+                if url == base + bump.PRINTGUARD_MODEL_PATH:
                     return new_weights
+                if url == base + bump.PRINTGUARD_LICENSE_PATH:
+                    if licence is None:
+                        raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
+                    return licence.encode("utf-8")
                 raise AssertionError(f"unexpected download URL: {url}")
 
-        plan = bump.plan_printguard(root, FakeApi(), NOW)
+        return FakeApi()
+
+    def test_plan_printguard_updates_all_pinned_surfaces(self):
+        root = self._printguard_tree()
+        new_commit = "f" * 40
+        new_weights = b"new-printguard-onnx-weights"
+        expected_sha = bump.hashlib.sha256(new_weights).hexdigest()
+        model_url = f"https://raw.githubusercontent.com/{bump.PRINTGUARD_REPO}/{new_commit}/{bump.PRINTGUARD_MODEL_PATH}"
+        licence = (ROOT / bump.PRINTGUARD_LICENSE_COPY).read_text(encoding="utf-8")
+        api = self._printguard_api(new_commit, new_weights, self.VALID_META, licence)
+
+        plan = bump.plan_printguard(root, api, NOW)
         self.assertEqual(plan.action, "bump")
-        self.assertEqual(set(plan.files), {bump.PRINTGUARD_FILE, "Dockerfile", bump.DOC_COMPONENTS, bump.DOC_SETTINGS})
+        self.assertEqual(set(plan.files), {bump.PRINTGUARD_FILE, "Dockerfile", bump.DOC_COMPONENTS,
+                                           bump.DOC_SETTINGS, "NOTICE"})
+        self.assertTrue(any(line.startswith("License verified: AGPL-3.0-only OR ") for line in plan.provenance))
         plan.apply(root)
         updated_pin = bump.parse_printguard((root / bump.PRINTGUARD_FILE).read_text(encoding="utf-8"))
-        self.assertEqual(updated_pin, bump.PrintGuardPin("3.0.2", new_commit, expected_sha, len(new_weights)))
+        self.assertEqual(updated_pin, bump.PrintGuardPin("3.2.0", new_commit, expected_sha, len(new_weights)))
         self.assertIn(f"ADD --checksum=sha256:{expected_sha}", (root / "Dockerfile").read_text(encoding="utf-8"))
         self.assertIn(model_url, (root / "Dockerfile").read_text(encoding="utf-8"))
-        self.assertIn(f"`3.0.2`, commit `{new_commit[:8]}…`", (root / bump.DOC_COMPONENTS).read_text(encoding="utf-8"))
+        self.assertIn(f"`3.2.0`, commit `{new_commit[:8]}…`", (root / bump.DOC_COMPONENTS).read_text(encoding="utf-8"))
         self.assertIn(expected_sha, (root / bump.DOC_SETTINGS).read_text(encoding="utf-8"))
+        self.assertIn(f"release v3.2.0, commit {new_commit}", (root / "NOTICE").read_text(encoding="utf-8"))
+
+    def test_printguard_license_missing_changed_or_conflicting_stops_for_review(self):
+        # #1965: the weights are redistributed under AGPL-3.0-only only while
+        # upstream still offers exactly the pinned dual licence and the same
+        # models/LICENSE.md; any other case must stop the bump, not guess.
+        licence = (ROOT / bump.PRINTGUARD_LICENSE_COPY).read_text(encoding="utf-8")
+        no_field = {k: v for k, v in self.VALID_META.items() if k != "license"}
+        cases = {
+            "metadata declares no license": (no_field, licence),
+            "metadata license changed": (dict(self.VALID_META, license="LicenseRef-PrintGuard-Commercial"), licence),
+            "metadata relicensed to GPL": (dict(self.VALID_META, license="GPL-2.0-only"), licence),
+            "LICENSE.md missing": (self.VALID_META, None),
+            "LICENSE.md conflicts with metadata": (self.VALID_META, "All rights reserved.\n"),
+            "LICENSE.md changed": (self.VALID_META, licence + "\nNew term.\n"),
+        }
+        for name, (meta, text) in cases.items():
+            with self.subTest(name):
+                root = self._printguard_tree()
+                before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+                with self.assertRaisesRegex(bump.BumpError, "review"):
+                    bump.plan_printguard(root, self._printguard_api("f" * 40, b"w", meta, text), NOW)
+                self.assertEqual(before, {p: p.read_bytes() for p in root.rglob("*") if p.is_file()})
+
+    def test_vendored_printguard_license_matches_the_pinned_expression(self):
+        text = (ROOT / bump.PRINTGUARD_LICENSE_COPY).read_text(encoding="utf-8")
+        bump.verify_printguard_license(self.VALID_META, text, text)
+        self.assertIn("AGPL-3.0-only", text)
+        self.assertIn("Oliver Bravery", text)
