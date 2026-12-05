@@ -48,7 +48,7 @@ def _build_two_plate_two_color_3mf(path):
     """Build a redistributable CC0 2-plate, 2-color 3MF fixture under the checkout work dir."""
     return write_3mf(
         path,
-        items=[
+        shapes=[
             ("WhiteCap", 1, box(20, 20, 8), (40, 40)),
             ("BlackBase", 2, box(20, 20, 8), (90, 40)),
             ("Plate2Part", 1, box(20, 20, 8), (50, 50)),
@@ -235,6 +235,22 @@ def test_phase6_progress_timers_stop_after_terminal_and_cancel(monkeypatch):
         settled = (len(adapter.sent), len(adapter.message_edits))
         await asyncio.sleep(0.05)
         assert (len(adapter.sent), len(adapter.message_edits)) == settled
+
+        cancel_adapter = _PolicyAdapter([])
+        cancel_status = intake_fit_flow.FitStatus(cancel_adapter, src, {}, clock=clock)
+
+        async def cancelled_work():
+            await asyncio.Event().wait()
+
+        task = asyncio.create_task(cancel_status.run("checking plate", cancelled_work()))
+        await asyncio.sleep(0.03)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await cancel_status.finish("cancelled")
+        cancel_settled = (len(cancel_adapter.sent), len(cancel_adapter.message_edits))
+        await asyncio.sleep(0.05)
+        assert (len(cancel_adapter.sent), len(cancel_adapter.message_edits)) == cancel_settled
 
     asyncio.run(main())
 
