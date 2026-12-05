@@ -5,6 +5,7 @@ import json
 import struct
 import tempfile
 import threading
+import time
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -142,7 +143,8 @@ class SeededWebUI:
         return bytes(preview)
 
     def _seed_designs(self):
-        now = 1_795_277_000.0
+        # Keep seeded design sessions inside design.RETENTION_DAYS so browser smoke never expires them.
+        now = time.time()
         for number in range(1, 4):
             session_id = f"seeded-design-{number:06d}"
             folder = design.sessions_root(self.cache) / session_id
