@@ -210,7 +210,13 @@ def test_start_progress_watcher_stops_after_completion_or_cancel(tmp_path, monke
 
 def test_replayed_start_claim_does_not_relaunch_and_listener_posts_once(env, tmp_path, monkeypatch):  # noqa: F811
     """One confirmed start launches once, refuses a replayed claim, and yields at most one start post."""
-    # 1. Prepared intake starts once on confirmation.
+    # 1. Replace env's print-now-stub with a logging stub so any real subprocess launch is recorded.
+    stub = env.tmp / "print-now-stub"
+    launch_log = tmp_path / "launch.log"
+    stub.write_text(f'#!/bin/sh\necho "launched:$2" >> "{launch_log}"\necho "started $2"\n')
+    stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
+
+    # Prepared intake starts once on confirmation (calling the logging stub once).
     event = S(
         source=S(chat_id="c1", thread_id=None, user_id="u"),
         message_id="m-dedup",
@@ -219,15 +225,12 @@ def test_replayed_start_claim_does_not_relaunch_and_listener_posts_once(env, tmp
     adapter = Adapter([2, 0, 0])
     asyncio.run(prepared_intake.prepare_link(event, adapter, state(), env.root, timeout=1))
     assert len(env.starts) == 1
+    assert len(launch_log.read_text(encoding="utf-8").splitlines()) == 1
 
     # 2. Replayed start claim / reconnect re-delivery of the same confirmed artifact is refused without relaunch.
-    stub = tmp_path / "print-now-stub"
-    relaunch_marker = tmp_path / "relaunch.marker"
-    stub.write_text(f'#!/bin/sh\ntouch "{relaunch_marker}"\necho "started $2"\n')
-    stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
-    ok2, detail2 = asyncio.run(print_next.start(env.starts[0], model_job=stub))
+    ok2, detail2 = asyncio.run(print_next.start(env.starts[0]))
     assert ok2 is False and "already started" in detail2
-    assert not relaunch_marker.exists()
+    assert len(launch_log.read_text(encoding="utf-8").splitlines()) == 1
 
     # 3. Listener suppresses start_message when print-now start claim is active and deduplicates reconnects.
     claims_file = tmp_path / "start_claims.json"
