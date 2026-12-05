@@ -171,7 +171,7 @@ def test_help_menu_lists_the_rest():
 # ------------------------------------------------------------- /print-status
 
 def _status(state="printing", **over):
-    st = {"state": state, "filename": "benchy.gcode", "layer": 42, "total_layer": 100,
+    st = {"state": state, "filename": "benchy.gcode", "job_id": "job-1", "layer": 42, "total_layer": 100,
           "progress": 0.42, "print_duration": 3600, "hotend_c": 210.4, "bed_c": 60.2,
           "hotend_target_c": 210, "bed_target_c": 60, "camera_image_path": None}
     st.update(over)
@@ -274,8 +274,8 @@ def test_print_status_stale_stop_does_not_act_on_a_later_print_of_the_same_file(
         return await task
 
     from print_handy import printer_control
-    paused = _status(state="paused", print_duration=4800)
-    later = _status(state="printing", print_duration=12)
+    paused = _status(state="paused", job_id="job-1", print_duration=4800)
+    later = _status(state="printing", job_id="job-2", print_duration=12)
     reads = iter([paused, later, later])
     with mock.patch.object(print_stop, "status", side_effect=lambda *a, **k: next(reads)), \
             mock.patch.object(printer_control.PrinterControl, "cancel") as cancel, \
@@ -287,21 +287,64 @@ def test_print_status_stale_stop_does_not_act_on_a_later_print_of_the_same_file(
     assert any("earlier print" in text and "Nothing sent" in text for text in discord.sent)
 
 
-def test_print_status_refuses_job_continuity_when_duration_is_missing():
-    asked = _status(state="printing", print_duration=None)
-    current = _status(state="printing", print_duration=None)
-    asked.pop("print_duration")
-    current.pop("print_duration")
+def test_print_status_stop_refuses_later_same_file_print_with_greater_duration(cfg):
+    """A delayed Stop must not cancel a later same-file print whose duration caught up."""
+    discord, core = make(cfg, auto=False)
+    answers = iter(["Stop", "Stop the print"])
 
+    async def flow():
+        task = asyncio.create_task(core.handle_message(discord.message("/print-status")))
+        for _ in range(400):
+            message = discord.last_question()
+            if message is not None:
+                from print_handy.bot.adapter import parse_custom_id
+                from print_handy.core import prompts
+                buttons = discord.prompt_buttons(message)
+                fresh = [(t, c) for t, c in buttons
+                         if prompts.is_open(parse_custom_id(c)[0])]
+                if fresh:
+                    want = next(answers)
+                    _label, custom_id = next((t, c) for t, c in fresh if t == want)
+                    await discord.press(message, custom_id)
+                    if want == "Stop the print":
+                        break
+            await asyncio.sleep(0.01)
+        return await task
+
+    from print_handy import printer_control
+    first = _status(state="printing", job_id="job-1", print_duration=10)
+    later_higher = _status(state="printing", job_id="job-2", print_duration=20)
+    reads = iter([first, later_higher])
+    with mock.patch.object(print_stop, "status", side_effect=lambda *a, **k: next(reads)), \
+            mock.patch.object(printer_control.PrinterControl, "cancel") as cancel:
+        out = run(flow())
+    assert out == {"action": "skip", "reason": "print status prompt stale"}
+    cancel.assert_not_called()
+    assert any("earlier print" in text and "Nothing sent" in text for text in discord.sent)
+
+
+def test_print_status_fails_closed_when_job_identity_is_unavailable():
+    asked = _status(state="printing", job_id=None, print_duration=10)
+    current = _status(state="printing", job_id=None, print_duration=20)
     assert not print_status._still_the_asked_job(asked, current)
-    assert "earlier print" in print_status._stale_status_prompt(asked, current, "Stop")
+    msg = print_status._stale_status_prompt(asked, current, "Stop")
+    assert msg and "Nothing sent" in msg and "active print instance" in msg
+
+    asked_no_dur = _status(state="printing", job_id="job-1", print_duration=None)
+    current_no_dur = _status(state="printing", job_id="job-1", print_duration=None)
+    assert print_status._still_the_asked_job(asked_no_dur, current_no_dur)
+    assert print_status._stale_status_prompt(asked_no_dur, current_no_dur, "Stop") is None
 
 
 def test_print_status_refuses_later_paused_print_with_different_duration_or_identity():
-    asked = _status(state="paused", print_duration=4800)
-    later_higher = _status(state="paused", print_duration=5000)
+    asked = _status(state="paused", job_id="job-1", print_duration=4800)
+    later_higher = _status(state="paused", job_id="job-1", print_duration=5000)
     assert not print_status._still_the_asked_job(asked, later_higher)
     assert "earlier print" in print_status._stale_status_prompt(asked, later_higher, "Resume")
+
+    later_running = _status(state="printing", job_id="job-2", print_duration=5000)
+    assert not print_status._still_the_asked_job(asked, later_running)
+    assert "earlier print" in print_status._stale_status_prompt(asked, later_running, "Stop")
 
     asked_id = _status(state="paused", print_duration=4800, identity="job-1")
     later_same_dur = _status(state="paused", print_duration=4800, identity="job-2")

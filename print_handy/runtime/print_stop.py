@@ -9,12 +9,14 @@ behind "Stopped". Nothing is sent to turn it off; the operator decides.
 
 from __future__ import annotations
 
+import logging
 import time
 from typing import Any
 
 from .. import moonraker
 from . import _config
 
+logger = logging.getLogger(__name__)
 BASE = _config.moonraker_url()
 ACTIVE = ("printing", "paused")
 STOP_LABEL = "Stop print now"
@@ -178,6 +180,40 @@ def _unconnected_text(adapter) -> str:
             "Stop it on the printer itself. Nothing sent.")
 
 
+def _copy_job_identity(target: dict[str, Any], source: dict[str, Any] | None) -> None:
+    """Preserve any non-empty per-job identifier from ``source`` on ``target``."""
+    for key in ("identity", "job_id"):
+        value = (source or {}).get(key)
+        if value is not None and not isinstance(value, bool):
+            text = str(value).strip()
+            if text:
+                target[key] = text
+
+
+def _moonraker_job_id(filename: str, printer_id: str | None) -> str | None:
+    """Moonraker's active history job_id (or start stamp) for ``filename``, or None."""
+    if not filename:
+        return None
+    try:
+        hist = _send("/server/history/list?limit=1&order=desc", timeout=5, printer_id=printer_id)
+    except Exception as exc:
+        logger.debug("moonraker active job_id lookup failed: %s", exc)
+        return None
+    jobs = ((hist or {}).get("result") or {}).get("jobs") or []
+    if not jobs or not isinstance(jobs[0], dict):
+        return None
+    job = jobs[0]
+    if job.get("status") != "in_progress" or str(job.get("filename") or "") != filename:
+        return None
+    raw_id = job.get("job_id")
+    if raw_id is not None and not isinstance(raw_id, bool) and str(raw_id).strip():
+        return str(raw_id).strip()
+    started = job.get("start_time")
+    if started is not None and not isinstance(started, bool):
+        return f"start:{started}"
+    return None
+
+
 def status(printer_id: str | None = None, *, camera: bool = True) -> dict[str, Any]:
     """state, filename, layer, total_layer, progress (0..1), print_duration.
 
@@ -189,9 +225,11 @@ def status(printer_id: str | None = None, *, camera: bool = True) -> dict[str, A
         control, family_adapter = _family(printer_id)
         if control is not None:
             live = control.status()
-            return {"state": str(live.get("state") or "unknown"), "filename": live.get("filename") or "",
-                    "layer": live.get("layer"), "total_layer": live.get("total_layer"),
-                    "progress": live.get("progress"), "print_duration": live.get("print_duration")}
+            st = {"state": str(live.get("state") or "unknown"), "filename": live.get("filename") or "",
+                  "layer": live.get("layer"), "total_layer": live.get("total_layer"),
+                  "progress": live.get("progress"), "print_duration": live.get("print_duration")}
+            _copy_job_identity(st, live)
+            return st
         if family_adapter is not None:
             return {"state": NO_CONTROL, "filename": "", "layer": None, "total_layer": None,
                     "progress": None, "print_duration": None}
@@ -202,6 +240,7 @@ def status(printer_id: str | None = None, *, camera: bool = True) -> dict[str, A
         st = {"state": str(live.get("state") or "unknown"), "filename": live.get("filename") or "",
               "layer": live.get("layer"), "total_layer": live.get("total_layer"),
               "progress": live.get("progress"), "print_duration": None}
+        _copy_job_identity(st, live)
         # Camera parity (#294): a status read also tries the printer's camera.
         # Best-effort — the outcome rides along as a saved frame path or a plain
         # note, and a camera problem never fails the status read itself.
@@ -220,10 +259,15 @@ def status(printer_id: str | None = None, *, camera: bool = True) -> dict[str, A
     s = (data.get("result") or {}).get("status") or {}
     ps = s.get("print_stats") or {}
     info = ps.get("info") or {}
-    return {"state": str(ps.get("state") or "unknown"), "filename": ps.get("filename") or "",
-            "layer": info.get("current_layer"), "total_layer": info.get("total_layer"),
-            "progress": (s.get("virtual_sdcard") or {}).get("progress"),
-            "print_duration": ps.get("print_duration")}
+    st = {"state": str(ps.get("state") or "unknown"), "filename": ps.get("filename") or "",
+          "layer": info.get("current_layer"), "total_layer": info.get("total_layer"),
+          "progress": (s.get("virtual_sdcard") or {}).get("progress"),
+          "print_duration": ps.get("print_duration")}
+    if st["state"] in ACTIVE and st["filename"]:
+        job_id = _moonraker_job_id(st["filename"], printer_id)
+        if job_id:
+            st["job_id"] = job_id
+    return st
 
 
 def _target(value):

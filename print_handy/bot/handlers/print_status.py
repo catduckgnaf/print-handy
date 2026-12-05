@@ -196,28 +196,40 @@ def _duration_s(status):
     return float(value)
 
 
-def _still_the_asked_job(asked, now):
-    """True when ``now`` is still the job the prompt was asked about.
+def _job_identity(status):
+    """Per-print identifier from a status snapshot, or '' when unavailable."""
+    for key in ("identity", "job_id"):
+        value = (status or {}).get(key)
+        if value is not None and not isinstance(value, bool):
+            text = str(value).strip()
+            if text:
+                return text
+    return ""
 
-    A later print of the same file resets print_duration (or pauses at a
-    different duration). Filename alone is not enough: Pause, Resume and
-    Stop must not act on that later print.
+
+def _still_the_asked_job(asked, now):
+    """True when ``now`` is still the exact job instance the prompt asked about.
+
+    Filename and nondecreasing duration cannot distinguish a later print of
+    the same file once its duration catches up. Require a matching per-job
+    identifier on both snapshots (failing closed when none is available),
+    and still reject duration resets or paused-state drift when durations
+    are present.
     """
-    if str(asked.get("filename") or "") != str(now.get("filename") or ""):
+    asked_file = str((asked or {}).get("filename") or "")
+    now_file = str((now or {}).get("filename") or "")
+    if not asked_file or asked_file != now_file:
         return False
-    asked_id = str(asked.get("identity") or asked.get("job_id") or "").strip()
-    now_id = str(now.get("identity") or now.get("job_id") or "").strip()
-    if asked_id and now_id and asked_id != now_id:
+    asked_id = _job_identity(asked)
+    now_id = _job_identity(now)
+    if not asked_id or not now_id or asked_id != now_id:
         return False
     then_s, now_s = _duration_s(asked), _duration_s(now)
-    # Without durations there is no reliable identity across snapshots. A
-    # later print can have the same filename and state, so fail closed.
-    if then_s is None or now_s is None:
-        return False
-    if now_s + 1 < then_s:
-        return False
-    if asked.get("state") == "paused" and now.get("state") == "paused" and 1 < abs(now_s - then_s):
-        return False
+    if then_s is not None and now_s is not None:
+        if now_s + 1 < then_s:
+            return False
+        if asked.get("state") == "paused" and now.get("state") == "paused" and 1 < abs(now_s - then_s):
+            return False
     return True
 
 
@@ -225,6 +237,10 @@ def _stale_status_prompt(asked, now, answer):
     """Why a print-status button must not act, or None when it still may."""
     if not _still_the_asked_job(asked, now):
         state = now.get("state") or "unknown"
+        asked_file = str((asked or {}).get("filename") or "")
+        now_file = str((now or {}).get("filename") or "")
+        if asked_file and asked_file == now_file and (not _job_identity(asked) or not _job_identity(now)):
+            return f"Could not verify the active print instance (printer is {state}). Nothing sent."
         return (f"That question was for an earlier print. The printer is now {state}. "
                 "Nothing sent.")
     if answer == "Resume" and now.get("state") != "paused":

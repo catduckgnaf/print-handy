@@ -430,3 +430,50 @@ def test_1147_family_cancel_reports_a_heater_its_status_still_shows_on(monkeypat
     sent, text = print_stop.cancel("part.gcode", wait_s=5, printer_id="shelf")
     assert sent and "the bed heater is still set to 90 C" in text
     adapter.control.assert_called_once_with("stop")
+
+
+
+def test_moonraker_status_attaches_matching_in_progress_history_job_id(monkeypatch):
+    monkeypatch.setattr(print_stop, "_lan_adapter", lambda *a: None)
+    monkeypatch.setattr(print_stop, "_family", lambda *a: (None, None))
+
+    def fake_send(path, **kw):
+        if path.startswith("/printer/objects/query"):
+            return {"result": {"status": {"print_stats": {"state": "printing", "filename": "benchy.gcode",
+                                                          "print_duration": 10.0, "info": {}},
+                                          "virtual_sdcard": {"progress": 0.1}}}}
+        if path.startswith("/server/history/list"):
+            return {"result": {"jobs": [{"job_id": "00002A", "status": "in_progress",
+                                         "filename": "benchy.gcode", "start_time": 1234.5}]}}
+        raise AssertionError(path)
+
+    with mock.patch.object(print_stop, "_send", side_effect=fake_send):
+        now = print_stop.status()
+    assert now["job_id"] == "00002A"
+
+
+def test_moonraker_status_omits_job_id_when_history_unavailable_or_mismatched(monkeypatch):
+    monkeypatch.setattr(print_stop, "_lan_adapter", lambda *a: None)
+    monkeypatch.setattr(print_stop, "_family", lambda *a: (None, None))
+
+    def mismatched_send(path, **kw):
+        if path.startswith("/printer/objects/query"):
+            return {"result": {"status": {"print_stats": {"state": "printing", "filename": "benchy.gcode",
+                                                          "print_duration": 10.0, "info": {}},
+                                          "virtual_sdcard": {"progress": 0.1}}}}
+        return {"result": {"jobs": [{"job_id": "000029", "status": "completed", "filename": "benchy.gcode"}]}}
+
+    with mock.patch.object(print_stop, "_send", side_effect=mismatched_send):
+        now = print_stop.status()
+    assert "job_id" not in now
+
+
+def test_family_status_forwards_adapter_job_id(monkeypatch):
+    from print_handy.runtime import family_control
+    monkeypatch.setattr(print_stop, "_lan_adapter", lambda *a: None)
+    adapter = mock.Mock(connection="prusalink", transport="prusalink")
+    adapter.client.return_value.snapshot.return_value = {}
+    adapter.normalize_status.return_value = {"state": "printing", "filename": "part.gcode", "job_id": 77}
+    monkeypatch.setattr(family_control, "adapter_for", lambda printer_id=None: adapter)
+    now = print_stop.status("prusa")
+    assert now["job_id"] == "77"
