@@ -477,3 +477,27 @@ def test_family_status_forwards_adapter_job_id(monkeypatch):
     monkeypatch.setattr(family_control, "adapter_for", lambda printer_id=None: adapter)
     now = print_stop.status("prusa")
     assert now["job_id"] == "77"
+
+
+def test_moonraker_status_omits_job_id_when_the_job_changes_between_reads(monkeypatch):
+    """Review of #1996: print_stats and history are separate requests. A later
+    same-file job starting between them must not lend its id to the status."""
+    monkeypatch.setattr(print_stop, "_lan_adapter", lambda *a: None)
+    monkeypatch.setattr(print_stop, "_family", lambda *a: (None, None))
+    history = iter([
+        {"result": {"jobs": [{"job_id": "00002A", "status": "in_progress", "filename": "benchy.gcode"}]}},
+        {"result": {"jobs": [{"job_id": "00002B", "status": "in_progress", "filename": "benchy.gcode"}]}},
+    ])
+
+    def fake_send(path, **kw):
+        if path.startswith("/printer/objects/query"):
+            return {"result": {"status": {"print_stats": {"state": "printing", "filename": "benchy.gcode",
+                                                          "print_duration": 10.0, "info": {}},
+                                          "virtual_sdcard": {"progress": 0.1}}}}
+        if path.startswith("/server/history/list"):
+            return next(history)
+        raise AssertionError(path)
+
+    with mock.patch.object(print_stop, "_send", side_effect=fake_send):
+        now = print_stop.status()
+    assert "job_id" not in now

@@ -255,6 +255,36 @@ def _stale_status_prompt(asked, now, answer):
     return None
 
 
+def _act_if_same_job(pid, asked, answer, act):
+    """Re-read, check the prompt still names the asked job, then act, all under the
+    printer's control lock. Returns (skip reason or None, reply text).
+
+    Every Print Handy start (print_now) holds the same interprocess control
+    lock, so no Print Handy start can land between this check and the send.
+    A start needs an idle printer, and the check requires the asked job to
+    still be active, so a different job cannot be running at the send unless
+    the asked job ends and another starts in that window from outside Print
+    Handy. A lock held by another control action refuses instead of waiting.
+    """
+    from print_handy.runtime import print_control, print_stop
+    lock = print_control._lock_for(_real_printer_id(pid))
+    if not lock.acquire(blocking=False):
+        return ('print status control busy',
+                'Another printer control action is in flight. Nothing sent.')
+    try:
+        try:
+            fresh = print_stop.status(**_pkw(pid))
+        except Exception:
+            logger.exception('/print-status could not re-read the printer')
+            return 'print status read failed', 'Could not read the printer right now. Nothing sent.'
+        stale = _stale_status_prompt(asked, fresh, answer)
+        if stale:
+            return 'print status prompt stale', stale
+        return None, act()
+    finally:
+        lock.release()
+
+
 def _resume(control, filename):
     """One resume for the confirmed paused file, through the service (as /print-resume)."""
     return control.resume(filename)[1]
@@ -335,45 +365,29 @@ async def print_status_dispatch(event, gateway, **kwargs):
         question = f'Resume or stop {filename or "this print"}?'
     answer = await _ask(adapter, source, metadata, live_key, question, choices)
     if answer in ('Pause', 'Resume'):
-        try:
-            fresh = await asyncio.to_thread(print_stop.status, **_pkw(pid))
-        except Exception:
-            logger.exception('/print-status could not re-read the printer')
-            await adapter.send(chat_id=source.chat_id, metadata=metadata,
-                               content='Could not read the printer right now. Nothing sent.')
-            return {'action': 'skip', 'reason': 'print status read failed'}
-        stale = _stale_status_prompt(asked, fresh, answer)
-        if stale:
-            await adapter.send(chat_id=source.chat_id, metadata=metadata, content=stale)
-            return {'action': 'skip', 'reason': 'print status prompt stale'}
         from print_handy import printer_control
         control = printer_control.for_printer(pid)
         if answer == 'Pause':
-            result = await asyncio.to_thread(_pause, control, pid, filename)
+            act = lambda: _pause(control, pid, filename)  # noqa: E731
         else:
-            result = await asyncio.to_thread(_resume, control, filename)
+            act = lambda: _resume(control, filename)  # noqa: E731
+        reason, result = await asyncio.to_thread(_act_if_same_job, pid, asked, answer, act)
         await adapter.send(chat_id=source.chat_id, metadata=metadata, content=result)
+        if reason:
+            return {'action': 'skip', 'reason': reason}
     elif answer == 'Stop':
         # /print-stop's rule: the stop itself takes a confirm question.
         confirm = await _ask(adapter, source, metadata, live_key,
                              f'Stop {filename or "this print"}? It cannot be resumed from here.',
                              ['Stop the print', KEEP_LABEL])
         if confirm == 'Stop the print':
-            try:
-                fresh = await asyncio.to_thread(print_stop.status, **_pkw(pid))
-            except Exception:
-                logger.exception('/print-status could not re-read the printer')
-                await adapter.send(chat_id=source.chat_id, metadata=metadata,
-                                   content='Could not read the printer right now. Nothing sent.')
-                return {'action': 'skip', 'reason': 'print status read failed'}
-            stale = _stale_status_prompt(asked, fresh, 'Stop')
-            if stale:
-                await adapter.send(chat_id=source.chat_id, metadata=metadata, content=stale)
-                return {'action': 'skip', 'reason': 'print status prompt stale'}
             from print_handy import printer_control
-            _sent, result = await asyncio.to_thread(
-                printer_control.for_printer(pid).cancel, filename)
+            control = printer_control.for_printer(pid)
+            reason, result = await asyncio.to_thread(
+                _act_if_same_job, pid, asked, 'Stop', lambda: control.cancel(filename)[1])
             await adapter.send(chat_id=source.chat_id, metadata=metadata, content=result)
+            if reason:
+                return {'action': 'skip', 'reason': reason}
     return {'action': 'skip', 'reason': 'print status shown'}
 
 

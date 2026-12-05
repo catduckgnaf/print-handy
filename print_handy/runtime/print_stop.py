@@ -255,19 +255,34 @@ def status(printer_id: str | None = None, *, camera: bool = True) -> dict[str, A
             st["camera_image_path"] = None
             st["camera_note"] = ""
         return st
+    st = _moonraker_print_stats(printer_id)
+    if st["state"] in ACTIVE and st["filename"]:
+        # print_stats and the job history are separate requests, so a later
+        # same-file job could start between them. Read the history on both
+        # sides of a fresh print_stats read: the identifier is attached only
+        # when both history reads name the same in-progress job, which means
+        # no job change happened around the status that is returned.
+        first_id = _moonraker_job_id(st["filename"], printer_id)
+        if first_id:
+            again = _moonraker_print_stats(printer_id)
+            second_id = _moonraker_job_id(again["filename"], printer_id) \
+                if again["state"] in ACTIVE and again["filename"] == st["filename"] else None
+            st = again
+            if second_id and second_id == first_id:
+                st["job_id"] = first_id
+    return st
+
+
+def _moonraker_print_stats(printer_id: str | None) -> dict[str, Any]:
+    """One Moonraker print_stats + progress read in the status() shape (no job id)."""
     data = _send("/printer/objects/query?print_stats&virtual_sdcard=progress", printer_id=printer_id)
     s = (data.get("result") or {}).get("status") or {}
     ps = s.get("print_stats") or {}
     info = ps.get("info") or {}
-    st = {"state": str(ps.get("state") or "unknown"), "filename": ps.get("filename") or "",
-          "layer": info.get("current_layer"), "total_layer": info.get("total_layer"),
-          "progress": (s.get("virtual_sdcard") or {}).get("progress"),
-          "print_duration": ps.get("print_duration")}
-    if st["state"] in ACTIVE and st["filename"]:
-        job_id = _moonraker_job_id(st["filename"], printer_id)
-        if job_id:
-            st["job_id"] = job_id
-    return st
+    return {"state": str(ps.get("state") or "unknown"), "filename": ps.get("filename") or "",
+            "layer": info.get("current_layer"), "total_layer": info.get("total_layer"),
+            "progress": (s.get("virtual_sdcard") or {}).get("progress"),
+            "print_duration": ps.get("print_duration")}
 
 
 def _target(value):

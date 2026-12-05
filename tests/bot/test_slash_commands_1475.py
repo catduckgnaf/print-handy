@@ -483,3 +483,60 @@ def test_print_status_keys_on_the_printer_the_command_named():
     with mock.patch("print_handy.bot.handlers.common._channel_printer_id", return_value="channel-printer"):
         assert print_status._channel_pid(mock.Mock(), gateway, "named-printer") == "named-printer"
         assert print_status._channel_pid(mock.Mock(), gateway, None) == "channel-printer"
+
+
+def _press_stop_then_confirm(core, discord):
+    answers = iter(["Stop", "Stop the print"])
+
+    async def flow():
+        task = asyncio.create_task(core.handle_message(discord.message("/print-status")))
+        for _ in range(400):
+            message = discord.last_question()
+            if message is not None:
+                from print_handy.bot.adapter import parse_custom_id
+                from print_handy.core import prompts
+                buttons = discord.prompt_buttons(message)
+                fresh = [(t, c) for t, c in buttons if prompts.is_open(parse_custom_id(c)[0])]
+                if fresh:
+                    want = next(answers)
+                    _label, custom_id = next((t, c) for t, c in fresh if t == want)
+                    await discord.press(message, custom_id)
+                    if want == "Stop the print":
+                        break
+            await asyncio.sleep(0.01)
+        return await task
+    return flow
+
+
+def test_print_status_stop_checks_and_cancels_under_the_control_lock(cfg):
+    """Review of #1996: the job check and the cancel run under the printer's
+    control lock, the same lock every Print Handy start holds, so no start can
+    land between them; a busy lock refuses without sending."""
+    from print_handy import printer_control
+    from print_handy.runtime import print_control
+
+    discord, core = make(cfg, auto=False)
+    held = []
+
+    def fake_cancel(self, filename, **kw):
+        held.append(print_control._lock_for(print_status._real_printer_id(None)).locked())
+        return True, "Stopped."
+
+    with mock.patch.object(print_stop, "status", return_value=_status()), \
+            mock.patch.object(printer_control.PrinterControl, "cancel", fake_cancel):
+        run(_press_stop_then_confirm(core, discord)())
+    assert held == [True]
+    assert any("Stopped." in text for text in discord.sent)
+
+    discord, core = make(cfg, auto=False)
+    lock = print_control._lock_for(print_status._real_printer_id(None))
+    assert lock.acquire(blocking=False)
+    try:
+        with mock.patch.object(print_stop, "status", return_value=_status()), \
+                mock.patch.object(printer_control.PrinterControl, "cancel") as cancel:
+            out = run(_press_stop_then_confirm(core, discord)())
+    finally:
+        lock.release()
+    cancel.assert_not_called()
+    assert out == {"action": "skip", "reason": "print status control busy"}
+    assert any("in flight" in text and "Nothing sent" in text for text in discord.sent)
