@@ -237,7 +237,7 @@ def render_cost_page(data, *, theme=shell.DEFAULT_THEME, form=None, result=None,
         body.append(
             "<h2>Breakdown</h2>"
             + shell.render_table(("Line", "Amount"), breakdown_rows)
-            f"<p>Cost per gram: {cur} {detail.get('cost_per_gram') if detail.get('cost_per_gram') is not None else 'not available'}; "
+            + f"<p>Cost per gram: {cur} {detail.get('cost_per_gram') if detail.get('cost_per_gram') is not None else 'not available'}; "
             f"cost per print hour: {cur} {detail.get('cost_per_print_hour') if detail.get('cost_per_print_hour') is not None else 'not available'}.</p>"
             f"<h2>Selling prices ({_esc(str(result.selling.get('mode_label')))})</h2><ul>{tiers}</ul>"
             f"<p>Priced from: {_esc(', '.join(result.provenance.get('price_sources') or []))}; "

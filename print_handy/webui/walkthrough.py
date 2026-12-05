@@ -352,7 +352,7 @@ def _provider_rows(environ):
 
 def _providers_html(environ):
     return (shell.render_table(("Model site", "State"), _provider_rows(environ), scroll=False)
-            '<p class="note">Tokens live in files on this machine or in environment '
+            + '<p class="note">Tokens live in files on this machine or in environment '
             "variables, never in the settings file — that is why there is nothing "
             "to type here. The bot asks in chat when one is first needed.</p>")
 
