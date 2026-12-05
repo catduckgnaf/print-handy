@@ -49,7 +49,7 @@ def test_firmware_and_sources_tables_scroll_instead_of_stacking_letters():
     fw = firmware_page.render_firmware_page(data)
     assert "firmware-table-scroll" in fw or "<table" not in fw
     src = sources.render_sources_page()
-    assert '<div class="table-scroll"><table>' in src
+    assert 'data-table-helper="1"' in src
     css = shell.CSS if hasattr(shell, "CSS") else shell.page("x", "")
     assert ".firmware-table-scroll th, .firmware-table-scroll td { white-space: nowrap; }" in css
     assert ".table-scroll th { white-space: nowrap; }" in css

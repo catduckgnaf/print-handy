@@ -41,14 +41,14 @@ def test_bed_panel_lists_material_defaults_with_the_nozzle_offset_added():
     rows = {row["family"]: row for row in dash["cards"][0]["hardware"]["materials"]}
     assert rows["PLA"]["base_nozzle_c"] == 210 and rows["PLA"]["nozzle_c"] == 215
     assert rows["PLA"]["bed_c"] == 60
-    assert "<td>PETG</td><td>245°C</td><td>85°C</td>" in page
+    assert '<td data-label="Material">PETG</td><td data-label="Nozzle">245°C</td><td data-label="Bed">85°C</td>' in page
 
 
 def test_configured_offset_override_wins_over_the_data_file():
     with tempfile.TemporaryDirectory() as tmp:
         dash, page = render(tmp, RECORD, "nozzle_temp_offsets:\n  hardened_steel: 10\n")
     assert dash["cards"][0]["hardware"]["temp_offset_c"] == 10.0
-    assert "<td>PLA</td><td>220°C</td>" in page
+    assert '<td data-label="Material">PLA</td><td data-label="Nozzle">220°C</td>' in page
 
 
 def test_after_a_nozzle_change_the_panel_says_what_is_unverified_and_due():

@@ -122,7 +122,7 @@ def test_slice_result_shows_a_swatch_beside_the_color_code():
     assert ('<span class="swatch-label"><span class="disc small" style="background: #FF7A00"'
             in page)
     assert "#FF7A00</span>" in page
-    assert "<td>unknown</td>" in page  # no color: no swatch, never a made-up one
+    assert '<td data-label="Color">unknown</td>' in page  # no color: no swatch, never a made-up one
 
 
 # ------------------------------------------------------------------ Spoolman gate
@@ -200,10 +200,10 @@ def test_sliced_and_slice_result_tables_scroll_instead_of_squeezing():
              "when": "2026-11-18 10:00", "mtime": 0, "has_source": False,
              "settings_report": False,
              "plates": [{"index": 0, "name": "plate_1.gcode", "size": 1000}]}]
-    assert '<div class="table-scroll"><table>' in sliced.render_sliced_page(rows)
+    assert 'data-table-helper="1"' in sliced.render_sliced_page(rows)
     artifacts = [{"plate_id": "p", "filaments": [{"logical_filament": 1}]}]
     result = slice_result.render_result_page(artifacts, "job")
-    assert result.count('<div class="table-scroll">') == 2
+    assert result.count('data-table-helper="1"') == 2
 
 
 def _phone_css():
