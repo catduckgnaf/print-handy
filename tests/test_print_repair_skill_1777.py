@@ -124,6 +124,26 @@ def test_straight_base_refuses_when_a_separate_body_sits_below_the_cut(workspace
     assert sorted(p.relative_to(workspace).as_posix() for p in workspace.rglob('*')) == before_files
 
 
+def test_straight_base_refuses_an_open_mesh_without_writing(workspace):
+    """#1777 (duckcatgnaf suggestion on #1998): a cut that cannot give a closed
+    mesh refuses, leaves the source alone and writes no output file."""
+    from tests.core.test_layer_scan import leaning
+    src = workspace / 'source' / 'part.stl'
+    solid = leaning(4, height=10, width=10, depth=20)
+    open_top = solid[~np.all(np.abs(solid[:, :, 2] - 10) < 1e-9, axis=1)]
+    assert len(open_top) < len(solid)
+    support_clearance._write_binary_stl(src, open_top)
+    before = src.read_bytes()
+    before_files = sorted(p.relative_to(workspace).as_posix() for p in workspace.rglob('*'))
+    reply = print_repair.Session(workspace).run(
+        'straight_base', {'mesh': 'source/part.stl', 'height': 5})
+    assert reply['ok'] is False
+    assert reply['result']['ok'] is False
+    assert 'nothing was changed' in reply['result']['error']
+    assert src.read_bytes() == before
+    assert sorted(p.relative_to(workspace).as_posix() for p in workspace.rglob('*')) == before_files
+
+
 def test_island_scan_through_the_session(workspace):
     reply = print_repair.Session(workspace).run('island_scan', {'mesh': 'source/part.stl'})
     assert reply['ok'], reply
