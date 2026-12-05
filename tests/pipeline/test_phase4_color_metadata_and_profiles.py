@@ -8,6 +8,7 @@ import pytest
 
 from print_handy.core import prepared_intake, source_colors
 from print_handy.jobs import prompts as jobs_prompts
+from print_handy.jobs import slice as jobs_slice
 from print_handy.jobs import sources as jobs_sources
 from print_handy.printers.base import MultiColorUnsupported
 from tests.pipeline.test_prepared_intake import Adapter, _copy, env  # noqa: F401
@@ -141,14 +142,18 @@ def test_source_color_names_and_hex_survive_conversion_confirmation_and_receipt(
     receipt = json.loads(next(env.root.glob("*.json")).read_text())
     assert receipt["status"] == "SLICED_NOT_STARTED"
     assert receipt["color_decisions"] == job["color_decisions"]
+    assert receipt["color_decisions"]["mode"] == "per_part"
     rec_choices = receipt["color_decisions"]["choices"]
     assert rec_choices[part_map["OrangeBracket"]]["slot"] == 1
-    assert rec_choices[part_map["OrangeBracket"]]["color"] == "#FF7A00"
+    assert rec_choices[part_map["OrangeBracket"]]["color"] == "orange"
+    assert rec_choices[part_map["OrangeBracket"]]["material"] == "PLA"
     assert rec_choices[part_map["NavyFrame"]]["slot"] == 2
-    assert rec_choices[part_map["NavyFrame"]]["color"] == "#1E3A5F"
+    assert rec_choices[part_map["NavyFrame"]]["color"] == "blue"
+    assert rec_choices[part_map["NavyFrame"]]["material"] == "PETG"
     assert rec_choices[part_map["ForestCap"]]["slot"] == 3
-    assert rec_choices[part_map["ForestCap"]]["color"] == "#2E6F40"
-    assert "decisions_sha256" in receipt["slice_approval"]
+    assert rec_choices[part_map["ForestCap"]]["color"] == "green"
+    assert rec_choices[part_map["ForestCap"]]["material"] == "PLA"
+    assert receipt["slice_approval"]["decisions_sha256"] == jobs_slice.decisions_digest(receipt["color_decisions"])
     assert len(env.sliced) == 1 and env.starts == []
 
 
