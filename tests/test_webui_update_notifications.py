@@ -464,6 +464,20 @@ def test_notifications_page_answers_instead_of_404(tmp_path):
         data, "kl1", "Garage Klipper",
         _status(fw.Component("klipper", current="1", remote="2")))
     full = notifications.render_page(data, theme=shell.DEFAULT_THEME, form_token="tok")
-    assert "Update available" in full
-    assert 'action="/notifications/dismiss"' in full
+    assert "Active notifications appear at the top of this page." in full
+    assert 'href="/config"' in full
+    assert 'href="/notifications"' in full
+    assert "Update available" not in full
     assert "Nothing is waiting on you." not in full
+
+    # The live response passes through shell toast injection. The notice and
+    # dismiss form must occur once, not once in the page plus once in injection.
+    handler = server_module._Handler.__new__(server_module._Handler)
+    setattr(handler, "server", SimpleNamespace(settings_data=data,
+                                               session_store=SimpleNamespace(form_token="tok"),
+                                               access=SimpleNamespace(required=False)))
+    handler.path = "/notifications"
+    injected = handler._inject_toasts(full.encode()).decode()
+    assert injected.count('class="toasts"') == 1
+    assert injected.count("Update available") == 1
+    assert injected.count('action="/notifications/dismiss"') == 1

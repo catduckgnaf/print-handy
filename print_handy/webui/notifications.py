@@ -204,8 +204,8 @@ def render_toasts(notifications, *, back="/", form_token="") -> str:
 def render_page(data, *, theme, nav=None, form_token="") -> str:
     """The Notifications page the header links to (#1771 / #1762).
 
-    The same notices as the toast stack, or a plain empty state. Settings
-    for those notices stay on the Settings page.
+    Active notices are injected by the server into every shell page, including
+    this one. Settings for those notices stay on the Settings page.
     """
     try:
         notes = current_notifications(data)
@@ -213,8 +213,7 @@ def render_page(data, *, theme, nav=None, form_token="") -> str:
         logger.warning("could not read Web UI notifications", exc_info=True)
         notes = []
     if notes:
-        listing = ('<p>These are the notices also shown at the top of other pages.</p>'
-                   + render_toasts(notes, back="/notifications", form_token=form_token))
+        listing = "<p>Active notifications appear at the top of this page.</p>"
     else:
         listing = "<p>Nothing is waiting on you.</p>"
     body = (listing
