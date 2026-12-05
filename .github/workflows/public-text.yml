@@ -53,8 +53,8 @@ jobs:
                 'git',
                 [
                   'fetch', '--filter=tree:0', '--no-tags', 'origin',
-                  ,
-                  ,
+                  `+refs/heads/${pr.base.ref}:refs/remotes/origin/pr-base`,
+                  `+refs/pull/${number}/head:refs/remotes/origin/pr-head`,
                 ],
                 {stdio: 'inherit'}
               );
