@@ -249,7 +249,12 @@ def test_family_alert_press_lands_in_the_service_with_its_connection():
     alert = {"kind": "paused", "filename": "f.gcode", "connection": "octoprint", "identity": "op:1"}
     with mock.patch.multiple(printer_control.PrinterControl, **methods):
         assert pab.handle_click("cancel", alert) == "Stopped."
-    assert calls[-1][0] == "cancel" and calls[-1][3] == {"alert_connection": "octoprint"}
+    assert calls[-1][0] == "cancel"
+    assert set(calls[-1][3]) == {"alert_connection", "status_guard"}
+    assert calls[-1][3]["alert_connection"] == "octoprint"
+    guard = calls[-1][3]["status_guard"]
+    assert guard({"state": "paused", "filename": "f.gcode", "identity": "op:1"})
+    assert not guard({"state": "paused", "filename": "f.gcode", "identity": "op:2"})
 
 
 def test_family_alert_for_a_changed_printer_sends_nothing():
