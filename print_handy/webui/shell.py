@@ -48,6 +48,7 @@ NAV = (
     ("/designs", "Chat / Design"),
     ("/sliced", "Sliced files"),
     ("/workflow", "Workflow"),
+    ("/convert", "Convert"),
     ("/printers", "Printers"),
     ("/firmware", "Firmware"),
     ("/spools", "Spools"),
@@ -55,7 +56,7 @@ NAV = (
 )
 
 NAV_GROUPS = {
-    "/designs": ("Designs pages", ("/designs", "/chat", "/sliced", "/workflow")),
+    "/designs": ("Designs pages", ("/designs", "/chat", "/sliced", "/workflow", "/convert")),
     # A printer's own settings open from its card on the Printers page,
     # which keeps the Printers tab highlighted, so they are not in the strip.
     "/printers": ("Printer pages", ("/printers", "/firmware")),
@@ -656,7 +657,13 @@ def page(title, body, *, path="", theme=DEFAULT_THEME, chrome=True, heading=None
                  f'Print Handy {_esc(__version__)} is free software under the '
                  'AGPL-3.0-only license. '
                  f'<a href="{_esc(SOURCE_URL)}/tree/{_esc(__version__)}" rel="noopener">'
-                 'Source for this version</a></div></footer>')
+                 'Source for this version</a>. '
+                 # The bundled detector weights are AGPL-3.0-only with a
+                 # Section 7(b) attribution term that reaches any legal
+                 # notice the software displays (#1965).
+                 'Camera failure detection uses the '
+                 '<a href="https://github.com/oliverbravery/PrintGuard" rel="noopener">'
+                 'PrintGuard</a> Standard model by Oliver Bravery.</div></footer>')
     parts.append(SUBMIT_SCRIPT)
     parts.append(PWA_SCRIPT)
     parts.append("</body></html>\n")

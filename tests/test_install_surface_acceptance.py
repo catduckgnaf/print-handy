@@ -71,7 +71,7 @@ class ShellSyntaxTests(unittest.TestCase):
         scripts = [ROOT / name for name in ROOT_SCRIPTS] + [
             ROOT / "scripts" / name for name in
             ("install-standalone.sh", "home-update.sh",
-             "install-orca-flatpak.sh")]
+             "install-orca-flatpak.sh", "flathub-remote.sh", "flathub-retry.sh")]
         for script in scripts:
             with self.subTest(script=script.name):
                 self.assertTrue(script.is_file(), script)

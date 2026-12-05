@@ -26,10 +26,9 @@ in the codebase:
    derived/defaulted), the legacy keys are removed from this file, and the
    new printer becomes entry 2. Without that conversion the result would be
    the mixed shape ``settings._check_mixed_shape`` refuses at startup.
-   Legacy keys that live somewhere else — the user settings file, or the
-   environment — are not moved. The write is refused and those locations
-   are named. Supporting a second writer for them would keep the old
-   single-printer shape alive across files.
+   Legacy keys in a writable, safely rewritable user settings file are moved
+   in the same apply, with a backup. Environment keys and user files that
+   cannot be safely rewritten are refused and the locations are named.
 4. The whole candidate is validated by writing it to a temp file and
    running the real ``settings.load()`` over it (with the caller's home
    layer and environment, so environment offenders surface with the
@@ -47,6 +46,7 @@ import shutil
 import tempfile
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import printers as printer_registry
 from . import settings, setup_wizard
@@ -76,7 +76,18 @@ _LEGACY_KEYS = {
 
 
 class RosterWriteError(RuntimeError):
-    """Adding the printer was refused; the settings file was not changed."""
+    """Adding the printer was refused; nothing was written.
+
+    ``outcome`` tells the setup surfaces these apart: ``read_only`` (a layer
+    Print Handy cannot rewrite), ``environment`` (a variable managed outside
+    the app), ``duplicate_id``, ``duplicate_name``, ``unpreserved`` (the
+    candidate would drop a printer that already exists). Other refusals use
+    ``refused``.
+    """
+
+    def __init__(self, message, outcome="refused"):
+        super().__init__(message)
+        self.outcome = outcome
 
 
 def _file_entry(entry):
@@ -184,23 +195,38 @@ def _user_layer_for_validation(target, environ):
     return None
 
 
-def _validate_candidate(candidate, target, *, home, environ):
+def _validate_candidate(candidate, target, *, home, environ, user_text=None, user_dir=None):
     """Run the candidate mapping through the real settings loader, written
-    to a temp file the loader reads; the loader's own message on failure."""
+    to a temp file the loader reads; the loader's own message on failure.
+
+    ``user_text`` is a replacement for the operator's own settings file for
+    this one check (the legacy keys already removed). The real file is not
+    opened as the user layer while it is set, and nothing is written to it.
+    """
     text = setup_wizard._dump(candidate)
     fd, tmp = tempfile.mkstemp(prefix=".roster-candidate.", suffix=".yaml",
                                dir=str(target.parent))
+    user_tmp = None
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(text)
-        return settings.load(home=home, local=Path(tmp), environ=environ,
-                             user=_user_layer_for_validation(target, environ))
+        kwargs = {"home": home, "local": Path(tmp), "environ": environ,
+                  "user": _user_layer_for_validation(target, environ)}
+        if user_text is not None:
+            parent = user_dir or target.parent
+            ufd, user_tmp = tempfile.mkstemp(prefix=".roster-user.", suffix=".yaml",
+                                              dir=str(parent))
+            with os.fdopen(ufd, "w", encoding="utf-8") as handle:
+                handle.write(user_text)
+            kwargs["user"] = Path(user_tmp)
+        return settings.load(**kwargs)
     except settings.SettingsError as exc:
         raise RosterWriteError(f"the updated settings do not validate, so nothing was "
                                f"written: {exc}") from None
     finally:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
+        for path in (tmp, user_tmp):
+            if path and os.path.exists(path):
+                os.unlink(path)
 
 
 # The settings file baked into the Docker image (Dockerfile: PRINT_HANDY_CONFIG=
@@ -244,17 +270,158 @@ def _refusal(reason):
         f"{reason}, so the printer can't be added from chat. On Docker, copy the "
         "settings file onto a mounted volume (for example /data/state/local.yaml), "
         "set PRINT_HANDY_CONFIG to that path, recreate the container, then try "
-        "again, or reply `manual` for the YAML to add by hand. Nothing was changed.")
+        "again, or reply `manual` for the YAML to add by hand. Nothing was changed.",
+        outcome="read_only")
 
 
-def add_printer(new_entry, *, config_path=None, home=None, environ=None, timestamp=None):
+def _endpoint(entry):
+    """Show only the connection origin, never URL credentials, paths or queries."""
+    for key in ("moonraker_url", "octoprint_url", "lan_host", "link_host", "host"):
+        if entry.get(key):
+            value = str(entry[key])
+            try:
+                has_scheme = "://" in value
+                parsed = urlsplit(value if has_scheme else "//" + value)
+                hostname = parsed.hostname
+                port = parsed.port
+                if not hostname or any(c.isspace() for c in hostname):
+                    return "(endpoint hidden)"
+                host = f"[{hostname}]" if ":" in hostname else hostname
+                origin = f"{parsed.scheme}://{host}" if has_scheme else host
+                return f"{origin}:{port}" if port is not None else origin
+            except ValueError:
+                return "(endpoint hidden)"
+    return "none"
+
+
+def _home_channel(current):
+    for section, key in (("discord", "chat_id"), ("telegram", "chat_id"), ("matrix", "room_id")):
+        value = str((current.get(section) or {}).get(key) or "")
+        if value:
+            return value
+    return ""
+
+
+def _rows(entries, home):
+    rows = []
+    for index, entry in enumerate(entries, start=1):
+        channel = str(entry.get("chat_id") or "") or home or "(no channel)"
+        rows.append({"id": entry["id"], "order": index, "endpoint": _endpoint(entry),
+                     "channel": channel})
+    return rows
+
+
+def _user_layer(environ, target):
+    """The operator's own settings file, when it exists and load() would read it.
+
+    Returns ``(path or None, mapping or None, rewritable)``. A missing default
+    location is no layer. A named missing file is left for ``settings.load``.
+    """
+    path = settings.user_config_path(environ)
+    if path is None or not path.is_file():
+        return None, None, True
+    if path.resolve() == target.resolve():
+        return None, None, True
+    text = path.read_text(encoding="utf-8")
+    parsed = setup_wizard._load_for_rewrite(text)
+    if parsed is not None:
+        return path, parsed, True
+    import yaml
+    try:
+        loose = yaml.safe_load(text) or {}
+    except yaml.YAMLError:
+        loose = None
+    if not isinstance(loose, dict):
+        loose = {}
+    return path, loose, False
+
+
+def _layer_refusal(environ, target):
+    """A refusal for a legacy key Print Handy must not silently overwrite.
+
+    The environment is managed outside the app. A user settings file that is
+    read-only or cannot be rewritten names that file and the keys, never the
+    values. A writable user file is not refused here: the apply strips it.
+    """
+    env_keys = [key for key in settings.legacy_locations({}, environ) if key.startswith("$")]
+    if env_keys:
+        listed = ", ".join(env_keys)
+        return RosterWriteError(
+            "the environment layer sets " + listed + ". Print Handy cannot change "
+            "the environment. Unset those variables where they are managed (the "
+            "service definition or the container settings), then open Add a printer "
+            "again. Nothing was written.",
+            outcome="environment")
+    path, mapping, rewritable = _user_layer(environ, target)
+    if path is None or not mapping:
+        return None
+    keys = settings.legacy_locations(mapping, {})
+    if not keys:
+        return None
+    writable = os.access(path, os.W_OK) and os.access(path.parent, os.W_OK)
+    if writable and rewritable:
+        return None
+    why = ("is not writable by this process" if not writable
+           else "cannot be safely rewritten")
+    listed = ", ".join(keys) if keys else "legacy per-printer keys"
+    return RosterWriteError(
+        f"the user settings file ({path.name}) {why}, and it sets {listed}. "
+        "Remove those keys from that file, or make the file writable, then open "
+        "Add a printer again. The values are not shown here. Nothing was written.",
+        outcome="read_only")
+
+
+def _stripped_user(environ, target):
+    """``(path, stripped mapping, key names)`` when the user file holds legacy keys we can remove."""
+    path, mapping, rewritable = _user_layer(environ, target)
+    if path is None or not mapping or not rewritable:
+        return None, None, []
+    keys = settings.legacy_locations(mapping, {})
+    if not keys:
+        return None, None, []
+    stripped = copy.deepcopy(mapping)
+    _strip_legacy(stripped)
+    return path, stripped, list(keys)
+
+
+def _commit(target, candidate, user_path, user_candidate, stamp):
+    """Back up, then write the settings file and (when set) the user file.
+
+    The user file is written second. If that write fails, the settings file
+    is put back from its backup before the error is raised, so a failed apply
+    does not leave a roster beside the legacy keys that blocked it.
+    """
+    backup = _backup(target, stamp)
+    user_backup = _backup(user_path, stamp) if user_path is not None else None
+    try:
+        setup_wizard._atomic_write(target, _HEADER + setup_wizard._dump(candidate), 0o644)
+        if user_path is not None:
+            setup_wizard._atomic_write(
+                user_path, _HEADER + setup_wizard._dump(user_candidate), 0o644)
+    except OSError as exc:
+        try:
+            if backup.is_file():
+                shutil.copyfile(backup, target)
+        except OSError as restore_exc:
+            raise RosterWriteError(
+                f"The settings write failed and the original could not be restored "
+                f"({restore_exc.strerror or restore_exc}). Restore {target} from "
+                f"the backup {backup} before restarting.", outcome="restore_failed") from restore_exc
+        raise _refusal(f"{target} could not be written ({exc.strerror or exc})") from None
+    return backup, user_backup
+
+
+def add_printer(new_entry, *, config_path=None, home=None, environ=None, timestamp=None,
+               apply=True):
     """Append ``new_entry`` (a roster entry dict) to the settings file's roster.
 
-    Returns ``{"path", "backup", "converted", "printer_ids"}``: whether a
-    legacy single-printer config was converted, and the roster's ids in
-    order after the write. Raises :class:`RosterWriteError` — writing
-    nothing — when the target is TOML, missing, unroundtrippable, the id or
-    display name is already taken, or the candidate fails validation.
+    Returns ``{"path", "backup", "converted", "printer_ids", "user_path",
+    "user_backup", "before", "after"}``. ``user_path`` is set when legacy
+    per-printer keys were removed from the operator's own settings file in
+    the same apply. Raises :class:`RosterWriteError` — writing nothing — when
+    the target is TOML, missing, unroundtrippable, the id or display name is
+    already taken, a layer outside the file blocks the roster, or the
+    candidate fails validation.
     """
     environ = os.environ if environ is None else environ
     target = Path(config_path) if config_path is not None else settings_file_path(environ)
@@ -276,20 +443,34 @@ def add_printer(new_entry, *, config_path=None, home=None, environ=None, timesta
             f"{target} cannot be safely rewritten (it does not parse, repeats a key, or "
             "would change meaning when re-emitted), so it was left unchanged. Fix it by "
             "hand (docs/CONFIGURATION-YAML.md) or move it aside, then try again.")
+    blocked = _layer_refusal(environ, target)
+    if blocked is not None and not isinstance(parsed.get("printers"), list):
+        # A legacy install whose connection lives in another layer. Refuse
+        # before building a roster that the next load would reject.
+        raise blocked
     try:
         current = settings.load(home=home, local=target, environ=environ)
     except settings.SettingsError as exc:
+        hint = ""
+        if blocked is not None:
+            hint = f" {blocked}"
         raise RosterWriteError(f"the current settings do not load, so nothing was "
-                               f"changed: {exc}") from None
+                               f"changed: {exc}.{hint}",
+                               outcome=getattr(blocked, "outcome", "refused")) from None
+    if blocked is not None:
+        # The file already has a roster, and another layer still sets legacy keys.
+        raise blocked
     existing = current["printers"]
     new_id = str(new_entry.get("id") or "")
     if new_id in {entry["id"] for entry in existing}:
-        raise RosterWriteError(f"a printer with id {new_id!r} already exists")
+        raise RosterWriteError(f"a printer with id {new_id!r} already exists",
+                               outcome="duplicate_id")
     new_name = str(new_entry.get("name") or "")
     if new_name and new_name.casefold() in {str(e["name"]).casefold() for e in existing}:
         raise RosterWriteError(f"a printer named {new_name!r} already exists — in a shared "
                                "channel the name is how prints are told apart, so each "
-                               "printer needs its own")
+                               "printer needs its own",
+                               outcome="duplicate_name")
 
     candidate = copy.deepcopy(parsed)
     converted = False
@@ -300,13 +481,27 @@ def add_printer(new_entry, *, config_path=None, home=None, environ=None, timesta
         # to exactly one entry, but a roster inherited from the home layer
         # resolves to several — convert every resolved entry, or writing
         # only the first would shadow the inherited roster and drop the
-        # rest.
+        # rest. Connection values come from the resolved printer, including
+        # a value that lives in the user settings file.
         candidate["printers"] = [_converted_entry(entry) for entry in existing]
         candidate["printers"].append(_file_entry(new_entry))
         _strip_legacy(candidate)
         converted = True
+    user_path, user_candidate, stripped_keys = _stripped_user(environ, target)
+    user_text = setup_wizard._dump(user_candidate) if user_candidate is not None else None
+    # An environment offender is refused above only when this file has no
+    # roster yet. Re-check here too: validation would otherwise report the
+    # variable with no layer name, and a value must not be echoed.
+    env_block = None
+    env_keys = [key for key in settings.legacy_locations({}, environ) if key.startswith("$")]
+    if env_keys:
+        env_block = _layer_refusal(environ, target)
+        if env_block is not None:
+            raise env_block
     try:
-        resolved = _validate_candidate(candidate, target, home=home, environ=environ)
+        resolved = _validate_candidate(
+            candidate, target, home=home, environ=environ, user_text=user_text,
+            user_dir=user_path.parent if user_path is not None else None)
     except OSError as exc:  # the temp candidate could not be created next to the file
         raise _refusal(f"{target} could not be written ({exc.strerror or exc})") from None
     ids = [entry["id"] for entry in resolved["printers"]]
@@ -316,11 +511,22 @@ def add_printer(new_entry, *, config_path=None, home=None, environ=None, timesta
     missing = [entry["id"] for entry in existing if entry["id"] not in ids]
     if missing:  # no write may silently drop a printer that was already there
         raise RosterWriteError(f"the updated settings resolved without existing "
-                               f"printer(s) {', '.join(missing)}, so nothing was written")
+                               f"printer(s) {', '.join(missing)}, so nothing was written",
+                               outcome="unpreserved")
+    home_channel = _home_channel(current)
+    before = _rows(existing, home_channel)
+    after = _rows(resolved["printers"], home_channel)
+    planned = {"path": target, "backup": None, "converted": converted, "printer_ids": ids,
+               "user_path": user_path, "user_backup": None,
+               "before": before, "after": after, "stripped_keys": stripped_keys,
+               "layers": ([f"user settings file ({user_path.name})"] if user_path else []),
+               "applied": False}
+    if not apply:
+        return planned
     stamp = timestamp or datetime.now().strftime("%Y%m%d-%H%M%S")
     try:
-        backup = _backup(target, stamp)
-        setup_wizard._atomic_write(target, _HEADER + setup_wizard._dump(candidate), 0o644)
+        backup, user_backup = _commit(target, candidate, user_path, user_candidate, stamp)
     except OSError as exc:
         raise _refusal(f"{target} could not be written ({exc.strerror or exc})") from None
-    return {"path": target, "backup": backup, "converted": converted, "printer_ids": ids}
+    planned.update(backup=backup, user_backup=user_backup, applied=True)
+    return planned

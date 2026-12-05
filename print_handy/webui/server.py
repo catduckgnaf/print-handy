@@ -196,6 +196,7 @@ from . import notifications as notifications_module
 from . import config_handlers as config_handlers_module
 from . import chat_handlers as chat_handlers_module
 from . import upload_handlers as upload_handlers_module
+from . import convert_handlers as convert_handlers_module
 from . import walkthrough_handlers as walkthrough_handlers_module
 from . import cost_handlers as cost_handlers_module
 from .sessions import (REMEMBER_TTL_S, SESSIONS_FILE, SESSION_COOKIE,
@@ -1388,6 +1389,18 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _upload_post(self, form):
         return upload_handlers_module.upload_post(self, form)
+
+    def _convert_page(self):
+        return convert_handlers_module.convert_page(self)
+
+    def _convert_post(self, form):
+        return convert_handlers_module.convert_post(self, form)
+
+    def _convert_file_route(self, rest):
+        return convert_handlers_module.convert_file_route(self, rest)
+
+    def _convert_send_post(self, form):
+        return convert_handlers_module.convert_send_post(self, form)
 
     def _api_upload_post(self):
         return upload_handlers_module.api_upload_post(self)

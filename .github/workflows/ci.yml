@@ -920,13 +920,13 @@ jobs:
       - name: Install Bambu Studio from Flathub at the pinned commit
         run: |
           set -euo pipefail
-          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          sh scripts/flathub-remote.sh
           if ! flatpak info --user --show-ref "$BAMBU_FLATPAK_APP_ID" >/dev/null 2>&1; then
-            flatpak install --user -y --noninteractive flathub "$BAMBU_FLATPAK_APP_ID"
+            sh scripts/flathub-retry.sh flatpak install --user -y --noninteractive flathub "$BAMBU_FLATPAK_APP_ID"
           fi
           # Deploy exactly the pinned commit (a no-op when the install already is the
           # pin, a downgrade when Flathub has moved on), then prove what is deployed.
-          flatpak update --user -y --noninteractive --commit="$BAMBU_FLATPAK_COMMIT" "$BAMBU_FLATPAK_APP_ID"
+          sh scripts/flathub-retry.sh flatpak update --user -y --noninteractive --commit="$BAMBU_FLATPAK_COMMIT" "$BAMBU_FLATPAK_APP_ID"
           deployed="$(flatpak info --user --show-commit "$BAMBU_FLATPAK_APP_ID")"
           echo "Bambu Studio deployed commit: $deployed (pinned: $BAMBU_FLATPAK_COMMIT)"
           test "$deployed" = "$BAMBU_FLATPAK_COMMIT"

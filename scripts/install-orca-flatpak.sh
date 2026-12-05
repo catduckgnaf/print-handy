@@ -28,12 +28,14 @@ if [ ! -f "$bundle" ]; then
 fi
 verify
 
-flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+# The remote comes from the vendored, fingerprint-checked key, not a fetched .flatpakrepo file.
+sh "$(dirname "$0")/flathub-remote.sh"
+# Flathub pulls go through the bounded retry: a transient 5xx from its CDN is not a test result.
 if ! flatpak info --user --show-ref "$ORCA_RUNTIME_REF" >/dev/null 2>&1; then
-  flatpak install --user -y --noninteractive flathub "$ORCA_RUNTIME_REF"
+  sh "$(dirname "$0")/flathub-retry.sh" flatpak install --user -y --noninteractive flathub "$ORCA_RUNTIME_REF"
 fi
 # A no-op when the install already is the pin, a downgrade when Flathub has moved on.
-flatpak update --user -y --noninteractive --commit="$ORCA_RUNTIME_COMMIT" "$ORCA_RUNTIME_REF"
+sh "$(dirname "$0")/flathub-retry.sh" flatpak update --user -y --noninteractive --commit="$ORCA_RUNTIME_COMMIT" "$ORCA_RUNTIME_REF"
 deployed="$(flatpak info --user --show-commit "$ORCA_RUNTIME_REF")"
 echo "GNOME runtime deployed commit: $deployed (pinned: $ORCA_RUNTIME_COMMIT)"
 test "$deployed" = "$ORCA_RUNTIME_COMMIT"
