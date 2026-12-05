@@ -69,11 +69,31 @@ Bundled vision weights
 
 The container image bundles the unmodified PrintGuard Standard ONNX model
 at /opt/print-handy/models/printguard-standard.onnx, fetched at build time
-from https://github.com/oliverbravery/PrintGuard (pinned release and commit
-in Dockerfile and print_handy/runtime/local_vision.py). Those weights are
-the work of the PrintGuard project, licensed GPL-2.0-only, and are not
-covered by Print Handy's AGPL-3.0-only code license. Print Handy's loader
-in print_handy/runtime/local_vision.py is original AGPL-3.0-only code.
+from https://github.com/oliverbravery/PrintGuard, pinned to
+release v3.1.0, commit 8cd2064540898eeeaa705072fa34c1156785dc3b
+(the pin is in Dockerfile and print_handy/runtime/local_vision.py). A
+source install downloads the same file.
+
+PrintGuard Standard detection model weights
+Copyright (C) 2026 Oliver Bravery
+Credit: PrintGuard (https://github.com/oliverbravery/PrintGuard) and
+Oliver Bravery.
+
+The weights are dual licensed by Oliver Bravery under AGPL-3.0-only or a
+separate commercial licence. Print Handy uses them under AGPL-3.0-only,
+the license of Print Handy itself (the full text is in LICENSE). The
+upstream licence notice, including its Section 7(b) attribution
+requirement, is reproduced verbatim in
+licenses/PrintGuard-models-LICENSE.txt. PrintGuard's application code and
+its Legacy model remain GPL-2.0-only; Print Handy includes neither. Print
+Handy's loader in print_handy/runtime/local_vision.py is original
+AGPL-3.0-only code written against the documented metadata.json contract.
+
+Upstream notice for the weights: the Standard model is fine-tuned from the
+Apache-2.0 ImageNet-1k pretrained weights convnext_atto.d2_in1k, trained by
+Ross Wightman and published with timm
+(https://github.com/huggingface/pytorch-image-models). The Apache-2.0 text
+is in licenses/Apache-2.0.txt.
 
 Third-party components keep their own licenses and notices. See
 docs/COMPONENTS.md and the notices in the files concerned.

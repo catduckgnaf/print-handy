@@ -24,7 +24,7 @@ def test_add_printer_appends_through_the_roster_writer(tmp_path):
     roster = settings.printers(settings.load(local=path, environ=environ))
     ok, message = printers_page.add(
         {"name": ["Garage AD5X"], "model": ["flashforge.ad5x"],
-         "address": ["http://192.168.1.62:7125"]}, roster, environ=environ)
+         "address": ["http://192.168.1.62:7125"], "routing": ["shared"]}, roster, environ=environ)
     assert ok, message
     after = settings.printers(settings.load(local=path, environ=environ))
     assert [entry["id"] for entry in after][0] == "workshop-ad5x"
@@ -33,6 +33,56 @@ def test_add_printer_appends_through_the_roster_writer(tmp_path):
     assert added["moonraker_url"] == "http://192.168.1.62:7125"
     assert "Restart" in message
     assert list(tmp_path.glob("local.yaml.*"))  # the backup is kept
+
+
+def test_add_printer_restores_both_layers_if_activation_marker_cannot_be_written(
+        tmp_path, monkeypatch):
+    from print_handy import second_printer, setup_wizard
+
+    local = _write(tmp_path, text="")
+    user = tmp_path / "user.yaml"
+    user.write_text("printer:\n  model: flashforge.ad5x\nservices:\n"
+                    "  moonraker_url: http://first.example:7125\n")
+    environ = {"PRINT_HANDY_CONFIG": str(local), "PRINT_HANDY_USER_CONFIG": str(user)}
+    before = (local.read_bytes(), user.read_bytes())
+    marker = second_printer.activation_path(local)
+    prior_marker = '{"phase": "saved_restart_required"}\n'
+    marker.write_text(prior_marker)
+    real_write = setup_wizard._atomic_write
+
+    def refuse_marker(path, text, mode):
+        if path == marker:
+            raise OSError("marker cannot be replaced")
+        return real_write(path, text, mode)
+
+    monkeypatch.setattr(setup_wizard, "_atomic_write", refuse_marker)
+    roster = settings.printers(settings.load(environ=environ))
+    ok, message = printers_page.add(
+        {"name": ["Garage AD5X"], "model": ["flashforge.ad5x"],
+         "address": ["http://second.example:7125"], "routing": ["shared"]},
+        roster, environ=environ)
+    assert not ok
+    assert "previous settings were restored" in message
+    assert (local.read_bytes(), user.read_bytes()) == before
+    assert marker.read_text() == prior_marker
+
+
+def test_legacy_slot_submit_says_nothing_was_saved(tmp_path):
+    from types import SimpleNamespace
+    from print_handy.webui import printer_handlers
+
+    path = _write(tmp_path)
+    environ = {"PRINT_HANDY_CONFIG": str(path)}
+    cfg = settings.load(environ=environ)
+    replies = []
+    handler = SimpleNamespace(server=SimpleNamespace(webui_environ=environ),
+                              _walkthrough_data=lambda: cfg,
+                              _printers_page=lambda **kwargs: replies.append(kwargs))
+    printer_handlers.printers_post(handler, {"stage": ["slots"], "slot_choice": ["empty"]})
+    assert "No slot choice was saved" in replies[0]["notice"]
+    page = printers_page.render(settings.printers(cfg), form_token="t")
+    assert "Record slot choice" not in page
+    assert 'href="/spools/workshop-ad5x"' in page
 
 
 def test_add_printer_refuses_bad_input_without_writing(tmp_path):

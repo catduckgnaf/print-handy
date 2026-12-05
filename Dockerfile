@@ -161,13 +161,14 @@ RUN mkdir -p /out && cd native/bounds && \
     maturin build --release --locked -i python3 --out /out
 
 # The local failure detector's model (#1844, #1899) is bundled, not downloaded
-# at run time: PrintGuard Standard (oliverbravery/PrintGuard, GPL-2.0-only),
+# at run time: PrintGuard Standard (oliverbravery/PrintGuard, weights by Oliver
+# Bravery, used under AGPL-3.0-only; see NOTICE and licenses/),
 # pinned by upstream commit SHA and SHA-256 matching
 # print_handy/runtime/local_vision.py. ADD --checksum verifies the pinned
 # SHA-256 and BuildKit caches the layer.
 FROM scratch AS vision-model
 ADD --checksum=sha256:9265f8fdf80fb07302ff03d0adaa7a3fdb4eda9c21d0f38546870d1ef395e889 \
-    https://raw.githubusercontent.com/oliverbravery/PrintGuard/b45ff6096e994936a72129e05b851bd18635758c/models/standard/model.onnx \
+    https://raw.githubusercontent.com/oliverbravery/PrintGuard/8cd2064540898eeeaa705072fa34c1156785dc3b/models/standard/model.onnx \
     /printguard-standard.onnx
 
 FROM debian:13-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS runtime
@@ -277,6 +278,9 @@ COPY . .
 # The license, the notice and the third-party components table travel with the image (docs/ is otherwise
 # dockerignored; .dockerignore re-includes only docs/COMPONENTS.md).
 COPY LICENSE NOTICE docs/COMPONENTS.md /usr/share/doc/print-handy/
+# Third-party license texts the bundled weights require (#1965): PrintGuard's model licence
+# and the Apache-2.0 text for the timm ImageNet weights they were fine-tuned from.
+COPY licenses/ /usr/share/doc/print-handy/licenses/
 # Only the compiled extension leaves the wheel: the wheel also carries the
 # package skeleton maturin needed (print_handy/__init__.py and
 # core/__init__.py), which must never overwrite the installed package's

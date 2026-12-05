@@ -171,18 +171,68 @@ def printers_page(handler, notice=None, error=None, code=200):
         settings.printers(handler._walkthrough_data()), form_token=handler._form_token(),
         notice=notice or done or None, error=error, theme=handler._theme(),
         screen_for=screen_for,
-        screen_touch=controls_module.controls_enabled(data)),
+        screen_touch=controls_module.controls_enabled(data),
+        show_restore=_activation_pending(handler)),
         "text/html; charset=utf-8")
 
 def printers_post(handler, form):
-    """POST /printers: append one printer through the roster writer."""
-    ok, message = printers_page_module.add(
-        form, settings.printers(handler._walkthrough_data()),
-        environ=handler.server.webui_environ)
+    """POST /printers: preview, apply, restore, or an optional slot choice.
+
+    Apply writes the roster only. It does not restart firmware or send a
+    printer command. Restore copies the activation backup back over the
+    settings file.
+    """
+    from .. import second_printer
+
+    stage = ((form.get("stage") or ["preview"])[0]).strip()
+    roster = settings.printers(handler._walkthrough_data())
+    environ = handler.server.webui_environ
+    if stage == "restore":
+        try:
+            record = second_printer.fail_activation(_settings_path(handler))
+        except OSError:
+            handler._printers_page(error="Could not restore every settings file. "
+                                         "Do not restart Print Handy; check the backups.", code=400)
+            return
+        except RuntimeError as exc:
+            handler._printers_page(error=str(exc), code=400)
+            return
+        handler._redirect("/printers?done=" + quote(
+            "Action needed. Restored the previous roster from "
+            + ", ".join(record["restored"]) + ". Printer firmware was not updated.",
+            safe=""))
+        return
+    if stage == "slots":
+        # An already open setup form can still submit this old action.
+        handler._printers_page(notice="No slot choice was saved. Stock was not reduced. "
+                                     "Use the printer’s Spools page after activation.")
+        return
+    if stage != "apply":
+        ok, message = printers_page_module.preview(form, roster, environ=environ)
+        if ok:
+            handler._printers_page(notice=message)
+        else:
+            handler._printers_page(error=message, code=400)
+        return
+    ok, message = printers_page_module.add(form, roster, environ=environ)
     if ok:
         handler._redirect("/printers?done=" + quote(message, safe=""))
     else:
         handler._printers_page(error=message, code=400)
+
+
+def _activation_pending(handler):
+    from .. import second_printer
+    try:
+        return second_printer.load_activation(_settings_path(handler)) is not None
+    except Exception as exc:
+        log.warning("Could not load printer activation state: %s", type(exc).__name__)
+        return False
+
+
+def _settings_path(handler):
+    from .config import settings_file_path
+    return settings_file_path(handler.server.webui_environ)
 
 def screen_page(handler, printer_id):
     """GET /printers/<id>/screen: the printer screen view (#1303).
