@@ -266,8 +266,138 @@ def _fill_under_lip(session, mesh, region):
     return _unavailable(session, mesh, 'fill_under_lip')
 
 
+def _closed(faces, n_points) -> bool:
+    boundary, nonmanifold, inconsistent = mesh_repair.edge_stats(faces, n_points)
+    return boundary == 0 and nonmanifold == 0 and inconsistent == 0
+
+
+def _has_component_below(tris, height: float) -> bool:
+    """True when any connected body sits entirely at or below ``height``."""
+    points, faces = mesh_repair.weld(tris)
+    if not len(faces):
+        return False
+    parent = list(range(len(points)))
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for a, b, c in faces.tolist():
+        ra, rb, rc = find(a), find(b), find(c)
+        if ra != rb:
+            parent[rb] = ra
+        if ra != rc:
+            parent[rc] = ra
+    cutoff = float(height) + max(plane_cut.ON_PLANE_MM, 1e-4)
+    max_z: dict[int, float] = {}
+    zs = points[:, 2]
+    for v in np.unique(faces).tolist():
+        root = find(v)
+        vz = float(zs[v])
+        prev = max_z.get(root)
+        if prev is None or vz > prev:
+            max_z[root] = vz
+    return any(z <= cutoff for z in max_z.values())
+
+
+def _straighten_below(tris, height: float):
+    """Replace geometry below ``height`` with vertical walls of that section.
+
+    The bottom stays at the mesh's current minimum Z. Returns
+    ``((points, faces, volume_mm3), None)`` or ``(None, error)``.
+    """
+    z = tris[:, :, 2]
+    z0 = float(np.min(z))
+    z1 = float(np.max(z))
+    if height <= z0 + 1e-4:
+        return None, 'nothing sits below that height, so nothing was changed'
+    if height >= z1 - 1e-4:
+        return None, 'that height is not inside the part, so nothing was changed'
+    if _has_component_below(tris, float(height)):
+        return None, 'another separate body sits completely below that height, so nothing was changed'
+    try:
+        cut = plane_cut.cut(tris, 2, float(height))
+    except mesh_repair.FixError as exc:
+        return None, str(exc)
+    if cut is None or not cut.capped:
+        return None, 'could not separate a base at that height, so nothing was changed'
+    points = np.asarray(cut.upper[0], dtype=float)
+    faces = np.asarray(cut.upper[1], dtype=int)
+    on_plane = np.max(np.abs(points[faces, 2] - float(height)), axis=1) <= max(plane_cut.ON_PLANE_MM, 1e-4)
+    if not bool(np.any(on_plane)):
+        return None, 'the cut left no base to straighten, so nothing was changed'
+    cap = faces[on_plane]
+    keep = faces[~on_plane]
+    low_of = -np.ones(len(points), dtype=int)
+    extra = []
+    for vid in np.unique(cap).tolist():
+        low_of[vid] = len(points) + len(extra)
+        point = points[vid].copy()
+        point[2] = z0
+        extra.append(point)
+    points = np.vstack([points, np.asarray(extra, dtype=float)])
+    bottom = []
+    walls = []
+    edge_count = {}
+    directed = []
+    for tri in cap:
+        a, b, c = (int(v) for v in tri)
+        la, lb, lc = int(low_of[a]), int(low_of[b]), int(low_of[c])
+        bottom.append((la, lb, lc))
+        for u, v in ((a, b), (b, c), (c, a)):
+            key = (u, v) if u < v else (v, u)
+            edge_count[key] = edge_count.get(key, 0) + 1
+            directed.append((u, v))
+    for u, v in directed:
+        key = (u, v) if u < v else (v, u)
+        if edge_count[key] != 1:
+            continue
+        lu, lv = int(low_of[u]), int(low_of[v])
+        walls.append((u, v, lv))
+        walls.append((u, lv, lu))
+    if not walls:
+        return None, 'the straight base would not be a closed mesh, so nothing was changed'
+    built = np.vstack([keep, np.asarray(bottom, dtype=int), np.asarray(walls, dtype=int)])
+    if not _closed(built, len(points)):
+        flipped = np.vstack([
+            keep,
+            np.asarray([(c, b, a) for a, b, c in bottom], dtype=int),
+            np.asarray([(c, b, a) for a, b, c in walls], dtype=int),
+        ])
+        if not _closed(flipped, len(points)):
+            return None, 'the straight base would not be a closed mesh, so nothing was changed'
+        built = flipped
+    volume = abs(float(mesh_repair.signed_volume(points[built])))
+    return (points, built, volume), None
+
+
 def _straight_base(session, mesh, height):
-    return _unavailable(session, mesh, 'straight_base')
+    """Replace the bottom with vertical walls of the section at ``height``."""
+    src = session.path(mesh)
+    try:
+        tris = mesh_repair.load_triangles(src)
+    except mesh_repair.FixError as exc:
+        return _fail(None, str(exc))
+    except Exception as exc:
+        return _fail(None, f'could not read the mesh: {exc}')
+    if len(tris) == 0:
+        return _fail(None, 'the mesh has no triangles, so nothing was changed')
+    built, error = _straighten_below(tris, float(height))
+    if built is None:
+        return _fail(None, error or 'the straight base failed, so nothing was changed')
+    points, faces, volume = built
+    before = abs(float(mesh_repair.signed_volume(tris)))
+    delta = volume - before
+    dest, rel = _dest(session, mesh, '-straight-base', stl=True)
+    try:
+        support_clearance._write_binary_stl(dest, points[faces])
+    except Exception as exc:
+        return _fail(dest, f'could not write the straight base: {exc}')
+    if delta >= 0:
+        return _ok_if_changed(src, dest, rel, volume_key='volume_added_mm3', volume=delta)
+    return _ok_if_changed(src, dest, rel, volume_key='volume_removed_mm3', volume=-delta)
 
 
 def _extend_underside(session, mesh, mm):
@@ -404,7 +534,7 @@ TOOLS: dict[str, Tool] = {tool.name: tool for tool in (
 # These repair implementations are still under construction. They may be called
 # explicitly (and safely return unavailable), but must not be advertised to
 # the model as executable geometry edits.
-UNAVAILABLE_REPAIRS = frozenset({'gusset_45', 'fill_under_lip', 'straight_base'})
+UNAVAILABLE_REPAIRS = frozenset({'gusset_45', 'fill_under_lip'})
 
 
 def openai_tools() -> list[dict]:

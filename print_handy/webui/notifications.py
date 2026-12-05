@@ -201,6 +201,26 @@ def render_toasts(notifications, *, back="/", form_token="") -> str:
     return '<div class="toasts">' + "".join(cards) + "</div>"
 
 
+def render_page(data, *, theme, nav=None, form_token="") -> str:
+    """The Notifications page the header links to (#1771 / #1762).
+
+    Active notices are injected by the server into every shell page, including
+    this one. Settings for those notices stay on the Settings page.
+    """
+    try:
+        notes = current_notifications(data)
+    except Exception:
+        logger.warning("could not read Web UI notifications", exc_info=True)
+        notes = []
+    if notes:
+        listing = "<p>Active notifications appear at the top of this page.</p>"
+    else:
+        listing = "<p>Nothing is waiting on you.</p>"
+    body = (listing
+            + '<p>Notification settings are on the <a href="/config">Settings</a> page.</p>')
+    return shell.page("Notifications", body, path="/notifications", theme=theme, nav=nav)
+
+
 def toasts_for_page(data, *, back="/", form_token="") -> str:
     """The current toast stack for one page render; never raises.
 
