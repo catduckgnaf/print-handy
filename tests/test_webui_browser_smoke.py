@@ -240,10 +240,7 @@ class WebUIBrowserSmokeTests(unittest.TestCase):
 
         self.assertIn("/", checked_links, "shell crawl did not find the status link")
         dead_links = sorted(link for link, code in checked_links.items() if code == 404)
-        # Strict expected failure for the known header link (#1762). Any new
-        # 404 or a repaired Notifications link requires updating this test.
-        self.assertEqual(dead_links, ["/notifications"],
-                         "shell 404s differ from #1762; remove the exception when fixed")
+        self.assertEqual(dead_links, [], "a header or nav link 404s")
 
     def test_route_inventory_is_complete_and_classified(self):
         from tests.webui_layout_audit import PAGE_PATTERNS, PAGE_ROUTES, assert_route_inventory

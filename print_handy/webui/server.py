@@ -1021,6 +1021,13 @@ class _Handler(BaseHTTPRequestHandler):
     def _config_page(self):
         return config_handlers_module.config_page(self)
 
+    def _notifications_page(self):
+        from . import data as data_module
+        data = self.server.settings_data
+        self._send(200, notifications_module.render_page(
+            data, theme=self._theme(), nav=data_module.nav_for(data),
+            form_token=self._form_token()), "text/html; charset=utf-8")
+
     def _printer_settings_page(self):
         return config_handlers_module.printer_settings_page(self)
 
