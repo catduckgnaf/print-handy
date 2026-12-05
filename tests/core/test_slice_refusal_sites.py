@@ -357,21 +357,11 @@ def _setup_requires_choices_slice_job(tmp_path, monkeypatch):
     src = tmp_path / "two_slot.3mf"
     _write_two_slot_3mf(src)
     st = _base_state()
-    sha = jobs_slice.file_sha256(src)
-    jp = _single_color_job(
-        tmp_path,
-        src,
-        st,
-        filament_warning_acknowledgement={
-            "acknowledged": True,
-            "source_sha256": sha,
-            "selected_plates": [],
-            "warnings": [
-                "color choices were never made for this print; every part prints single-color from slot 1, the printer's first loaded slot"
-            ],
-        },
-    )
+    jp = _single_color_job(tmp_path, src, st)
     monkeypatch.setattr(model_job.printer_state, "load", lambda *a, **k: st)
+    # _slice_job:2607-2608 is a defense-in-depth guard behind #1189's filament_fallbacks;
+    # stub filament_fallbacks so the real raise site in _slice_job is driven directly.
+    monkeypatch.setattr(jobs_slice, "filament_fallbacks", lambda *a, **k: (None, []))
     return lambda: jobs_slice._slice_job(jp)
 
 
@@ -732,7 +722,7 @@ SITE_CASES = [
      None, None, "cannot be merged onto one bed", False, _setup_multiplate_multi_tool_implicit_split, False),
     ("_slice_job", "SliceRefusal", "{} slices a single-color toolhead job as one merged plate at au",
      None, None, "authored size", False, _setup_single_color_toolhead_transform, False),
-    ("_slice_job", "SliceRefusal", "{} prints a single-color toolhead job as one merged plate; this",
+    ("_slice_job", "SliceRefusal", "{} prints a single-color toolhead job as one merged plate; this ",
      None, None, "cannot be merged onto one bed", False, _setup_single_color_toolhead_implicit_split, False),
     ("_slice_job", "SliceRefusal", "{} prints a multi-color job as one merged plate; this source doe",
      None, None, "cannot be merged onto one bed", False, _setup_per_part_multi_tool_implicit_split, False),
