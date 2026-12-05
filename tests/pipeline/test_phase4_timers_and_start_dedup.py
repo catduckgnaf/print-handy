@@ -225,7 +225,7 @@ def test_replayed_start_claim_does_not_relaunch_and_listener_posts_once(env, tmp
     relaunch_marker = tmp_path / "relaunch.marker"
     stub.write_text(f'#!/bin/sh\ntouch "{relaunch_marker}"\necho "started $2"\n')
     stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
-    ok2, detail2 = asyncio.run(print_next.start(env.starts[0]))
+    ok2, detail2 = asyncio.run(print_next.start(env.starts[0], model_job=stub))
     assert ok2 is False and "already started" in detail2
     assert not relaunch_marker.exists()
 
