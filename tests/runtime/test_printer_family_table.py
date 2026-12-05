@@ -209,7 +209,9 @@ def test_a_press_on_the_second_printers_alert_reaches_only_that_printers_adapter
             super().__init__(adapter, sleep=lambda s: None)
 
     monkeypatch.setattr(family_control, "FamilyControl", QuickControl)
-    alert = {"kind": "paused", "filename": shown, "printer_id": "printer-b", "connection": connection}
+    monkeypatch.setattr(pab, "active_print_identity", lambda printer_id: (True, "job-1"))
+    alert = {"kind": "paused", "filename": shown, "printer_id": "printer-b", "connection": connection,
+             "identity": "job-1"}
     roster, default = _roster()
     with roster, default, mock.patch("print_handy.runtime.print_control.status") as mr_status, \
             mock.patch("print_handy.runtime.print_control.resume") as mr_resume, \
@@ -243,14 +245,14 @@ def test_an_alert_whose_printer_is_another_family_sends_nothing(monkeypatch, con
 @pytest.mark.parametrize("model", MOONRAKER_MODELS)
 def test_moonraker_families_route_the_press_to_the_alerts_printer(monkeypatch, model, action):
     assert family_control.connection_of(_adapter(model)) == "moonraker"
-    paused = {"klippy": "ready", "state": "paused", "filename": FILE}
+    paused = {"klippy": "ready", "state": "paused", "filename": FILE, "identity": "job-1"}
     control_for = mock.Mock()
     monkeypatch.setattr(family_control, "control_for", control_for)
     roster, default = _roster()
     with roster, default, mock.patch("print_handy.runtime.print_control.status", return_value=paused) as status, \
             mock.patch("print_handy.runtime.print_control.resume", return_value=(True, "Resumed.")) as resume, \
             mock.patch("print_handy.runtime.print_stop.cancel", return_value=(True, "Stopped.")) as cancel:
-        pab.handle_click(action, {"kind": "paused", "filename": FILE, "printer_id": "printer-b"})
+        pab.handle_click(action, {"kind": "paused", "filename": FILE, "printer_id": "printer-b", "identity": "job-1"})
     status.assert_called_once_with(printer_id="printer-b")
     if action == "resume":
         resume.assert_called_once_with(FILE, printer_id="printer-b")
