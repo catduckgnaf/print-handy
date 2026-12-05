@@ -496,6 +496,30 @@ def test_cancel_after_shutdown_refuses_instead_of_restarting():
     assert "/print-reboot" in out
 
 
+def test_stale_pause_prompt_does_not_act_on_a_later_print_of_the_same_file():
+    """#1947 phase 4: an old pause prompt must not Resume or Cancel a print
+    of the same file that is no longer the paused job it was asked about."""
+    printing = {"klippy": "ready", "state": "printing", "filename": "f.gcode",
+                "print_duration": 12}
+    alert = {"kind": "paused", "filename": "f.gcode", "print_duration": 4800}
+    with patch("print_handy.runtime.print_control.status", return_value=printing), \
+            patch("print_handy.runtime.print_stop.cancel") as cancel, \
+            patch("print_handy.runtime.print_control.resume") as resume:
+        cancelled = pab.handle_click("cancel", alert)
+        resumed = pab.handle_click("resume", alert)
+    cancel.assert_not_called()
+    resume.assert_not_called()
+    assert "Nothing sent" in cancelled and "printing" in cancelled
+    assert "Nothing sent" in resumed and "printing" in resumed
+    earlier = {"klippy": "ready", "state": "paused", "filename": "f.gcode",
+               "print_duration": 8}
+    with patch("print_handy.runtime.print_control.status", return_value=earlier), \
+            patch("print_handy.runtime.print_stop.cancel") as cancel:
+        out = pab.handle_click("cancel", alert)
+    cancel.assert_not_called()
+    assert "earlier print" in out and "Nothing sent" in out
+
+
 def test_cancel_paused_ready_cancels_same_file_only():
     st = {"klippy": "ready", "state": "paused", "filename": "other.gcode"}
     with patch("print_handy.runtime.print_control.status", return_value=st), patch("print_handy.runtime.print_stop.cancel") as cancel:
@@ -626,6 +650,25 @@ class _FakeFamilyControl:
     def cancel(self, filename):
         self.calls.append(("cancel", filename))
         return True, "Stopped. Printer now reports standby."
+
+    def status(self):
+        return {"state": "paused", "filename": "f.gcode"}
+
+
+def test_family_pause_prompt_does_not_act_when_the_same_file_is_printing():
+    class _Printing(_FakeFamilyControl):
+        def status(self):
+            return {"state": "printing", "filename": "f.gcode", "print_duration": 10}
+
+    control = _Printing()
+    alert = {"kind": "paused", "filename": "f.gcode", "connection": "prusalink",
+             "print_duration": 4000}
+    with patch("print_handy.runtime.family_control.control_for", return_value=control):
+        resumed = pab.handle_click("resume", alert)
+        cancelled = pab.handle_click("cancel", alert)
+    assert control.calls == []
+    assert "Nothing sent" in resumed and "printing" in resumed
+    assert "Nothing sent" in cancelled and "printing" in cancelled
 
 
 def test_family_alert_clicks_route_to_family_control_never_moonraker():

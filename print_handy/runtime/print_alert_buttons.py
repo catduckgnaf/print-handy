@@ -1935,6 +1935,40 @@ def recover_from_stop(filename: str, printer_id: str | None = None, *, wait_s: f
     return "\n".join(lines)
 
 
+def _duration_s(status: dict[str, Any]) -> float | None:
+    """print_duration as seconds, or None when the status does not carry one."""
+    value = status.get("print_duration")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def _stale_pause_prompt(alert: dict[str, Any], status: dict[str, Any]) -> str | None:
+    """Refuse a paused alert's Resume or Cancel when it is no longer that paused job.
+
+    The same filename can be printing again after the prompt's job moved on
+    (a panel resume, or a later print of the same file). That press must not
+    resume or cancel the active print. Alerts that are not pause prompts are
+    unchanged: a missing kind still follows the filename check below.
+    """
+    if alert.get("kind") != "paused":
+        return None
+    filename = str(alert.get("filename") or "")
+    current_name = str(status.get("filename") or "")
+    if filename and current_name and current_name != filename:
+        return "A different print is loaded now than the one in this alert. Nothing sent."
+    remembered = _duration_s(alert)
+    current = _duration_s(status)
+    state = str(status.get("state") or "unknown")
+    if state != "paused":
+        return (f"This pause prompt does not match a paused job. "
+                f"The printer is {state}. Nothing sent.")
+    if remembered is not None and current is not None and current + 1 < remembered:
+        return ("This pause prompt is for an earlier print of this file. "
+                "Nothing sent.")
+    return None
+
+
 def handle_click(action: str, alert: dict[str, Any] | None, *,
                  pause_wait_s: float = 15, pause_poll_s: float = 1.0) -> str:
     """Run one button action. Always re-reads state first; never retries."""
@@ -2071,6 +2105,21 @@ def handle_click(action: str, alert: dict[str, Any] | None, *,
         # below, whose transport only speaks to Moonraker endpoints.
         if not control.accepts_alert(connection):
             return printer_control.FOREIGN_ALERT_TEXT
+        if action in ("resume", "cancel"):
+            # The family's own status, not Moonraker: a pause prompt must not
+            # act once this filename is printing again.
+            from . import family_control
+            family = family_control.control_for(pid)
+            if family is not None:
+                try:
+                    live = family.status()
+                except Exception as exc:
+                    return f"Not confirmed: I could not read the printer ({exc}). Nothing sent."
+                if not isinstance(live, dict):
+                    return "Not confirmed: I could not read the printer. Nothing sent."
+                stale = _stale_pause_prompt(alert, live)
+                if stale:
+                    return stale
         if action == "resume":
             ok, msg = control.resume(filename, alert_connection=connection)
             if not ok and "still reports paused" in msg:
@@ -2087,6 +2136,10 @@ def handle_click(action: str, alert: dict[str, Any] | None, *,
             return "That alert action is not recognized. Nothing sent."
         return recover_from_stop(filename, pid)
     st = pc.status(**kw)
+    if action in ("resume", "cancel"):
+        stale = _stale_pause_prompt(alert, st)
+        if stale:
+            return stale
     if action == "resume":
         ok, msg = control.resume(filename)
         if not ok and ("still reports paused" in msg or msg == pc.HEAD_EMPTY_TEXT):
