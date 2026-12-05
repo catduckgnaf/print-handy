@@ -473,9 +473,7 @@ def test_notifications_page_answers_instead_of_404(tmp_path):
     # The live response passes through shell toast injection. The notice and
     # dismiss form must occur once, not once in the page plus once in injection.
     handler = server_module._Handler.__new__(server_module._Handler)
-    setattr(handler, "server", SimpleNamespace(settings_data=data,
-                                               session_store=SimpleNamespace(form_token="tok"),
-                                               access=SimpleNamespace(required=False)))
+    handler.server = SimpleNamespace(settings_data=data, session_store=SimpleNamespace(form_token="tok"), access=SimpleNamespace(required=False))
     handler.path = "/notifications"
     injected = handler._inject_toasts(full.encode()).decode()
     assert injected.count('class="toasts"') == 1
