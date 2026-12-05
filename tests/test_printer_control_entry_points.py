@@ -253,8 +253,8 @@ def test_family_alert_press_lands_in_the_service_with_its_connection():
     assert set(calls[-1][3]) == {"alert_connection", "status_guard"}
     assert calls[-1][3]["alert_connection"] == "octoprint"
     guard = calls[-1][3]["status_guard"]
-    assert guard({"state": "paused", "filename": "f.gcode", "identity": "op:1"})
-    assert not guard({"state": "paused", "filename": "f.gcode", "identity": "op:2"})
+    assert guard({"state": "paused", "filename": "f.gcode", "identity": "op:1"}) is None
+    assert isinstance(guard({"state": "paused", "filename": "f.gcode", "identity": "op:2"}), str)
 
 
 def test_family_alert_for_a_changed_printer_sends_nothing():
