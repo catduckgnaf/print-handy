@@ -192,7 +192,7 @@ th, td {
 }
 tr:last-child > th, tr:last-child > td { border-bottom: none; }
 th { color: var(--color-muted); font-weight: 500; }
-td, th { overflow-wrap: anywhere; }
+.wrap-anywhere { overflow-wrap: anywhere; }
 .table-scroll { overflow-x: auto; margin: 1rem 0; }
 .table-scroll > table { margin: 0; }
 form label { display: block; margin: 0 0 0.75rem; font-weight: 500; }
@@ -220,7 +220,6 @@ input, select, textarea {
 }
 input[type="checkbox"] { width: 1.25rem; height: 1.25rem; min-height: 1.25rem; accent-color: var(--color-accent); vertical-align: middle; }
 input:disabled, select:disabled, textarea:disabled { opacity: 0.55; }
-:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 button, .button {
   display: inline-block; padding: 0.5rem 1rem; font: inherit; font-weight: 500;
   background: var(--color-ink); color: var(--color-bg);
@@ -319,7 +318,7 @@ button:disabled { opacity: 0.55; cursor: default; }
 .dash-panel h3, .hw-panel h3 { margin: 0 0 0.5rem; font-size: 1rem; }
 .dash-job { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
 .dash-controls { margin-top: 0.75rem; }
-.dash-card .job-line, .dash-card p { overflow-wrap: anywhere; }
+.dash-card .job-line { overflow-wrap: anywhere; }
 .disc { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25); }
 .slot .slot-action { white-space: nowrap; }
 .panel-action { margin: 0.5rem 0 0.15rem; }
@@ -370,7 +369,6 @@ img { max-width: 100%; }
   .table-scroll td { min-width: 7rem; }
   /* Keep wide tables readable instead of squeezing words into columns. */
   .table-scroll { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
-  body { overflow-wrap: anywhere; }
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
   select, textarea, button { max-width: 100%; min-height: 2.75rem; box-sizing: border-box; }
   input[type="checkbox"], input[type="radio"] { min-height: 1.25rem; }
