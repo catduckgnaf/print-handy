@@ -8,8 +8,8 @@ from types import SimpleNamespace as S
 import pytest
 
 from print_handy.core import prepared_intake, support_clearance
-from print_handy.core.background_slice import slice_binding
-from print_handy.core.slice_recipe import RECIPE_VERSION, binding_sha256
+from print_handy.core.slice_recipe import RECIPE_VERSION
+from print_handy.gcode import artifact as gcode_artifact
 from print_handy.intake import support_flow
 from print_handy.jobs import slice as jobs_slice
 from print_handy.jobs import sources as jobs_sources
@@ -181,15 +181,17 @@ def test_makerworld_designer_supports_and_orientation_honored_without_question_w
     gcode_path = Path(job["gcode"])
     st = state()
     recipe_sha = "r" * 64
+    source_sha = gcode_artifact.file_sha256(job["downloaded_file"])
+    decision_sha = jobs_slice.decisions_digest(job.get("color_decisions"))
+    gcode_sha = gcode_artifact.file_sha256(gcode_path)
     job["gcode_verified"] = True
     job["slice_recipe"] = {"version": RECIPE_VERSION, "sha256": recipe_sha}
     job["artifact_binding"] = {
-        **slice_binding(gcode_path, Path(job["downloaded_file"]), st, job),
+        "recipe_version": RECIPE_VERSION,
         "recipe_sha256": recipe_sha,
-        "sha256": binding_sha256(
-            slice_binding(gcode_path, Path(job["downloaded_file"]), st, job),
-            recipe_sha,
-        ),
+        "source_sha256": source_sha,
+        "decisions_sha256": decision_sha,
+        "gcode_sha256": {"1": gcode_sha},
     }
     monkeypatch.setattr(launch_gates, "_recipe_changed", lambda *a, **k: False)
     launch_gates.enforce_launch_gates(job, gcode_path, st)
