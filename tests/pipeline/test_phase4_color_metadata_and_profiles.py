@@ -140,6 +140,15 @@ def test_source_color_names_and_hex_survive_conversion_confirmation_and_receipt(
 
     receipt = json.loads(next(env.root.glob("*.json")).read_text())
     assert receipt["status"] == "SLICED_NOT_STARTED"
+    assert receipt["color_decisions"] == job["color_decisions"]
+    rec_choices = receipt["color_decisions"]["choices"]
+    assert rec_choices[part_map["OrangeBracket"]]["slot"] == 1
+    assert rec_choices[part_map["OrangeBracket"]]["color"] == "#FF7A00"
+    assert rec_choices[part_map["NavyFrame"]]["slot"] == 2
+    assert rec_choices[part_map["NavyFrame"]]["color"] == "#1E3A5F"
+    assert rec_choices[part_map["ForestCap"]]["slot"] == 3
+    assert rec_choices[part_map["ForestCap"]]["color"] == "#2E6F40"
+    assert "decisions_sha256" in receipt["slice_approval"]
     assert len(env.sliced) == 1 and env.starts == []
 
 
