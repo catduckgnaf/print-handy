@@ -1,6 +1,7 @@
 """Drive every typed SliceRefusal and SliceFailure raise site in print_handy/jobs/slice.py (#1947)."""
 import ast
 import json
+import re
 import zipfile
 from pathlib import Path
 
@@ -790,6 +791,8 @@ def test_typed_slice_refusal_raised_from_real_site(
         exc = caught.value
 
     assert isinstance(exc, expected_cls)
+    prefix_pattern = ".*?".join(re.escape(part) for part in prefix.split("{}"))
+    assert re.search(prefix_pattern, str(exc), re.DOTALL), (prefix, str(exc))
     if expected_kind is not None:
         assert getattr(exc, "kind", None) == expected_kind
     if expected_sig is not None:
