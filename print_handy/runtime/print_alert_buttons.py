@@ -2109,11 +2109,10 @@ def handle_click(action: str, alert: dict[str, Any] | None, *,
         if not control.accepts_alert(connection):
             return printer_control.FOREIGN_ALERT_TEXT
         if action in ("resume", "cancel") and alert.get("kind") == "paused":
-            # Use the family's status reader, not a control driver, to validate
+            # Use the service's status reader, not a control driver, to validate
             # a pause prompt before the command service handles the action.
-            from . import family_control
             try:
-                live = family_control.pause_status_for(pid)
+                live = control.status()
             except Exception as exc:
                 return f"Not confirmed: I could not read the printer ({exc}). Nothing sent."
             if not isinstance(live, dict):

@@ -666,10 +666,13 @@ class _FakeFamilyControl:
 
 
 def test_family_pause_prompt_does_not_act_when_the_same_file_is_printing():
+    from unittest.mock import Mock
     alert = {"kind": "paused", "filename": "f.gcode", "connection": "prusalink",
              "print_duration": 4000}
-    with patch("print_handy.runtime.family_control.pause_status_for", return_value={
-            "state": "printing", "filename": "f.gcode", "print_duration": 10}):
+    service = Mock()
+    service.accepts_alert.return_value = True
+    service.status.return_value = {"state": "printing", "filename": "f.gcode", "print_duration": 10}
+    with patch("print_handy.printer_control.for_printer", return_value=service):
         resumed = pab.handle_click("resume", alert)
         cancelled = pab.handle_click("cancel", alert)
     assert "Nothing sent" in resumed and "printing" in resumed
@@ -680,9 +683,9 @@ def test_family_alert_clicks_route_to_family_control_never_moonraker():
     from unittest.mock import Mock
     control = _FakeFamilyControl()
     alert = {"kind": "paused", "filename": "f.gcode", "connection": "prusalink"}
-    with patch("print_handy.runtime.family_control.pause_status_for", return_value={
-                "state": "paused", "filename": "f.gcode"}), \
-         patch("print_handy.runtime.family_control.control_for", return_value=control) as resolve, \
+    with patch("print_handy.runtime.family_control.control_for", return_value=control) as resolve, \
+         patch("print_handy.printer_control.PrinterControl.status", return_value={
+             "state": "paused", "filename": "f.gcode"}), \
          patch("print_handy.runtime.print_control.status", Mock(side_effect=AssertionError("Moonraker path taken"))):
         assert pab.handle_click("resume", alert).startswith("Resumed.")
         assert pab.handle_click("cancel", alert).startswith("Stopped.")

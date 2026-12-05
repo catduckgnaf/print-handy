@@ -193,9 +193,11 @@ def test_a_press_on_the_second_printers_alert_reaches_only_that_printers_adapter
     shown = build("printing", remote).get("print", {}).get("subtask_name") if connection == "bambulab_lan" \
         else remote
     if action == "resume":
-        b_raws = [build("paused", remote), build("printing", remote)]
+        # The stale-prompt read and service preflight both see the same paused job.
+        b_raws = [build("paused", remote), build("paused", remote), build("printing", remote)]
     else:
-        b_raws = [build("printing", remote), build("complete", remote)]
+        # The stale-prompt read and service preflight see the same paused job; readback is complete.
+        b_raws = [build("paused", remote), build("paused", remote), build("complete", remote)]
     a_raws = [build("paused" if action == "resume" else "printing", remote)]  # the first printer could act too
     printer_a, client_a = _family_printer(connection, a_raws)
     printer_b, client_b = _family_printer(connection, b_raws)

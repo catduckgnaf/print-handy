@@ -242,7 +242,8 @@ def test_alert_cancel_and_resume_land_in_the_service():
 
 
 def test_family_alert_press_lands_in_the_service_with_its_connection():
-    calls, methods = _spy(cancel=(True, "Stopped."), accepts_alert=True)
+    calls, methods = _spy(cancel=(True, "Stopped."), accepts_alert=True,
+                          status={"state": "paused", "filename": "f.gcode"})
     alert = {"kind": "paused", "filename": "f.gcode", "connection": "octoprint"}
     with mock.patch.multiple(printer_control.PrinterControl, **methods):
         assert pab.handle_click("cancel", alert) == "Stopped."
