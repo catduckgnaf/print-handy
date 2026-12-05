@@ -404,6 +404,11 @@ img { max-width: 100%; }
     border-bottom: 1px solid var(--color-line); overflow-wrap: break-word;
   }
   .table-wrap table.data-table td.wrap-anywhere { overflow-wrap: anywhere; }
+  .table-wrap table.data-table td a,
+  .table-wrap table.rows td a {
+    display: inline-flex; align-items: center;
+    min-height: 2.75rem; min-width: 2.75rem; width: fit-content; box-sizing: border-box;
+  }
   .table-wrap table.data-table td:last-child { border-bottom: none; padding-bottom: 0; }
   .table-wrap table.data-table td:first-child { padding-top: 0; }
   .table-wrap table.data-table td::before {
@@ -748,10 +753,6 @@ def _parse_cell(cell):
 def _parse_row(row):
     if isinstance(row, dict):
         return str(row.get("attrs") or ""), row.get("cells") or (), str(row.get("section") or "body")
-    if (isinstance(row, tuple) and len(row) == 2
-            and isinstance(row[0], str)
-            and isinstance(row[1], (tuple, list))):
-        return row[0], row[1], "body"
     return "", row, "body"
 
 

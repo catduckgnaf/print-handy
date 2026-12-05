@@ -46,6 +46,7 @@ def test_render_table_emits_data_labels_and_phone_card_css():
     assert ".table-wrap table.data-table thead { display: none; }" in mobile_css
     assert "content: attr(data-label);" in mobile_css
     assert ".table-wrap table.data-table td" in mobile_css
+    assert ".table-wrap table.data-table td a," in mobile_css
 
 
 def test_render_table_mobile_hidden_emits_visible_cue():
@@ -117,3 +118,13 @@ def test_rendered_pages_use_table_helper_end_to_end():
 
         cost_html = cost_page.render_cost_page(data, history="")
         assert "<table" not in cost_html or 'data-table-helper="1"' in cost_html
+
+
+def test_render_table_two_column_row_with_decorated_second_cell():
+    """A 2-column row whose second cell is (html, attrs) renders two cells, never row attrs."""
+    markup = shell.render_table(
+        ("Setting", "Value"),
+        [("name", ("value", 'class="wrap-anywhere"'))],
+    )
+    assert '<tr><td data-label="Setting">name</td>' in markup
+    assert '<td data-label="Value" class="wrap-anywhere">value</td></tr>' in markup
