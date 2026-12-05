@@ -253,6 +253,17 @@ async def fix_dispatch(event, gateway, **_kwargs):
     session = fix_session.get_session(str(source.user_id), str(source.chat_id),
                                       getattr(source, 'thread_id', None))
     if session is None:
+        notice = fix_session.take_timeout_notice(
+            str(source.user_id), str(source.chat_id), getattr(source, 'thread_id', None))
+        if notice:
+            adapter = _adapter_for(gateway, source)
+            if adapter is not None:
+                await _send(adapter, source, notice)
+            # A command still belongs to its own handler. Anything else stops
+            # here so the expired session cannot swallow it or start another.
+            if text.startswith('/') and not _is_command(text):
+                return None
+            return {'action': 'skip', 'reason': 'repair session timed out'}
         return await _maybe_start(event, gateway, source, text)
     # Commands for other features and unrelated new model uploads are always
     # left to their existing handlers, even while this conversation is open.

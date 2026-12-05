@@ -41,6 +41,8 @@ BUSY_REPLY = ('A repair step is still running. Send your message again when it '
 DEFAULT_IDLE_TIMEOUT_S = 30 * 60
 
 _SESSIONS: dict[tuple, 'FixSession'] = {}
+# One notice per expired session, taken by the next message from that user.
+_TIMEOUT_NOTICES: dict[tuple, str] = {}
 
 
 @dataclass
@@ -104,12 +106,23 @@ def get_session(user_id: str, chat_id: str, thread_id: str | None,
     key = (str(user_id), str(chat_id), thread_id)
     session = _SESSIONS.get(key)
     if session is None or not session.active(timeout_s):
-        if session is not None and session.expired(timeout_s):
+        if session is not None and session.expired(timeout_s) and not session.accepted:
             session.cancelled = True
+            _SESSIONS.pop(key, None)
+            _TIMEOUT_NOTICES[key] = SESSION_END_TIMEOUT
             logger.info('AI fix session timed out for %s', key)
         return None
     session.touch()
     return session
+
+
+def take_timeout_notice(user_id: str, chat_id: str, thread_id: str | None) -> str | None:
+    """The idle-timeout message for this user and thread, once.
+
+    ``get_session`` records it when the session expires. The chat handler
+    sends it on the next message and does not treat that message as a turn.
+    """
+    return _TIMEOUT_NOTICES.pop((str(user_id), str(chat_id), thread_id), None)
 
 
 def end_session(session: FixSession, reason: str = 'cancel') -> str:

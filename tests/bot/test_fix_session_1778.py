@@ -17,9 +17,13 @@ from tests.core.test_layer_scan import box
 def _clear_sessions():
     from print_handy.core import ai_fix
     fix_session._SESSIONS.clear()
+    if hasattr(fix_session, '_TIMEOUT_NOTICES'):
+        fix_session._TIMEOUT_NOTICES.clear()
     ai_fix.AI_CALLS.clear()
     yield
     fix_session._SESSIONS.clear()
+    if hasattr(fix_session, '_TIMEOUT_NOTICES'):
+        fix_session._TIMEOUT_NOTICES.clear()
     ai_fix.AI_CALLS.clear()
 
 
@@ -570,6 +574,38 @@ def test_ai_not_ready_lets_everything_but_the_command_fall_through(tmp_path, mon
                               internal=False, metadata={})
     assert asyncio.run(handler.fix_dispatch(command, gateway))['reason'] == 'repair AI unavailable'
     assert not fix_session._SESSIONS
+
+
+def test_an_idle_session_is_announced_once_and_does_not_take_the_next_message(tmp_path, monkeypatch):
+    """#1778: idle timeout tells the user, then the next message is not a repair turn.
+    A command still falls through to its own handler."""
+    import time
+    from print_handy.bot.handlers import fix as handler
+    _folder, job_path, stl = _workspace(tmp_path)
+    session = fix_session.start_session('owner', 'channel-1', 'thread-9', job_path, stl)
+    session.last_activity = time.time() - fix_session.DEFAULT_IDLE_TIMEOUT_S - 5
+    adapter = _Recorder()
+    monkeypatch.setattr(handler.ai_routes, 'ready', lambda _tier, *_a: True)
+    monkeypatch.setattr(handler, '_complete', lambda *_a: pytest.fail('expired session called the model'))
+    monkeypatch.setattr(handler, '_new_session', lambda _event: pytest.fail('expired session started another'))
+    gateway = _gateway(adapter)
+    follow = SimpleNamespace(source=_discord_source(), text='try without the gusset',
+                             media_urls=[], internal=False, metadata={})
+    out = asyncio.run(handler.fix_dispatch(follow, gateway))
+    assert out == {'action': 'skip', 'reason': 'repair session timed out'}
+    assert adapter.messages == [fix_session.SESSION_END_TIMEOUT]
+    assert fix_session.get_session('owner', 'channel-1', 'thread-9') is None
+    again = SimpleNamespace(source=_discord_source(), text='try without the gusset',
+                            media_urls=[], internal=False, metadata={})
+    assert asyncio.run(handler.fix_dispatch(again, gateway)) is None
+    assert adapter.messages == [fix_session.SESSION_END_TIMEOUT]
+    fresh = fix_session.start_session('owner', 'channel-1', 'thread-9', job_path, stl)
+    fresh.last_activity = time.time() - fix_session.DEFAULT_IDLE_TIMEOUT_S - 5
+    status = SimpleNamespace(source=_discord_source(), text='/print-status',
+                             media_urls=[], internal=False, metadata={})
+    assert asyncio.run(handler.fix_dispatch(status, gateway)) is None
+    assert adapter.messages[-1] == fix_session.SESSION_END_TIMEOUT
+    assert len(adapter.messages) == 2
 
 
 def test_fix_this_with_a_model_attached_starts_a_session(tmp_path, monkeypatch):
