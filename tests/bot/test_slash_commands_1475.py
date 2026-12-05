@@ -287,6 +287,16 @@ def test_print_status_stale_stop_does_not_act_on_a_later_print_of_the_same_file(
     assert any("earlier print" in text and "Nothing sent" in text for text in discord.sent)
 
 
+def test_print_status_refuses_job_continuity_when_duration_is_missing():
+    asked = _status(state="printing", print_duration=None)
+    current = _status(state="printing", print_duration=None)
+    asked.pop("print_duration")
+    current.pop("print_duration")
+
+    assert not print_status._still_the_asked_job(asked, current)
+    assert "earlier print" in print_status._stale_status_prompt(asked, current, "Stop")
+
+
 def test_print_status_unreadable_printer_is_an_honest_answer(cfg):
     discord, core = make(cfg)
     with mock.patch.object(print_stop, "status", side_effect=RuntimeError("down")):

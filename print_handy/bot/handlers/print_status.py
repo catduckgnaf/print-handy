@@ -205,7 +205,11 @@ def _still_the_asked_job(asked, now):
     if str(asked.get("filename") or "") != str(now.get("filename") or ""):
         return False
     then_s, now_s = _duration_s(asked), _duration_s(now)
-    if then_s is not None and now_s is not None and now_s + 1 < then_s:
+    # Without durations there is no reliable identity across snapshots. A
+    # later print can have the same filename and state, so fail closed.
+    if then_s is None or now_s is None:
+        return False
+    if now_s + 1 < then_s:
         return False
     return True
 
