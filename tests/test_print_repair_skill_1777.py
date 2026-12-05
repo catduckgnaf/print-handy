@@ -139,7 +139,7 @@ def test_straight_base_refuses_an_open_mesh_without_writing(workspace):
         'straight_base', {'mesh': 'source/part.stl', 'height': 5})
     assert reply['ok'] is False
     assert reply['result']['ok'] is False
-    assert 'nothing was changed' in reply['result']['error']
+    assert 'nothing was changed' in reply['result']['error'].lower()
     assert src.read_bytes() == before
     assert sorted(p.relative_to(workspace).as_posix() for p in workspace.rglob('*')) == before_files
 
