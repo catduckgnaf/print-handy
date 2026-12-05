@@ -188,6 +188,46 @@ def _real_printer_id(pid):
         return None
 
 
+def _duration_s(status):
+    """print_duration as seconds, or None when the status does not carry one."""
+    value = (status or {}).get("print_duration")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def _still_the_asked_job(asked, now):
+    """True when ``now`` is still the job the prompt was asked about.
+
+    A later print of the same file resets print_duration. Filename alone is
+    not enough: Resume and Stop must not act on that later print.
+    """
+    if str(asked.get("filename") or "") != str(now.get("filename") or ""):
+        return False
+    then_s, now_s = _duration_s(asked), _duration_s(now)
+    if then_s is not None and now_s is not None and now_s + 1 < then_s:
+        return False
+    return True
+
+
+def _stale_status_prompt(asked, now, answer):
+    """Why a print-status button must not act, or None when it still may."""
+    if not _still_the_asked_job(asked, now):
+        state = now.get("state") or "unknown"
+        return (f"That question was for an earlier print. The printer is now {state}. "
+                "Nothing sent.")
+    if answer == "Resume" and now.get("state") != "paused":
+        return (f"That question was for a paused print. The printer is "
+                f"{now.get('state') or 'unknown'}. Nothing sent.")
+    if answer == "Pause" and now.get("state") != "printing":
+        return (f"That question was for a running print. The printer is "
+                f"{now.get('state') or 'unknown'}. Nothing sent.")
+    if answer == "Stop" and now.get("state") not in ACTIVE:
+        return (f"That question was for an active print. The printer is "
+                f"{now.get('state') or 'unknown'}. Nothing sent.")
+    return None
+
+
 def _resume(control, filename):
     """One resume for the confirmed paused file, through the service (as /print-resume)."""
     return control.resume(filename)[1]
@@ -258,6 +298,7 @@ async def print_status_dispatch(event, gateway, **kwargs):
     if state not in ACTIVE:
         return {'action': 'skip', 'reason': 'print status shown'}
     filename = st.get('filename') or ''
+    asked = dict(st)
     live_key = _live_key_for(source, gateway, _channel_pid(source, gateway, pid))
     if state == 'printing':
         choices = ['Pause', 'Stop', KEEP_LABEL]
@@ -267,6 +308,11 @@ async def print_status_dispatch(event, gateway, **kwargs):
         question = f'Resume or stop {filename or "this print"}?'
     answer = await _ask(adapter, source, metadata, live_key, question, choices)
     if answer in ('Pause', 'Resume'):
+        fresh = await asyncio.to_thread(print_stop.status, pid)
+        stale = _stale_status_prompt(asked, fresh, answer)
+        if stale:
+            await adapter.send(chat_id=source.chat_id, metadata=metadata, content=stale)
+            return {'action': 'skip', 'reason': 'print status prompt stale'}
         from print_handy import printer_control
         control = printer_control.for_printer(pid)
         if answer == 'Pause':
@@ -280,6 +326,11 @@ async def print_status_dispatch(event, gateway, **kwargs):
                              f'Stop {filename or "this print"}? It cannot be resumed from here.',
                              ['Stop the print', KEEP_LABEL])
         if confirm == 'Stop the print':
+            fresh = await asyncio.to_thread(print_stop.status, pid)
+            stale = _stale_status_prompt(asked, fresh, 'Stop')
+            if stale:
+                await adapter.send(chat_id=source.chat_id, metadata=metadata, content=stale)
+                return {'action': 'skip', 'reason': 'print status prompt stale'}
             from print_handy import printer_control
             _sent, result = await asyncio.to_thread(
                 printer_control.for_printer(pid).cancel, filename)

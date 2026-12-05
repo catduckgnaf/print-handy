@@ -248,6 +248,45 @@ def test_print_status_stop_button_asks_its_own_confirm_first(cfg):
     assert any("Stopped." in text for text in discord.sent)
 
 
+def test_print_status_stale_stop_does_not_act_on_a_later_print_of_the_same_file(cfg):
+    """#1947 phase 4: Resume/Stop from an old prompt must not act once the
+    same file is a later print."""
+    discord, core = make(cfg, auto=False)
+    answers = iter(["Stop", "Stop the print"])
+
+    async def flow():
+        task = asyncio.create_task(core.handle_message(discord.message("/print-status")))
+        for _ in range(400):
+            message = discord.last_question()
+            if message is not None:
+                from print_handy.bot.adapter import parse_custom_id
+                from print_handy.core import prompts
+                buttons = discord.prompt_buttons(message)
+                fresh = [(t, c) for t, c in buttons
+                         if prompts.is_open(parse_custom_id(c)[0])]
+                if fresh:
+                    want = next(answers)
+                    _label, custom_id = next((t, c) for t, c in fresh if t == want)
+                    await discord.press(message, custom_id)
+                    if want == "Stop the print":
+                        break
+            await asyncio.sleep(0.01)
+        return await task
+
+    from print_handy import printer_control
+    paused = _status(state="paused", print_duration=4800)
+    later = _status(state="printing", print_duration=12)
+    reads = iter([paused, later, later])
+    with mock.patch.object(print_stop, "status", side_effect=lambda *a, **k: next(reads)), \
+            mock.patch.object(printer_control.PrinterControl, "cancel") as cancel, \
+            mock.patch.object(printer_control.PrinterControl, "resume") as resume:
+        out = run(flow())
+    assert out == {"action": "skip", "reason": "print status prompt stale"}
+    cancel.assert_not_called()
+    resume.assert_not_called()
+    assert any("earlier print" in text and "Nothing sent" in text for text in discord.sent)
+
+
 def test_print_status_unreadable_printer_is_an_honest_answer(cfg):
     discord, core = make(cfg)
     with mock.patch.object(print_stop, "status", side_effect=RuntimeError("down")):
