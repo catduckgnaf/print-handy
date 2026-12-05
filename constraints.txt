@@ -24,7 +24,7 @@ defusedxml==0.7.1
     # via py-serializable
 discord-py==2.7.1
     # via print-handy (pyproject.toml)
-filelock==4.2.11
+filelock==4.3.0
     # via cachecontrol
 flatbuffers==25.12.19
     # via onnxruntime

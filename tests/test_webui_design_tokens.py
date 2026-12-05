@@ -1,4 +1,5 @@
 """Design tokens and responsive breakpoint guards for the shared Web UI shell (#1762)."""
+import re
 from pathlib import Path
 
 from print_handy.webui import shell
@@ -54,6 +55,16 @@ def test_shell_defines_phone_tablet_and_desktop_breakpoints():
     assert "@media (min-width: 40.001rem) and (max-width: 63.999rem)" in shell.CSS
     assert "@media (min-width: 64rem)" in shell.CSS
     assert ".two-col" in shell.CSS
+
+
+def test_shell_removes_global_overflow_wrap_and_keeps_single_focus_rule():
+    """Global td/th and phone body overflow-wrap: anywhere are removed in favor of explicit classes."""
+    assert "td, th { overflow-wrap: anywhere" not in shell.CSS
+    assert "body { overflow-wrap: anywhere" not in shell.CSS
+    assert ".dash-card p { overflow-wrap: anywhere" not in shell.CSS
+    assert ".wrap-anywhere { overflow-wrap: anywhere; }" in shell.CSS
+    focus_rules = re.findall(r"(?m)^:focus-visible\s*\{", shell.CSS)
+    assert len(focus_rules) == 1, f"expected single base :focus-visible rule, found {len(focus_rules)}"
 
 
 def test_other_webui_pages_do_not_duplicate_tokens_or_breakpoints():

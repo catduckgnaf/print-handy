@@ -143,6 +143,7 @@ class SeededWebUI:
         return bytes(preview)
 
     def _seed_designs(self):
+        # Keep seeded design sessions inside design.RETENTION_DAYS so browser smoke never expires them.
         now = time.time()
         for number in range(1, 4):
             session_id = f"seeded-design-{number:06d}"
