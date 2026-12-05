@@ -720,7 +720,7 @@ SITE_CASES = [
      None, None, "needs color or part choices", False, _setup_requires_choices_slice_job, False),
     ("_slice_job", "SliceRefusal", "{} prints a multi-color job as one merged plate; this source doe",
      None, None, "cannot be merged onto one bed", False, _setup_multiplate_multi_tool_implicit_split, False),
-    ("_slice_job", "SliceRefusal", "{} slices a single-color toolhead job as one merged plate at au",
+    ("_slice_job", "SliceRefusal", "{} slices a single-color toolhead job as one merged plate at aut",
      None, None, "authored size", False, _setup_single_color_toolhead_transform, False),
     ("_slice_job", "SliceRefusal", "{} prints a single-color toolhead job as one merged plate; this ",
      None, None, "cannot be merged onto one bed", False, _setup_single_color_toolhead_implicit_split, False),
