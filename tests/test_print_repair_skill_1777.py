@@ -103,6 +103,27 @@ def test_straight_base_replaces_a_leaning_foot_and_keeps_the_source(workspace):
     assert 'straight_base' in {item['function']['name'] for item in tools.openai_tools()}
 
 
+def test_straight_base_refuses_when_a_separate_body_sits_below_the_cut(workspace):
+    """#1777: a disconnected body wholly below height must not be silently dropped."""
+    from tests.core.test_layer_scan import leaning
+    src = workspace / 'source' / 'part.stl'
+    combined = np.concatenate((
+        leaning(4, height=10, width=10, depth=20),
+        box(30, 0, 0, 36, 6, 3),
+    ))
+    support_clearance._write_binary_stl(src, combined)
+    before = src.read_bytes()
+    before_files = sorted(p.relative_to(workspace).as_posix() for p in workspace.rglob('*'))
+    reply = print_repair.Session(workspace).run(
+        'straight_base', {'mesh': 'source/part.stl', 'height': 5})
+    assert reply['ok'] is False
+    result = reply['result']
+    assert result['ok'] is False
+    assert 'below' in result['error']
+    assert src.read_bytes() == before
+    assert sorted(p.relative_to(workspace).as_posix() for p in workspace.rglob('*')) == before_files
+
+
 def test_island_scan_through_the_session(workspace):
     reply = print_repair.Session(workspace).run('island_scan', {'mesh': 'source/part.stl'})
     assert reply['ok'], reply

@@ -271,6 +271,37 @@ def _closed(faces, n_points) -> bool:
     return boundary == 0 and nonmanifold == 0 and inconsistent == 0
 
 
+def _has_component_below(tris, height: float) -> bool:
+    """True when any connected body sits entirely at or below ``height``."""
+    points, faces = mesh_repair.weld(tris)
+    if not len(faces):
+        return False
+    parent = list(range(len(points)))
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for a, b, c in faces.tolist():
+        ra, rb, rc = find(a), find(b), find(c)
+        if ra != rb:
+            parent[rb] = ra
+        if ra != rc:
+            parent[rc] = ra
+    cutoff = float(height) + max(plane_cut.ON_PLANE_MM, 1e-4)
+    max_z: dict[int, float] = {}
+    zs = points[:, 2]
+    for v in np.unique(faces).tolist():
+        root = find(v)
+        vz = float(zs[v])
+        prev = max_z.get(root)
+        if prev is None or vz > prev:
+            max_z[root] = vz
+    return any(z <= cutoff for z in max_z.values())
+
+
 def _straighten_below(tris, height: float):
     """Replace geometry below ``height`` with vertical walls of that section.
 
@@ -284,6 +315,8 @@ def _straighten_below(tris, height: float):
         return None, 'nothing sits below that height, so nothing was changed'
     if height >= z1 - 1e-4:
         return None, 'that height is not inside the part, so nothing was changed'
+    if _has_component_below(tris, float(height)):
+        return None, 'another separate body sits completely below that height, so nothing was changed'
     try:
         cut = plane_cut.cut(tris, 2, float(height))
     except mesh_repair.FixError as exc:
