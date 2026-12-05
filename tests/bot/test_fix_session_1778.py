@@ -619,6 +619,29 @@ def test_cancelled_idle_session_does_not_record_timeout_notice(tmp_path):
     assert fix_session.take_timeout_notice('owner', 'channel-1', 'thread-9') is None
 
 
+def test_fix_command_after_timeout_delivers_notice_and_starts_new_session(tmp_path, monkeypatch):
+    import time
+    from print_handy.bot.handlers import fix as handler
+    _folder, job_path, stl = _workspace(tmp_path)
+    expired = fix_session.start_session('owner', 'channel-1', 'thread-9', job_path, stl)
+    expired.last_activity = time.time() - fix_session.DEFAULT_IDLE_TIMEOUT_S - 5
+    adapter = _Recorder()
+    seen = []
+    monkeypatch.setattr(handler.ai_routes, 'ready', lambda _tier, *_a: True)
+    monkeypatch.setattr(handler, '_new_session', lambda _event: fix_session.start_session(
+        'owner', 'channel-1', 'thread-9', job_path, stl))
+    monkeypatch.setattr(handler, '_complete', lambda b, m, s: seen.append(m) or _sink_plan())
+    event = SimpleNamespace(source=_discord_source(), text='/fix sink it 1 mm',
+                            media_urls=[str(stl)], internal=False, metadata={})
+    out = asyncio.run(handler.fix_dispatch(event, _gateway(adapter)))
+    assert out == {'action': 'skip', 'reason': 'repair session started'}
+    assert adapter.messages[0] == fix_session.SESSION_END_TIMEOUT
+    assert adapter.messages[1].startswith(fix_session.SESSION_START)
+    assert seen == ['sink it 1 mm']
+    assert fix_session.take_timeout_notice('owner', 'channel-1', 'thread-9') is None
+    assert fix_session.get_session('owner', 'channel-1', 'thread-9') is not None
+
+
 def test_starting_a_new_session_clears_an_unread_timeout_notice(tmp_path):
     import time
     _folder, job_path, stl = _workspace(tmp_path)

@@ -259,11 +259,13 @@ async def fix_dispatch(event, gateway, **_kwargs):
             adapter = _adapter_for(gateway, source)
             if adapter is not None:
                 await _send(adapter, source, notice)
-            # A command still belongs to its own handler. Anything else stops
-            # here so the expired session cannot swallow it or start another.
-            if text.startswith('/') and not _is_command(text):
-                return None
-            return {'action': 'skip', 'reason': 'repair session timed out'}
+            # An explicit /fix still opens a fresh session after the notice, and
+            # other slash commands fall through to their handlers. Ordinary text
+            # stops here so the expired session cannot swallow it.
+            if not _is_command(text):
+                if text.startswith('/'):
+                    return None
+                return {'action': 'skip', 'reason': 'repair session timed out'}
         return await _maybe_start(event, gateway, source, text)
     # Commands for other features and unrelated new model uploads are always
     # left to their existing handlers, even while this conversation is open.
