@@ -223,9 +223,9 @@ def render_cost_page(data, *, theme=shell.DEFAULT_THEME, form=None, result=None,
             (_esc(entry["label"]), f"{cur} {entry['amount']:.2f}")
             for entry in result.lines
         ] + [
-            {"section": "foot", "cells": (f"<strong>Cost per build</strong>",
+            {"section": "foot", "cells": ("<strong>Cost per build</strong>",
                                           f"<strong>{cur} {result.cost_per_build:.2f}</strong>")},
-            {"section": "foot", "cells": (f"<strong>Cost per part</strong>",
+            {"section": "foot", "cells": ("<strong>Cost per part</strong>",
                                           f"<strong>{cur} {result.cost_per_part:.2f}</strong>")},
         ]
         tiers = "".join(
