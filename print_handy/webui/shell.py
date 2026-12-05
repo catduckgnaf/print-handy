@@ -76,11 +76,15 @@ CSS = """
 :root {
   --color-bg: #12110f;
   --color-surface: #1c1a17;
+  --color-surface-raised: #24211d;
   --color-ink: #f3efe6;
   --color-muted: #a89b8c;
   --color-line: #34302b;
+  --color-border-strong: #4a443d;
   --color-accent: #e07a3d;
   --color-accent-ink: #1a100c;
+  --color-focus: #f2a265;
+  --focus-ring: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--color-focus);
   --color-ok: #8dcea8;
   --color-ok-bg: #1a3326;
   --color-warn: #e4c07a;
@@ -89,7 +93,22 @@ CSS = """
   --color-bad-bg: #3a1c1c;
   --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.375rem;
+  --radius-sm: 0.375rem;
   --radius-card: 0.75rem;
+  --radius-pill: 999px;
+  --content-max: 56rem;
+  --content-wide: 72rem;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -104,8 +123,10 @@ body {
   line-height: 1.45;
 }
 a { color: var(--color-accent); }
+:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 code, .mono { font-family: var(--font-mono); font-size: 0.92em; }
-.wrap { max-width: 56rem; margin: 0 auto; padding: 0 1rem; }
+.wrap { max-width: 56rem; margin: 0 auto; padding: 0 var(--space-4); }
+.two-col { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
 header.site {
   background: var(--color-surface);
   border-bottom: 1px solid var(--color-line);
@@ -396,6 +417,13 @@ img { max-width: 100%; }
   .chrome-right { flex-basis: 100%; }
   nav.pills a { padding: 0.4rem 0.6rem; }
   nav.subnav a { padding: 0.5rem 0.6rem; }
+}
+@media (min-width: 40.001rem) and (max-width: 63.999rem) {
+  .wrap { padding: 0 var(--space-5); }
+}
+@media (min-width: 64rem) {
+  .wrap.wide { max-width: var(--content-wide); }
+  .two-col { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: start; }
 }
 /* Pasta Wrapped: the Wrapped page is a scrolling story of
    full-screen sections. Every rule is scoped to .wrapped (or, for

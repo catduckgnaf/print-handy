@@ -25,8 +25,8 @@ UNKNOWN = print_stats.UNKNOWN
 CSS = """
 .data-page .dp-years { display: flex; flex-wrap: wrap; gap: 0.375rem; margin: 0 0 1rem; }
 .data-page .dp-years a {
-  padding: 0.3rem 0.75rem; border: 1px solid var(--color-line); border-radius: 999px;
-  color: var(--color-ink); text-decoration: none; font-size: 0.875rem;
+  padding: 0.3rem 0.75rem; border: 1px solid var(--color-line); border-radius: var(--radius-pill);
+  color: var(--color-ink); text-decoration: none; font-size: var(--text-sm);
   min-height: 2.75rem; display: inline-flex; align-items: center; box-sizing: border-box;
 }
 .data-page .dp-years a[aria-current="page"] { background: var(--color-ink); color: var(--color-bg); }
@@ -55,7 +55,7 @@ CSS = """
 }
 .data-page .dp-grid .card { margin: 0; }
 .data-page .dp-bar {
-  height: 0.5rem; border-radius: 999px; background: var(--color-line);
+  height: 0.5rem; border-radius: var(--radius-pill); background: var(--color-line);
   overflow: hidden; margin: 0.375rem 0 0;
 }
 .data-page .dp-bar > i { display: block; height: 100%; background: var(--color-ok); }

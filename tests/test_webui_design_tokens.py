@@ -1,0 +1,67 @@
+"""Design tokens and responsive breakpoint guards for the shared Web UI shell (#1762)."""
+from pathlib import Path
+
+from print_handy.webui import shell
+
+
+def test_shell_defines_complete_dark_design_tokens():
+    """Shared shell CSS exposes color, focus, spacing, type, radius, and layout tokens."""
+    required_tokens = (
+        "--color-bg",
+        "--color-surface",
+        "--color-surface-raised",
+        "--color-ink",
+        "--color-muted",
+        "--color-line",
+        "--color-border-strong",
+        "--color-accent",
+        "--color-accent-ink",
+        "--color-focus",
+        "--focus-ring",
+        "--color-ok",
+        "--color-ok-bg",
+        "--color-warn",
+        "--color-warn-bg",
+        "--color-bad",
+        "--color-bad-bg",
+        "--font-sans",
+        "--font-mono",
+        "--space-1",
+        "--space-2",
+        "--space-3",
+        "--space-4",
+        "--space-5",
+        "--space-6",
+        "--text-xs",
+        "--text-sm",
+        "--text-base",
+        "--text-lg",
+        "--text-xl",
+        "--radius-sm",
+        "--radius-card",
+        "--radius-pill",
+        "--content-max",
+        "--content-wide",
+        "color-scheme: dark;",
+    )
+    for token in required_tokens:
+        assert token in shell.CSS, f"missing design token {token!r} in shell.CSS"
+
+
+def test_shell_defines_phone_tablet_and_desktop_breakpoints():
+    """Shared shell CSS defines the three layout breakpoints (phone, tablet, desktop)."""
+    assert "@media (max-width: 40rem)" in shell.CSS
+    assert "@media (min-width: 40.001rem) and (max-width: 63.999rem)" in shell.CSS
+    assert "@media (min-width: 64rem)" in shell.CSS
+    assert ".two-col" in shell.CSS
+
+
+def test_other_webui_pages_do_not_duplicate_tokens_or_breakpoints():
+    """Only shell.py (and standalone offline share_export.py) define :root tokens or width breakpoints."""
+    webui_dir = Path(__file__).resolve().parent.parent / "print_handy" / "webui"
+    for path in sorted(webui_dir.glob("*.py")):
+        if path.name in {"shell.py", "share_export.py"}:
+            continue
+        text = path.read_text(encoding="utf-8")
+        assert ":root {" not in text, f"{path.name} duplicates :root tokens"
+        assert "@media (" not in text, f"{path.name} duplicates @media breakpoints"
