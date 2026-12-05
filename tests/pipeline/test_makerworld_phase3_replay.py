@@ -17,6 +17,7 @@ from print_handy.jobs import store as jobs_store
 from print_handy.launch import gates as launch_gates
 from tests.bound_names import setattr_bound
 from tests.pipeline.test_color_intake import source, state
+from tests.pipeline.test_intake_support_precheck import env as precheck_env  # noqa: F401
 from tests.pipeline.test_low_gap_repairs_postslice import GAP_MM
 from tests.pipeline.test_prepared_intake import Adapter, _copy, env  # noqa: F401
 from tests.pipeline.test_support_clearance_phase2 import box, write_3mf
@@ -67,7 +68,8 @@ def test_linked_makerworld_replay_preserves_author_suggested_and_selected_color_
     src = source(env.tmp)
     selected = _stub_makerworld(monkeypatch, src)
 
-    # Picks: Change colors (1) -> Shell slot 1 (0) -> Eyes slot 2 (1) -> Slice and Download (1) -> Done (2)
+    # state() defines slot 1 (white) at choice index 0 and slot 3 (black) at choice index 1.
+    # Picks: Change colors (1) -> Shell slot 1 (0) -> Eyes slot 3 (1) -> Slice and Download (1) -> Done (2)
     adapter = Adapter([1, 0, 1, 1, 2])
     event = S(
         source=S(chat_id="c1", thread_id=None, user_id="u"),
@@ -100,7 +102,7 @@ def test_linked_makerworld_replay_preserves_author_suggested_and_selected_color_
     parts = {part["name"]: f"part:{part['key']}" for part in job["color_manifest"]["parts"]}
     assert decisions["choices"][parts["Shell"]]["slot"] == 1
     assert decisions["choices"][parts["Shell"]]["color"].lower() == "white"
-    assert decisions["choices"][parts["Eyes"]]["slot"] == 2
+    assert decisions["choices"][parts["Eyes"]]["slot"] == 3
     assert decisions["choices"][parts["Eyes"]]["color"].lower() == "black"
     assert len(env.sliced) == 1
     assert env.starts == []
@@ -108,10 +110,10 @@ def test_linked_makerworld_replay_preserves_author_suggested_and_selected_color_
 
 @pytest.mark.parametrize("enable_support", ["1", "0"])
 def test_makerworld_designer_supports_and_orientation_honored_without_question_when_slice_confirms(
-    env, monkeypatch, enable_support  # noqa: F811
+    precheck_env, monkeypatch, enable_support  # noqa: F811
 ):
     """Unchanged MakerWorld designer support/orientation skips the support question when slice confirms it."""
-    src = _bridge_with_designer_supports(env.tmp, enable_support)
+    src = _bridge_with_designer_supports(precheck_env.tmp, enable_support)
     selected = _stub_makerworld(monkeypatch, src)
     clearance_report = support_clearance.analyze(str(src), first_layer_mm=0.2)
     assert support_clearance.risky(clearance_report)
@@ -140,7 +142,7 @@ def test_makerworld_designer_supports_and_orientation_honored_without_question_w
             },
         }
         jobs_store.write_job(Path(job_path).parent, data)
-        env.sliced.append(str(gcode))
+        precheck_env.sliced.append(str(gcode))
         return [gcode]
 
     setattr_bound(monkeypatch, jobs_slice, "slice_job", confirmed_slice)
@@ -152,7 +154,7 @@ def test_makerworld_designer_supports_and_orientation_honored_without_question_w
         message_id=f"mw-designer-sup-{enable_support}",
         text=MAKERWORLD_URL,
     )
-    asyncio.run(prepared_intake.prepare_link(event, adapter, state(), env.root, timeout=1))
+    asyncio.run(prepared_intake.prepare_link(event, adapter, state(), precheck_env.root, timeout=1))
 
     assert selected == [3848581]
     assert len(slice_calls) == 1
@@ -161,7 +163,7 @@ def test_makerworld_designer_supports_and_orientation_honored_without_question_w
     assert not any("Rotate" in q["question"] for q in adapter.questions)
     assert adapter.questions[1]["choices"][:2] == ["Slice and print now", "Slice and Download"]
 
-    job_path = next((env.tmp / "archive").glob("*/JOB.json"))
+    job_path = next((precheck_env.tmp / "archive").glob("*/JOB.json"))
     job = json.loads(job_path.read_text())
     assert support_flow.authored_makerworld_clearance_decided(job, clearance_report) is True
     show, _reason, _inputs = support_flow.supports_decision(False, None, clearance_report, job=job)
@@ -173,7 +175,7 @@ def test_makerworld_designer_supports_and_orientation_honored_without_question_w
         "selected_reason": "designer",
     }
     assert not job.get("clearance_acknowledgement")
-    assert env.starts == []
+    assert precheck_env.starts == []
 
     # Bind artifact and verify launch gate honors the authored MakerWorld clearance decision without waiver.
     gcode_path = Path(job["gcode"])
@@ -197,9 +199,9 @@ def test_makerworld_designer_supports_and_orientation_honored_without_question_w
     "case",
     ["floating_region", "supports_on_mismatch", "inherited_not_designer", "orientation_changed"],
 )
-def test_makerworld_designer_supports_asks_when_slice_disagrees(env, monkeypatch, case):  # noqa: F811
+def test_makerworld_designer_supports_asks_when_slice_disagrees(precheck_env, monkeypatch, case):  # noqa: F811
     """When the slice disagrees with designer settings or orientation changes, the support gate asks."""
-    src = _bridge_with_designer_supports(env.tmp, "1")
+    src = _bridge_with_designer_supports(precheck_env.tmp, "1")
     _stub_makerworld(monkeypatch, src)
     clearance_report = support_clearance.analyze(str(src), first_layer_mm=0.2)
     assert support_clearance.risky(clearance_report)
@@ -263,7 +265,7 @@ def test_makerworld_designer_supports_asks_when_slice_disagrees(env, monkeypatch
             },
         }
         jobs_store.write_job(Path(job_path).parent, data)
-        env.sliced.append(str(gcode))
+        precheck_env.sliced.append(str(gcode))
         return [gcode]
 
     setattr_bound(monkeypatch, jobs_slice, "slice_job", disagreeing_slice)
@@ -275,11 +277,11 @@ def test_makerworld_designer_supports_asks_when_slice_disagrees(env, monkeypatch
         message_id=f"mw-disagree-{case}",
         text=MAKERWORLD_URL,
     )
-    asyncio.run(prepared_intake.prepare_link(event, adapter, state(), env.root, timeout=1))
+    asyncio.run(prepared_intake.prepare_link(event, adapter, state(), precheck_env.root, timeout=1))
 
     ready = next(q for q in adapter.questions if q["question"].startswith("Ready to slice"))
     assert "Slice and print without supports" in ready["choices"]
-    job_path = next((env.tmp / "archive").glob("*/JOB.json"))
+    job_path = next((precheck_env.tmp / "archive").glob("*/JOB.json"))
     job = json.loads(job_path.read_text())
     assert support_flow.authored_makerworld_clearance_decided(job, clearance_report) is False
-    assert env.starts == []
+    assert precheck_env.starts == []
