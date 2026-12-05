@@ -1,5 +1,6 @@
 """print_alert_buttons: cause text, buttons, click safety. Offline; no printer traffic."""
 import json
+import time
 from unittest.mock import patch
 
 import pytest
@@ -581,6 +582,45 @@ def test_stale_pause_prompt_rejects_equal_or_higher_duration_later_print_by_iden
             out = pab.handle_click("cancel", alert)
         cancel.assert_not_called()
         assert "Nothing sent" in out
+
+
+def test_active_identity_outlives_the_mute_expiry_while_the_print_is_active(tmp_path):
+    """Review of #1995: an active print's identity must not expire after seven days.
+
+    A pause alert still open past that point must keep comparing against the
+    tracked identity, and an alert whose identity cannot be checked at all
+    (no status identity, no tracked record) fails closed instead of falling
+    back to a duration match."""
+    alert = {"kind": "paused", "filename": "f.gcode", "print_duration": 4800, "identity": "job-1"}
+    later = {"klippy": "ready", "state": "paused", "filename": "f.gcode", "print_duration": 4800}
+    with patch.object(pab, "STATE", tmp_path / "alerts.json"):
+        long_ago = time.time() - pab._MUTE_KEEP_S - 3600
+        pab.note_active_print("job-2", now=long_ago)
+        assert pab.active_print_identity() == (True, "job-2")
+        for action in ("resume", "cancel"):
+            with patch("print_handy.runtime.print_control.status", return_value=later), \
+                    patch("print_handy.runtime.print_stop.cancel") as cancel, \
+                    patch("print_handy.runtime.print_control.resume") as resume:
+                out = pab.handle_click(action, alert)
+            cancel.assert_not_called()
+            resume.assert_not_called()
+            assert "earlier print" in out and "Nothing sent" in out
+
+        # A later write for another printer keeps this printer's active record.
+        pab.note_active_print("other-job", printer_id="other")
+        assert pab.active_print_identity() == (True, "job-2")
+
+        # A cleared record still ages out, and then nothing names the print: refuse.
+        pab.note_active_print(None, now=long_ago)
+        assert pab.active_print_identity() == (False, None)
+        for action in ("resume", "cancel"):
+            with patch("print_handy.runtime.print_control.status", return_value=later), \
+                    patch("print_handy.runtime.print_stop.cancel") as cancel, \
+                    patch("print_handy.runtime.print_control.resume") as resume:
+                out = pab.handle_click(action, alert)
+            cancel.assert_not_called()
+            resume.assert_not_called()
+            assert "could not confirm" in out and "Nothing sent" in out
 
 
 def test_family_pause_alert_records_identity_and_duration_and_rejects_reprint(tmp_path):

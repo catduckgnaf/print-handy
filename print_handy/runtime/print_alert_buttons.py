@@ -271,9 +271,13 @@ def note_active_print(identity: Any, printer_id: str | None = None,
     path = _active_state_path()
     with _LOCK:
         loaded = state_file.read_object(path)
+        # A record that still names a print never ages out: an active print can
+        # stay paused longer than any expiry, and its alert must still be checked
+        # against it. Only cleared records (print ended) are pruned by age.
         data = {
             k: v for k, v in loaded.items()
-            if isinstance(v, dict) and now - (_timestamp(v.get("at")) or 0) < _MUTE_KEEP_S
+            if isinstance(v, dict) and (str(v.get("identity") or "").strip()
+                                        or now - (_timestamp(v.get("at")) or 0) < _MUTE_KEEP_S)
         }
         data[key] = {"identity": ident, "at": now}
         state_file.write_atomic(path, data, indent=1)
@@ -285,11 +289,13 @@ def active_print_identity(printer_id: str | None = None) -> tuple[bool, str | No
     row = loaded.get(_active_key(printer_id))
     if not isinstance(row, dict):
         return False, None
+    ident = str(row.get("identity") or "").strip() or None
+    if ident:
+        return True, ident  # an active print's record stays valid for the whole print
     at = _timestamp(row.get("at"))
     if at is None or time.time() - at >= _MUTE_KEEP_S:
         return False, None
-    ident = str(row.get("identity") or "").strip() or None
-    return True, ident
+    return True, None
 
 
 def _mute_key(filename: str, identity: Any = None) -> str:
@@ -2002,7 +2008,12 @@ def _stale_pause_prompt(alert: dict[str, Any], status: dict[str, Any]) -> str | 
                 return "This pause prompt is for an earlier print of this file. Nothing sent."
         else:
             tracked, live_id = active_print_identity(alert.get("printer_id"))
-            if tracked and live_id != alert_id:
+            if not tracked:
+                # Neither the printer nor the listener can name the current print:
+                # a duration match alone cannot tell it from a later same-file print.
+                return ("This pause prompt could not confirm it is still the same print. "
+                        "Nothing sent.")
+            if live_id != alert_id:
                 return "This pause prompt is for an earlier print of this file. Nothing sent."
     remembered = _duration_s(alert)
     current = _duration_s(status)
