@@ -222,6 +222,7 @@ def test_spool_card_rounds_grams_and_the_edit_keeps_the_exact_weight():
     assert ft.format_grams(float("inf")) is None
     assert ft.format_grams(True) is None
     assert ft.format_grams(False) is None
+    assert ft.format_grams(10**1000) == f"{10**1000} g"
 
 
 def test_picker_label_prefers_the_filament_record_when_given():

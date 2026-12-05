@@ -490,9 +490,13 @@ def format_grams(value):
     865.722 g is shown as 866 g. The stored weight is not changed, and an
     edit field keeps the exact value.
     """
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return f"{round(float(value))} g"
+    if isinstance(value, int):
+        return f"{value} g"
+    if not math.isfinite(value):
+        return None
+    return f"{round(value)} g"
 
 
 def _picker(text: str, spool_id: Any, grams: Any) -> str:
