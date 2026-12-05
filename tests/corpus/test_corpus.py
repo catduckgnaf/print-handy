@@ -173,6 +173,9 @@ def test_discord_flow(case, tmp_path):
             return
         assert run.slice_starts, "actual BackgroundSlice.start was never called"
         assert len(run.slice_starts) == 1, run.slice_starts
+        if case.expect.get("status", "STARTED") == "STARTED":
+            from .test_fit_slice_boundary import assert_intake_and_slice_fit_agree
+            assert_intake_and_slice_fit_agree(run)
         first_slice = next(i for i, event in enumerate(run.events) if event[0] == "slice_start")
         option_prompts = [i for i, event in enumerate(run.events)
                           if event[0] == "prompt" and not _is_slice_confirmation(event[1])

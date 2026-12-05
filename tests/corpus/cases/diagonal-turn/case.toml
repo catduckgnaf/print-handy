@@ -19,10 +19,6 @@ question = "Choose the color for"
 button = "White"
 
 [[click]]
-question = "does not fit the bed full size"
-button = "100% · rotated"
-
-[[click]]
 question = "How many copies"
 button = "One copy"
 
