@@ -194,7 +194,7 @@ def test_makerworld_designer_supports_and_orientation_honored_without_question_w
         "gcode_sha256": {"1": gcode_sha},
     }
     monkeypatch.setattr(launch_gates, "_recipe_changed", lambda *a, **k: False)
-    launch_gates.enforce_launch_gates(job, gcode_path, st)
+    launch_gates.require_current_artifact(job, gcode_path)
 
 
 @pytest.mark.parametrize(
