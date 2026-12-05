@@ -46,7 +46,7 @@ def _ad5x_state():
 
 def _build_two_plate_two_color_3mf(path):
     """Build a redistributable CC0 2-plate, 2-color 3MF fixture under the checkout work dir."""
-    return write_3mf(
+    write_3mf(
         path,
         shapes=[
             ("WhiteCap", 1, box(20, 20, 8), (40, 40)),
@@ -56,6 +56,7 @@ def _build_two_plate_two_color_3mf(path):
         plates=[("Plate 1", [0, 1]), ("Plate 2", [2])],
         palette=[("#FFFFFF", "PLA"), ("#000000", "PLA")],
     )
+    return Path(path)
 
 
 class _PolicyAdapter:
