@@ -80,6 +80,7 @@ class FixSession:
 def start_session(user_id: str, chat_id: str, thread_id: str | None,
                   job_path: Path, original_file: Path) -> FixSession:
     key = (str(user_id), str(chat_id), thread_id)
+    _TIMEOUT_NOTICES.pop(key, None)
     if key in _SESSIONS:
         _SESSIONS[key].cancelled = True
     session = FixSession(

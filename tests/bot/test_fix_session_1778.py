@@ -619,6 +619,18 @@ def test_cancelled_idle_session_does_not_record_timeout_notice(tmp_path):
     assert fix_session.take_timeout_notice('owner', 'channel-1', 'thread-9') is None
 
 
+def test_starting_a_new_session_clears_an_unread_timeout_notice(tmp_path):
+    import time
+    _folder, job_path, stl = _workspace(tmp_path)
+    old = fix_session.start_session('owner', 'channel-1', 'thread-9', job_path, stl)
+    old.last_activity = time.time() - fix_session.DEFAULT_IDLE_TIMEOUT_S - 5
+    assert fix_session.get_session('owner', 'channel-1', 'thread-9') is None
+
+    fresh = fix_session.start_session('owner', 'channel-1', 'thread-9', job_path, stl)
+    assert fix_session.end_session(fresh) == fix_session.SESSION_END_CANCEL
+    assert fix_session.take_timeout_notice('owner', 'channel-1', 'thread-9') is None
+
+
 def test_fix_this_with_a_model_attached_starts_a_session(tmp_path, monkeypatch):
     from print_handy.bot.handlers import fix as handler
     _folder, job_path, stl = _workspace(tmp_path)
