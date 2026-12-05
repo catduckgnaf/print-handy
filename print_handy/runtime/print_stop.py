@@ -388,7 +388,7 @@ def stop_pending_start(start_file: str, printer_id: str | None = None,
                    f"{state}). Nothing sent. If it starts, stop it on the printer screen or type /print-stop again.")
 
 def cancel(expected_filename: str, wait_s: float = 20, poll_s: float = 1.0,
-           printer_id: str | None = None) -> tuple[bool, str]:
+           printer_id: str | None = None, *, status_guard=None) -> tuple[bool, str]:
     """One cancel, only if the same file is still printing or paused. Returns (sent, truthful text).
 
     Moonraker cancels with one /printer/print/cancel and Bambu with one LAN stop; every other family
@@ -397,7 +397,8 @@ def cancel(expected_filename: str, wait_s: float = 20, poll_s: float = 1.0,
     if (_lan_adapter() if printer_id is None else _lan_adapter(printer_id)) is None:
         control, family_adapter = _family(printer_id)
         if control is not None:
-            return control.cancel(expected_filename, wait_s=wait_s, poll_s=poll_s)
+            guard = {"status_guard": status_guard} if status_guard else {}
+            return control.cancel(expected_filename, wait_s=wait_s, poll_s=poll_s, **guard)
         if family_adapter is not None:
             return False, _unconnected_text(family_adapter)
     try:
@@ -408,6 +409,8 @@ def cancel(expected_filename: str, wait_s: float = 20, poll_s: float = 1.0,
         return False, nothing_to_stop_text(before, start_in_flight(printer_id, before))
     if expected_filename and before["filename"] != expected_filename:
         return False, "A different print is running now than the one you confirmed. Nothing sent."
+    if status_guard and (refusal := status_guard(before)):
+        return False, refusal
     adapter = _lan_adapter() if printer_id is None else _lan_adapter(printer_id)
     replied = [True]
 

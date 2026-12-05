@@ -1,7 +1,7 @@
 """print_alert_buttons: cause text, buttons, click safety. Offline; no printer traffic."""
 import json
 import time
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 import pytest
 
@@ -557,7 +557,7 @@ def test_stale_pause_prompt_rejects_equal_or_higher_duration_later_print_by_iden
         with patch("print_handy.runtime.print_control.status", return_value=same_print), \
                 patch("print_handy.runtime.print_control.resume", return_value=(True, "Resumed.")) as resume:
             assert pab.handle_click("resume", alert) == "Resumed."
-        resume.assert_called_once_with("f.gcode")
+        resume.assert_called_once_with("f.gcode", status_guard=ANY)
 
         # Direct status identity mismatch at equal duration
         reprint_equal = {"klippy": "ready", "state": "paused", "filename": "f.gcode",
@@ -800,11 +800,11 @@ class _FakeFamilyControl:
     def __init__(self):
         self.calls = []
 
-    def resume(self, filename):
+    def resume(self, filename, **kwargs):
         self.calls.append(("resume", filename))
         return True, "Resumed. Printer now reports printing."
 
-    def cancel(self, filename):
+    def cancel(self, filename, **kwargs):
         self.calls.append(("cancel", filename))
         return True, "Stopped. Printer now reports standby."
 
@@ -1154,10 +1154,10 @@ def test_buttons_act_on_the_alerts_printer(action):
         assert all(c.args == ("printer-b",) or c.kwargs == {"printer_id": "printer-b"} for c in status.call_args_list)
         _assert_one_pause(send, printer_id="printer-b")
     elif action == "resume":
-        resume.assert_called_once_with("f.gcode", printer_id="printer-b")
+        resume.assert_called_once_with("f.gcode", printer_id="printer-b", status_guard=ANY)
         status.assert_called_once_with(printer_id="printer-b")
     elif action == "cancel":
-        cancel.assert_called_once_with("f.gcode", printer_id="printer-b")
+        cancel.assert_called_once_with("f.gcode", printer_id="printer-b", status_guard=ANY)
         status.assert_called_once_with(printer_id="printer-b")
     else:
         recover.assert_called_once_with("f.gcode", "printer-b")
@@ -1181,7 +1181,7 @@ def test_an_old_alert_without_a_printer_keeps_working_with_one_printer():
     with roster, default, patch("print_handy.runtime.print_control.status", return_value=st), \
             patch("print_handy.runtime.print_stop.cancel", return_value=(True, "Stopped.")) as cancel:
         assert pab.handle_click("cancel", {"kind": "paused", "filename": "f.gcode", "identity": "job-1"}) == "Stopped."
-    cancel.assert_called_once_with("f.gcode")
+    cancel.assert_called_once_with("f.gcode", status_guard=ANY)
 
 
 def test_the_default_printers_alert_keeps_the_configured_printer_call_shape():
@@ -1190,7 +1190,7 @@ def test_the_default_printers_alert_keeps_the_configured_printer_call_shape():
     with roster, default, patch("print_handy.runtime.print_control.status", return_value=st), \
             patch("print_handy.runtime.print_stop.cancel", return_value=(True, "Stopped.")) as cancel:
         pab.handle_click("cancel", {"kind": "paused", "filename": "f.gcode", "printer_id": "printer-a", "identity": "job-1"})
-    cancel.assert_called_once_with("f.gcode")
+    cancel.assert_called_once_with("f.gcode", status_guard=ANY)
 
 
 # ------------------------------------------------- Telegram alert buttons (#1291 item 15)

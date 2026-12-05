@@ -198,7 +198,7 @@ class FamilyControl:
         return False, f"Pause sent. Printer now reports {after.get('state')}."
 
     def resume(self, expected_filename: str = "", wait_s: float = 20,
-               poll_s: float = 1.0) -> tuple[bool, str]:
+               poll_s: float = 1.0, *, status_guard=None) -> tuple[bool, str]:
         """One resume for the confirmed paused file, then read back. Never retried."""
         before = self.status()
         state = str(before.get("state") or "unknown")
@@ -210,6 +210,8 @@ class FamilyControl:
             return False, "could not confirm which print is running. Nothing sent."
         if expected_filename and before.get("filename") and before["filename"] != expected_filename:
             return False, "A different print is paused than the one in this alert. Nothing sent."
+        if status_guard and (refusal := status_guard(before)):
+            return False, refusal
         from .print_stop import send_once_and_read_back
         _took, after = send_once_and_read_back(
             lambda: self.adapter.control("resume"), self.status, "printing",
@@ -224,7 +226,7 @@ class FamilyControl:
                        f"after {wait_s:.0f}s. Check the printer screen. Not retrying.")
 
     def cancel(self, expected_filename: str = "", wait_s: float = 20,
-               poll_s: float = 1.0) -> tuple[bool, str]:
+               poll_s: float = 1.0, *, status_guard=None) -> tuple[bool, str]:
         """One cancel, only if the same file is still printing or paused. Never retried."""
         before = self.status()
         state = str(before.get("state") or "unknown")
@@ -234,6 +236,8 @@ class FamilyControl:
             return False, "could not confirm which print is running. Nothing sent."
         if expected_filename and before.get("filename") and before["filename"] != expected_filename:
             return False, "A different print is running now than the one in this alert. Nothing sent."
+        if status_guard and (refusal := status_guard(before)):
+            return False, refusal
         from .print_stop import send_once_and_read_back
         _took, after = send_once_and_read_back(
             lambda: self.adapter.control("stop"), self.status,

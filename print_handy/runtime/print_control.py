@@ -331,7 +331,7 @@ def head_filament_loaded(printer_id: str | None = None) -> bool | None:
 
 
 def resume(expected_filename: str = "", wait_s: float = 20, poll_s: float = 1.0,
-           printer_id: str | None = None) -> tuple[bool, str]:
+           printer_id: str | None = None, *, status_guard=None) -> tuple[bool, str]:
     """One Moonraker resume for the confirmed paused file, then read back. Never retried.
 
     Refused without sending when the toolhead filament sensor reads empty.
@@ -345,6 +345,8 @@ def resume(expected_filename: str = "", wait_s: float = 20, poll_s: float = 1.0,
         return False, not_resumable_text(before)
     if expected_filename and before["filename"] and before["filename"] != expected_filename:
         return False, "A different print is paused than the one you confirmed. Nothing sent."
+    if status_guard and (refusal := status_guard(before)):
+        return False, refusal
     if head_filament_loaded(printer_id) is False:
         return False, HEAD_EMPTY_TEXT
     from .print_stop import NO_REPLY_WAIT_S, post_print_command, send_once_and_read_back

@@ -2158,6 +2158,11 @@ def handle_click(action: str, alert: dict[str, Any] | None, *,
         return oc_alerts.refuse_action(action, alert, adapter)
     control = printer_control.for_printer(pid)
     connection = alert.get("connection")
+    # Also validate the service's own preflight, not just this earlier read.
+    guard: dict[str, Any] = (
+        {"status_guard": lambda status: _stale_pause_prompt(alert, status)}
+        if alert.get("kind") == "paused" else {}
+    )
     if connection:
         # A non-Moonraker family's pause alert (#460): the press goes to
         # that family's own adapter control (family_control), with its
@@ -2178,7 +2183,7 @@ def handle_click(action: str, alert: dict[str, Any] | None, *,
             if stale:
                 return stale
         if action == "resume":
-            ok, msg = control.resume(filename, alert_connection=connection)
+            ok, msg = control.resume(filename, alert_connection=connection, **guard)
             if not ok and "still reports paused" in msg:
                 # #837: the claimed alert's buttons are gone; leave a
                 # fresh paused alert behind so Resume/Cancel survive.
@@ -2186,7 +2191,7 @@ def handle_click(action: str, alert: dict[str, Any] | None, *,
                               f"Still paused: {filename}. Tap Resume or Cancel below.")
             return msg
         if action == "cancel":
-            return control.cancel(filename, alert_connection=connection)[1]
+            return control.cancel(filename, alert_connection=connection, **guard)[1]
         return "That alert action is not recognized. Nothing sent."
     if action == "recover":
         if alert.get("kind") != "shutdown":
@@ -2198,7 +2203,7 @@ def handle_click(action: str, alert: dict[str, Any] | None, *,
         if stale:
             return stale
     if action == "resume":
-        ok, msg = control.resume(filename)
+        ok, msg = control.resume(filename, **guard)
         if not ok and ("still reports paused" in msg or msg == pc.HEAD_EMPTY_TEXT):
             # #837: resume was sent but the printer is still paused, and
             # the claimed alert's buttons are gone — re-post the paused
@@ -2223,7 +2228,7 @@ def handle_click(action: str, alert: dict[str, Any] | None, *,
         if filename and st.get("filename") and st["filename"] != filename:
             notes.append("A different print is loaded now than the one in this alert. Not cancelling it.")
         else:
-            notes.append(control.cancel(st.get("filename") or filename)[1])
+            notes.append(control.cancel(st.get("filename") or filename, **guard)[1])
     else:
         notes.append(f"The job is already gone (printer is {st.get('state')}). Nothing to cancel.")
     return "\n".join(notes)
