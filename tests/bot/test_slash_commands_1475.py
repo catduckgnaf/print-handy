@@ -540,3 +540,26 @@ def test_print_status_stop_checks_and_cancels_under_the_control_lock(cfg):
     cancel.assert_not_called()
     assert out == {"action": "skip", "reason": "print status control busy"}
     assert any("in flight" in text and "Nothing sent" in text for text in discord.sent)
+
+
+def test_print_status_names_a_job_change_seen_after_the_send(cfg):
+    """Review of #1996: the printer takes Stop with no job argument, so the
+    reply must not claim the asked job received it. When the read after the
+    send shows another job of the same file, the reply says so."""
+    from print_handy import printer_control
+    discord, core = make(cfg, auto=False)
+    asked = _status(state="printing", job_id="job-1")
+    reads = iter([asked, asked, _status(state="printing", job_id="job-2", print_duration=5)])
+    with mock.patch.object(print_stop, "status", side_effect=lambda *a, **k: next(reads)), \
+            mock.patch.object(printer_control.PrinterControl, "cancel", return_value=(True, "Stopped.")):
+        run(_press_stop_then_confirm(core, discord)())
+    reply = next(text for text in discord.sent if text.startswith("Stopped."))
+    assert "different print of benchy.gcode" in reply and "Check the printer" in reply
+
+    discord, core = make(cfg, auto=False)
+    done = _status(state="cancelled", job_id="")
+    reads = iter([asked, asked, done])
+    with mock.patch.object(print_stop, "status", side_effect=lambda *a, **k: next(reads)), \
+            mock.patch.object(printer_control.PrinterControl, "cancel", return_value=(True, "Stopped.")):
+        run(_press_stop_then_confirm(core, discord)())
+    assert "Stopped." in discord.sent and not any("different print" in t for t in discord.sent)

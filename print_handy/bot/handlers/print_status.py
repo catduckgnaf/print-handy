@@ -261,10 +261,14 @@ def _act_if_same_job(pid, asked, answer, act):
 
     Every Print Handy start (print_now) holds the same interprocess control
     lock, so no Print Handy start can land between this check and the send.
-    A start needs an idle printer, and the check requires the asked job to
-    still be active, so a different job cannot be running at the send unless
-    the asked job ends and another starts in that window from outside Print
-    Handy. A lock held by another control action refuses instead of waiting.
+    This is not atomic on the printer: Moonraker, Bambu LAN and the other
+    families take pause, resume and cancel with no job argument, so a print
+    of the same file started from outside Print Handy (printer screen,
+    Mainsail) after the asked job ends can still receive the command. The
+    reply therefore never claims the command reached the asked job: after
+    sending, the printer is read once more and a different job identity is
+    named in the reply. A lock held by another control action refuses
+    instead of waiting.
     """
     from print_handy.runtime import print_control, print_stop
     lock = print_control._lock_for(_real_printer_id(pid))
@@ -280,9 +284,33 @@ def _act_if_same_job(pid, asked, answer, act):
         stale = _stale_status_prompt(asked, fresh, answer)
         if stale:
             return 'print status prompt stale', stale
-        return None, act()
+        result = act()
+        return None, result + _job_changed_note(pid, asked)
     finally:
         lock.release()
+
+
+JOB_CHANGED_NOTE = (" The printer now reports a different print of {name} than the one you were "
+                    "asked about, so the command may have reached that print. Check the printer.")
+
+
+def _job_changed_note(pid, asked):
+    """Text to add when the printer reports another job of the asked file after the send.
+
+    Read-only and best effort: an unreadable printer or a status without a
+    job identity adds nothing, since there is nothing to compare."""
+    from print_handy.runtime import print_stop
+    try:
+        after = print_stop.status(**_pkw(pid))
+    except Exception:
+        logger.debug('/print-status post-send read failed', exc_info=True)
+        return ''
+    asked_id, after_id = _job_identity(asked), _job_identity(after)
+    asked_file = str((asked or {}).get('filename') or '')
+    if (asked_id and after_id and after_id != asked_id
+            and str((after or {}).get('filename') or '') == asked_file):
+        return JOB_CHANGED_NOTE.format(name=asked_file or 'this file')
+    return ''
 
 
 def _resume(control, filename):
