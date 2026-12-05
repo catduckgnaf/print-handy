@@ -500,8 +500,8 @@ class PauseAlerts:
         try:
             from . import print_alert_buttons as pab
             pab.note_active_print(identity, printer_id=self.printer_id)
-        except Exception:
-            pass
+        except Exception as exc:
+            warn(f"active print state update failed: {exc!r}")
 
     def note(self, state, status=None):
         state = str(state or "unknown")
@@ -1050,8 +1050,8 @@ class BambuEventSink:
                             try:
                                 from . import print_alert_buttons as pab
                                 pab.note_active_print(ident, printer_id=self._printer_id)
-                            except Exception:
-                                pass
+                            except Exception as exc:
+                                warn(f"active print state update failed: {exc!r}")
                         self._start_poster("started", filename)
                     else:
                         self._external.discard(filename)
@@ -1081,8 +1081,8 @@ class BambuEventSink:
             try:
                 from . import print_alert_buttons as pab
                 pab.note_active_print(None, printer_id=self._printer_id)
-            except Exception:
-                pass
+            except Exception as exc:
+                warn(f"active print state update failed: {exc!r}")
         self._saw_inactive = True
         if self._light is not None:
             self._light.print_finished()

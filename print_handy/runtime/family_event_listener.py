@@ -193,8 +193,8 @@ class FamilyListener:
             try:
                 from . import print_alert_buttons as pab
                 pab.note_active_print(identity, printer_id=self._printer_id)
-            except Exception:
-                pass
+            except Exception as exc:
+                warn(f"active print state update failed: {exc!r}")
         if external and filename:
             try:
                 self._start_poster("started", filename)
@@ -218,8 +218,8 @@ class FamilyListener:
             try:
                 from . import print_alert_buttons as pab
                 pab.note_active_print(None, printer_id=self._printer_id)
-            except Exception:
-                pass
+            except Exception as exc:
+                warn(f"active print state update failed: {exc!r}")
         name = current["filename"] or filename or ""
         if state == "standby" and isinstance(progress, (int, float)) and progress >= 1.0:
             state = "complete"

@@ -5184,8 +5184,8 @@ class Listener:
                 from . import print_alert_buttons as pab
                 from .. import listeners as _listeners
                 pab.note_active_print(identity, printer_id=_listeners.instance_printer_id() or None)
-            except Exception:
-                pass
+            except Exception as exc:
+                warn(f"active print state update failed: {exc!r}")
             # Bind the ID from the durable start context, when this is a Print Handy job.
             # load_context already treats a missing or malformed sidecar as
             # absent; only the archive scan can still raise (OSError). The
@@ -5924,8 +5924,8 @@ class Listener:
             from . import print_alert_buttons as pab
             from .. import listeners as _listeners
             pab.note_active_print(None, printer_id=_listeners.instance_printer_id() or None)
-        except Exception:
-            pass
+        except Exception as exc:
+            warn(f"active print state update failed: {exc!r}")
         self.runout_episode = None
         self.jam_episode = None
         self._forget_firmware_cause()
