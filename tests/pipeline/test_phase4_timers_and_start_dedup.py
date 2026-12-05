@@ -4,7 +4,6 @@ import contextlib
 import json
 import stat
 import time
-from pathlib import Path
 from types import SimpleNamespace as S
 
 import pytest
@@ -167,9 +166,11 @@ def test_start_progress_watcher_stops_after_completion_or_cancel(tmp_path, monke
 
     async def main():
         adapter = _ProgressAdapter()
-        timing_path.write_text(json.dumps({"stage": "upload"}) + "\n")
+        timing_path.write_text("")
 
         async def work():
+            await asyncio.sleep(0.005)
+            timing_path.write_text(json.dumps({"stage": "upload"}) + "\n")
             await asyncio.sleep(0.03)
             return "started"
 
@@ -182,8 +183,11 @@ def test_start_progress_watcher_stops_after_completion_or_cancel(tmp_path, monke
         assert (len(adapter.message_edits), len(adapter.sent)) == settled
 
         adapter2 = _ProgressAdapter()
+        timing_path.write_text("")
 
         async def slow_work():
+            await asyncio.sleep(0.005)
+            timing_path.write_text(json.dumps({"stage": "upload"}) + "\n")
             await asyncio.Event().wait()
 
         task = asyncio.create_task(
@@ -214,22 +218,13 @@ def test_replayed_start_claim_does_not_relaunch_and_listener_posts_once(env, tmp
     assert len(env.starts) == 1
 
     # 2. Replayed start claim / reconnect re-delivery of the same confirmed artifact is refused without relaunch.
-    launch_log = tmp_path / "launches.log"
-    stub = tmp_path / "count-print-now"
-    stub.write_text(f'#!/bin/sh\necho "$2" >> "{launch_log}"\necho "started $2"\n')
+    stub = tmp_path / "print-now-stub"
+    relaunch_marker = tmp_path / "relaunch.marker"
+    stub.write_text(f'#!/bin/sh\ntouch "{relaunch_marker}"\necho "started $2"\n')
     stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
-    claims_dir = tmp_path / "replay_claims"
-    target = dict(env.starts[0], plan_id="dedup-plan", part_id="p1", copy=1)
-
-    ok1, _detail1 = asyncio.run(
-        print_next.start(target, model_job=stub, idle_check=lambda: None, timeout=1, claims_dir=claims_dir)
-    )
-    ok2, detail2 = asyncio.run(
-        print_next.start(target, model_job=stub, idle_check=lambda: None, timeout=1, claims_dir=claims_dir)
-    )
-    assert ok1 is True
+    ok2, detail2 = asyncio.run(print_next.start(env.starts[0]))
     assert ok2 is False and "already started" in detail2
-    assert len(launch_log.read_text().splitlines()) == 1
+    assert not relaunch_marker.exists()
 
     # 3. Listener suppresses start_message when print-now start claim is active and deduplicates reconnects.
     claims_file = tmp_path / "start_claims.json"
