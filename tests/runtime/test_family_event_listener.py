@@ -120,6 +120,8 @@ def test_claimed_listener_does_not_replace_monitor_identity(tmp_path, monkeypatc
                              claim_fn=lambda _f: True, state_path=tmp_path / "fam.json")
     rig._begin(REMOTE, witnessed=True)
     assert pab.active_print_identity("p1") == (True, "monitor-job")
+    rig._end("complete", REMOTE)
+    assert pab.active_print_identity("p1") == (True, "monitor-job")
 
 
 def test_print_first_seen_mid_flight_is_a_silent_baseline(tmp_path):

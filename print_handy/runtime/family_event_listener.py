@@ -214,7 +214,7 @@ class FamilyListener:
         self._save_record()
         if current is None:
             return
-        if self._default_pause_poster:
+        if current["external"] and current.get("identity") and self._default_pause_poster:
             try:
                 from . import print_alert_buttons as pab
                 pab.note_active_print(None, printer_id=self._printer_id)
