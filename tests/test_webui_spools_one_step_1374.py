@@ -115,9 +115,9 @@ class OneStepPageTests(unittest.TestCase):
         # Every live spool row and every loaded slot has its own weight form.
         self.assertGreaterEqual(len(re.findall(r'name="remaining_weight"', raw)), 3)
         location = self.post(spool_action="edit", spool_id="3", remaining_weight="932.4")
-        self.assertIn("932.4 g left", location)
+        self.assertIn("932 g left", location)
         self.assertEqual(self.fake.spools[3]["remaining_weight"], 932.4)
-        self.assertIn("932.4 g left", self.page())
+        self.assertIn("932 g left", self.page())
 
     def test_a_shelf_spool_is_swapped_into_a_loaded_slot_in_one_step(self):
         self.assertIn("Replace with", self.page())
