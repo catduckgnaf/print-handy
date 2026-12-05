@@ -199,10 +199,15 @@ def _duration_s(status):
 def _still_the_asked_job(asked, now):
     """True when ``now`` is still the job the prompt was asked about.
 
-    A later print of the same file resets print_duration. Filename alone is
-    not enough: Resume and Stop must not act on that later print.
+    A later print of the same file resets print_duration (or pauses at a
+    different duration). Filename alone is not enough: Pause, Resume and
+    Stop must not act on that later print.
     """
     if str(asked.get("filename") or "") != str(now.get("filename") or ""):
+        return False
+    asked_id = str(asked.get("identity") or asked.get("job_id") or "").strip()
+    now_id = str(now.get("identity") or now.get("job_id") or "").strip()
+    if asked_id and now_id and asked_id != now_id:
         return False
     then_s, now_s = _duration_s(asked), _duration_s(now)
     # Without durations there is no reliable identity across snapshots. A
@@ -210,6 +215,8 @@ def _still_the_asked_job(asked, now):
     if then_s is None or now_s is None:
         return False
     if now_s + 1 < then_s:
+        return False
+    if asked.get("state") == "paused" and now.get("state") == "paused" and 1 < abs(now_s - then_s):
         return False
     return True
 
@@ -312,7 +319,13 @@ async def print_status_dispatch(event, gateway, **kwargs):
         question = f'Resume or stop {filename or "this print"}?'
     answer = await _ask(adapter, source, metadata, live_key, question, choices)
     if answer in ('Pause', 'Resume'):
-        fresh = await asyncio.to_thread(print_stop.status, pid)
+        try:
+            fresh = await asyncio.to_thread(print_stop.status, **_pkw(pid))
+        except Exception:
+            logger.exception('/print-status could not re-read the printer')
+            await adapter.send(chat_id=source.chat_id, metadata=metadata,
+                               content='Could not read the printer right now. Nothing sent.')
+            return {'action': 'skip', 'reason': 'print status read failed'}
         stale = _stale_status_prompt(asked, fresh, answer)
         if stale:
             await adapter.send(chat_id=source.chat_id, metadata=metadata, content=stale)
@@ -330,7 +343,13 @@ async def print_status_dispatch(event, gateway, **kwargs):
                              f'Stop {filename or "this print"}? It cannot be resumed from here.',
                              ['Stop the print', KEEP_LABEL])
         if confirm == 'Stop the print':
-            fresh = await asyncio.to_thread(print_stop.status, pid)
+            try:
+                fresh = await asyncio.to_thread(print_stop.status, **_pkw(pid))
+            except Exception:
+                logger.exception('/print-status could not re-read the printer')
+                await adapter.send(chat_id=source.chat_id, metadata=metadata,
+                                   content='Could not read the printer right now. Nothing sent.')
+                return {'action': 'skip', 'reason': 'print status read failed'}
             stale = _stale_status_prompt(asked, fresh, 'Stop')
             if stale:
                 await adapter.send(chat_id=source.chat_id, metadata=metadata, content=stale)

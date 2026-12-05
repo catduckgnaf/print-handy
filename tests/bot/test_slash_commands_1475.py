@@ -297,6 +297,59 @@ def test_print_status_refuses_job_continuity_when_duration_is_missing():
     assert "earlier print" in print_status._stale_status_prompt(asked, current, "Stop")
 
 
+def test_print_status_refuses_later_paused_print_with_different_duration_or_identity():
+    asked = _status(state="paused", print_duration=4800)
+    later_higher = _status(state="paused", print_duration=5000)
+    assert not print_status._still_the_asked_job(asked, later_higher)
+    assert "earlier print" in print_status._stale_status_prompt(asked, later_higher, "Resume")
+
+    asked_id = _status(state="paused", print_duration=4800, identity="job-1")
+    later_same_dur = _status(state="paused", print_duration=4800, identity="job-2")
+    assert not print_status._still_the_asked_job(asked_id, later_same_dur)
+
+
+def test_print_status_stale_resume_and_unreadable_reread_send_nothing(cfg):
+    discord, core = make(cfg, auto=False)
+
+    async def press_once(target_discord, target_core, choice):
+        task = asyncio.create_task(target_core.handle_message(target_discord.message("/print-status")))
+        for _ in range(400):
+            message = target_discord.last_question()
+            if message is not None:
+                from print_handy.bot.adapter import parse_custom_id
+                from print_handy.core import prompts
+                buttons = target_discord.prompt_buttons(message)
+                fresh = [(t, c) for t, c in buttons if prompts.is_open(parse_custom_id(c)[0])]
+                if fresh:
+                    _label, custom_id = next((t, c) for t, c in fresh if t == choice)
+                    await target_discord.press(message, custom_id)
+                    break
+            await asyncio.sleep(0.01)
+        return await task
+
+    from print_handy import printer_control
+    reads = iter([_status(state="paused", print_duration=4800), _status(state="paused", print_duration=12)])
+    with mock.patch.object(print_stop, "status", side_effect=lambda *a, **k: next(reads)), \
+            mock.patch.object(printer_control.PrinterControl, "resume") as resume:
+        out = run(press_once(discord, core, "Resume"))
+    assert out == {"action": "skip", "reason": "print status prompt stale"}
+    resume.assert_not_called()
+
+    discord2, core2 = make(cfg, auto=False)
+    def fail_second(*a, **k):
+        if getattr(fail_second, "n", 0) == 0:
+            fail_second.n = 1
+            return _status(state="printing", print_duration=100)
+        raise RuntimeError("down")
+
+    with mock.patch.object(print_stop, "status", side_effect=fail_second), \
+            mock.patch.object(printer_control.PrinterControl, "send_pause") as pause:
+        out2 = run(press_once(discord2, core2, "Pause"))
+    assert out2 == {"action": "skip", "reason": "print status read failed"}
+    pause.assert_not_called()
+    assert any("Nothing sent" in text for text in discord2.sent)
+
+
 def test_print_status_unreadable_printer_is_an_honest_answer(cfg):
     discord, core = make(cfg)
     with mock.patch.object(print_stop, "status", side_effect=RuntimeError("down")):
