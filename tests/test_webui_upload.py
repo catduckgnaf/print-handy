@@ -228,6 +228,14 @@ class LinkTests(unittest.TestCase):
         self.assertNotIn("/config", bare)
         self.assertNotIn("Model sources", bare)
 
+    def test_upload_tables_scroll_and_wrap_long_filenames(self):
+        long_name = "a_very_long_model_filename_without_spaces_for_phone_width_test.3mf"
+        upload.save_upload(self.data, long_name, b"PK\x03\x04" + b"0" * 32)
+        upload.create_link(self.data)
+        html = upload.render_upload_page(self.data, form_token="tok")
+        self.assertEqual(html.count('<div class="table-scroll"><table>'), 2)
+        self.assertIn(f'<td class="wrap-anywhere">{long_name}</td>', html)
+
 
 class ConcurrentLinkTests(unittest.TestCase):
     """The link store is read-modify-write JSON on a threaded server:

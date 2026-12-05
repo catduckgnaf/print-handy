@@ -729,7 +729,7 @@ def render_upload_page(data, *, form_token, notice=None, error=None,
              f"{esc(_mib(INBOX_QUOTA_BYTES))} are in use.</p>")
     if rows:
         body = "".join(
-            f"<tr><td>{esc(name)}</td><td>{size} bytes</td>"
+            f'<tr><td class="wrap-anywhere">{esc(name)}</td><td>{size} bytes</td>'
             f"<td>{time.strftime('%Y-%m-%d %H:%M', time.localtime(mtime))}</td>"
             '<td><form method="post" action="/workflow/start" class="inline">'
             f'<input type="hidden" name="_csrf" value="{esc(form_token)}">'
@@ -741,8 +741,8 @@ def render_upload_page(data, *, form_token, notice=None, error=None,
             f'<input type="hidden" name="name" value="{esc(name)}">'
             '<button type="submit">Delete</button></form></td></tr>'
             for name, size, mtime in rows)
-        parts.append("<h2>Inbox</h2><table><tr><th>File</th><th>Size</th>"
-                     f"<th>Uploaded</th><th></th></tr>{body}</table>{usage}")
+        parts.append('<h2>Inbox</h2><div class="table-scroll"><table><tr><th>File</th><th>Size</th>'
+                     f"<th>Uploaded</th><th></th></tr>{body}</table></div>{usage}")
     else:
         parts.append(f"<h2>Inbox</h2><p>The inbox is empty.</p>{usage}")
     parts.append(
@@ -766,8 +766,8 @@ def render_upload_page(data, *, form_token, notice=None, error=None,
             f'<input type="hidden" name="digest" value="{esc(digest)}">'
             '<button type="submit">Revoke</button></form></td></tr>'
             for digest, created, uses, expires in links)
-        parts.append("<table><tr><th>Link</th><th>Created</th><th>Expires</th>"
-                     f"<th>Used</th><th></th></tr>{body}</table>")
+        parts.append('<div class="table-scroll"><table><tr><th>Link</th><th>Created</th><th>Expires</th>'
+                     f"<th>Used</th><th></th></tr>{body}</table></div>")
     parts.append(
         '<form method="post" action="/upload">'
         f'<input type="hidden" name="_csrf" value="{esc(form_token)}">'
