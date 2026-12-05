@@ -74,6 +74,7 @@ EXPECTED = [
     ("GET", "/printers/*/screen", S),
     ("GET", "/spools/*", S),
     ("GET", "/config", S),
+    ("GET", "/notifications", S),
     ("GET", "/printer-settings", S),
     ("GET", "/chat", S),
     ("GET", "/chat/state", S),
