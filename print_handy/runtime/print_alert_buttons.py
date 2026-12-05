@@ -2022,6 +2022,10 @@ def _stale_pause_prompt(alert: dict[str, Any], status: dict[str, Any]) -> str | 
             return "This pause prompt could not confirm the paused job's elapsed time. Nothing sent."
         if abs(current - remembered) > 1:
             return "This pause prompt is for an earlier print of this file. Nothing sent."
+    if not alert_id:
+        # A live identity cannot establish which print produced an old alert
+        # that never recorded one, even when filename and duration match.
+        return "This pause prompt could not confirm it is still the same print. Nothing sent."
     return None
 
 

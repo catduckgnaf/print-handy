@@ -111,6 +111,17 @@ def test_claimed_print_is_the_monitors_not_the_listeners(tmp_path):
     assert posts.retires == [(REMOTE, "Print complete.")]
 
 
+def test_claimed_listener_does_not_replace_monitor_identity(tmp_path, monkeypatch):
+    from print_handy.runtime import print_alert_buttons as pab
+
+    monkeypatch.setattr(pab, "STATE", tmp_path / "alerts.json")
+    pab.note_active_print("monitor-job", printer_id="p1")
+    rig = fel.FamilyListener("prusalink", lambda: st("printing"), printer_id="p1",
+                             claim_fn=lambda _f: True, state_path=tmp_path / "fam.json")
+    rig._begin(REMOTE, witnessed=True)
+    assert pab.active_print_identity("p1") == (True, "monitor-job")
+
+
 def test_print_first_seen_mid_flight_is_a_silent_baseline(tmp_path):
     rig, posts = listener(tmp_path, [st("printing"), st("paused"), st("complete")])
     drive(rig, 3)
