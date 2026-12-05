@@ -184,8 +184,13 @@ class PrinterControl:
 
     # --------------------------------------------------------------- status
 
-    def status(self) -> dict[str, Any]:
+    def status(self, *, alert_connection: str | None = None) -> dict[str, Any]:
         """The job status every family reads the same way (print_stop.status)."""
+        if alert_connection:
+            family = self._family_control(alert_connection)
+            if family is None:
+                raise ValueError(FOREIGN_ALERT_TEXT)
+            return family.status()
         return _driver("print_stop").status(**_kw(self.printer_id))
 
     def controller_status(self) -> dict[str, Any]:

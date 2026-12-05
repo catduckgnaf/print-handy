@@ -221,6 +221,13 @@ def _isolated_legacy_state_folder(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _isolated_alert_buttons_state(tmp_path, monkeypatch):
+    """Each test gets an isolated print_alert_buttons store and active-print sidecar."""
+    from print_handy.runtime import print_alert_buttons as pab
+    monkeypatch.setattr(pab, "STATE", tmp_path / "print_alert_buttons.json")
+
+
+@pytest.fixture(autouse=True)
 def _isolated_spool_weight_marks(tmp_path, monkeypatch):
     """/spool weight and the Web UI edit record a per-spool mark (#1374); each test gets its own file."""
     monkeypatch.setenv("PRINT_HANDY_SPOOL_WEIGHT_SET_STATE", str(tmp_path / "spool_weight_set.json"))

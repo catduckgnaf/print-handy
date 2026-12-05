@@ -64,6 +64,7 @@ import logging
 import sys
 import threading
 import time
+import uuid
 from typing import Any
 
 from .. import logs
@@ -263,14 +264,6 @@ def print_stop_targets(status: dict[str, Any]) -> bool:
     return bool(print_stop.status_heater_targets(status))
 
 
-def pause_status_for(printer_id: str | None = None) -> dict[str, Any]:
-    """Read one family's normalized status without creating a control driver."""
-    adapter = adapter_for(printer_id)
-    if connection_of(adapter) not in FAMILY_CONNECTIONS:
-        raise ValueError("printer does not have a family status reader")
-    return status_fn_for(adapter)()
-
-
 def control_for(printer_id: str | None = None) -> FamilyControl | None:
     """The family control for the configured (or one roster) printer.
 
@@ -339,7 +332,7 @@ def _roster_printer_id(printer_id: str | None) -> str | None:
 
 
 def post_pause_alert(filename: str, connection: str, printer_id: str | None = None,
-                     status: dict[str, Any] | None = None) -> bool:
+                     status: dict[str, Any] | None = None, *, identity: Any = None) -> bool:
     """Post one pause alert with Resume/Cancel buttons, Moonraker-shaped.
 
     The alert record carries the connection (and roster printer id), so
@@ -352,17 +345,21 @@ def post_pause_alert(filename: str, connection: str, printer_id: str | None = No
     import contextvars
     # Its own context, so the web chat alert's flag stays inside this call.
     return contextvars.copy_context().run(
-        _post_pause_alert, filename, connection, printer_id, status)
+        _post_pause_alert, filename, connection, printer_id, status, identity)
 
 
-def _post_pause_alert(filename, connection, printer_id, status):
+def _post_pause_alert(filename, connection, printer_id, status, identity=None):
     mel = _mel()
     printer_id = _roster_printer_id(printer_id)
     text = paused_text(filename, status)
+    if identity is None and isinstance(status, dict):
+        identity = status.get("identity") or status.get("job_id")
+    print_duration = status.get("print_duration") if isinstance(status, dict) else None
     # Web chat gets the alert with its Resume/Cancel buttons on every
     # install (moonraker_event_listener._web_alert), routed to this
     # family's control like the chat button.
-    mel._web_alert(text, "paused", filename, connection=connection, printer_id=printer_id)
+    mel._web_alert(text, "paused", filename, connection=connection, printer_id=printer_id,
+                   identity=identity, print_duration=print_duration)
     # A pause that needs a person pings the print's starter (#1095), once
     # per episode; the decision is threaded to the delivering transport.
     # The episode is the pause's cause, as on the Moonraker path, so a
@@ -378,6 +375,10 @@ def _post_pause_alert(filename, connection, printer_id, status):
             from . import moonraker_discord_announcements as announcer
             from . import print_alert_buttons as pab
             kwargs = {"mention_user_id": mention} if mention else {}
+            if identity:
+                kwargs["identity"] = identity
+            if print_duration is not None:
+                kwargs["print_duration"] = print_duration
             if pab.post_with_buttons(mel._bot_token(), announcer.DISCORD_CHAT_ID,
                                      text, "paused", filename,
                                      connection=connection, printer_id=printer_id, **kwargs):
@@ -482,7 +483,9 @@ class PauseAlerts:
         self.filename = filename or ""
         self.connection = connection
         self.printer_id = printer_id
+        self._default_poster = poster is None
         self._poster = poster or post_pause_alert
+        self._identity = f"{connection}:{self.filename}:{uuid.uuid4().hex[:12]}"
         if retirer is None:
             # The default retirer is scoped to this tracker's printer
             # (P2-176); an injected retirer keeps the two-argument
@@ -491,14 +494,31 @@ class PauseAlerts:
         self._retirer = retirer
         self._prev: str | None = None
 
+    def _note_active(self, identity: str | None):
+        if not self._default_poster:
+            return
+        try:
+            from . import print_alert_buttons as pab
+            pab.note_active_print(identity, printer_id=self.printer_id)
+        except Exception:
+            pass
+
     def note(self, state, status=None):
         state = str(state or "unknown")
         prev, self._prev = self._prev, state
         if prev is None:
+            if state in ACTIVE:
+                self._note_active(self._identity)
             return  # the first observation is a baseline, never a transition
+        if state == "printing" and prev not in ACTIVE:
+            self._note_active(self._identity)
         if state == "paused" and prev == "printing":
             try:
-                self._poster(self.filename, self.connection, self.printer_id, status)
+                if self._default_poster:
+                    self._poster(self.filename, self.connection, self.printer_id, status,
+                                 identity=self._identity)
+                else:
+                    self._poster(self.filename, self.connection, self.printer_id, status)
             except Exception as exc:
                 warn(f"pause alert post failed file={self.filename!r}: {exc!r}")
         elif state == "printing" and prev == "paused":
@@ -510,6 +530,7 @@ class PauseAlerts:
             except Exception as exc:
                 warn(f"pause episode clear failed file={self.filename!r}: {exc!r}")
         elif prev in ACTIVE and state in TERMINAL_STATES:
+            self._note_active(None)
             try:
                 self._retirer(self.filename, retire_headline(state))
             except Exception as exc:
@@ -958,7 +979,9 @@ class BambuEventSink:
                  settler=None, clock=time.monotonic):
         self._claim_fn = claim_fn
         self._start_poster = start_poster or post_family_event
+        self._default_pause_poster = pause_poster is None
         self._pause_poster = pause_poster or post_pause_alert
+        self._external_identities: dict[str, str] = {}
         if terminal_poster is None:
             # The default terminal poster carries this sink's own
             # printer_id down to the roast helper (#1672); an injected
@@ -1021,11 +1044,24 @@ class BambuEventSink:
                 if transition == "started" and filename:
                     if self._saw_inactive and not self._claimed(filename):
                         self._external.add(filename)
+                        ident = f"bambulab_lan:{filename}:{uuid.uuid4().hex[:12]}"
+                        self._external_identities[filename] = ident
+                        if self._default_pause_poster:
+                            try:
+                                from . import print_alert_buttons as pab
+                                pab.note_active_print(ident, printer_id=self._printer_id)
+                            except Exception:
+                                pass
                         self._start_poster("started", filename)
                     else:
                         self._external.discard(filename)
+                        self._external_identities.pop(filename, None)
                 elif transition == "paused" and filename in self._external:
-                    self._pause_poster(filename, "bambulab_lan", self._printer_id, status)
+                    if self._default_pause_poster:
+                        self._pause_poster(filename, "bambulab_lan", self._printer_id, status,
+                                           identity=self._external_identities.get(filename))
+                    else:
+                        self._pause_poster(filename, "bambulab_lan", self._printer_id, status)
                 elif transition == "cancelled" and filename:
                     self._terminal(filename, "cancelled")
             elif kind == "completion" and filename:
@@ -1040,6 +1076,13 @@ class BambuEventSink:
     def _terminal(self, filename, kind):
         external = filename in self._external
         self._external.discard(filename)
+        self._external_identities.pop(filename, None)
+        if external and self._default_pause_poster:
+            try:
+                from . import print_alert_buttons as pab
+                pab.note_active_print(None, printer_id=self._printer_id)
+            except Exception:
+                pass
         self._saw_inactive = True
         if self._light is not None:
             self._light.print_finished()

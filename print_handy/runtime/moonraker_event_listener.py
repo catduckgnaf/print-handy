@@ -167,10 +167,12 @@ def _web_publish(message, alert=None):
     return _listener_common._web_publish(message, alert=alert, ns=_SELF)
 
 
-def _web_alert(message, kind, filename, *, connection=None, printer_id=None, identity=None):
+def _web_alert(message, kind, filename, *, connection=None, printer_id=None, identity=None,
+               print_duration=None):
     """One alert to web chat with its buttons (listener_common._web_alert). Never raises."""
     return _listener_common._web_alert(message, kind, filename, connection=connection,
-                                       printer_id=printer_id, identity=identity, ns=_SELF)
+                                       printer_id=printer_id, identity=identity,
+                                       print_duration=print_duration, ns=_SELF)
 
 
 def _post_rest(message, mention_user_id=None):
@@ -184,7 +186,7 @@ def _post_rest_discord(message, mention_user_id=None):
 
 
 @_web_scoped
-def post_alert(message, kind, filename, episode=None):
+def post_alert(message, kind, filename, episode=None, *, identity=None, print_duration=None):
     """Post with Resume/Cancel buttons; fall back to plain text if Discord refuses.
 
     On Telegram the alert carries its buttons as an inline keyboard
@@ -197,7 +199,8 @@ def post_alert(message, kind, filename, episode=None):
     actions as buttons on every install (_web_alert).
     """
     from .. import listeners as _web_listeners
-    _web_alert(message, kind, filename, printer_id=_web_listeners.instance_printer_id())
+    _web_alert(message, kind, filename, printer_id=_web_listeners.instance_printer_id(),
+               identity=identity, print_duration=print_duration)
     # An alert that needs a person pings the print's starter (#1095): the
     # classifier decides from the alert kind and the job behind the
     # filename — once per episode, so a re-posted or refreshed alert the
@@ -222,6 +225,10 @@ def post_alert(message, kind, filename, episode=None):
             # The alert's buttons act on this listener's printer, as on Discord.
             if _listeners.instance_printer_id():
                 kwargs["printer_id"] = _listeners.instance_printer_id()
+            if identity:
+                kwargs["identity"] = identity
+            if print_duration is not None:
+                kwargs["print_duration"] = print_duration
             if pab.post_telegram_with_buttons(_telegram_token(), _telegram_chat_id(),
                                               message, kind, filename, **kwargs):
                 log(f"post telegram buttons kind={kind} {message.splitlines()[0][:120]!r}")
@@ -238,6 +245,10 @@ def post_alert(message, kind, filename, episode=None):
             # The alert's reactions act on this listener's printer, as on Discord.
             if _listeners.instance_printer_id():
                 kwargs["printer_id"] = _listeners.instance_printer_id()
+            if identity:
+                kwargs["identity"] = identity
+            if print_duration is not None:
+                kwargs["print_duration"] = print_duration
             if pab.post_matrix_with_reactions(_matrix_homeserver(), _matrix_token(),
                                               _matrix_room_id(), message, kind, filename, **kwargs):
                 log(f"post matrix reactions kind={kind} {message.splitlines()[0][:120]!r}")
@@ -257,6 +268,10 @@ def post_alert(message, kind, filename, episode=None):
             # listener with no instance is the default printer's; the alert records that).
             if _listeners.instance_printer_id():
                 kwargs["printer_id"] = _listeners.instance_printer_id()
+            if identity:
+                kwargs["identity"] = identity
+            if print_duration is not None:
+                kwargs["print_duration"] = print_duration
             if pab.post_with_buttons(_bot_token(), announcer.DISCORD_CHAT_ID,
                                      message, kind, filename, **kwargs):
                 log(f"post buttons kind={kind} {message.splitlines()[0][:120]!r}")
@@ -4691,11 +4706,16 @@ class Listener:
                 from . import print_alert_buttons as pab
                 from .. import listeners as _listeners
                 if pab.rearm_alert(_bot_token(), target[0], target[1], text, "paused", self.filename,
-                                   printer_id=_listeners.instance_printer_id() or None):
+                                   printer_id=_listeners.instance_printer_id() or None,
+                                   identity=self.print_identity,
+                                   print_duration=(self.last_stats or {}).get("print_duration")):
                     return True
             except Exception as exc:
                 warn(f"runout alert rewrite failed file={self.filename!r}: {exc!r}")
-        delivered = post_alert(text, "paused", self.filename, episode="paused:runout")
+        delivered = post_alert(
+            text, "paused", self.filename, episode="paused:runout",
+            identity=self.print_identity,
+            print_duration=(self.last_stats or {}).get("print_duration"))
         episode["message"] = self._alert_message("paused") or target
         return delivered
 
@@ -4715,7 +4735,9 @@ class Listener:
         await asyncio.to_thread(post_alert, paused_message(self.filename, runout=True,
                                                            slot=slot, spool_id=spool_id),
                                 "paused", self.filename,
-                                episode=self.last_pause_episode or "paused:other")
+                                episode=self.last_pause_episode or "paused:other",
+                                identity=self.print_identity,
+                                print_duration=(self.last_stats or {}).get("print_duration"))
         self.pause_context = await self.open_question(slot, "runout")
         self.runout_episode = {"slot": slot, "resumed_at": None, "repauses": 0,
                                "message": self._alert_message("paused")}
@@ -5068,7 +5090,10 @@ class Listener:
         delivered without raising.
         """
         try:
-            await asyncio.to_thread(post_alert, message, "paused", self.filename, episode=episode)
+            await asyncio.to_thread(
+                post_alert, message, "paused", self.filename, episode=episode,
+                identity=self.print_identity,
+                print_duration=(self.last_stats or {}).get("print_duration"))
             return True
         except Exception as exc:
             warn(f"paused alert failed file={self.filename!r}: {exc!r}; posting it as plain text")
@@ -5155,6 +5180,12 @@ class Listener:
             # An unclaimed start gets its own so a mute outlives midnight.
             self.print_identity = identity or f"file:{self.filename}|seen:{time.time()}"
             identity = self.print_identity
+            try:
+                from . import print_alert_buttons as pab
+                from .. import listeners as _listeners
+                pab.note_active_print(identity, printer_id=_listeners.instance_printer_id() or None)
+            except Exception:
+                pass
             # Bind the ID from the durable start context, when this is a Print Handy job.
             # load_context already treats a missing or malformed sidecar as
             # absent; only the archive scan can still raise (OSError). The
@@ -5565,7 +5596,9 @@ class Listener:
             from .. import listeners as _listeners
             return bool(pab.rearm_alert(_bot_token(), target[0], target[1], text, "paused",
                                         self.filename,
-                                        printer_id=_listeners.instance_printer_id() or None))
+                                        printer_id=_listeners.instance_printer_id() or None,
+                                        identity=self.print_identity,
+                                        print_duration=(self.last_stats or {}).get("print_duration")))
         except Exception as exc:
             warn(f"jam alert rewrite failed file={self.filename!r}: {exc!r}")
             return False
@@ -5887,6 +5920,12 @@ class Listener:
         self._capture_end(new_state)
         self._cancel_slot_check()
         self.print_identity = None
+        try:
+            from . import print_alert_buttons as pab
+            from .. import listeners as _listeners
+            pab.note_active_print(None, printer_id=_listeners.instance_printer_id() or None)
+        except Exception:
+            pass
         self.runout_episode = None
         self.jam_episode = None
         self._forget_firmware_cause()

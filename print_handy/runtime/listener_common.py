@@ -160,7 +160,7 @@ def _web_publish(message, alert=None, ns=None):
 
 
 def _web_alert(message, kind, filename, *, connection=None, printer_id=None, identity=None,
-               ns=None):
+               print_duration=None, ns=None):
     """Send one alert to web chat with its buttons, before its chat delivery.
 
     The line names the alert (print_alert_buttons.alert_fields, the same
@@ -174,7 +174,8 @@ def _web_alert(message, kind, filename, *, connection=None, printer_id=None, ide
         from print_handy.bot import web_feed
         from . import print_alert_buttons as pab
         spec = web_feed.alert_spec(kind, filename, pab.alert_fields(
-            connection=connection, printer_id=printer_id, identity=identity))
+            connection=connection, printer_id=printer_id, identity=identity,
+            print_duration=print_duration))
         _web_publish(message, alert=spec, ns=ns)
     except Exception as exc:
         _ns(ns).warn(f"web chat alert publish failed: {exc!r}")

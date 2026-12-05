@@ -58,6 +58,7 @@ import json
 import logging
 import sys
 import time
+import uuid
 from pathlib import Path
 
 from .. import __version__, debug_mode, healthcheck, listeners, logs
@@ -113,6 +114,7 @@ class FamilyListener:
         self._printer_id = printer_id
         self._claim_fn = claim_fn
         self._start_poster = start_poster or family_control.post_family_event
+        self._default_pause_poster = pause_poster is None
         self._pause_poster = pause_poster or family_control.post_pause_alert
         if terminal_poster is None:
             # The default terminal poster carries this listener's own
@@ -152,7 +154,8 @@ class FamilyListener:
             return None
         if isinstance(record, dict) and record.get("filename"):
             return {"filename": str(record["filename"]),
-                    "external": bool(record.get("external"))}
+                    "external": bool(record.get("external")),
+                    "identity": str(record.get("identity") or "")}
         return None
 
     def _save_record(self):
@@ -163,7 +166,8 @@ class FamilyListener:
             else:
                 self._state_path.write_text(json.dumps(
                     {"filename": self._current["filename"],
-                     "external": self._current["external"]}, sort_keys=True))
+                     "external": self._current["external"],
+                     "identity": self._current.get("identity") or ""}, sort_keys=True))
         except Exception as exc:
             warn(f"family listener state write failed: {exc!r}")
 
@@ -180,9 +184,17 @@ class FamilyListener:
         if not witnessed:
             return {"filename": filename or "", "external": False, "baselined": True}
         external = not (filename and self._claimed(filename))
-        record = {"filename": filename or "", "external": external, "baselined": False}
+        identity = f"{self.connection}:{filename}:{uuid.uuid4().hex[:12]}" if filename else ""
+        record = {"filename": filename or "", "external": external, "baselined": False,
+                  "identity": identity}
         self._current = record
         self._save_record()
+        if identity and self._default_pause_poster:
+            try:
+                from . import print_alert_buttons as pab
+                pab.note_active_print(identity, printer_id=self._printer_id)
+            except Exception:
+                pass
         if external and filename:
             try:
                 self._start_poster("started", filename)
@@ -202,6 +214,12 @@ class FamilyListener:
         self._save_record()
         if current is None:
             return
+        if self._default_pause_poster:
+            try:
+                from . import print_alert_buttons as pab
+                pab.note_active_print(None, printer_id=self._printer_id)
+            except Exception:
+                pass
         name = current["filename"] or filename or ""
         if state == "standby" and isinstance(progress, (int, float)) and progress >= 1.0:
             state = "complete"
@@ -274,6 +292,7 @@ class FamilyListener:
                         and filename == self._restored["filename"]:
                     self._current = {"filename": filename,
                                      "external": self._restored["external"],
+                                     "identity": self._restored.get("identity") or "",
                                      "baselined": True}
                     self._restored = None
                 elif superseded or (prev is not None and prev not in _ACTIVE):
@@ -291,8 +310,13 @@ class FamilyListener:
             if prev == "printing" and state == "paused" \
                     and self._current["external"] and not self._current["baselined"]:
                 try:
-                    self._pause_poster(self._current["filename"] or filename,
-                                       self.connection, self._printer_id, status)
+                    if self._default_pause_poster:
+                        self._pause_poster(self._current["filename"] or filename,
+                                           self.connection, self._printer_id, status,
+                                           identity=self._current.get("identity"))
+                    else:
+                        self._pause_poster(self._current["filename"] or filename,
+                                           self.connection, self._printer_id, status)
                 except Exception as exc:
                     warn(f"family pause post failed file={filename!r}: {exc!r}")
             if prev == "paused" and state == "printing" and self._current is not None:

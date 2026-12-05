@@ -100,7 +100,7 @@ def alert_spec(kind, filename, fields=None) -> dict | None:
     if kind not in ALERT_KINDS and not choices(kind):
         return None
     return {"kind": str(kind), "filename": str(filename or ""),
-            "fields": {k: v for k, v in (fields or {}).items() if v}}
+            "fields": {k: v for k, v in (fields or {}).items() if v is not None and v != ""}}
 
 
 def publish(message, *, state_dir, platform="", alert=None, now=None) -> bool:
