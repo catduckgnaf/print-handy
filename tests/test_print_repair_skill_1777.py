@@ -76,6 +76,54 @@ def test_schemas_are_openai_function_tools():
     json.dumps(schemas)
 
 
+def test_straight_base_replaces_a_leaning_foot_and_keeps_the_source(workspace):
+    """#1777: straight_base writes a new file, reports the volume it adds, and
+    leaves the uploaded mesh untouched."""
+    from print_handy.core import mesh_repair
+    from tests.core.test_layer_scan import leaning
+    src = workspace / 'source' / 'part.stl'
+    support_clearance._write_binary_stl(src, leaning(4, height=10, width=10, depth=20))
+    before = src.read_bytes()
+    reply = print_repair.Session(workspace).run(
+        'straight_base', {'mesh': 'source/part.stl', 'height': 5})
+    assert reply['ok'], reply
+    result = reply['result']
+    assert result['ok'] is True
+    assert result['volume_added_mm3'] > 1
+    made = workspace / result['new_mesh']
+    assert made.is_file() and made.resolve() != src.resolve()
+    assert src.read_bytes() == before
+    tris = mesh_repair.load_triangles(made)
+    assert float(np.min(tris[:, :, 2])) == pytest.approx(0, abs=0.05)
+    # The new base is the section at the cut, so its bottom span matches
+    # the mesh at z=5 rather than the old narrow foot.
+    at_cut = tris[np.abs(tris[:, :, 2] - 5) < 0.2]
+    bottom = tris[tris[:, :, 2] < 0.2]
+    assert float(np.ptp(bottom[:, 0])) == pytest.approx(float(np.ptp(at_cut[:, 0])), abs=0.2)
+    assert 'straight_base' in {item['function']['name'] for item in tools.openai_tools()}
+
+
+def test_straight_base_refuses_when_a_separate_body_sits_below_the_cut(workspace):
+    """#1777: a disconnected body wholly below height must not be silently dropped."""
+    from tests.core.test_layer_scan import leaning
+    src = workspace / 'source' / 'part.stl'
+    combined = np.concatenate((
+        leaning(4, height=10, width=10, depth=20),
+        box(30, 0, 0, 36, 6, 3),
+    ))
+    support_clearance._write_binary_stl(src, combined)
+    before = src.read_bytes()
+    before_files = sorted(p.relative_to(workspace).as_posix() for p in workspace.rglob('*'))
+    reply = print_repair.Session(workspace).run(
+        'straight_base', {'mesh': 'source/part.stl', 'height': 5})
+    assert reply['ok'] is False
+    result = reply['result']
+    assert result['ok'] is False
+    assert 'below' in result['error']
+    assert src.read_bytes() == before
+    assert sorted(p.relative_to(workspace).as_posix() for p in workspace.rglob('*')) == before_files
+
+
 def test_island_scan_through_the_session(workspace):
     reply = print_repair.Session(workspace).run('island_scan', {'mesh': 'source/part.stl'})
     assert reply['ok'], reply
