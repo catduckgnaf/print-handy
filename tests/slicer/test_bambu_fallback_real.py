@@ -13,11 +13,10 @@ import pytest
 
 from print_handy.core import orca_adapter
 from print_handy.core.slice_failure import SliceFailure
-from print_handy.printers.prusa import profiles as prusa_profiles
 
-from .test_bambu_real_a1 import a1, bambu_flow, work  # noqa: F401
+from .test_bambu_real_a1 import a1, bambu_flow, work  # noqa: F401, F811
 from .test_orca_real import write_cube
-from .test_orca_real_bambu_a1 import adapter_for, installed_resources, toolpath_bounds
+from .test_orca_real_bambu_a1 import adapter_for, toolpath_bounds
 
 REAL = os.environ.get("PRINT_HANDY_REAL_SLICER") == "1"
 REAL_BAMBU = os.environ.get("PRINT_HANDY_REAL_BAMBU") == "1"
@@ -67,8 +66,8 @@ def test_supported_orca_conflict_fallback_slices_verified_artifact_with_real_bam
     assert 0 < bounds["Z"][0] and bounds["Z"][1] <= 20.5
 
 
-def test_ineligible_prusa_target_never_spawns_real_bambu_on_conflict(work, monkeypatch):  # noqa: F811
-    """Ineligible Prusa MK4S (fallback_slicer=None) never spawns Bambu Studio on Orca conflict."""
+def test_ineligible_flashforge_target_never_spawns_real_bambu_on_conflict(work, monkeypatch):  # noqa: F811
+    """Ineligible stock AD5X (verified_slicers ignores Bambu Studio) never spawns Bambu on conflict."""
     conflict_cmd = _write_orca_conflict_wrapper(work / "orca_conflict.sh")
     bambu_marker = work / "bambu_spawned.marker"
     bambu_spy = work / "bambu_spy.sh"
@@ -78,8 +77,7 @@ def test_ineligible_prusa_target_never_spawns_real_bambu_on_conflict(work, monke
     monkeypatch.setattr(orca_adapter, "ORCA_COMMAND", [str(conflict_cmd)])
     monkeypatch.setattr(orca_adapter, "BAMBU_COMMAND", [str(bambu_spy)])
 
-    prusa = adapter_for("prusa.mk4s", work / "prusa-hermes")
-    prusa_profiles.install(prusa, installed_resources())
+    stock_ad5x = adapter_for("flashforge_stock.ad5x", work / "flashforge-stock-hermes")
     st = {
         "nozzle": {"diameter_mm": 0.4, "type": "brass"},
         "z_offset_mm": 0.0,
@@ -90,9 +88,9 @@ def test_ineligible_prusa_target_never_spawns_real_bambu_on_conflict(work, monke
     with pytest.raises(SliceFailure) as caught:
         orca_adapter.slice_model(
             write_cube(work / "cube.stl", 20),
-            work / "prusa_out",
+            work / "flashforge_stock_out",
             st,
-            adapter=prusa,
+            adapter=stock_ad5x,
         )
     assert caught.value.kind == "conflict"
     assert "not eligible" in str(caught.value)
