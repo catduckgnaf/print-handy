@@ -8,7 +8,7 @@ from types import SimpleNamespace as S
 import pytest
 
 from print_handy.core import prepared_intake, support_clearance
-from print_handy.core.slice_recipe import RECIPE_VERSION
+from print_handy.core.slice_recipe import RECIPE_VERSION, recipe_sha256
 from print_handy.gcode import artifact as gcode_artifact
 from print_handy.intake import support_flow
 from print_handy.jobs import slice as jobs_slice
@@ -179,13 +179,13 @@ def test_makerworld_designer_supports_and_orientation_honored_without_question_w
 
     # Bind artifact and verify launch gate honors the authored MakerWorld clearance decision without waiver.
     gcode_path = Path(job["gcode"])
-    st = state()
-    recipe_sha = "r" * 64
+    recipe = {"recipe_version": RECIPE_VERSION}
+    recipe_sha = recipe_sha256(recipe)
     source_sha = gcode_artifact.file_sha256(job["downloaded_file"])
     decision_sha = jobs_slice.decisions_digest(job.get("color_decisions"))
     gcode_sha = gcode_artifact.file_sha256(gcode_path)
     job["gcode_verified"] = True
-    job["slice_recipe"] = {"version": RECIPE_VERSION, "sha256": recipe_sha}
+    job["slice_recipe"] = {"version": RECIPE_VERSION, "recipe": recipe, "sha256": recipe_sha}
     job["artifact_binding"] = {
         "recipe_version": RECIPE_VERSION,
         "recipe_sha256": recipe_sha,
