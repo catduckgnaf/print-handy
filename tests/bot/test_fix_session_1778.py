@@ -608,6 +608,17 @@ def test_an_idle_session_is_announced_once_and_does_not_take_the_next_message(tm
     assert len(adapter.messages) == 2
 
 
+def test_cancelled_idle_session_does_not_record_timeout_notice(tmp_path):
+    import time
+    _folder, job_path, stl = _workspace(tmp_path)
+    session = fix_session.start_session('owner', 'channel-1', 'thread-9', job_path, stl)
+    assert fix_session.end_session(session) == fix_session.SESSION_END_CANCEL
+    session.last_activity = time.time() - fix_session.DEFAULT_IDLE_TIMEOUT_S - 5
+
+    assert fix_session.get_session('owner', 'channel-1', 'thread-9') is None
+    assert fix_session.take_timeout_notice('owner', 'channel-1', 'thread-9') is None
+
+
 def test_fix_this_with_a_model_attached_starts_a_session(tmp_path, monkeypatch):
     from print_handy.bot.handlers import fix as handler
     _folder, job_path, stl = _workspace(tmp_path)

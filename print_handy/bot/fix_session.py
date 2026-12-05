@@ -106,7 +106,7 @@ def get_session(user_id: str, chat_id: str, thread_id: str | None,
     key = (str(user_id), str(chat_id), thread_id)
     session = _SESSIONS.get(key)
     if session is None or not session.active(timeout_s):
-        if session is not None and session.expired(timeout_s) and not session.accepted:
+        if session is not None and session.expired(timeout_s) and not session.cancelled and not session.accepted:
             session.cancelled = True
             _SESSIONS.pop(key, None)
             _TIMEOUT_NOTICES[key] = SESSION_END_TIMEOUT
