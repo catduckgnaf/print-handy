@@ -169,6 +169,7 @@ ROUTES = (
     _get("/printers/*/screen", SESSION, "_screen_page"),
     _get("/spools/*", SESSION, "_spools_page"),
     _get("/config", SESSION, "_config_page"),
+    _get("/notifications", SESSION, "_notifications_page"),
     _get("/printer-settings", SESSION, "_printer_settings_page"),
     _get("/chat", SESSION, "_chat_page"),
     _get("/chat/state", SESSION, "_chat_state"),

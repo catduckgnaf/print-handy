@@ -450,3 +450,20 @@ def test_server_injects_toasts_into_shell_pages_only(tmp_path):
     assert out.index(b"</header>") < out.index(b'class="toasts"')
     bare = b"<html><body><main>login</main></body></html>"
     assert handler._inject_toasts(bare) == bare
+
+
+def test_notifications_page_answers_instead_of_404(tmp_path):
+    """#1771: the header's Notifications link is a page, empty or with a notice."""
+    from print_handy.webui import shell
+    data = _data(tmp_path)
+    empty = notifications.render_page(data, theme=shell.DEFAULT_THEME, form_token="tok")
+    assert "Nothing is waiting on you." in empty
+    assert 'href="/config"' in empty
+    assert 'href="/notifications"' in empty
+    notifications.record_observation(
+        data, "kl1", "Garage Klipper",
+        _status(fw.Component("klipper", current="1", remote="2")))
+    full = notifications.render_page(data, theme=shell.DEFAULT_THEME, form_token="tok")
+    assert "Update available" in full
+    assert 'action="/notifications/dismiss"' in full
+    assert "Nothing is waiting on you." not in full
