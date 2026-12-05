@@ -790,13 +790,15 @@ def render_spools_index(entries, *, theme=shell.DEFAULT_THEME):
 
 def _amount_text(spool):
     """Grams and percent as the #744 loaded view words them."""
+    from print_handy.core.filament_type import format_grams
     grams = spool.get("remaining_weight")
-    if grams is None:
+    shown = format_grams(grams)
+    if shown is None:
         return "amount unknown"
-    text = f"{grams:g} g left"
+    text = f"{shown} left"
     if spool.get("remaining_percent") is not None:
-        initial = spool.get("initial_weight")
-        text += f" ({spool['remaining_percent']:.0f}% of {initial:g} g)"
+        initial = format_grams(spool.get("initial_weight")) or "unknown"
+        text += f" ({spool['remaining_percent']:.0f}% of {initial})"
     else:
         text += " (percent unknown: the spool's starting weight is not recorded)"
     return text

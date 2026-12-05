@@ -729,9 +729,8 @@ def _disc(spool, small=False):
 
 
 def _grams(value):
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return f"{round(value)} g"
-    return ""
+    from print_handy.core.filament_type import format_grams
+    return format_grams(value) or ""
 
 
 def _filament(card):

@@ -202,13 +202,21 @@ def test_paht_resolves_to_the_pa_family():
     assert ft.from_text("Polymaker PAHT CF").family == "PA-CF"
 
 
-def test_picker_label_keeps_id_and_grams():
+def test_spool_card_rounds_grams_and_the_edit_keeps_the_exact_weight():
+    """#1771: 865.722 g is shown as 866 g. The weight field keeps 865.722."""
+    from print_handy.webui.spools import _amount_text, _weight_form
+    spool = {"id": 20, "remaining_weight": 865.722, "remaining_percent": 86.6,
+             "initial_weight": 1000}
+    assert _amount_text(spool) == "866 g left (87% of 1000 g)"
+    form = _weight_form("tok", "printer", spool)
+    assert 'value="865.722"' in form
     assert spool_picker_label("High Speed Matte Black PETG", "PETG", 22, 812.0) \
         == "Black Matte, PETG HS · #22 · 812 g left"
     assert spool_picker_label("Bronze", "PLA+", 19, None) == "Bronze, PLA+ · #19 · grams unknown"
     assert spool_picker_label(None, None, 5, None) \
         == "color unknown, material unknown · #5 · grams unknown"
     assert spool_picker_label("Black", "PLA", 9, 0) == "Black, PLA · #9 · 0 g left"
+    assert spool_picker_label("Pink", "PLA", 20, 865.722) == "Pink, PLA · #20 · 866 g left"
 
 
 def test_picker_label_prefers_the_filament_record_when_given():
