@@ -164,6 +164,16 @@ PRINTGUARD_REPO = "oliverbravery/PrintGuard"
 PRINTGUARD_FILE = "print_handy/runtime/local_vision.py"
 PRINTGUARD_MODEL_PATH = "models/standard/model.onnx"
 PRINTGUARD_META_PATH = "models/standard/metadata.json"
+# The weights' licence (#1965). From v3.1.0 upstream dual licenses Standard
+# and Light; Print Handy uses them under AGPL-3.0-only, so a bump only goes
+# ahead while metadata.json still offers that option with exactly this
+# expression and models/LICENSE.md is byte-identical to the vendored copy.
+# Anything else (missing, changed or conflicting licence information) is
+# a human's decision, never something the bump guesses around.
+PRINTGUARD_LICENSE_PATH = "models/LICENSE.md"
+PRINTGUARD_LICENSE_COPY = "licenses/PrintGuard-models-LICENSE.txt"
+PRINTGUARD_EXPECTED_LICENSE = "AGPL-3.0-only OR LicenseRef-PrintGuard-Commercial"
+PRINTGUARD_USED_LICENSE = "AGPL-3.0-only"
 SPOOLMAN_REPO = "Donkie/Spoolman"
 SPOOLMAN_FILE = "Dockerfile"
 BAMBU_REPO = "bambulab/BambuStudio"
@@ -2139,6 +2149,28 @@ def verify_printguard_metadata(meta):
             raise BumpError(f"PrintGuard Standard preprocessing {key!r} changed to {pre.get(key)!r}")
 
 
+def verify_printguard_license(meta, licence_text, vendored_text):
+    """Stop for review unless the new release licenses Standard exactly as the pinned one does (#1965)."""
+    declared = meta.get("license") if isinstance(meta, dict) else None
+    if not isinstance(declared, str) or not declared.strip():
+        raise BumpError("PrintGuard Standard metadata.json declares no license; "
+                        "needs human review before the weights can be redistributed")
+    if declared != PRINTGUARD_EXPECTED_LICENSE:
+        raise BumpError(f"PrintGuard Standard license changed to {declared!r} "
+                        f"(pinned {PRINTGUARD_EXPECTED_LICENSE!r}); needs human review")
+    if PRINTGUARD_USED_LICENSE not in declared.split(" OR "):
+        raise BumpError(f"PrintGuard Standard license {declared!r} no longer offers "
+                        f"{PRINTGUARD_USED_LICENSE}; needs human review")
+    if licence_text is None:
+        raise BumpError(f"PrintGuard release has no {PRINTGUARD_LICENSE_PATH}; needs human review")
+    if PRINTGUARD_USED_LICENSE not in licence_text:
+        raise BumpError(f"{PRINTGUARD_LICENSE_PATH} does not mention {PRINTGUARD_USED_LICENSE}, "
+                        "which conflicts with metadata.json; needs human review")
+    if licence_text != vendored_text:
+        raise BumpError(f"{PRINTGUARD_LICENSE_PATH} changed from the vendored "
+                        f"{PRINTGUARD_LICENSE_COPY}; needs human review")
+
+
 def plan_printguard(root, api, now):
     text = (root / PRINTGUARD_FILE).read_text(encoding="utf-8")
     pin = parse_printguard(text)
@@ -2157,6 +2189,16 @@ def plan_printguard(root, api, now):
     model_url = f"https://raw.githubusercontent.com/{PRINTGUARD_REPO}/{commit}/{PRINTGUARD_MODEL_PATH}"
     meta = json.loads(api.download(meta_url).decode("utf-8"))
     verify_printguard_metadata(meta)
+    licence_url = f"https://raw.githubusercontent.com/{PRINTGUARD_REPO}/{commit}/{PRINTGUARD_LICENSE_PATH}"
+    try:
+        licence_text = api.download(licence_url).decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404:
+            raise
+        licence_text = None
+    vendored = root / PRINTGUARD_LICENSE_COPY
+    verify_printguard_license(meta, licence_text,
+                              vendored.read_text(encoding="utf-8") if vendored.is_file() else None)
     weights = api.download(model_url)
     new_sha = hashlib.sha256(weights).hexdigest()
     new_size = len(weights)
@@ -2211,6 +2253,13 @@ def plan_printguard(root, api, now):
         f"SHA-256 (`{new_sha}`)",
         "docs/COMPONENTS.md PrintGuard SHA-256",
     )
+    notice = (root / "NOTICE").read_text(encoding="utf-8")
+    notice = replace_exact(
+        notice,
+        f"release v{pin.version}, commit {pin.revision}",
+        f"release v{release.version}, commit {commit}",
+        "NOTICE PrintGuard release/commit",
+    )
     settings_doc = (root / DOC_SETTINGS).read_text(encoding="utf-8")
     settings_doc = replace_exact(
         settings_doc,
@@ -2228,6 +2277,8 @@ def plan_printguard(root, api, now):
         f"Release: {release.html_url} (published {release.published_at.date().isoformat()})",
         f"Commit: {commit}",
         f"Metadata verified: {meta_url} (input [1, 3, 224, 224], probability output)",
+        f"License verified: {meta.get('license')} (used under {PRINTGUARD_USED_LICENSE}); "
+        f"{PRINTGUARD_LICENSE_PATH} matches {PRINTGUARD_LICENSE_COPY}",
         f"Weights SHA-256 ({PRINTGUARD_MODEL_PATH}, {new_size:,} bytes): {new_sha}",
     ]
     changes = [
@@ -2241,6 +2292,7 @@ def plan_printguard(root, api, now):
         ("Dockerfile", dockerfile),
         (DOC_COMPONENTS, components),
         (DOC_SETTINGS, settings_doc),
+        ("NOTICE", notice),
     ]
     return Plan("printguard", "bump", version=release.version, old_version=pin.version,
                 files=[relpath for relpath, _ in edits],

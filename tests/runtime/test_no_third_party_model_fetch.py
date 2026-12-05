@@ -51,6 +51,23 @@ def test_dockerfile_bundles_the_pinned_model():
     assert lv.DEFAULT_BUNDLED_MODEL_PATH == f"/opt/print-handy/models/{lv.MODEL_FILENAME}"
 
 
+def test_image_ships_the_weights_licence_and_attribution():
+    # #1965: the AGPL-3.0-only weights must travel with their licence notice
+    # and the PrintGuard / Oliver Bravery attribution in the image.
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert "COPY LICENSE NOTICE docs/COMPONENTS.md /usr/share/doc/print-handy/" in dockerfile
+    assert "COPY licenses/ /usr/share/doc/print-handy/licenses/" in dockerfile
+    licence = (ROOT / "licenses" / "PrintGuard-models-LICENSE.txt").read_text(encoding="utf-8")
+    assert "Copyright (C) 2026 Oliver Bravery" in licence
+    assert "AGPL-3.0-only" in licence
+    assert "Apache License" in (ROOT / "licenses" / "Apache-2.0.txt").read_text(encoding="utf-8")
+    notice = (ROOT / "NOTICE").read_text(encoding="utf-8")
+    assert f"release v{lv.MODEL_VERSION}, commit {lv.MODEL_REVISION}" in notice
+    assert "PrintGuard" in notice and "Oliver Bravery" in notice
+    assert lv.MODEL_LICENSE == "AGPL-3.0-only"
+    assert "GPL-2.0-only weights" not in notice
+
+
 def test_runtime_code_never_references_obico():
     offenders = []
     for path in sorted((ROOT / "print_handy").rglob("*.py")):

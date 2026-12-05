@@ -176,6 +176,8 @@ ROUTES = (
     _get("/workflow/state", SESSION, "_workflow_state"),
     _get("/workflow/download/*", SESSION, "_workflow_download_route", decode=False),
     _get("/upload", SESSION, "_upload_page"),
+    _get("/convert", SESSION, "_convert_page"),
+    _get("/convert/file/*", SESSION, "_convert_file_route", decode=False),
     _get("/sources", SESSION, "_sources_page"),
     _get("/designs", SESSION, "_designs_page"),
     _get("/designs/*", SESSION, "_design_route", decode=False),
@@ -209,6 +211,8 @@ ROUTES = (
     _post("/workflow/start", SESSION_CSRF, "_workflow_start_post", back="/workflow"),
     _post("/workflow/upload", SESSION_CSRF, "_workflow_upload_post", back="/workflow", multipart=True),
     _post("/upload", SESSION_CSRF, "_upload_post", back="/upload", multipart=True),
+    _post("/convert", SESSION_CSRF, "_convert_post", back="/convert", multipart=True),
+    _post("/convert/send", SESSION_CSRF, "_convert_send_post", back="/convert"),
     # Ends only the caller's own session: the worst a cross-origin post
     # can do is sign the operator out.
     _post("/logout", PUBLIC, "_logout"),
