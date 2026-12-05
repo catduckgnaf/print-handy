@@ -121,7 +121,12 @@ def test_makerworld_designer_supports_and_orientation_honored_without_question_w
     slice_calls = []
 
     def confirmed_slice(job_path, recipe_sha256=None, supports=None, **kwargs):
-        slice_calls.append({"supports": supports, "recipe_sha256": recipe_sha256})
+        before_data = json.loads(Path(job_path).read_text())
+        slice_calls.append({
+            "supports": supports,
+            "recipe_sha256": recipe_sha256,
+            "job_support_decision": before_data.get("support_decision"),
+        })
         gcode = Path(job_path).parent / "sliced" / "plate_1.gcode"
         gcode.parent.mkdir(parents=True, exist_ok=True)
         gcode.write_text("; estimated printing time (normal mode) = 1h 0m 0s\nG1 X1\n")
@@ -158,6 +163,8 @@ def test_makerworld_designer_supports_and_orientation_honored_without_question_w
 
     assert selected == [3848581]
     assert len(slice_calls) == 1
+    assert slice_calls[0]["supports"] is None
+    assert slice_calls[0]["job_support_decision"] is None
     assert not any("Re-slice with supports" in q["choices"] for q in adapter.questions)
     assert not any("Extend underside to plate" in q["choices"] for q in adapter.questions)
     assert not any("Rotate" in q["question"] for q in adapter.questions)
