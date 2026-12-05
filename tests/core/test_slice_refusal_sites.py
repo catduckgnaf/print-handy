@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from print_handy import settings
-from print_handy.core import model_job, orca_adapter, slice_failure, source_colors
+from print_handy.core import model_job, slice_failure, source_colors
 from print_handy.core.slice_failure import SliceFailure
 from print_handy.core.slice_refusal import SliceRefusal
 from print_handy.gcode import verify as gcode_verify
