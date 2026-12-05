@@ -712,11 +712,13 @@ def render_upload_page(data, *, form_token, notice=None, error=None,
         parts.append(f'<p class="error">{esc(error)}</p>')
     parts.append(
         "<p>Upload a model file here and it lands in the inbox. An "
-        "uploaded file is not a print: pick it up in chat, or press "
-        "<strong>Start workflow</strong> on it below and the "
-        "<a href=\"/workflow\">workflow page</a> runs it through the "
-        "normal confirm-before-print flow here in the browser, like a "
-        "file dropped in chat.</p>"
+        "uploaded file is not a print. Pick it up in chat, press "
+        "<strong>Start workflow</strong> on it below, or "
+        "<a href=\"/convert\">convert it</a> to a print-ready file "
+        "for one printer with no questions. Start workflow uses the "
+        "<a href=\"/workflow\">workflow page</a>, which runs the file "
+        "through the normal confirm-before-print flow here in the "
+        "browser, like a file dropped in chat.</p>"
         '<form method="post" action="/upload" enctype="multipart/form-data">'
         f'<input type="hidden" name="_csrf" value="{esc(form_token)}">'
         '<div class="field"><label for="u-file">Model file (.stl or .3mf)</label>'

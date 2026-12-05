@@ -22,7 +22,7 @@ bundled in the Docker image at build time and verified offline, #1844,
 * PrintGuard Standard failure-detection model (ConvNeXt-Atto, distilled
   binary classifier producing a calibrated failure probability in [0, 1]),
   from https://github.com/oliverbravery/PrintGuard (``models/standard/model.onnx``,
-  pinned release ``v3.0.1``, commit ``b45ff6096e994936a72129e05b851bd18635758c``).
+  pinned release ``v3.1.0``, commit ``8cd2064540898eeeaa705072fa34c1156785dc3b``).
 * The Docker image bundles the unmodified weights file at
   :data:`DEFAULT_BUNDLED_MODEL_PATH`, verified by SHA-256 at build time,
   so a container never downloads it. A source install without the
@@ -30,8 +30,13 @@ bundled in the Docker image at build time and verified offline, #1844,
   directory and verifies the pinned SHA-256.
 * SHA-256: 9265f8fdf80fb07302ff03d0adaa7a3fdb4eda9c21d0f38546870d1ef395e889
 * Size: 13,563,144 bytes (~13 MB).
-* License: GPL-2.0-only (the PrintGuard project's license for the
-  unmodified standalone weights file; see docs/COMPONENTS.md and NOTICE).
+* License: used under AGPL-3.0-only. From v3.1.0 the Standard and Light
+  weights are dual licensed ``AGPL-3.0-only OR LicenseRef-PrintGuard-Commercial``
+  (upstream ``models/LICENSE.md``, copied verbatim to
+  licenses/PrintGuard-models-LICENSE.txt), Copyright (C) 2026 Oliver Bravery,
+  with the Section 7(b) attribution to PrintGuard and Oliver Bravery kept in
+  NOTICE, docs/COMPONENTS.md and the Web UI footer. PrintGuard itself and its
+  Legacy model stay GPL-2.0-only and are not used here (#1965).
   This loader module itself is original Print Handy code under AGPL-3.0-only.
 
 Fail-soft discipline (#387): a missing runtime, a missing or corrupt
@@ -83,9 +88,13 @@ logger = logging.getLogger(__name__)
 
 # --- Pinned model provenance (see module docstring) --------------------------
 MODEL_NAME = "PrintGuard Standard failure-detection model"
+# The license Print Handy uses the weights under (upstream offers
+# "AGPL-3.0-only OR LicenseRef-PrintGuard-Commercial" from v3.1.0).
+MODEL_LICENSE = "AGPL-3.0-only"
+MODEL_AUTHOR = "Oliver Bravery"
 MODEL_UPSTREAM_REPO = "oliverbravery/PrintGuard"
-MODEL_VERSION = "3.0.1"
-MODEL_REVISION = "b45ff6096e994936a72129e05b851bd18635758c"
+MODEL_VERSION = "3.1.0"
+MODEL_REVISION = "8cd2064540898eeeaa705072fa34c1156785dc3b"
 MODEL_UPSTREAM_PATH = "models/standard/model.onnx"
 MODEL_URL = (
     f"https://raw.githubusercontent.com/{MODEL_UPSTREAM_REPO}/"

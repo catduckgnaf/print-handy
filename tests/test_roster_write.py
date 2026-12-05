@@ -296,23 +296,17 @@ def test_environment_legacy_offender_surfaces_on_conversion(tmp_path):
     assert path.read_text() == LEGACY_MOONRAKER
 
 
-def test_legacy_key_in_the_user_settings_file_is_not_migrated(tmp_path):
-    # #1987: the printer connection lives only in the user settings file.
-    # add_printer rewrites the settings file it was given; it does not grow a
-    # second writer for the user file. The refusal names that file and leaves
-    # both files untouched.
+def test_legacy_key_in_writable_user_settings_file_is_migrated(tmp_path):
     path = _write(tmp_path, LEGACY_MOONRAKER)
     user = tmp_path / "settings.yaml"
     user.write_text("services:\n  moonraker_url: http://192.0.2.10:7125\n")
     env = {"PRINT_HANDY_USER_CONFIG": str(user)}
-    with pytest.raises(roster_write.RosterWriteError, match="not moved for you") as err:
-        _add(path, {"id": "bench-ender", "model": "creality.ender3v3ke", "name": "Bench Ender",
-                    "moonraker_url": "http://192.0.2.11:7125"}, environ=env)
-    message = str(err.value)
-    assert str(user) in message
-    assert "[services] moonraker_url" in message
-    assert path.read_text() == LEGACY_MOONRAKER
-    assert user.read_text() == "services:\n  moonraker_url: http://192.0.2.10:7125\n"
+    result = _add(path, {"id": "bench-ender", "model": "creality.ender3v3ke", "name": "Bench Ender",
+                         "moonraker_url": "http://192.0.2.11:7125"}, environ=env)
+    assert result["converted"] is True
+    assert "moonraker_url" not in (yaml.safe_load(user.read_text()).get("services") or {})
+    data = settings.load(home=HOME, local=path, environ=env)
+    assert data["printers"][0]["moonraker_url"] == "http://192.0.2.10:7125"
 
 
 def test_user_settings_without_printer_keys_still_convert(tmp_path):

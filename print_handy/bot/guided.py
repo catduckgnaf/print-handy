@@ -1291,36 +1291,54 @@ def _onboard_thermal(conn, answers, secrets):
 def _rollback_roster_write(result):
     """Undo a just-committed roster append whose follow-up steps failed
     (P2-218): restore the backup ``add_printer`` kept next to the settings
-    file, so the file is exactly what it was before the attempt. A rollback
-    failure is logged, never hidden — the original failure is the one the
-    operator sees, and the log names the state the file was left in."""
+    file, and the user settings file too when that layer was rewritten in
+    the same apply. A rollback failure is logged, never hidden — the
+    original failure is the one the operator sees, and the log names the
+    state the file was left in.
+    """
     from ..setup_wizard import _atomic_write
     try:
         text = Path(result["backup"]).read_text(encoding="utf-8")
         _atomic_write(Path(result["path"]), text, 0o644)
+        if result.get("user_backup") and result.get("user_path"):
+            user_text = Path(result["user_backup"]).read_text(encoding="utf-8")
+            _atomic_write(Path(result["user_path"]), user_text, 0o644)
     except Exception:
         logger.warning("could not roll back the roster write in %s after a failed "
                        "onboarding apply; the new entry may still be in the file",
                        result["path"], exc_info=True)
 
 
-def _apply_onboarding(answers):
+def _apply_onboarding(answers, *, verified_channel=None):
     """The onboarding apply: roster write (converting a legacy config on the
     way), then the new printer's first hardware record. Raises on failure;
     the handler keeps the session at review so nothing is lost. A failure
     after the append rolls the append back (P2-218): the review's 'nothing
     was written' stays true, and the retry does not die on the duplicate
     id its own first attempt left behind."""
-    from .. import roster_write
+    from .. import roster_write, second_printer
     from ..core import printer_state
 
-    entry = _onboard_entry(answers)
+    routing = answers.get("routing") or {}
+    choice = routing.get("choice") or "shared"
+    entry, refusal = second_printer.route_from_settings(
+        _onboard_entry(answers), choice, routing.get("chat_id"),
+        settings.load() if choice == "dedicated" else {})
+    if entry is None:
+        raise RuntimeError(refusal)
+    if choice == "dedicated" and entry["chat_id"] != verified_channel:
+        raise RuntimeError("Print Handy could not verify that it can use that channel. "
+                           "Choose shared or check the channel and the bot's permissions.")
     result = roster_write.add_printer(entry)
     try:
         view = settings.view_for(entry["id"], settings.load())
         seeded = printer_state.seed_hardware_record(entry["id"], view)
         from ..core import thermal_probe
         confirmed = thermal_probe.record_confirmed(entry["id"], entry["model"], answers.get("thermal"))
+        if result.get("backup"):
+            second_printer.record_activation(
+                result, before_ids=[row["id"] for row in result.get("before") or []],
+                choice=choice)
     except Exception:
         _rollback_roster_write(result)
         raise
@@ -1336,12 +1354,11 @@ def _apply_onboarding(answers):
     return (f"**{entry['name']}** (`{entry['id']}`) was added to "
             f"{result['path'].name}; the previous file is kept as "
             f"{result['backup'].name}.{converted}{record} "
-            "**Restart Print Handy to bring it live** — restart the container, "
-            "or the bot and listener services on a standalone install. Nothing "
-            "was restarted for you. Until the restart the new printer has no "
-            "listener and health checks will report it missing; that is "
-            "expected, not a failure. After the restart it serves this channel "
-            f"under the name {entry['name']}.")
+            "**Saved. Restart required.** Restart Print Handy (the app or the container), "
+            "not the printer firmware. Until both listeners are connected the new printer "
+            "is not ready. If activation fails, restore the backup"
+            + (f" {result['user_backup'].name} as well as " if result.get("user_backup") else " ")
+            + f"{result['backup'].name}. Nothing was restarted for you.")
 
 
 def _onboard_secret_line(answers):
@@ -1466,15 +1483,21 @@ def _onboard_review_text(session, note=""):
     lines += ["",
               _onboard_checklist_text(session),
               "",
-              "Reply `apply` to write the roster entry into the settings file "
-              "(a timestamped backup is kept; a legacy single-printer file is "
-              "converted into the roster, and the rewrite does not preserve "
-              "comments) and create the printer's first hardware record. "
-              "Applying never restarts anything — you restart Print Handy "
-              "afterwards to bring the printer live. Reply `manual` for the "
-              "exact roster YAML to add by hand instead, reply `back` or a "
-              "different model key to change the model, or `/print-handy "
-              "cancel` to pause."]
+              "Channel: reply `apply shared` to keep this printer on the install's "
+              "current channel (a new job there asks which printer; an existing job "
+              "stays on its printer), or `apply dedicated` plus the id of a channel "
+              "that already exists. Apply does not change approvers and does not "
+              "create a channel. A bare `apply` writes nothing.",
+              "",
+              "Reply `apply shared` or `apply dedicated <channel id>` to write the "
+              "roster entry into the settings file (a timestamped backup is kept; a "
+              "legacy single-printer file is converted into the roster, and a legacy "
+              "key that lives in your own settings file is moved in the same apply "
+              "when that file is writable). The rewrite does not preserve comments. "
+              "Applying never restarts anything and never updates printer firmware — "
+              "you restart Print Handy afterwards. Reply `manual` for the exact "
+              "roster YAML to add by hand instead, reply `back` or a different model "
+              "key to change the model, or `/print-handy cancel` to pause."]
     if note:
         lines.insert(0, note)
     return "\n".join(lines)
@@ -1614,21 +1637,47 @@ def _onboard_probe_answer(session, raw, step, *, store, now):
             f"testing.\n\n{_onboard_prompt_text(session)}")
 
 
-def _onboard_review_answer(session, raw, *, store, now, onboard_apply=None):
-    low = raw.strip().casefold()
-    if low == "apply":
-        apply_fn = onboard_apply or _apply_onboarding
+def _onboard_apply_choice(raw):
+    """``apply shared`` or ``apply dedicated <channel>``. A bare ``apply`` is not a choice."""
+    parts = raw.strip().split()
+    if not parts or parts[0].casefold() != "apply":
+        return None
+    if len(parts) == 1:
+        return {"missing": True}
+    kind = parts[1].casefold()
+    if kind == "shared" and len(parts) == 2:
+        return {"choice": "shared"}
+    if kind == "dedicated" and len(parts) == 3:
+        return {"choice": "dedicated", "chat_id": parts[2]}
+    return {"error": ("Reply `apply shared` or `apply dedicated` plus the id of a channel "
+                      "that already exists. Print Handy will not create a channel.")}
+
+
+def _onboard_review_answer(session, raw, *, store, now, onboard_apply=None,
+                           verified_channel=None):
+    choice = _onboard_apply_choice(raw)
+    if choice is not None:
+        if choice.get("missing"):
+            return ("**Choose a channel before applying.** Reply `apply shared` or "
+                    "`apply dedicated` plus an existing channel id. Nothing was written.\n\n"
+                    f"{_onboard_review_text(session)}")
+        if choice.get("error"):
+            return f"**The printer was not added.** {choice['error']}\nNothing was written."
+        session["ob_answers"]["routing"] = choice
         try:
-            detail = apply_fn(session["ob_answers"])
+            answers = session["ob_answers"]
+            detail = (onboard_apply(answers) if onboard_apply is not None else
+                      _apply_onboarding(answers, verified_channel=verified_channel))
         except Exception as exc:  # the roster writer refused: stay at review
             return (f"**The printer was not added.** {exc}\nNothing was "
-                    "written and your answers are kept. Reply `apply` to try "
+                    "written and your answers are kept. Reply `apply shared` to try "
                     "again once the cause is fixed, `manual` for the YAML to "
                     "add by hand, or `/print-handy cancel` to pause.")
         session["status"] = "complete"
         session["updated_at"] = now
         store.save(session)
         return f"**Printer onboarding complete.** {detail}"
+    low = raw.strip().casefold()
     if low == "manual":
         session["status"] = "cancelled"
         session["updated_at"] = now
@@ -1667,7 +1716,8 @@ def _onboard_review_answer(session, raw, *, store, now, onboard_apply=None):
             session, f"Model changed to {printers.MODELS[model_key].label} "
                      f"(`{model_key}`). The connection steps are redone for "
                      "the new model; your name and id are kept.")
-    return ("Reply `apply` to add the printer, `manual` for the YAML to add "
+    return ("Reply `apply shared` or `apply dedicated` plus an existing channel id "
+            "to add the printer, `manual` for the YAML to add "
             "by hand, `back` or a different model key to change the model, "
             "or `/print-handy cancel` to pause.\n\n"
             f"{_onboard_review_text(session)}")
@@ -2161,7 +2211,7 @@ def _handle_text(key, text, *, store, now=None, token_env="DISCORD_BOT_TOKEN",
                 apply_config=None, report=None, bundle=None, debug=None,
                 probe_runner=None, onboard_apply=None, config_loader=None,
                 setup_only=False, access_data=None, access_environ=None,
-                can_delete_secrets=True):
+                can_delete_secrets=True, verified_channel=None):
     """One message in the guided flows. Returns the reply text, or None when not ours.
 
     ``key`` identifies one person's session in one channel/thread. ``report`` is a zero-arg
@@ -2368,7 +2418,8 @@ def _handle_text(key, text, *, store, now=None, token_env="DISCORD_BOT_TOKEN",
     if session.get("flow") == "onboard":
         if session["status"] == "onboard_review":
             return _onboard_review_answer(session, raw, store=store, now=now,
-                                          onboard_apply=onboard_apply)
+                                          onboard_apply=onboard_apply,
+                                          verified_channel=verified_channel)
         return _onboard_answer(session, raw, store=store, now=now,
                                probe_runner=probe_runner)
 

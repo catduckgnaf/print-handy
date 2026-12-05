@@ -11,6 +11,7 @@ variable that carries them, as onboarding does.
 
 from __future__ import annotations
 
+from pathlib import Path
 from urllib.parse import quote
 
 from .. import printers
@@ -59,29 +60,92 @@ def build_entry(form, roster):
     return entry, None
 
 
-def add(form, roster, *, environ=None):
-    """Append the submitted printer. Returns ``(ok, message)``."""
-    from .. import roster_write
+def _choice(form, name):
+    return ((form.get(name) or [""])[0]).strip()
+
+
+def _routed_entry(form, roster, environ):
+    """The entry plus the channel choice, or ``(None, error)``."""
+    from .. import second_printer
+    from .. import settings
 
     entry, error = build_entry(form, roster)
     if entry is None:
+        return None, error or "Nothing to add."
+    choice = _choice(form, "routing")
+    channel = _choice(form, "channel")
+    try:
+        current = settings.load(environ=environ) if choice == "dedicated" else {}
+    except settings.SettingsError:
+        return None, "Could not load the current printer settings. Nothing was changed."
+    routed, refusal = second_printer.route_from_settings(entry, choice, channel, current)
+    if refusal:
+        return None, refusal
+    return routed, None
+
+
+def preview(form, roster, *, environ=None):
+    """The migration preview. Writes nothing. Returns ``(ok, text)``."""
+    from .. import roster_write
+    from .. import second_printer
+
+    entry, error = _routed_entry(form, roster, environ)
+    if entry is None:
+        return False, error
+    choice = _choice(form, "routing") or "shared"
+    try:
+        planned = roster_write.add_printer(entry, environ=environ, apply=False)
+    except roster_write.RosterWriteError as exc:
+        return False, str(exc)
+    return True, second_printer.preview_text(planned, choice=choice)
+
+
+def add(form, roster, *, environ=None):
+    """Append the submitted printer. Returns ``(ok, message)``."""
+    from .. import roster_write
+    from .. import second_printer
+
+    entry, error = _routed_entry(form, roster, environ)
+    if entry is None:
         return False, error or "Nothing to add."
+    choice = _choice(form, "routing") or "shared"
     try:
         result = roster_write.add_printer(entry, environ=environ)
     except roster_write.RosterWriteError as exc:
         return False, str(exc)
+    if result.get("backup"):
+        try:
+            second_printer.record_activation(
+                result, before_ids=[row["id"] for row in result.get("before", roster)], choice=choice)
+        except OSError:
+            failures = second_printer.rollback_save(second_printer.roster_backups(result))
+            if failures:
+                names = ", ".join(Path(item["backup"]).name for item in failures)
+                return False, ("Could not save activation state or restore every settings file. "
+                               f"Do not restart Print Handy. Restore the backups: {names}.")
+            return False, ("Could not save activation state. The previous settings were restored. "
+                           "Nothing was restarted.")
     secret = ""
     for key in ("lan_access_code_env", "api_key_env"):
         if entry.get(key):
             secret = (f" Put its secret in the environment variable {entry[key]} "
                       "before restarting.")
-    return True, (f"{entry['name']} ({entry['id']}) was added to {result['path'].name}; "
-                  f"the previous file is kept as {result['backup'].name}.{secret} "
-                  "Restart Print Handy to bring it live.")
+    layer = ""
+    if result.get("stripped_keys"):
+        names = ", ".join(result["stripped_keys"])
+        layer = f" Removed {names} from the user settings file (values not shown)."
+    effect = second_printer.routing_effect(choice, result.get("after"))
+    report = second_printer.pre_restart_text(second_printer.pre_restart_report(
+        [{"id": item} for item in result["printer_ids"]]))
+    return True, (f"Saved. Restart required. {entry['name']} ({entry['id']}) was added to "
+                  f"{result['path'].name}; the previous file is kept as {result['backup'].name}."
+                  f"{secret}{layer} {effect} {report} "
+                  "Restart Print Handy, not the printer firmware. "
+                  "If activation fails, restore the backup. Nothing was restarted.")
 
 
 def render(roster, *, form_token, notice=None, error=None, theme=shell.DEFAULT_THEME,
-           screen_for=None, screen_touch=False):
+           screen_for=None, screen_touch=False, show_restore=False):
     """The Printers page: one card per printer, settings on the left
     and the printer screen itself on the right (#1720).
 
@@ -97,7 +161,7 @@ def render(roster, *, form_token, notice=None, error=None, theme=shell.DEFAULT_T
     esc = _esc
     parts = []
     if notice:
-        parts.append(f'<p class="notice">{esc(notice)}</p>')
+        parts.append('<p class="notice">' + esc(notice).replace("\n", "<br>") + "</p>")
     if error:
         parts.append(f'<p class="error">{esc(error)}</p>')
     cards = []
@@ -188,7 +252,28 @@ def render(roster, *, form_token, notice=None, error=None, theme=shell.DEFAULT_T
         ' Leave it empty to add the printer without a connection.</p></div>'
         '<div class="field"><label for="p-serial">Serial number (Bambu only)</label>'
         '<input id="p-serial" name="serial"></div>'
-        '<button type="submit" class="accent">Add printer</button></form>')
+        '<fieldset class="field"><legend>Channel</legend>'
+        '<label><input type="radio" name="routing" value="shared" required> '
+        'One shared channel</label> '
+        '<label><input type="radio" name="routing" value="dedicated"> '
+        'A dedicated channel for this printer</label>'
+        '<input id="p-channel" name="channel" placeholder="Existing channel id (dedicated only)">'
+        '<p class="help">Shared: a new job in the current channel asks which printer, and an '
+        'existing job stays on its printer. Dedicated: use an existing channel the bot can access; '
+        'the Web UI checks the ID format and existing claims, not access. '
+        'Apply does not create a channel and does not change approvers.</p></fieldset>'
+        '<button type="submit" name="stage" value="preview">Preview</button> '
+        '<button type="submit" name="stage" value="apply" class="accent">Apply</button></form>'
+        '<p>After activation, use the printer’s Spools page to manage filament assignments. '
+        'Adding a printer does not assign filament or reduce stock.</p>')
+    if show_restore:
+        parts.append(
+            '<h2>Activation</h2>'
+            '<p>Saved changes are waiting on a Print Handy restart. This is not a firmware update. '
+            'If the new printer does not connect, restore the previous roster and routing.</p>'
+            '<form method="post" action="/printers">'
+            f'<input type="hidden" name="{CSRF_FIELD}" value="{esc(form_token)}">'
+            '<button type="submit" name="stage" value="restore">Restore previous roster</button></form>')
     if any('data-printer-screen' in card for card in cards):
         # Refresh each embedded screen still in place (the screen
         # page's backoff pattern), so the Printers page shows the
