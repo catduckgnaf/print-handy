@@ -518,6 +518,16 @@ def test_stale_pause_prompt_does_not_act_on_a_later_print_of_the_same_file():
         out = pab.handle_click("cancel", alert)
     cancel.assert_not_called()
     assert "earlier print" in out and "Nothing sent" in out
+    later = {"klippy": "ready", "state": "paused", "filename": "f.gcode",
+             "print_duration": 5000}
+    for action in ("resume", "cancel"):
+        with patch("print_handy.runtime.print_control.status", return_value=later), \
+                patch("print_handy.runtime.print_stop.cancel") as cancel, \
+                patch("print_handy.runtime.print_control.resume") as resume:
+            out = pab.handle_click(action, alert)
+        cancel.assert_not_called()
+        resume.assert_not_called()
+        assert "later print" in out and "Nothing sent" in out
 
 
 def test_cancel_paused_ready_cancels_same_file_only():
@@ -656,14 +666,10 @@ class _FakeFamilyControl:
 
 
 def test_family_pause_prompt_does_not_act_when_the_same_file_is_printing():
-    class _Printing(_FakeFamilyControl):
-        def status(self):
-            return {"state": "printing", "filename": "f.gcode", "print_duration": 10}
-
-    control = _Printing()
     alert = {"kind": "paused", "filename": "f.gcode", "connection": "prusalink",
              "print_duration": 4000}
-    with patch("print_handy.runtime.family_control.control_for", return_value=control):
+    with patch("print_handy.runtime.family_control.pause_status_for", return_value={
+            "state": "printing", "filename": "f.gcode", "print_duration": 10}):
         resumed = pab.handle_click("resume", alert)
         cancelled = pab.handle_click("cancel", alert)
     assert control.calls == []
@@ -675,7 +681,9 @@ def test_family_alert_clicks_route_to_family_control_never_moonraker():
     from unittest.mock import Mock
     control = _FakeFamilyControl()
     alert = {"kind": "paused", "filename": "f.gcode", "connection": "prusalink"}
-    with patch("print_handy.runtime.family_control.control_for", return_value=control) as resolve, \
+    with patch("print_handy.runtime.family_control.pause_status_for", return_value={
+                "state": "paused", "filename": "f.gcode"}), \
+         patch("print_handy.runtime.family_control.control_for", return_value=control) as resolve, \
          patch("print_handy.runtime.print_control.status", Mock(side_effect=AssertionError("Moonraker path taken"))):
         assert pab.handle_click("resume", alert).startswith("Resumed.")
         assert pab.handle_click("cancel", alert).startswith("Stopped.")

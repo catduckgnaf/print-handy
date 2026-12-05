@@ -1963,9 +1963,12 @@ def _stale_pause_prompt(alert: dict[str, Any], status: dict[str, Any]) -> str | 
     if state != "paused":
         return (f"This pause prompt does not match a paused job. "
                 f"The printer is {state}. Nothing sent.")
-    if remembered is not None and current is not None and current + 1 < remembered:
-        return ("This pause prompt is for an earlier print of this file. "
-                "Nothing sent.")
+    if remembered is not None and current is not None and abs(current - remembered) > 1:
+        direction = "earlier" if current < remembered else "later"
+        return (
+            f"This pause prompt is for a different {direction} print of this file. "
+            "Nothing sent."
+        )
     return None
 
 
@@ -2105,21 +2108,19 @@ def handle_click(action: str, alert: dict[str, Any] | None, *,
         # below, whose transport only speaks to Moonraker endpoints.
         if not control.accepts_alert(connection):
             return printer_control.FOREIGN_ALERT_TEXT
-        if action in ("resume", "cancel"):
-            # The family's own status, not Moonraker: a pause prompt must not
-            # act once this filename is printing again.
+        if action in ("resume", "cancel") and alert.get("kind") == "paused":
+            # Use the family's status reader, not a control driver, to validate
+            # a pause prompt before the command service handles the action.
             from . import family_control
-            family = family_control.control_for(pid)
-            if family is not None:
-                try:
-                    live = family.status()
-                except Exception as exc:
-                    return f"Not confirmed: I could not read the printer ({exc}). Nothing sent."
-                if not isinstance(live, dict):
-                    return "Not confirmed: I could not read the printer. Nothing sent."
-                stale = _stale_pause_prompt(alert, live)
-                if stale:
-                    return stale
+            try:
+                live = family_control.pause_status_for(pid)
+            except Exception as exc:
+                return f"Not confirmed: I could not read the printer ({exc}). Nothing sent."
+            if not isinstance(live, dict):
+                return "Not confirmed: I could not read the printer. Nothing sent."
+            stale = _stale_pause_prompt(alert, live)
+            if stale:
+                return stale
         if action == "resume":
             ok, msg = control.resume(filename, alert_connection=connection)
             if not ok and "still reports paused" in msg:

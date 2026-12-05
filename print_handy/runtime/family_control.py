@@ -263,6 +263,14 @@ def print_stop_targets(status: dict[str, Any]) -> bool:
     return bool(print_stop.status_heater_targets(status))
 
 
+def pause_status_for(printer_id: str | None = None) -> dict[str, Any]:
+    """Read one family's normalized status without creating a control driver."""
+    adapter = adapter_for(printer_id)
+    if connection_of(adapter) not in FAMILY_CONNECTIONS:
+        raise ValueError("printer does not have a family status reader")
+    return status_fn_for(adapter)()
+
+
 def control_for(printer_id: str | None = None) -> FamilyControl | None:
     """The family control for the configured (or one roster) printer.
 
