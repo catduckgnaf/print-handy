@@ -347,7 +347,7 @@ def _setup_multiplate_inventory_refused(tmp_path, monkeypatch):
         if "Metadata/plate_2.png" not in zin.namelist():
             zout.writestr("Metadata/plate_2.png", b"png")
     st = _base_state()
-    jp = _single_color_job(tmp_path, src, st, audit={"plates": 2, "parts": 2})
+    jp = _single_color_job(tmp_path, src, st, audit={"plates": 2, "build_items": 2})
     monkeypatch.setattr(model_job.printer_state, "load", lambda *a, **k: st)
     monkeypatch.setattr(source_colors, "inventory", lambda _p: (_ for _ in ()).throw(RuntimeError("unassigned parts")))
     return lambda: jobs_slice._slice_job(jp)
@@ -363,7 +363,9 @@ def _setup_requires_choices_slice_job(tmp_path, monkeypatch):
         src,
         st,
         filament_warning_acknowledgement={
+            "acknowledged": True,
             "source_sha256": sha,
+            "selected_plates": [],
             "warnings": [
                 "color choices were never made for this print; every part prints single-color from slot 1, the printer's first loaded slot"
             ],
@@ -709,7 +711,7 @@ SITE_CASES = [
     ("_slice_merged_multi_tool", "SliceFailure", "source, decisions or slice recipe changed during slicing; artifa",
      "recipe", None, "saved job or printer settings changed", False, _setup_merged_multi_tool_recipe_changed, False),
     ("_slice_per_plate", "SliceRefusal", "derived plate physical IFS slot {} has no verified material",
-     None, None, "has no verified material", False, _setup_per_plate_slot_unverified, True),
+     None, None, "spool material for slot 2 is not set", False, _setup_per_plate_slot_unverified, True),
     ("_slice_per_plate", "SliceFailure", "source, decisions or slice recipe changed during slicing; artifa",
      "recipe", None, "saved job or printer settings changed", False, _setup_per_plate_recipe_changed, False),
     ("_slice_job", "SliceRefusal", "only STL/3MF can be sliced; selected source is not geometry",
@@ -726,13 +728,13 @@ SITE_CASES = [
      None, None, "could not be assigned to plates", False, _setup_multiplate_inventory_refused, False),
     ("_slice_job", "SliceRefusal", "part/color choices required; run color-plan and color-select bef",
      None, None, "needs color or part choices", False, _setup_requires_choices_slice_job, False),
-    ("_slice_job", "SliceRefusal", "{} prints a multi-color job as one merged plate; this source do",
+    ("_slice_job", "SliceRefusal", "{} prints a multi-color job as one merged plate; this source doe",
      None, None, "cannot be merged onto one bed", False, _setup_multiplate_multi_tool_implicit_split, False),
     ("_slice_job", "SliceRefusal", "{} slices a single-color toolhead job as one merged plate at au",
      None, None, "authored size", False, _setup_single_color_toolhead_transform, False),
     ("_slice_job", "SliceRefusal", "{} prints a single-color toolhead job as one merged plate; this",
      None, None, "cannot be merged onto one bed", False, _setup_single_color_toolhead_implicit_split, False),
-    ("_slice_job", "SliceRefusal", "{} prints a multi-color job as one merged plate; this source do",
+    ("_slice_job", "SliceRefusal", "{} prints a multi-color job as one merged plate; this source doe",
      None, None, "cannot be merged onto one bed", False, _setup_per_part_multi_tool_implicit_split, False),
     ("_slice_job", "SliceRefusal", "per-part decision did not resolve any single-color plate",
      None, None, "did not resolve to any printable plate", False, _setup_per_part_no_groups, False),
