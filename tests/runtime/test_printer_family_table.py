@@ -255,9 +255,14 @@ def test_moonraker_families_route_the_press_to_the_alerts_printer(monkeypatch, m
         pab.handle_click(action, {"kind": "paused", "filename": FILE, "printer_id": "printer-b", "identity": "job-1"})
     status.assert_called_once_with(printer_id="printer-b")
     if action == "resume":
-        resume.assert_called_once_with(FILE, printer_id="printer-b")
+        resume.assert_called_once_with(FILE, printer_id="printer-b", status_guard=mock.ANY)
+        guard = resume.call_args.kwargs["status_guard"]
         cancel.assert_not_called()
     else:
-        cancel.assert_called_once_with(FILE, printer_id="printer-b")
+        cancel.assert_called_once_with(FILE, printer_id="printer-b", status_guard=mock.ANY)
+        guard = cancel.call_args.kwargs["status_guard"]
         resume.assert_not_called()
+    assert callable(guard)
+    assert not guard(paused)
+    assert guard({**paused, "identity": "another-job"})
     control_for.assert_not_called()  # a Moonraker alert never takes the family path

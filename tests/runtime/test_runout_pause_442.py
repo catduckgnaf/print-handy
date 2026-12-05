@@ -417,7 +417,11 @@ class ResumeMachineryTests(unittest.TestCase):
             pab.components("abcd1234", "paused")  # posting the alert must not resume
             resume.assert_not_called()
             reply = pab.handle_click("resume", alert)
-            resume.assert_called_once_with("a.gcode")
+            resume.assert_called_once_with("a.gcode", status_guard=mock.ANY)
+            guard = resume.call_args.kwargs["status_guard"]
+            self.assertTrue(callable(guard))
+            self.assertFalse(guard({**st("paused"), "identity": "job-1"}))
+            self.assertTrue(guard({**st("paused"), "identity": "other-job"}))
         self.assertEqual(reply, "Resumed.")
 
 
