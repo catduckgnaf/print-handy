@@ -13,6 +13,7 @@ from print_handy.core.slice_refusal import SliceRefusal
 from print_handy.gcode import verify as gcode_verify
 from print_handy.jobs import filament as jobs_filament
 from print_handy.jobs import slice as jobs_slice
+from tests.bound_names import setattr_bound
 
 ROOT = Path(__file__).resolve().parents[2]
 CASES = ROOT / "tests" / "corpus" / "cases"
@@ -249,6 +250,9 @@ def _fake_orca_factory(job_path, *, mutate=False, state=None):
             Path(job_path).write_text(json.dumps(current), encoding="utf-8")
         try:
             parts = source_colors.inventory(src)["parts"]
+            if kwargs.get("object_ids"):
+                wanted = {str(oid) for oid in kwargs["object_ids"]}
+                parts = [p for p in parts if str(p["object_id"]) in wanted]
             geom = {"parts": [{"part_key": p["key"]} for p in parts]}
         except Exception:
             geom = {"parts": []}
@@ -335,9 +339,15 @@ def _setup_multiplate_no_thumbnails(tmp_path, monkeypatch):
 
 def _setup_multiplate_inventory_refused(tmp_path, monkeypatch):
     src = tmp_path / "multi_bad_inv.3mf"
-    src.write_bytes((CASES / "multiplate-select" / "model.3mf").read_bytes())
+    with zipfile.ZipFile(CASES / "multiplate-select" / "model.3mf") as zin, zipfile.ZipFile(src, "w") as zout:
+        for name in zin.namelist():
+            zout.writestr(name, zin.read(name))
+        if "Metadata/plate_1.png" not in zin.namelist():
+            zout.writestr("Metadata/plate_1.png", b"png")
+        if "Metadata/plate_2.png" not in zin.namelist():
+            zout.writestr("Metadata/plate_2.png", b"png")
     st = _base_state()
-    jp = _single_color_job(tmp_path, src, st)
+    jp = _single_color_job(tmp_path, src, st, audit={"plates": 2, "parts": 2})
     monkeypatch.setattr(model_job.printer_state, "load", lambda *a, **k: st)
     monkeypatch.setattr(source_colors, "inventory", lambda _p: (_ for _ in ()).throw(RuntimeError("unassigned parts")))
     return lambda: jobs_slice._slice_job(jp)
@@ -347,7 +357,18 @@ def _setup_requires_choices_slice_job(tmp_path, monkeypatch):
     src = tmp_path / "two_slot.3mf"
     _write_two_slot_3mf(src)
     st = _base_state()
-    jp = _single_color_job(tmp_path, src, st)
+    sha = jobs_slice.file_sha256(src)
+    jp = _single_color_job(
+        tmp_path,
+        src,
+        st,
+        filament_warning_acknowledgement={
+            "source_sha256": sha,
+            "warnings": [
+                "color choices were never made for this print; every part prints single-color from slot 1, the printer's first loaded slot"
+            ],
+        },
+    )
     monkeypatch.setattr(model_job.printer_state, "load", lambda *a, **k: st)
     return lambda: jobs_slice._slice_job(jp)
 
@@ -454,11 +475,12 @@ def _setup_per_part_no_groups(tmp_path, monkeypatch):
     src = tmp_path / "part.stl"
     _write_ascii_stl(src, (20, 20, 10))
     st = _base_state()
+    sha = jobs_slice.file_sha256(src)
     jp = _single_color_job(
         tmp_path,
         src,
         st,
-        color_decisions={"schema": "part_slots_v1", "mode": "per_part", "source_sha256": "x", "choices": {}},
+        color_decisions={"schema": "part_slots_v1", "mode": "per_part", "source_sha256": sha, "choices": {}},
     )
     monkeypatch.setattr(model_job.printer_state, "load", lambda *a, **k: st)
     monkeypatch.setattr(jobs_slice, "single_color_groups", lambda job, manifest: [])
@@ -469,11 +491,12 @@ def _setup_per_part_stl_slot_unverified(tmp_path, monkeypatch):
     src = tmp_path / "part.stl"
     _write_ascii_stl(src, (20, 20, 10))
     st = _base_state()
+    sha = jobs_slice.file_sha256(src)
     jp = _single_color_job(
         tmp_path,
         src,
         st,
-        color_decisions={"schema": "part_slots_v1", "mode": "per_part", "source_sha256": "x", "choices": {}},
+        color_decisions={"schema": "part_slots_v1", "mode": "per_part", "source_sha256": sha, "choices": {}},
     )
     monkeypatch.setattr(model_job.printer_state, "load", lambda *a, **k: st)
     monkeypatch.setattr(jobs_slice, "single_color_groups", lambda job, manifest: [{"slot": 2, "part_keys": ["1:1"]}])
@@ -488,17 +511,18 @@ def _setup_per_part_stl_recipe_changed(tmp_path, monkeypatch):
     src = tmp_path / "part.stl"
     _write_ascii_stl(src, (20, 20, 10))
     st = _base_state()
+    sha = jobs_slice.file_sha256(src)
     jp = _single_color_job(
         tmp_path,
         src,
         st,
-        color_decisions={"schema": "part_slots_v1", "mode": "per_part", "source_sha256": "x", "choices": {}},
+        color_decisions={"schema": "part_slots_v1", "mode": "per_part", "source_sha256": sha, "choices": {}},
     )
     monkeypatch.setattr(model_job.printer_state, "load", lambda *a, **k: st)
     monkeypatch.setattr(jobs_slice, "single_color_groups", lambda job, manifest: [{"slot": 1, "part_keys": ["1:1"]}])
     monkeypatch.setattr("print_handy.core.color_geometry.export_single_color_plate", lambda *a, **k: {"ok": True})
     monkeypatch.setattr("print_handy.core.orca_adapter.slice_model", _fake_orca_factory(jp, mutate=True))
-    monkeypatch.setattr(gcode_verify, "verify_gcode_offline", lambda *a, **k: {"ok": True})
+    setattr_bound(monkeypatch, gcode_verify, "verify_gcode_offline", lambda *a, **k: {"ok": True})
     return lambda: jobs_slice._slice_job(jp)
 
 
@@ -568,7 +592,8 @@ def _setup_single_color_recipe_changed(tmp_path, monkeypatch):
     jp = _single_color_job(tmp_path, src, st)
     monkeypatch.setattr(model_job.printer_state, "load", lambda *a, **k: st)
     monkeypatch.setattr("print_handy.core.orca_adapter.slice_model", _fake_orca_factory(jp, mutate=True))
-    monkeypatch.setattr(gcode_verify, "verify_gcode_offline", lambda *a, **k: {"ok": True})
+    setattr_bound(monkeypatch, gcode_verify, "verify_gcode_offline", lambda *a, **k: {"ok": True})
+    setattr_bound(monkeypatch, gcode_verify, "verify_gcode", lambda *a, **k: None)
     return lambda: jobs_slice._slice_job(jp)
 
 
@@ -640,7 +665,8 @@ def _setup_merged_multi_tool_recipe_changed(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(model_job.printer_state, "load", lambda *a, **k: st)
     monkeypatch.setattr("print_handy.core.orca_adapter.slice_model", _fake_orca_factory(jp, mutate=True))
-    monkeypatch.setattr(gcode_verify, "verify_gcode_offline", lambda *a, **k: {"ok": True})
+    setattr_bound(monkeypatch, gcode_verify, "verify_gcode_offline", lambda *a, **k: {"ok": True})
+    setattr_bound(monkeypatch, gcode_verify, "verify_gcode", lambda *a, **k: None)
     return lambda: jobs_slice._slice_job(jp)
 
 
@@ -648,12 +674,12 @@ def _setup_per_plate_slot_unverified(tmp_path, monkeypatch):
     src = tmp_path / "multi.3mf"
     src.write_bytes((CASES / "multiplate-select" / "model.3mf").read_bytes())
     st = _base_state()
-    _, decisions = _per_part_decisions(src, st, {1: 1, 2: 2})
+    _, decisions = _per_part_decisions(src, st, {1: 2, 2: 2})
     st["filament_slots"]["2"].pop("material", None)
     jp = _single_color_job(tmp_path, src, st, audit={"plates": 2}, plate_mode="separate", color_decisions=decisions)
     monkeypatch.setattr(model_job.printer_state, "load", lambda *a, **k: st)
     monkeypatch.setattr("print_handy.core.orca_adapter.slice_model", _fake_orca_factory(jp, mutate=False))
-    monkeypatch.setattr(gcode_verify, "verify_gcode_offline", lambda *a, **k: {"ok": True})
+    setattr_bound(monkeypatch, gcode_verify, "verify_gcode_offline", lambda *a, **k: {"ok": True})
     return lambda: jobs_slice._slice_job(jp)
 
 
@@ -717,13 +743,13 @@ SITE_CASES = [
     ("_slice_job", "SliceRefusal", "scale must be greater than 0",
      None, None, "larger than 0%", False, _setup_scale_zero, False),
     ("_slice_job", "SliceFailure", "model measures {} mm and STL files do not record units; confirm ",
-     "layout", "unclear_units", "millimeters or inches", False, _setup_stl_unclear_units, False),
+     "layout", "unclear_units", "measurement units are missing or unclear", False, _setup_stl_unclear_units, False),
     ("_slice_job", "SliceFailure", "recorded unit confirmation must be mm or inch; confirm the units",
-     "layout", "unclear_units", "millimeters or inches", False, _setup_stl_invalid_unit_decision, False),
-    ("_slice_job", "SliceFailure", "model measures {} mm and treating it as inches would be {} mm, ",
-     "layout", "outside_bed", "larger than", False, _setup_stl_inches_exceed_bed, False),
+     "layout", "unclear_units", "measurement units are missing or unclear", False, _setup_stl_invalid_unit_decision, False),
+    ("_slice_job", "SliceFailure", "model measures {} mm and treating it as inches would be {} mm, w",
+     "layout", "outside_bed", "does not fit inside the printer's build volume", False, _setup_stl_inches_exceed_bed, False),
     ("_slice_job", "SliceFailure", "model {}x{}x{} mm exceeds printer volume",
-     "layout", "outside_bed", "larger than", False, _setup_outside_bed, False),
+     "layout", "outside_bed", "does not fit inside the printer's build volume", False, _setup_outside_bed, False),
     ("_slice_job", "SliceFailure", "source, decisions or slice recipe changed during slicing; artifa",
      "recipe", None, "saved job or printer settings changed", False, _setup_single_color_recipe_changed, False),
 ]
