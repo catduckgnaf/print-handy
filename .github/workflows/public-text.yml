@@ -47,7 +47,11 @@ jobs:
               number = context.payload.pull_request.number; kind = 'pull request';
               const {data: pr} = await github.rest.pulls.get({...context.repo, pull_number: number});
               title = pr.title; body = pr.body || '';
-              const commits = await github.paginate(github.rest.pulls.listCommits, {...context.repo, pull_number: number, per_page: 100});
+              const commits = await github.paginate(
+                github.rest.repos.compareCommitsWithBasehead,
+                {...context.repo, basehead: `${pr.base.ref}...${pr.head.sha}`, per_page: 100},
+                response => response.data.commits
+              );
               extra = commits.map(c => c.commit.message);
               const comments = await github.paginate(github.rest.issues.listComments, {...context.repo, issue_number: number, per_page: 100});
               extra.push(...comments.filter(c => c.user.type !== 'Bot').map(c => c.body || ''));
