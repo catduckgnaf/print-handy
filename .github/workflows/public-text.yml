@@ -32,6 +32,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
@@ -47,12 +48,22 @@ jobs:
               number = context.payload.pull_request.number; kind = 'pull request';
               const {data: pr} = await github.rest.pulls.get({...context.repo, pull_number: number});
               title = pr.title; body = pr.body || '';
-              const commits = await github.paginate(
-                github.rest.repos.compareCommitsWithBasehead,
-                {...context.repo, basehead: `${pr.base.ref}...${pr.head.sha}`, per_page: 100},
-                response => response.data.commits
+              const {execFileSync} = require('child_process');
+              execFileSync(
+                'git',
+                [
+                  'fetch', '--filter=tree:0', '--no-tags', 'origin',
+                  ,
+                  ,
+                ],
+                {stdio: 'inherit'}
               );
-              extra = commits.map(c => c.commit.message);
+              const logOut = execFileSync(
+                'git',
+                ['log', '--format=%B%x00', 'refs/remotes/origin/pr-base..refs/remotes/origin/pr-head'],
+                {encoding: 'utf8', maxBuffer: 64 * 1024 * 1024}
+              );
+              extra = logOut.split('\0').map(function(m) { return m.trimEnd(); }).filter(Boolean);
               const comments = await github.paginate(github.rest.issues.listComments, {...context.repo, issue_number: number, per_page: 100});
               extra.push(...comments.filter(c => c.user.type !== 'Bot').map(c => c.body || ''));
             } else if (context.eventName === 'issue_comment') {
