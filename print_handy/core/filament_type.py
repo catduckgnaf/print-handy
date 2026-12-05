@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import tomllib
 from dataclasses import dataclass, field
@@ -489,7 +490,7 @@ def format_grams(value):
     865.722 g is shown as 866 g. The stored weight is not changed, and an
     edit field keeps the exact value.
     """
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         return None
     return f"{round(float(value))} g"
 

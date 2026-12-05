@@ -217,6 +217,11 @@ def test_spool_card_rounds_grams_and_the_edit_keeps_the_exact_weight():
         == "color unknown, material unknown · #5 · grams unknown"
     assert spool_picker_label("Black", "PLA", 9, 0) == "Black, PLA · #9 · 0 g left"
     assert spool_picker_label("Pink", "PLA", 20, 865.722) == "Pink, PLA · #20 · 866 g left"
+    assert ft.format_grams(865.722) == "866 g"
+    assert ft.format_grams(float("nan")) is None
+    assert ft.format_grams(float("inf")) is None
+    assert ft.format_grams(True) is None
+    assert ft.format_grams(False) is None
 
 
 def test_picker_label_prefers_the_filament_record_when_given():
