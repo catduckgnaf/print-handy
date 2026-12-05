@@ -35,6 +35,9 @@ class _ProgressAdapter:
         self.message_edits = []
         self.sent = []
         self.retired = []
+        self.prompt_edited_event = asyncio.Event()
+        self.message_edited_event = asyncio.Event()
+        self.sent_event = asyncio.Event()
 
     async def send_clarify(self, **kw):
         self.clarifies.append(kw)
@@ -42,14 +45,17 @@ class _ProgressAdapter:
 
     async def edit_prompt(self, cid, content):
         self.prompt_edits.append((cid, content))
+        self.prompt_edited_event.set()
         return True
 
     async def edit_message(self, chat_id, message_id, content, metadata=None):
         self.message_edits.append((chat_id, message_id, content))
+        self.message_edited_event.set()
         return S(success=True, message_id=message_id)
 
     async def send(self, chat_id, content, reply_to=None, metadata=None):
         self.sent.append((chat_id, content))
+        self.sent_event.set()
         return S(success=True, message_id=f"sent-{len(self.sent)}")
 
     async def retire_prompt(self, cid):
@@ -80,8 +86,7 @@ def test_with_stop_ticker_stops_after_terminal_or_cancelled_outcome(monkeypatch,
                 await asyncio.Event().wait()
 
             async def trigger_stop():
-                while not (adapter.clarifies and adapter.prompt_edits):
-                    await asyncio.sleep(0.005)
+                await adapter.prompt_edited_event.wait()
                 prompts_gateway().resolve_gateway_clarify(
                     adapter.clarifies[0]["clarify_id"], prepared_intake.STOP_LABEL
                 )
@@ -142,8 +147,7 @@ def test_fit_status_heartbeat_stops_after_finish_or_cancel(monkeypatch):
             await asyncio.Event().wait()
 
         task = asyncio.create_task(status2.run("checking layout", never()))
-        while not (adapter2.sent and adapter2.message_edits):
-            await asyncio.sleep(0.005)
+        await adapter2.message_edited_event.wait()
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
@@ -193,8 +197,7 @@ def test_start_progress_watcher_stops_after_completion_or_cancel(tmp_path, monke
         task = asyncio.create_task(
             prepared_intake._with_start_progress(adapter2, src, None, job_path, slow_work(), clock=_Clock())
         )
-        while not adapter2.sent:
-            await asyncio.sleep(0.005)
+        await adapter2.sent_event.wait()
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
