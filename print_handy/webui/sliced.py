@@ -198,17 +198,17 @@ def render_sliced_page(rows, *, theme=shell.DEFAULT_THEME, nav=None) -> str:
             report += (' <a href="/u1-feasibility/' + _esc(row['job_id'])
                        + '">U1 feasibility</a>')
         for number, plate in enumerate(row["plates"]):
-            body.append(
-                "<tr>"
-                f"<td>{_esc(row['title'])}</td>"
-                f"<td>{_esc(row['when'])}</td>"
-                f"<td>{_esc(plate['name'])}</td>"
-                f"<td>{_esc(_fmt_size(plate['size']))}</td>"
-                f"<td><a href=\"/sliced/{_esc(row['job_id'])}/{int(plate['index'])}\">Download</a></td>"
-                f"<td>{report if number == 0 else ''}</td>"
-                "</tr>")
-    parts.append('<div class="table-scroll"><table><tr><th>Model</th><th>Sliced</th><th>File</th>'
-                 "<th>Size</th><th></th><th></th></tr>" + "".join(body) + "</table></div>")
+            body.append((
+                (_esc(row["title"]), 'class="wrap-anywhere"'),
+                _esc(row["when"]),
+                (_esc(plate["name"]), 'class="wrap-anywhere"'),
+                _esc(_fmt_size(plate["size"])),
+                f'<a href="/sliced/{_esc(row["job_id"])}/{int(plate["index"])}">Download</a>',
+                report if number == 0 else "",
+            ))
+    parts.append(shell.render_table(
+        ("Model", "Sliced", "File", "Size", ("Download", ""), ("Report", "")),
+        body))
     return shell.page("sliced", "".join(parts), path="/sliced",
                       theme=theme, heading="Sliced files", nav=nav)
 

@@ -150,28 +150,32 @@ def render_status_html(snap, form_token="", *, theme=shell.DEFAULT_THEME,
          + ("not configured" if spoolman["ok"] is None
             else "ok" if spoolman["ok"] else "down") + f" ({spoolman['detail']})"),
     ]
-    services = "".join(
-        f"<tr><th>{esc(key)}</th><td>{esc(str(value))}</td></tr>"
-        for key, value in snap["services"].items())
+    service_rows = [(key, esc(str(value)), 'class="wrap-anywhere"')
+                    for key, value in snap["services"].items()]
     roster = snap.get("printers") or []
     roster_table = ""
     if len(roster) > 1:  # the read-only roster appears only when there is a roster (#337)
-        body = "".join(
-            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>".format(
+        roster_rows = [
+            (
                 esc(row["id"]) + (" (default)" if row["default"] else ""),
-                esc(row["name"]), esc(row["model"]), esc(row["connection"]),
+                esc(row["name"]),
+                esc(row["model"]),
+                esc(row["connection"]),
                 esc(row["chat_id"] or "main channel"),
-                esc(row.get("moonraker_url") or row.get("octoprint_url")
-                    or row.get("lan_host") or row.get("link_host") or row.get("host") or ""))
-            for row in roster)
+                (esc(row.get("moonraker_url") or row.get("octoprint_url")
+                     or row.get("lan_host") or row.get("link_host") or row.get("host") or ""),
+                 'class="wrap-anywhere"'),
+            )
+            for row in roster
+        ]
         roster_table = ("<h2>Printers</h2><p>Add a printer or open its spools on the "
                         '<a href="/printers">Printers page</a>.</p>'
-                        '<div class="table-scroll"><table><tr><th>id</th><th>name</th>'
-                        "<th>model</th><th>connection</th>"
-                        f"<th>channel</th><th>endpoint</th></tr>{body}</table></div>")
-    doctor = "".join(
-        f"<tr><td>{esc(row['label'])}</td><td>{esc(row['status'])}</td>"
-        f"<td>{esc(row['detail'])}</td></tr>" for row in snap["doctor"])
+                        + shell.render_table(("id", "name", "model", "connection", "channel", "endpoint"),
+                                             roster_rows))
+    doctor_rows = [
+        (esc(row["label"]), esc(row["status"]), (esc(row["detail"]), 'class="wrap-anywhere"'))
+        for row in snap["doctor"]
+    ]
     # Debug log mode control (#478): the same form-token guard as the
     # config POSTs. Without a form token (programmatic renders) the
     # doctor table's debug mode row above is the whole surface.
@@ -195,16 +199,17 @@ def render_status_html(snap, form_token="", *, theme=shell.DEFAULT_THEME,
     failures = snap.get("slice_failures") or []
     failures_table = ""
     if failures:
+        failure_rows = [
+            ((esc(row["path"]), 'class="wrap-anywhere"'),
+             esc(time.strftime("%Y-%m-%d %H:%M", time.localtime(row["modified"]))))
+            for row in failures
+        ]
         failures_table = (
             "<h2>Recent model failures</h2><p>The raw slicer logs of a failed model are kept in these "
             "folders on the host; a chat failure post names the stage and cause, and these hold the "
-            "detail to attach to a bug report.</p><table><tr><th>folder</th><th>modified</th></tr>"
-            + "".join(f"<tr><td>{esc(row['path'])}</td><td>"
-                      f"{esc(time.strftime('%Y-%m-%d %H:%M', time.localtime(row['modified'])))}</td></tr>"
-                      for row in failures)
-            + "</table>")
-    main_rows = "".join(
-        f"<tr><th>{esc(label)}</th><td>{esc(str(value))}</td></tr>" for label, value in rows)
+            "detail to attach to a bug report.</p>"
+            + shell.render_table(("folder", "modified"), failure_rows, scroll=False))
+    main_rows = [(label, esc(str(value)), 'class="wrap-anywhere"') for label, value in rows]
     warns = sum(1 for row in snap["doctor"] if row["status"] == "warn")
     fails = sum(1 for row in snap["doctor"] if row["status"] == "fail")
     pills = []
@@ -269,9 +274,9 @@ def render_status_html(snap, form_token="", *, theme=shell.DEFAULT_THEME,
             # A failing or warning check opens the fold.
             + f'<details class="card sys-details"{" open" if (fails or warns or not dashboard) else ""}>'
             + "<summary>System details</summary>"
-            + f'<table class="rows">{main_rows}</table>'
-            + (f"<h2>Services</h2><table>{services}</table>" if services else "")
-            + f"<h2>Doctor checks</h2><table>{doctor}</table>"
+            + shell.render_kv_table(main_rows)
+            + (f"<h2>Services</h2>{shell.render_kv_table(service_rows)}" if service_rows else "")
+            + f"<h2>Doctor checks</h2>{shell.render_table(('Check', 'Status', 'Detail'), doctor_rows, scroll=False)}"
             + "</details>"
             + debug_section)
     return shell.page("status", body, path="/", theme=theme, banner=banner, nav=nav)

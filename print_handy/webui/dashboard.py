@@ -79,6 +79,7 @@ from ..core import print_stats
 from . import controls as controls_module
 from . import data as data_module
 from . import screen as screen_module
+from . import shell
 from . import spools as spools_module
 from . import status as status_module
 from . import swatch as swatch_module
@@ -842,13 +843,14 @@ def _hardware_panels(card):
                   if _number(bed_target) else ' <span class="muted">heater off</span>') + '</p>')
     bed.append(f'<p>{"Bed mesh: stale since the last nozzle change" if facts["mesh_stale"] else "Bed mesh: no change recorded since it was probed"}</p>')
     if facts["materials"]:
-        rows = "".join(
-            f'<tr><td>{_esc(row["family"])}</td><td>{_temp(row["nozzle_c"])}</td>'
-            f'<td>{_temp(row["bed_c"])}</td></tr>' for row in facts["materials"])
+        mat_rows = [
+            (_esc(row["family"]), _esc(_temp(row["nozzle_c"])), _esc(_temp(row["bed_c"])))
+            for row in facts["materials"]
+        ]
         bed.append('<details class="hw-more"><summary>Material temperature defaults</summary>'
-                   '<table class="hw-defaults"><thead><tr><th>Material</th><th>Nozzle</th>'
-                   f'<th>Bed</th></tr></thead><tbody>{rows}</tbody></table>'
-                   '<p class="muted">Used when a spool or model sets no temperature '
+                   + shell.render_table(("Material", "Nozzle", "Bed"), mat_rows,
+                                        table_class="hw-defaults", scroll=False)
+                   + '<p class="muted">Used when a spool or model sets no temperature '
                    '([material_temps]); the nozzle column includes the offset above.</p></details>')
     bed.append("</div>")
     return f'<div class="hw-panels">{"".join(nozzle)}{"".join(bed)}</div>'

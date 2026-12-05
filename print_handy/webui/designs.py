@@ -601,25 +601,24 @@ def render_designs_page(rows, *, theme=shell.DEFAULT_THEME, nav=None, workshop=N
                      "<code>/print-design</code> in chat: every session is listed "
                      "here.</p>")
         return _page("designs", "".join(parts), theme=theme, nav=nav, route=route)
-    body = []
+    table_rows = []
     for row in rows:
         preview = (f'<img src="/designs/{_esc(row["id"])}/preview" '
                    f'alt="Preview of {_esc(row["name"])}" width="160">'
                    if row["has_preview"] else "(no preview)")
-        body.append(
-            "<tr>"
-            f'<td><a href="/designs/{_esc(row["id"])}">{_esc(row["name"])}</a></td>'
-            f"<td>{_esc(row['kind'])}</td>"
-            f"<td>{_esc(row['state'])}</td>"
-            f"<td>{row['turns']}</td>"
-            f"<td>{_esc(row['created'])}</td>"
-            f"<td>{_esc(row['updated'])}</td>"
-            f"<td>{preview}</td>"
-            "</tr>")
-    parts.append('<div class="table-scroll"><table class="design-catalog"><tr>'
-                 '<th>Design</th><th>Kind</th>'
-                 "<th>State</th><th>Turns</th><th>Created</th><th>Updated</th>"
-                 "<th>Preview</th></tr>" + "".join(body) + "</table></div>")
+        table_rows.append((
+            (f'<a href="/designs/{_esc(row["id"])}">{_esc(row["name"])}</a>',
+             'class="wrap-anywhere"'),
+            _esc(row["kind"]),
+            _esc(row["state"]),
+            str(row["turns"]),
+            _esc(row["created"]),
+            _esc(row["updated"]),
+            preview,
+        ))
+    parts.append(shell.render_table(
+        ("Design", "Kind", "State", "Turns", "Created", "Updated", "Preview"),
+        table_rows, table_class="design-catalog"))
     return _page("designs", "".join(parts), theme=theme, nav=nav, route=route)
 
 
