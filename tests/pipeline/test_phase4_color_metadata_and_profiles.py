@@ -2,7 +2,6 @@
 import asyncio
 import json
 import zipfile
-from pathlib import Path
 from types import SimpleNamespace as S
 
 import pytest
