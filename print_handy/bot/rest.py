@@ -18,6 +18,7 @@ import uuid
 from pathlib import Path
 
 from .. import __version__
+from ..diagnostics import DOCS_BASE_URL
 
 logger = logging.getLogger(__name__)
 
@@ -151,6 +152,20 @@ def starter_mention(content, mention_user_id):
     return content, {"parse": []}
 
 
+_DOCS_LINK = re.compile(r"\]\((" + re.escape(DOCS_BASE_URL) + r"[^\s()<>]*)\)")
+
+
+def discord_chunks(text, limit=LIMIT):
+    """``chunks`` for a Discord post, with Print Handy docs links unfurl-free.
+
+    Discord previews every link in a bot post. The diagnostics ``Reference:``
+    link on a failure report unfurled the docs site's generic card ("Local
+    first. Local your way.") under the error. ``[code](<url>)`` keeps the
+    masked link and suppresses its preview; other platforms never see it.
+    """
+    return chunks(_DOCS_LINK.sub(r"](<\1>)", str(text or "")), limit)
+
+
 def chunks(text, limit=LIMIT):
     """Discord's 2000 character limit: split on line breaks where possible."""
     text = str(text or "")
@@ -214,7 +229,7 @@ def send(token, channel_id, text, *, opener=None, timeout=30, mention_user_id=No
         return False, "discord.chat_id is not configured"
     body, files = outgoing(text, files)
     body, allowed = starter_mention(body, mention_user_id)
-    pieces = chunks(body)
+    pieces = discord_chunks(body)
     first = None
     try:
         for index, piece in enumerate(pieces):

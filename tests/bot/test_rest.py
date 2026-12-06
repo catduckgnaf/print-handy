@@ -183,3 +183,29 @@ def test_send_reports_transport_errors():
         raise OSError("network down")
     ok, detail = rest.send("tok", "123", "x", opener=broken)
     assert not ok and "network down" in detail
+
+
+def test_discord_posts_link_the_diagnostics_reference_without_a_preview_card():
+    # A failure report's Reference: link unfurled the docs site's generic
+    # card under the error on Discord. The masked link stays clickable;
+    # <url> tells Discord not to preview it.
+    from print_handy import diagnostics
+    line = diagnostics.reference_line("PH_INTAKE_PROGRAMMING")
+    url = diagnostics.docs_url_for("PH_INTAKE_PROGRAMMING")
+    [piece] = rest.discord_chunks("Stopped.\n" + line)
+    assert piece == f"Stopped.\nReference: [PH_INTAKE_PROGRAMMING](<{url}>)"
+    # Other links and every other platform's chunks are left alone.
+    other = "[model](https://www.printables.com/model/1)"
+    assert rest.discord_chunks(other) == [other]
+    assert rest.chunks(line) == [line]
+    assert rest.discord_chunks(f"[x](<{url}>)") == [f"[x](<{url}>)"]  # already quiet: unchanged
+
+
+def test_discord_rest_send_posts_the_quiet_reference_link():
+    from print_handy import diagnostics
+    url = diagnostics.docs_url_for("PH_INTAKE_PROGRAMMING")
+    opener = Opener()
+    ok, _ = rest.send("token", "123", "Stopped.\n" + diagnostics.reference_line("PH_INTAKE_PROGRAMMING"),
+                      opener=opener)
+    assert ok
+    assert json.loads(opener.requests[0].data)["content"].endswith(f"(<{url}>)")
