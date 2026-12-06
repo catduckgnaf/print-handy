@@ -828,8 +828,6 @@ def slice_multi_plate(job, job_path, src, manifest, decisions, st, brim_override
     from ..core import plate_merge
     if not decisions:
         raise SliceRefusal('part/color choices required; run color-plan and color-select before slicing', plain='This model needs color or part choices before it can be sliced.', next_step='Run `color-plan` and `color-select`, then prepare the model again.')
-    view = _per_part_view(manifest, decisions)
-    slots = _part_slots(view, manifest)
     implicit = False
     try:
         plates = plate_manifest(src)['plates']
@@ -845,6 +843,26 @@ def slice_multi_plate(job, job_path, src, manifest, decisions, st, brim_override
     missing = sorted({part['object_id'] for part in manifest['parts']} - assigned, key=str)
     if missing:
         raise RuntimeError(f'multi-plate 3MF objects {",".join(missing)} belong to no plate; no slicing attempted')
+    selected_plates = job.get('selected_plates') or None
+    if selected_plates:
+        wanted = {str(p) for p in selected_plates}
+        selected = [plate for plate in plates if str(plate['id']) in wanted]
+        if len(selected) != len(wanted):
+            raise SliceRefusal(
+                f"selected plate(s) {','.join(sorted(wanted))} not found in 3MF; no slicing attempted",
+                plain="The requested plate was not found in this 3MF model.",
+                next_step="Prepare the model again and pick an authored plate from the model.",
+            )
+        plates = selected
+        keep_objects = {str(o) for plate in selected for o in plate['object_ids']}
+        manifest = {
+            **manifest,
+            'parts': [part for part in manifest['parts'] if str(part['object_id']) in keep_objects],
+            **({'plate_usage': {k: v for k, v in manifest['plate_usage'].items() if str(k) in wanted}}
+               if manifest.get('plate_usage') else {}),
+        }
+    view = _per_part_view(manifest, decisions)
+    slots = _part_slots(view, manifest)
     work = Path(job_path).parent
     mode = job.get('plate_mode', 'merge')
     if mode not in ('merge', 'separate'):
@@ -946,8 +964,11 @@ def _slice_fitted_assembly(job, job_path, src, manifest, decisions, view, fit, p
     # silent and never an Orca failure.
     from ..core.color_geometry import export_color_geometry
     bed = [float(v) for v in (st.get('bed_mm') or [BED_MM, BED_MM])[:2]]
+    selected_object_ids = sorted({str(p['object_id']) for p in manifest['parts']}, key=str) if job.get('selected_plates') else None
     try:
-        _, measured = export_color_geometry(src, None, view, scale=scale if scale != 1.0 else None,
+        _, measured = export_color_geometry(src, None, view,
+                                            object_ids=selected_object_ids,
+                                            scale=scale if scale != 1.0 else None,
                                             rotation=rotation, identity_tools=adapter.tool_based,
                                             tower_mm=_painted_tower_mm(st))
     except RuntimeError as exc:
@@ -960,6 +981,7 @@ def _slice_fitted_assembly(job, job_path, src, manifest, decisions, view, fit, p
                 f"the model is {box[0][1] - box[0][0]:.0f} x {box[1][1] - box[1][0]:.0f} mm that way, "
                 f"larger than the {bed[0]:.0f} x {bed[1]:.0f} mm bed")
     out, provenance, configs = slice_model(src, slice_dir, st, brim, color_decisions=decisions,
+                                           **({'object_ids': selected_object_ids} if selected_object_ids else {}),
                                            **({'scale': scale} if scale != 1.0 else {}),
                                            **({'rotation': rotation} if rotation else {}),
                                            **_support_kw(job, supports), **_edit_kw(job))
@@ -1420,7 +1442,7 @@ def _slice_merged(job, job_path, src, manifest, decisions, view, verdict, st, br
                                                **_support_kw(job), **_edit_kw(job))
         # The merged plate is a derived file: it prints every source plate (#1525).
         from ..core.remap_integrity import sliced_plates
-        provenance = {**(provenance or {}), 'selected_plates': sliced_plates(src)}
+        provenance = {**(provenance or {}), 'selected_plates': [str(p) for p in job['selected_plates']] if job.get('selected_plates') else sliced_plates(src)}
         material = st.get('filament_slots', {}).get(str(slots[0]), {}).get('material')
         if not material:
             raise RuntimeError(f'merged plate physical IFS slot {slots[0]} has no verified material')
@@ -1430,9 +1452,11 @@ def _slice_merged(job, job_path, src, manifest, decisions, view, verdict, st, br
     else:
         # Painted single-color choices still go through the paint-preserving
         # exporter, so pass the per-part view (it is exactly the user's choice).
+        selected_object_ids = sorted({str(p['object_id']) for p in manifest['parts']}, key=str) if job.get('selected_plates') else None
         out, provenance, configs = slice_model(src, slice_dir, st, brim_override,
                                                color_decisions=view if manifest.get('painted') else decisions,
                                                item_shifts=verdict['shifts'], **_support_kw(job), **_edit_kw(job),
+                                               **({'object_ids': selected_object_ids} if selected_object_ids else {}),
                                                **({'fit_by_object': fit_by_object} if fit_by_object else {}))
         geometry = provenance.get('geometry') or {}
         placed_keys = sorted(row['part_key'] for row in geometry.get('parts', []))
@@ -1532,9 +1556,11 @@ def _slice_merged_multi_tool(job, job_path, src, manifest, decisions, view, verd
             if not math.isfinite(value) or not 0 < value <= 90:
                 raise RuntimeError(f'merge plan turn must be between 0 and 90 degrees, got {value!r}')
             fit_by_object[str(oid)] = {'rotation': _yaw(value)}
+    selected_object_ids = sorted({str(p['object_id']) for p in manifest['parts']}, key=str) if job.get('selected_plates') else None
     out, provenance, configs = slice_model(src, slice_dir, st, brim_override,
                                            color_decisions=view if manifest.get('painted') else decisions,
                                            item_shifts=verdict['shifts'], **_support_kw(job), **_edit_kw(job),
+                                           **({'object_ids': selected_object_ids} if selected_object_ids else {}),
                                            **({'fit_by_object': fit_by_object} if fit_by_object else {}))
     mapping = {str(tool): int(slot) for tool, slot in (provenance.get('tool_mapping') or {}).items()}
     # The recorded mapping must pass the adapter's identity contract exactly

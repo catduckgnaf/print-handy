@@ -298,6 +298,18 @@ def _tool_mapping(source, manifest, choices, painted, identity_tools):
     return mapping, slots, paint_table, base_state
 
 
+def _validate_subset_choices(choices, manifest, full_parts, planner, object_ids):
+    """Ensure selected objects have decisions without demanding keys for unselected plates."""
+    full_expected = {row['key'] for row in planner(dict(manifest, parts=full_parts))}
+    if object_ids is not None:
+        selected_expected = {row['key'] for row in planner(manifest)}
+        valid_choices = selected_expected <= set(choices) <= full_expected
+    else:
+        valid_choices = set(choices) == full_expected
+    if not valid_choices:
+        raise RuntimeError('incomplete part/source-filament decisions')
+
+
 def selection_tool_map(source, decisions, object_ids=None):
     """The tool mapping an export of the selection would use, without exporting.
 
@@ -333,9 +345,7 @@ def selection_tool_map(source, decisions, object_ids=None):
     if schema not in (None, 'part_slots_v1'):
         raise RuntimeError('unknown color decision schema')
     planner = source_colors.canonical_prompts if schema == 'part_slots_v1' else source_colors.prompts
-    expected = {row['key'] for row in planner(dict(manifest, parts=full_parts))}
-    if set(choices) != expected:
-        raise RuntimeError('incomplete part/source-filament decisions')
+    _validate_subset_choices(choices, manifest, full_parts, planner, object_ids)
     mapping, _slots, _paint_table, _base_state = _tool_mapping(source, manifest, choices, painted, False)
     return mapping
 
@@ -426,9 +436,7 @@ def export_color_geometry(source, target, decisions, item_shifts=None, object_id
     if schema not in (None, 'part_slots_v1'):
         raise RuntimeError('unknown color decision schema')
     planner = source_colors.canonical_prompts if schema == 'part_slots_v1' else source_colors.prompts
-    expected = {row['key'] for row in planner(dict(manifest, parts=full_parts))}
-    if set(choices) != expected:
-        raise RuntimeError('incomplete part/source-filament decisions')
+    _validate_subset_choices(choices, manifest, full_parts, planner, object_ids)
     # Parts and their source palette rows are distinct UI decisions, but a part
     # cannot silently disagree with the palette assignment it refers to.
     mapping, slots, paint_table, base_state = _tool_mapping(source, manifest, choices, painted,
@@ -444,7 +452,8 @@ def export_color_geometry(source, target, decisions, item_shifts=None, object_id
             return paint_table[source]
         selection = choices.get(f'filament:{source}')
         if selection is None:
-            own = next((p for p in full_parts if p.get('source_extruder') == source), None)
+            own = (next((p for p in manifest['parts'] if p.get('source_extruder') == source), None)
+                   or next((p for p in full_parts if p.get('source_extruder') == source), None))
             selection = choices.get('part:' + own['key']) if own else None
         if not isinstance(selection, dict) or selection.get('slot') not in slots:
             return None
