@@ -16,6 +16,9 @@ from __future__ import annotations
 
 import json
 import logging
+import math
+import shutil
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -258,12 +261,316 @@ def _trim_below_plane(session, mesh, region, z):
     return _ok_if_changed(src, dest, rel, volume_key='volume_removed_mm3', volume=removed)
 
 
+def _validate_region(region) -> tuple[tuple[float, float, float, float] | None, str | None]:
+    vals = [float(v) for v in region]
+    if not all(math.isfinite(v) for v in vals):
+        return None, 'region coordinates must be finite numbers, so nothing was changed'
+    xmin, ymin, xmax, ymax = vals
+    if not (xmin < xmax and ymin < ymax):
+        return None, 'region must be an XY box with positive area, so nothing was changed'
+    return (xmin, ymin, xmax, ymax), None
+
+
+def _require_closed_source(tris) -> str | None:
+    points, faces = mesh_repair.weld(tris)
+    if not len(faces) or not _closed(faces, len(points)):
+        return 'source mesh is not a closed manifold solid, so nothing was changed'
+    return None
+
+
+def _find_overhang_z(tris, region: tuple[float, float, float, float], z0: float) -> float | None:
+    """Area-weighted Z of the lowest downward-facing overhang underside inside ``region``."""
+    xmin, ymin, xmax, ymax = region
+    pad = 0.5
+    v0 = tris[:, 0]
+    cross = np.cross(tris[:, 1] - v0, tris[:, 2] - v0)
+    dbl_area = np.linalg.norm(cross, axis=1)
+    good = dbl_area > 1e-8
+    if not bool(good.any()):
+        return None
+    nz = np.zeros(len(tris), dtype=float)
+    nz[good] = cross[good, 2] / dbl_area[good]
+    centroids = tris.mean(axis=1)
+    mask = (
+        good
+        & (nz < -0.5)
+        & (centroids[:, 0] >= xmin - pad) & (centroids[:, 0] <= xmax + pad)
+        & (centroids[:, 1] >= ymin - pad) & (centroids[:, 1] <= ymax + pad)
+        & (centroids[:, 2] > z0 + 0.4)
+    )
+    if not bool(mask.any()):
+        return None
+    zs = centroids[mask, 2]
+    weights = dbl_area[mask]
+    flat_mask = nz[mask] < -0.7
+    if bool(flat_mask.any()):
+        zs = zs[flat_mask]
+        weights = weights[flat_mask]
+    low = float(zs.min())
+    band = zs <= low + 1.0
+    return float(np.average(zs[band], weights=weights[band]))
+
+
+def _extrude_prism(poly_2d: list[tuple[float, float]], span: tuple[float, float], *, axis: str) -> np.ndarray:
+    """Closed outward-oriented triangle mesh extruding a convex 2D polygon along Y or X."""
+    pts2 = list(poly_2d)
+    area2 = sum(pts2[i][0] * pts2[(i + 1) % len(pts2)][1] - pts2[(i + 1) % len(pts2)][0] * pts2[i][1]
+                for i in range(len(pts2)))
+    if area2 < 0:
+        pts2.reverse()
+    s0, s1 = float(span[0]), float(span[1])
+    n = len(pts2)
+    verts = []
+    for a, b in pts2:
+        verts.append((a, s0, b) if axis == 'y' else (s0, a, b))
+    for a, b in pts2:
+        verts.append((a, s1, b) if axis == 'y' else (s1, a, b))
+    points = np.asarray(verts, dtype=float)
+    faces = []
+    for i in range(1, n - 1):
+        faces.append((0, i, i + 1))
+        faces.append((n, n + i + 1, n + i))
+    for i in range(n):
+        j = (i + 1) % n
+        faces.append((i, i + n, j + n))
+        faces.append((i, j + n, j))
+    face_arr = np.asarray(faces, dtype=int)
+    tris = points[face_arr]
+    if mesh_repair.signed_volume(tris) < 0:
+        tris = tris[:, [0, 2, 1]]
+    return tris
+
+
+def _frustum_tris(x0, x1, y0, y1, z0, bx0, bx1, by0, by1, z1) -> np.ndarray:
+    """Closed outward-oriented hexahedral frustum from [bx0,bx1]x[by0,by1] at z0 to [x0,x1]x[y0,y1] at z1."""
+    points = np.asarray([
+        (bx0, by0, z0), (bx1, by0, z0), (bx1, by1, z0), (bx0, by1, z0),
+        (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1),
+    ], dtype=float)
+    faces = np.asarray([
+        (0, 2, 1), (0, 3, 2),
+        (4, 5, 6), (4, 6, 7),
+        (0, 1, 5), (0, 5, 4),
+        (1, 2, 6), (1, 6, 5),
+        (2, 3, 7), (2, 7, 6),
+        (3, 0, 4), (3, 4, 7),
+    ], dtype=int)
+    tris = points[faces]
+    if mesh_repair.signed_volume(tris) < 0:
+        tris = tris[:, [0, 2, 1]]
+    return tris
+
+
+def _union_added_solid(orig_tris: np.ndarray, add_csg: np.ndarray, add_flush: np.ndarray):
+    """Union ``add_csg`` into ``orig_tris`` via OpenSCAD when installed, else append closed flush solid."""
+    import subprocess
+    exe = shutil.which('openscad')
+    if exe:
+        with tempfile.TemporaryDirectory(prefix='ph-repair-union-') as tmpdir:
+            tmp = Path(tmpdir)
+            orig_stl = tmp / 'orig.stl'
+            add_stl = tmp / 'add.stl'
+            out_stl = tmp / 'out.stl'
+            scad = tmp / 'union.scad'
+            support_clearance._write_binary_stl(orig_stl, orig_tris)
+            support_clearance._write_binary_stl(add_stl, add_csg)
+            scad.write_text('union() {\n  import("orig.stl", convexity=10);\n  import("add.stl", convexity=10);\n}\n',
+                            encoding='utf-8')
+            proc = subprocess.run([exe, '-o', str(out_stl), '--export-format', 'binstl', str(scad)],
+                                  capture_output=True, text=True, timeout=180, cwd=tmp)
+            combined_out = (proc.stdout or '') + '\n' + (proc.stderr or '')
+            if (proc.returncode != 0 or 'ERROR:' in combined_out or 'CGAL error' in combined_out
+                    or not out_stl.is_file() or out_stl.stat().st_size < 84):
+                return None, f'could not union repair geometry cleanly: {combined_out.strip() or "openscad failed"}'
+            merged = mesh_repair.load_triangles(out_stl)
+            err = _require_closed_source(merged)
+            if err:
+                return None, 'the unioned repair mesh was not watertight, so nothing was changed'
+            if mesh_repair.signed_volume(merged) <= 0:
+                merged = merged[:, [0, 2, 1]]
+            return merged, None
+    combined = np.concatenate((orig_tris, add_flush))
+    err = _require_closed_source(combined)
+    if err:
+        return None, err
+    return combined, None
+
+
 def _gusset_45(session, mesh, overhang_region, wall_x):
-    return _unavailable(session, mesh, 'gusset_45')
+    """Add a self-supporting 45-degree gusset under a cantilever."""
+    src = session.path(mesh)
+    try:
+        tris = mesh_repair.load_triangles(src)
+    except mesh_repair.FixError as exc:
+        return _fail(None, str(exc))
+    except Exception as exc:
+        return _fail(None, f'could not read the mesh: {exc}')
+    if len(tris) == 0:
+        return _fail(None, 'the mesh has no triangles, so nothing was changed')
+    closed_err = _require_closed_source(tris)
+    if closed_err:
+        return _fail(None, closed_err)
+    region, reg_err = _validate_region(overhang_region)
+    if reg_err:
+        return _fail(None, reg_err)
+    wall_x = float(wall_x)
+    if not math.isfinite(wall_x):
+        return _fail(None, 'wall_x must be a finite number, so nothing was changed')
+    xmin, ymin, xmax, ymax = region
+    if wall_x <= xmin + 1e-3:
+        dir_x, far_x = 1.0, xmax
+    elif wall_x >= xmax - 1e-3:
+        dir_x, far_x = -1.0, xmin
+    else:
+        return _fail(None, 'wall_x sits inside overhang_region; specify the supporting wall edge, '
+                     'so nothing was changed')
+    span = abs(far_x - wall_x)
+    if span <= 0.2:
+        return _fail(None, 'overhang span from wall_x is too small, so nothing was changed')
+    z0 = float(tris[:, :, 2].min())
+    z_top = _find_overhang_z(tris, region, z0)
+    if z_top is None:
+        return _fail(None, 'no overhang underside found in overhang_region, so nothing was changed')
+    height = z_top - z0
+    if height <= 0.2:
+        return _fail(None, 'overhang sits too close to the plate for a gusset, so nothing was changed')
+
+    def _profile(wx: float, zt: float):
+        sp = abs(far_x - wx)
+        if zt - sp >= z0 + 1e-4:
+            return [(wx, zt - sp), (far_x, zt), (wx, zt)]
+        foot_x = far_x - dir_x * min(sp, zt - z0)
+        return [(wx, z0), (foot_x, z0), (far_x, zt), (wx, zt)]
+
+    inset_x = min(0.15, span * 0.25)
+    inset_z = min(0.15, height * 0.1)
+    flush_eps = min(0.002, span * 0.05, height * 0.05)
+    add_flush = _extrude_prism(_profile(wall_x + dir_x * flush_eps, z_top - flush_eps), (ymin, ymax), axis='y')
+    add_csg = _extrude_prism(_profile(wall_x - dir_x * inset_x, z_top + inset_z), (ymin, ymax), axis='y')
+
+    merged, err = _union_added_solid(tris, add_csg, add_flush)
+    if merged is None:
+        return _fail(None, err or 'gusset_45 failed, so nothing was changed')
+    before = abs(float(mesh_repair.signed_volume(tris)))
+    after = abs(float(mesh_repair.signed_volume(merged)))
+    delta = after - before
+    dest, rel = _dest(session, mesh, '-gusset', stl=True)
+    try:
+        support_clearance._write_binary_stl(dest, merged)
+    except Exception as exc:
+        return _fail(dest, f'could not write the gusset mesh: {exc}')
+    return _ok_if_changed(src, dest, rel, volume_key='volume_added_mm3', volume=delta)
+
+
+def _detect_wall_side(tris, region: tuple[float, float, float, float], z0: float, z_top: float) -> str | None:
+    """Identify which side of ``region`` abuts supporting wall material below ``z_top``."""
+    xmin, ymin, xmax, ymax = region
+    cx = tris[:, :, 0].mean(axis=1)
+    cy = tris[:, :, 1].mean(axis=1)
+    cz = tris[:, :, 2].mean(axis=1)
+    z_ok = (cz >= z0 + 0.1) & (cz <= z_top - 0.2)
+    if not bool(z_ok.any()):
+        return None
+    tol = 0.8
+    counts = {
+        'xmin': int((z_ok & (np.abs(cx - xmin) <= tol) & (cy >= ymin - tol) & (cy <= ymax + tol)).sum()),
+        'xmax': int((z_ok & (np.abs(cx - xmax) <= tol) & (cy >= ymin - tol) & (cy <= ymax + tol)).sum()),
+        'ymin': int((z_ok & (np.abs(cy - ymin) <= tol) & (cx >= xmin - tol) & (cx <= xmax + tol)).sum()),
+        'ymax': int((z_ok & (np.abs(cy - ymax) <= tol) & (cx >= xmin - tol) & (cx <= xmax + tol)).sum()),
+    }
+    best_side = max(counts, key=counts.get)
+    best = counts[best_side]
+    if best == 0:
+        return None
+    runner_up = max(v for k, v in counts.items() if k != best_side)
+    return best_side if best >= max(2, runner_up * 2) else None
 
 
 def _fill_under_lip(session, mesh, region):
-    return _unavailable(session, mesh, 'fill_under_lip')
+    """Fill under a lip with a 45-degree ramp down to the build plate."""
+    src = session.path(mesh)
+    try:
+        tris = mesh_repair.load_triangles(src)
+    except mesh_repair.FixError as exc:
+        return _fail(None, str(exc))
+    except Exception as exc:
+        return _fail(None, f'could not read the mesh: {exc}')
+    if len(tris) == 0:
+        return _fail(None, 'the mesh has no triangles, so nothing was changed')
+    closed_err = _require_closed_source(tris)
+    if closed_err:
+        return _fail(None, closed_err)
+    box_region, reg_err = _validate_region(region)
+    if reg_err:
+        return _fail(None, reg_err)
+    xmin, ymin, xmax, ymax = box_region
+    z0 = float(tris[:, :, 2].min())
+    z_top = _find_overhang_z(tris, box_region, z0)
+    if z_top is None:
+        return _fail(None, 'no lip underside found in region, so nothing was changed')
+    height = z_top - z0
+    if height <= 0.2:
+        return _fail(None, 'lip underside sits too close to the plate, so nothing was changed')
+
+    side = _detect_wall_side(tris, box_region, z0, z_top)
+    inset_z = min(0.15, height * 0.1)
+    if side in ('xmin', 'xmax'):
+        span = xmax - xmin
+        inset_w = min(0.15, span * 0.25)
+        wall = xmin if side == 'xmin' else xmax
+        outer = xmax if side == 'xmin' else xmin
+        dir_x = 1.0 if side == 'xmin' else -1.0
+
+        def _x_prof(w, zt):
+            h = zt - z0
+            if h <= abs(outer - w) + 1e-4:
+                foot = outer - dir_x * h
+                return [(w, z0), (foot, z0), (outer, zt), (w, zt)]
+            return [(w, zt - abs(outer - w)), (outer, zt), (w, zt)]
+
+        flush_eps = min(0.002, span * 0.05, height * 0.05)
+        add_flush = _extrude_prism(_x_prof(wall + dir_x * flush_eps, z_top - flush_eps), (ymin, ymax), axis='y')
+        add_csg = _extrude_prism(_x_prof(wall - dir_x * inset_w, z_top + inset_z), (ymin, ymax), axis='y')
+    elif side in ('ymin', 'ymax'):
+        span = ymax - ymin
+        inset_w = min(0.15, span * 0.25)
+        wall = ymin if side == 'ymin' else ymax
+        outer = ymax if side == 'ymin' else ymin
+        dir_y = 1.0 if side == 'ymin' else -1.0
+
+        def _y_prof(w, zt):
+            h = zt - z0
+            if h <= abs(outer - w) + 1e-4:
+                foot = outer - dir_y * h
+                return [(w, z0), (foot, z0), (outer, zt), (w, zt)]
+            return [(w, zt - abs(outer - w)), (outer, zt), (w, zt)]
+
+        flush_eps = min(0.002, span * 0.05, height * 0.05)
+        add_flush = _extrude_prism(_y_prof(wall + dir_y * flush_eps, z_top - flush_eps), (xmin, xmax), axis='x')
+        add_csg = _extrude_prism(_y_prof(wall - dir_y * inset_w, z_top + inset_z), (xmin, xmax), axis='x')
+    else:
+        dx = xmax - xmin
+        dy = ymax - ymin
+        taper_x = min(height, max(0.0, (dx - min(1.0, dx * 0.5)) / 2.0))
+        taper_y = min(height, max(0.0, (dy - min(1.0, dy * 0.5)) / 2.0))
+        bx0, bx1 = xmin + taper_x, xmax - taper_x
+        by0, by1 = ymin + taper_y, ymax - taper_y
+        flush_eps = min(0.002, height * 0.05)
+        add_flush = _frustum_tris(xmin, xmax, ymin, ymax, z0, bx0, bx1, by0, by1, z_top - flush_eps)
+        add_csg = _frustum_tris(xmin, xmax, ymin, ymax, z0, bx0, bx1, by0, by1, z_top + inset_z)
+
+    merged, err = _union_added_solid(tris, add_csg, add_flush)
+    if merged is None:
+        return _fail(None, err or 'fill_under_lip failed, so nothing was changed')
+    before = abs(float(mesh_repair.signed_volume(tris)))
+    after = abs(float(mesh_repair.signed_volume(merged)))
+    delta = after - before
+    dest, rel = _dest(session, mesh, '-lip-fill', stl=True)
+    try:
+        support_clearance._write_binary_stl(dest, merged)
+    except Exception as exc:
+        return _fail(dest, f'could not write the lip-fill mesh: {exc}')
+    return _ok_if_changed(src, dest, rel, volume_key='volume_added_mm3', volume=delta)
 
 
 def _closed(faces, n_points) -> bool:
@@ -534,7 +841,7 @@ TOOLS: dict[str, Tool] = {tool.name: tool for tool in (
 # These repair implementations are still under construction. They may be called
 # explicitly (and safely return unavailable), but must not be advertised to
 # the model as executable geometry edits.
-UNAVAILABLE_REPAIRS = frozenset({'gusset_45', 'fill_under_lip'})
+UNAVAILABLE_REPAIRS = frozenset()
 
 
 def openai_tools() -> list[dict]:

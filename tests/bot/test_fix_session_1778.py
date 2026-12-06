@@ -52,7 +52,7 @@ def _session(tmp_path):
 
 
 def test_unimplemented_repair_does_not_report_success_for_an_unchanged_copy(tmp_path):
-    """A stub repair returns ok false and does not leave a copy of the source."""
+    """A refused or no-op repair returns ok false and leaves no copy of the source."""
     folder, _job, stl, _session_obj = _session(tmp_path)
     before = stl.read_bytes()
     names = _files(folder)
