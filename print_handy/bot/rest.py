@@ -166,6 +166,33 @@ def discord_chunks(text, limit=LIMIT):
     return chunks(quiet_docs_links(text), limit)
 
 
+def discord_edit_text(text, limit=LIMIT):
+    """One Discord message's text for an edit: docs links quiet, never over ``limit``.
+
+    An edit cannot spill into a second message, so the text is capped. The
+    no-preview rewrite adds two characters per link, so it must never push
+    a link past the cap and cut off its closing characters:
+
+    * the rewritten text fits: use it;
+    * only the original fits: keep the original, every link whole and
+      clickable (it may preview; a broken link is worse than a card);
+    * neither fits: the text is truncated anyway, so cut the original
+      short enough that its rewritten form fits.
+    """
+    raw = str(text or "")
+    quiet = quiet_docs_links(raw)
+    if len(quiet) <= limit:
+        return quiet
+    if len(raw) <= limit:
+        return raw
+    cut = limit
+    while True:
+        out = quiet_docs_links(raw[:cut])
+        if len(out) <= limit:
+            return out
+        cut -= len(out) - limit
+
+
 def quiet_docs_links(text):
     """``text`` with masked links to the Print Handy docs site in Discord's no-preview form."""
     return _DOCS_LINK.sub(r"](<\1>)", str(text or ""))

@@ -209,3 +209,26 @@ def test_discord_rest_send_posts_the_quiet_reference_link():
                       opener=opener)
     assert ok
     assert json.loads(opener.requests[0].data)["content"].endswith(f"(<{url}>)")
+
+
+def test_discord_edit_text_never_cuts_a_docs_link_at_the_length_cap():
+    # The no-preview rewrite adds two characters; at the cap it must not
+    # push the link's closing characters past the limit (#2022 review).
+    from print_handy import diagnostics
+    line = diagnostics.reference_line("PH_INTAKE_PROGRAMMING")
+    url = diagnostics.docs_url_for("PH_INTAKE_PROGRAMMING")
+    quiet_line = f"Reference: [PH_INTAKE_PROGRAMMING](<{url}>)"
+
+    short = "x" * 10 + line
+    assert rest.discord_edit_text(short) == "x" * 10 + quiet_line  # fits: quiet
+
+    exact = "x" * (rest.LIMIT - len(line)) + line  # exactly at the cap
+    assert len(exact) == rest.LIMIT
+    out = rest.discord_edit_text(exact)
+    assert out == exact and out.endswith(")")  # whole, clickable link kept
+
+    over = line + "\n" + "y" * rest.LIMIT  # truncation is unavoidable
+    out = rest.discord_edit_text(over)
+    assert len(out) <= rest.LIMIT and out.startswith(quiet_line)
+    for text in (short, exact, over, "plain " * 500):
+        assert len(rest.discord_edit_text(text)) <= rest.LIMIT

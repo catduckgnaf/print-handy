@@ -163,6 +163,14 @@ def test_discord_edits_quiet_the_diagnostics_reference_link():
     assert prompt.edits == [{"content": quiet}]
     assert adapter._prompts["cid"]["question"] == quiet
 
+    # At the length cap both edit paths keep the link whole (#2022 review).
+    from print_handy.bot import rest
+    exact = "x" * (rest.LIMIT - len(text)) + text
+    assert run(adapter.edit_message(chat_id="123", message_id="456", content=exact)).success
+    assert channel.message.edits[-1]["content"] == exact
+    assert run(adapter.edit_prompt("cid", exact)) is True
+    assert prompt.edits[-1] == {"content": exact}
+
 
 def test_fit_status_edits_its_one_message_on_a_production_adapter():
     """The intake-level point of P2-236: with edit_message on the adapter,
