@@ -84,8 +84,9 @@ def test_shell_header_nav_single_row_scroll_and_aligned_quicklinks():
     assert ".chrome-right { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; flex-basis: 100%; min-width: 0; }" in shell.CSS
 
     phone_css = shell.CSS[shell.CSS.index("@media (max-width: 40rem)"):].split("\n}\n")[0]
-    assert "nav.pills { width: 100%; flex-wrap: nowrap; overflow-x: auto;" in phone_css
-    assert "nav.pills a { flex: 0 0 auto; white-space: nowrap; }" in phone_css
+    assert "nav.pills { width: 100%; }" in phone_css
+    assert "header.site nav.pills { flex-wrap: nowrap; overflow-x: auto;" in phone_css
+    assert "header.site nav.pills a { flex: 0 0 auto; white-space: nowrap; }" in phone_css
 
     rendered = shell.page("Status", "<p>ok</p>", path="/")
     assert 'nav class="pills" data-horizontal-scroll="1"' in rendered

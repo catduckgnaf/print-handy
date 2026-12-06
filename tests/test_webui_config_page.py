@@ -1077,7 +1077,7 @@ class OneNavigationTests(unittest.TestCase):
 
     @staticmethod
     def nav(body):
-        return re.search(r'<nav class="pills" aria-label="Web UI pages">(.*?)</nav>', body, re.S).group(1)
+        return re.search(r'<nav class="pills"[^>]*aria-label="Web UI pages"[^>]*>(.*?)</nav>', body, re.S).group(1)
 
     def test_every_page_carries_the_same_tabs_including_data_and_wrapped(self):
         with tempfile.TemporaryDirectory() as tmp:

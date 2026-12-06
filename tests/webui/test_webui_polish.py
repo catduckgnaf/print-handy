@@ -215,7 +215,9 @@ def test_phone_width_gives_the_tabs_the_full_header_width():
     phone = _phone_css()
     assert "padding-right: 12rem" not in shell.CSS
     assert ".header-quicklinks { display: flex; flex-wrap: wrap; gap: 0.375rem; margin-left: auto; }" in shell.CSS
-    assert "nav.pills { width: 100%; flex-wrap: nowrap; overflow-x: auto;" in phone
+    assert "nav.pills { width: 100%; }" in phone
+    assert "header.site nav.pills { flex-wrap: nowrap; overflow-x: auto;" in phone
+    assert "header.site nav.pills a { flex: 0 0 auto; white-space: nowrap; }" in phone
     assert ".chrome-right { flex-basis: 100%; }" in phone
     # Dark-only pages have no theme toggle to overlap the header.
     page = shell.page("status", "", path="/")

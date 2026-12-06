@@ -459,8 +459,9 @@ img { max-width: 100%; }
   .firmware-help code { overflow-wrap: anywhere; }
   .slot-link { min-height: 10rem; }
   .slot-link .slot-action { white-space: normal; }
-  nav.pills { width: 100%; flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: thin; }
-  nav.pills a { flex: 0 0 auto; white-space: nowrap; }
+  nav.pills { width: 100%; }
+  header.site nav.pills { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: thin; }
+  header.site nav.pills a { flex: 0 0 auto; white-space: nowrap; }
   .table-scroll form.inline label { white-space: nowrap; }
   .table-scroll form.inline select { max-width: 13rem; }
   /* File picker buttons are controls too; align their box with other mobile inputs. */
