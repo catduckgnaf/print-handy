@@ -147,6 +147,17 @@ def phase6_env(monkeypatch):
             "downloaded_file": str(single_src),
         }), encoding="utf-8")
 
+        state_home = root / "state_home"
+        hw = state_home / "state" / "printers" / "flashforge-ad5x" / "printer_hardware.json"
+        hw.parent.mkdir(parents=True, exist_ok=True)
+        hw.write_text(STATE_FIXTURE.read_text(encoding="utf-8"), encoding="utf-8")
+        monkeypatch.setenv("PRINT_HANDY__PATHS__STATE_HOME", str(state_home))
+        monkeypatch.setattr(printer_state, "STATE_ROOT", state_home / "state")
+        monkeypatch.setattr(
+            runtime_config,
+            "_override",
+            settings.load(local=False, environ={"PRINT_HANDY__PATHS__STATE_HOME": str(state_home)}),
+        )
         setattr_bound(monkeypatch, jobs_common, "ARCHIVE", archive)
         monkeypatch.setattr(print_summary, "ARCHIVE", archive)
         monkeypatch.setattr(runtime_config, "cache_dir", lambda: cache)
