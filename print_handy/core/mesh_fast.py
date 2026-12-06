@@ -113,13 +113,11 @@ def _et_name(name):
     return name
 
 
-# The whole-buffer parse peaks at roughly 12x the member size (splits,
-# joined text and float64/int64 staging arrays). Above this size the Expat
-# path streams the member instead, which keeps the large-mesh memory
-# contract (tests/test_intake_resources.py: a 900k-triangle mesh under
-# 64 MiB peak). A bounded, chunked fast parse for large members is tracked
-# separately.
-_CANONICAL_MAX_BYTES = 4 * 1024 * 1024
+_CANONICAL_BUFFER_MAX_BYTES = 4 * 1024 * 1024
+_CANONICAL_CHUNK_BYTES = 256 * 1024
+# One element or the whitespace between two elements. Longer than this, and
+# the member is not the compact canonical grammar: decline to Expat.
+_CANONICAL_CARRY_MAX = 1024 * 1024
 _WS_ONLY_RE = re.compile(rb'[ \t\r\n]*')
 _XMLNS_PREFIX_RE = re.compile(
     rb'xmlns:([A-Za-z_][\w.-]*)[ \t\r\n]*=[ \t\r\n]*(?:"([^"]*)"|\x27([^\x27]*)\x27)'
@@ -128,6 +126,10 @@ _NON_BARE_MESH_RE = re.compile(rb'<mesh(?=[ \t\r\n/])')
 _CORE_URI_BYTES = _CORE_URI.encode('ascii')
 _VERTEX_ALLOWED = bytes(range(256)).translate(None, b'0123456789.-+eE\n')
 _TRIANGLE_ALLOWED = bytes(range(256)).translate(None, b'0123456789\n')
+_PREFIX_MARKS = (b':mesh', b':vertex', b':triangle', b':vertices', b':triangles')
+_BOM = (b'\xff\xfe', b'\xfe\xff', b'\xef\xbb\xbf')
+_MESH_CLOSE = b'</mesh>'
+_OVERLAP = 24
 
 
 def _parse_block_gap(gap: bytes, open_tag: bytes) -> bytes | None:
@@ -138,68 +140,386 @@ def _parse_block_gap(gap: bytes, open_tag: bytes) -> bytes | None:
     return mid if _WS_ONLY_RE.fullmatch(mid) else None
 
 
-def _parse_canonical_member(data, want_triangles=True):
-    """Parse canonical ASCII 3MF mesh payloads without per-tag Expat callbacks (#1779).
+class _NewlineNorm:
+    """XML 1.0 newline normalization for a mesh body split across chunks."""
 
-    Returns ``(tables, structure_bytes)`` identical to Expat ``_parse_member``
-    for plain double-quoted ``<vertex x= y= z=/><triangle v1= v2= v3=/>`` bodies,
-    or ``None`` when any non-canonical construct appears (entities, comments,
-    non-ASCII, single quotes, extra/painted attributes, unexpected elements) so
-    the Expat path decides identically. Safety ceilings still raise ``ValueError``.
-    """
-    if not want_triangles or len(data) > _CANONICAL_MAX_BYTES:
-        return None
-    raw = data if isinstance(data, bytes) else bytes(data)
-    if b'&' in raw or b'\x00' in raw or b'<!' in raw:
-        return None
-    if raw.startswith((b'\xff\xfe', b'\xfe\xff', b'\xef\xbb\xbf')):
-        return None
-    if b'<?' in raw:
+    def __init__(self):
+        self.pending_cr = False
+
+    def feed(self, data: bytes) -> bytes:
+        if self.pending_cr:
+            data = b'\r' + data
+            self.pending_cr = False
+        if data.endswith(b'\r'):
+            self.pending_cr = True
+            data = data[:-1]
+        if b'\r' in data:
+            data = data.replace(b'\r\n', b'\n').replace(b'\r', b'\n')
+        return data
+
+    def finish(self) -> bytes:
+        if self.pending_cr:
+            self.pending_cr = False
+            return b'\n'
+        return b''
+
+
+class _RewindReader:
+    """Chunk source that can be read twice: an in-memory buffer, or a seekable stream."""
+
+    def __init__(self, source):
+        self.chunk_size = max(1, int(_CANONICAL_CHUNK_BYTES))
+        self._pos = 0
+        if isinstance(source, (bytes, bytearray, memoryview)):
+            self._view = memoryview(source)
+            self._stream = None
+        else:
+            self._view = None
+            self._stream = source
+
+    def read(self):
+        n = self.chunk_size
+        if self._view is not None:
+            if self._pos >= len(self._view):
+                return b''
+            end = min(len(self._view), self._pos + n)
+            chunk = self._view[self._pos:end].tobytes()
+            self._pos = end
+            return chunk
+        return self._stream.read(n) or b''
+
+    def rewind(self):
+        self._pos = 0
+        if self._view is not None:
+            return True
+        try:
+            self._stream.seek(0)
+        except (OSError, AttributeError, ValueError):
+            return False
+        return True
+
+
+class _MeshParts:
+    __slots__ = (
+        'mesh_text', 'verts_text', 'v_mid', 'v_raw', 'v_have', 'v_uniform', 'v_tail', 'v_pending_pre',
+        'verts_tail', 'tris_text', 't_mid', 't_raw', 't_have', 't_uniform', 't_tail', 't_pending_pre',
+        'tris_tail', 'n_verts', 'n_tris',
+    )
+
+    def __init__(self):
+        self.mesh_text = b''
+        self.verts_text = b''
+        self.v_mid = b''
+        self.v_raw = b''
+        self.v_have = False
+        self.v_uniform = True
+        self.v_tail = b''
+        self.v_pending_pre = b''
+        self.verts_tail = b''
+        self.tris_text = b''
+        self.t_mid = b''
+        self.t_raw = b''
+        self.t_have = False
+        self.t_uniform = True
+        self.t_tail = b''
+        self.t_pending_pre = b''
+        self.tris_tail = b''
+        self.n_verts = 0
+        self.n_tris = 0
+
+
+class _DeclGate:
+    """Allow one leading ``<?xml ...?>`` and no other processing instruction."""
+
+    def __init__(self):
+        self.buf = bytearray()
+        self.done = False
+
+    def feed(self, data: bytes) -> bool:
+        if self.done:
+            return True
+        self.buf += data
+        raw = bytes(self.buf)
         stripped = raw.lstrip()
-        if not stripped.startswith(b'<?xml'):
-            return None
-        pi_end = stripped.find(b'?>')
-        if pi_end == -1 or b'<?' in stripped[pi_end + 2:]:
-            return None
-    if any(tok in raw for tok in (b':mesh', b':vertex', b':triangle', b':vertices', b':triangles')):
-        return None
-    if _NON_BARE_MESH_RE.search(raw):
-        return None
-
-    skeleton_parts = []
-    bodies = []
-    pos = 0
-    while True:
-        start = raw.find(b'<mesh>', pos)
-        if start == -1:
-            break
-        end = raw.find(b'</mesh>', start + 6)
+        if not stripped:
+            return len(self.buf) <= _CANONICAL_CARRY_MAX
+        if b'<?xml'.startswith(stripped) and not stripped.startswith(b'<?xml'):
+            return len(stripped) <= 8
+        if stripped.startswith(b'<?') and not stripped.startswith(b'<?xml'):
+            return False
+        if not stripped.startswith(b'<?'):
+            self.done = True
+            self.buf.clear()
+            return b'<?' not in stripped
+        end = stripped.find(b'?>')
         if end == -1:
-            return None
-        body = raw[start + 6:end]
-        if b'<mesh' in body:
-            return None
-        skeleton_parts.append(raw[pos:start])
-        skeleton_parts.append(b'<mesh/>')
-        bodies.append(body)
-        pos = end + 7
-    if not bodies:
-        return None
-    skeleton_parts.append(raw[pos:])
-    skeleton = b''.join(skeleton_parts)
+            return len(stripped) <= 65536
+        if b'<?' in stripped[end + 2:]:
+            return False
+        self.done = True
+        self.buf.clear()
+        return True
 
-    if b'xmlns:' in skeleton:
-        for _pfx, a, b in _XMLNS_PREFIX_RE.findall(skeleton):
-            if (a or b) == _CORE_URI_BYTES:
+
+def _window_forbidden(window: bytes) -> bool:
+    if b'&' in window or b'\x00' in window or b'<!' in window:
+        return True
+    if any(mark in window for mark in _PREFIX_MARKS):
+        return True
+    return _NON_BARE_MESH_RE.search(window) is not None
+
+
+def _feed_mesh_bytes(buf: bytearray, raw: bytes, normalizer: _NewlineNorm) -> bool:
+    """Append ``raw``, normalizing newlines only before ``</mesh>``.
+
+    Returns True while a later chunk can still be inside the mesh body.
+    """
+    if not raw:
+        return True
+    overlap = min(len(_MESH_CLOSE) - 1, len(buf))
+    window = (bytes(buf[-overlap:]) if overlap else b'') + raw
+    rel = window.find(_MESH_CLOSE)
+    if rel == -1:
+        buf += normalizer.feed(raw)
+        return True
+    close_in_raw = rel - overlap
+    if close_in_raw < 0:
+        tag_end = rel + len(_MESH_CLOSE) - overlap
+        buf += raw[:tag_end]
+        buf += raw[tag_end:]
+        normalizer.pending_cr = False
+        return False
+    buf += normalizer.feed(raw[:close_in_raw])
+    buf += normalizer.finish()
+    buf += raw[close_in_raw:]
+    normalizer.pending_cr = False
+    return False
+
+
+def _partial_tag_len(buf: bytearray, tag: bytes) -> int:
+    limit = min(len(buf), len(tag) - 1)
+    if not limit:
+        return 0
+    tail = bytes(buf[-limit:])
+    for size in range(limit, 0, -1):
+        piece = tail[-size:]
+        if tag.startswith(piece):
+            return size
+    return 0
+
+
+def _take_ws_tag(buf: bytearray, tag: bytes, eof: bool):
+    idx = buf.find(tag)
+    lt = buf.find(b'<')
+    if idx != -1 and lt == idx:
+        ws = bytes(buf[:idx])
+        if not _WS_ONLY_RE.fullmatch(ws):
+            return 'bad', b'', 0
+        return 'ok', ws, idx + len(tag)
+    if lt != -1:
+        if not _WS_ONLY_RE.fullmatch(bytes(buf[:lt])):
+            return 'bad', b'', 0
+        tail = bytes(buf[lt:])
+        if not eof and len(tail) < len(tag) and tag.startswith(tail) and len(buf) <= _CANONICAL_CARRY_MAX:
+            return 'need', b'', 0
+        return 'bad', b'', 0
+    if not _WS_ONLY_RE.fullmatch(bytes(buf)):
+        return 'bad', b'', 0
+    if eof or len(buf) > _CANONICAL_CARRY_MAX:
+        return 'bad', b'', 0
+    return 'need', b'', 0
+
+
+def _analyze_run(block: bytes, kind: str, extract_only: bool = False):
+    """One ``/>``-terminated run of canonical vertex or triangle elements, or None.
+
+    ``extract_only`` skips the grammar checks the counting pass already made.
+    Uniform files validate each distinct inter-element gap once: the hot path
+    is a single ``_parse_block_gap``, not one regex per triangle.
+    """
+    if kind == 'v':
+        opener = b'<vertex x='
+        sep_a, sep_b = b' y=', b' z='
+        allowed = b'0123456789.-+eE'
+        limit = None
+    else:
+        opener = b'<triangle v1='
+        sep_a, sep_b = b' v2=', b' v3='
+        allowed = b'0123456789'
+        limit = 10
+    if not block.endswith(b'/>') or (not extract_only and b"'" in block):
+        return None
+    parts = block.split(b'"')
+    if len(parts) < 7 or (len(parts) - 1) % 6 != 0:
+        return None
+    count = (len(parts) - 1) // 6
+    if extract_only:
+        return {
+            'n': count, 'vals': parts[1::2], 'leading': b'', 'opener': opener,
+            'tail_pre': b'', 'raw_gap': None, 'force_nonuniform': False,
+        }
+    if not parts[0].endswith(opener):
+        return None
+    leading = parts[0][:-len(opener)]
+    if not _WS_ONLY_RE.fullmatch(leading):
+        return None
+    pre, sep, post = parts[-1].partition(b'/>')
+    if not sep or post or not _WS_ONLY_RE.fullmatch(pre):
+        return None
+    for index in range(count):
+        base = index * 6
+        if parts[base + 2] != sep_a or parts[base + 4] != sep_b:
+            return None
+    raw_gap = None
+    force_nonuniform = False
+    if count > 1:
+        first_gap = None
+        for index in range(count - 1):
+            gap = parts[index * 6 + 6]
+            if first_gap is None:
+                first_gap = gap
+                if _parse_block_gap(gap, opener) is None:
+                    return None
+            elif gap != first_gap:
+                force_nonuniform = True
+                if _parse_block_gap(gap, opener) is None:
+                    return None
+        if not force_nonuniform:
+            raw_gap = first_gap
+    vals = parts[1::2]
+    if limit is not None:
+        for value in vals:
+            if len(value) > limit:
                 return None
-
-    try:
-        root = ET.fromstring(skeleton)
-    except ET.ParseError:
+    joined = b'\n'.join(vals)
+    if not joined or joined.startswith(b'\n') or joined.endswith(b'\n') or b'\n\n' in joined:
         return None
+    if joined.translate(None, allowed + b'\n'):
+        return None
+    return {
+        'n': count, 'leading': leading, 'vals': vals, 'opener': opener, 'tail_pre': pre,
+        'raw_gap': raw_gap, 'force_nonuniform': force_nonuniform,
+    }
+
+
+def _note_raw_gap(acc: _MeshParts, kind: str, raw_gap: bytes, opener: bytes) -> bool:
+    """Record one full inter-element gap. Raw bytes decide uniformity, like ``set(gaps)``."""
+    mid = _parse_block_gap(raw_gap, opener)
+    if mid is None:
+        return False
+    if kind == 'v':
+        if not acc.v_have:
+            acc.v_mid = mid
+            acc.v_raw = raw_gap
+            acc.v_have = True
+        elif raw_gap != acc.v_raw:
+            acc.v_uniform = False
+    elif not acc.t_have:
+        acc.t_mid = mid
+        acc.t_raw = raw_gap
+        acc.t_have = True
+    elif raw_gap != acc.t_raw:
+        acc.t_uniform = False
+    return True
+
+
+def _track_layout(acc: _MeshParts, info, kind: str) -> bool:
+    """Stitch within-run gaps to the gap that crosses a chunk cut (the ``/>`` we split on)."""
+    opener = info['opener']
+    if kind == 'v':
+        seen = acc.n_verts
+        pending = acc.v_pending_pre
+    else:
+        seen = acc.n_tris
+        pending = acc.t_pending_pre
+    if seen:
+        cross = pending + b'/>' + info['leading'] + opener
+        if not _note_raw_gap(acc, kind, cross, opener):
+            return False
+    elif kind == 'v':
+        acc.verts_text = info['leading']
+    else:
+        acc.tris_text = info['leading']
+    if info['force_nonuniform']:
+        if kind == 'v':
+            acc.v_uniform = False
+        else:
+            acc.t_uniform = False
+    elif info['raw_gap'] is not None and not _note_raw_gap(acc, kind, info['raw_gap'], opener):
+        return False
+    if kind == 'v':
+        acc.v_pending_pre = info['tail_pre']
+    else:
+        acc.t_pending_pre = info['tail_pre']
+    return True
+
+
+def _store_values(target, kind: str, vals) -> bool:
+    count = len(vals) // 3
+    joined = b'\n'.join(vals)
+    try:
+        text = joined.decode('ascii')
+    except UnicodeDecodeError:
+        return False
+    if kind == 'v':
+        try:
+            parsed = np.fromstring(text + '\n0', dtype=np.float64, sep='\n')
+        except ValueError:
+            return False
+        if len(parsed) != len(vals) + 1:
+            return False
+        off = target[2]
+        target[0][off:off + count] = parsed[:-1].reshape((count, 3))
+        target[2] = off + count
+        return True
+    try:
+        parsed = np.fromstring(text + '\n0', dtype=np.int64, sep='\n')
+    except ValueError:
+        return False
+    if len(parsed) != len(vals) + 1:
+        return False
+    body = parsed[:-1]
+    if body.size and (int(body.min()) < 0 or int(body.max()) > 2_147_483_647):
+        return False
+    off = target[3]
+    target[1][off:off + count] = body.reshape((count, 3))
+    target[3] = off + count
+    return True
+
+
+def _accept_run(acc: _MeshParts, info, kind: str, target, filling: bool = False) -> bool:
+    if not filling and not _track_layout(acc, info, kind):
+        return False
+    if target is not None and not _store_values(target, kind, info['vals']):
+        return False
+    if kind == 'v':
+        acc.n_verts += info['n']
+    else:
+        acc.n_tris += info['n']
+    return True
+
+
+def _element_cut(buf: bytearray, end_tag: bytes):
+    end_at = buf.find(end_tag)
+    search_end = end_at if end_at != -1 else len(buf)
+    first = buf.find(b'/>', 0, search_end)
+    if first == -1:
+        return end_at, -1
+    cap = search_end
+    bound = max(first + 2, max(1, int(_CANONICAL_CHUNK_BYTES)))
+    if bound < cap:
+        cap = bound
+    return end_at, buf.rfind(b'/>', 0, cap)
+
+
+def _canonical_mesh_order(root):
+    """``(object ids in mesh order, skeleton element count)`` or None.
+
+    The same walk ``_parse_canonical_buffer`` uses: one mesh per direct
+    object child of ``resources``, core tags only.
+    """
     if root.tag != _CORE + 'model':
         return None
-
     object_ids = set()
     obj_mesh_counts = {}
     mesh_order = []
@@ -233,8 +553,357 @@ def _parse_canonical_member(data, want_triangles=True):
                 return False
         return True
 
-    if not walk(root, None, None) or len(mesh_order) != len(bodies):
+    if not walk(root, None, None):
         return None
+    return mesh_order, element_total
+
+
+def _layout_of(acc: _MeshParts):
+    if not (acc.v_uniform and acc.t_uniform):
+        return None
+    try:
+        return (
+            acc.mesh_text.decode('ascii'), acc.verts_text.decode('ascii'), acc.verts_tail.decode('ascii'),
+            (acc.v_mid if acc.v_have else b'').decode('ascii'), acc.v_tail.decode('ascii'),
+            acc.tris_text.decode('ascii'), acc.tris_tail.decode('ascii'),
+            (acc.t_mid if acc.t_have else b'').decode('ascii'), acc.t_tail.decode('ascii'),
+        )
+    except UnicodeDecodeError:
+        return None
+
+
+def _bind_chunked_meshes(skeleton: bytes, meshes: list):
+    if b'xmlns:' in skeleton:
+        for _pfx, quoted_a, quoted_b in _XMLNS_PREFIX_RE.findall(skeleton):
+            if (quoted_a or quoted_b) == _CORE_URI_BYTES:
+                return None
+    try:
+        root = ET.fromstring(skeleton)
+    except ET.ParseError:
+        return None
+    ordered = _canonical_mesh_order(root)
+    if ordered is None or len(ordered[0]) != len(meshes):
+        return None
+    mesh_order, element_total = ordered
+    vertex_total = face_total = 0
+    specs = []
+    for oid, acc in zip(mesh_order, meshes, strict=True):
+        if acc.n_verts < 1 or acc.n_tris < 1:
+            return None
+        element_total += 2 + acc.n_verts + acc.n_tris
+        if element_total > _MAX_ELEMENTS:
+            raise ValueError('3MF XML element count exceeds hard safety ceiling')
+        vertex_total += acc.n_verts
+        if vertex_total > _MAX_VERTICES or (vertex_total + face_total) * 32 > _MAX_SOURCE_BUFFER_BYTES:
+            raise ValueError('3MF source geometry exceeds hard safety ceiling')
+        face_total += acc.n_tris
+        if face_total > _MAX_TRIANGLES or (vertex_total + face_total) * 32 > _MAX_SOURCE_BUFFER_BYTES:
+            raise ValueError('3MF source geometry exceeds hard safety ceiling')
+        layout = _layout_of(acc)
+        if acc.v_uniform and acc.t_uniform and layout is None:
+            return None
+        vertices = np.empty((acc.n_verts, 3), dtype=np.float64)
+        triangles = np.empty((acc.n_tris, 3), dtype=np.int32)
+        specs.append((oid, vertices, triangles, layout))
+    structure = ET.tostring(root, encoding='utf-8', xml_declaration=True)
+    return structure, specs
+
+
+def _close_filled_mesh(target) -> bool:
+    if target[2] != len(target[0]) or target[3] != len(target[1]):
+        return False
+    tris = target[1]
+    if not len(tris):
+        return False
+    lo = int(tris.min())
+    hi = int(tris.max())
+    return lo >= 0 and hi < len(target[0]) and hi <= 2_147_483_647
+
+
+class _Scan:
+    __slots__ = (
+        'skeleton', 'meshes', 'state', 'acc', 'target', 'targets', 'mesh_i', 'normalizing', 'filling',
+    )
+
+    def __init__(self, targets):
+        self.skeleton = bytearray()
+        self.meshes = []
+        self.state = 'seek'
+        self.acc = None
+        self.target = None
+        self.targets = targets
+        self.mesh_i = 0
+        self.normalizing = False
+        self.filling = targets is not None
+
+
+def _pump(ctx: _Scan, buf: bytearray, eof: bool, normalizer: _NewlineNorm):
+    while True:
+        if ctx.state != 'seek':
+            close = buf.find(_MESH_CLOSE)
+            region = buf if close == -1 else buf[:close]
+            if b'<mesh' in region:
+                return None
+        if ctx.state == 'seek':
+            idx = buf.find(b'<mesh>')
+            if idx != -1:
+                ctx.skeleton += buf[:idx]
+                rest = bytes(buf[idx + 6:])
+                del buf[:]
+                ctx.acc = _MeshParts()
+                ctx.meshes.append(ctx.acc)
+                if ctx.targets is None:
+                    ctx.target = None
+                else:
+                    if ctx.mesh_i >= len(ctx.targets):
+                        return None
+                    ctx.target = ctx.targets[ctx.mesh_i]
+                ctx.normalizing = _feed_mesh_bytes(buf, rest, normalizer)
+                ctx.state = 'head'
+                continue
+            hold = 0 if eof else _partial_tag_len(buf, b'<mesh>')
+            if hold and len(buf) > hold:
+                ctx.skeleton += buf[:-hold]
+                del buf[:-hold]
+            if not hold:
+                ctx.skeleton += buf
+                del buf[:]
+            if eof:
+                if buf:
+                    ctx.skeleton += buf
+                    del buf[:]
+                ctx.state = 'done'
+                return 'done'
+            return 'need'
+        if ctx.state == 'head':
+            status, ws, end = _take_ws_tag(buf, b'<vertices>', eof)
+            if status == 'need':
+                return 'need'
+            if status != 'ok':
+                return None
+            ctx.acc.mesh_text = ws
+            del buf[:end]
+            ctx.state = 'verts'
+            continue
+        if ctx.state in ('verts', 'tris'):
+            kind = 'v' if ctx.state == 'verts' else 't'
+            end_tag = b'</vertices>' if kind == 'v' else b'</triangles>'
+            end_at, cut = _element_cut(buf, end_tag)
+            if cut != -1:
+                info = _analyze_run(bytes(buf[:cut + 2]), kind, extract_only=ctx.filling)
+                if info is None or not _accept_run(ctx.acc, info, kind, ctx.target, ctx.filling):
+                    return None
+                del buf[:cut + 2]
+                continue
+            if end_at != -1:
+                if not _WS_ONLY_RE.fullmatch(bytes(buf[:end_at])):
+                    return None
+                if kind == 'v':
+                    ctx.acc.v_tail = bytes(buf[:end_at])
+                    ctx.state = 'between'
+                else:
+                    ctx.acc.t_tail = bytes(buf[:end_at])
+                    ctx.state = 'after'
+                del buf[:end_at + len(end_tag)]
+                continue
+            if eof or len(buf) > _CANONICAL_CARRY_MAX:
+                return None
+            return 'need'
+        if ctx.state == 'between':
+            status, ws, end = _take_ws_tag(buf, b'<triangles>', eof)
+            if status == 'need':
+                return 'need'
+            if status != 'ok':
+                return None
+            ctx.acc.verts_tail = ws
+            del buf[:end]
+            ctx.state = 'tris'
+            continue
+        status, ws, end = _take_ws_tag(buf, _MESH_CLOSE, eof)
+        if status == 'need':
+            return 'need'
+        if status != 'ok':
+            return None
+        ctx.acc.tris_tail = ws
+        del buf[:end]
+        if ctx.target is not None and not _close_filled_mesh(ctx.target):
+            return None
+        ctx.skeleton += b'<mesh/>'
+        ctx.mesh_i += 1
+        ctx.acc = None
+        ctx.target = None
+        ctx.normalizing = False
+        ctx.state = 'seek'
+        continue
+
+
+def _drive(reader: _RewindReader, targets):
+    normalizer = _NewlineNorm()
+    decl = _DeclGate()
+    ctx = _Scan(targets)
+    buf = bytearray()
+    overlap = b''
+    raw = reader.read()
+    if not raw:
+        return None
+    if len(raw) < 3 and raw[:1] in (b'\xef', b'\xfe', b'\xff'):
+        extra = bytearray(raw)
+        while len(extra) < 3:
+            more = reader.read()
+            if not more:
+                break
+            extra += more
+        raw = bytes(extra)
+    if raw.startswith(_BOM):
+        return None
+    while True:
+        eof = not raw
+        if not eof:
+            window = overlap + raw
+            if _window_forbidden(window):
+                return None
+            if decl.done and (b'<?' in raw or (overlap.endswith(b'<') and raw.startswith(b'?'))):
+                return None
+            if not decl.feed(raw):
+                return None
+            overlap = raw[-_OVERLAP:]
+            if ctx.normalizing:
+                ctx.normalizing = _feed_mesh_bytes(buf, raw, normalizer)
+            else:
+                buf += raw
+        elif ctx.normalizing:
+            buf += normalizer.finish()
+            ctx.normalizing = False
+        status = _pump(ctx, buf, eof, normalizer)
+        if status is None:
+            return None
+        if status == 'done':
+            if not ctx.meshes:
+                return None
+            return bytes(ctx.skeleton), ctx.meshes
+        if eof:
+            return None
+        raw = reader.read()
+
+
+def _parse_canonical_chunked(reader: _RewindReader):
+    """Two streaming passes: count and lay out, then fill preallocated arrays.
+
+    Each pass cuts the mesh body on ``/>`` so a chunk boundary inside an
+    element stays in a bounded carry buffer instead of the whole member.
+    """
+    scanned = _drive(reader, None)
+    if scanned is None:
+        return None
+    skeleton, meshes = scanned
+    bound = _bind_chunked_meshes(skeleton, meshes)
+    if bound is None:
+        return None
+    structure, specs = bound
+    if not reader.rewind():
+        return None
+    targets = [[vertices, triangles, 0, 0] for _oid, vertices, triangles, _layout in specs]
+    if _drive(reader, targets) is None:
+        return None
+    tables = {}
+    for (oid, vertices, triangles, layout), target in zip(specs, targets, strict=True):
+        if not _close_filled_mesh(target):
+            return None
+        tables[oid] = MeshTable(vertices, triangles, plain_xml=True, xml_layout=layout)
+    return tables, structure
+
+
+def _parse_canonical_stream(data):
+    return _parse_canonical_chunked(_RewindReader(data))
+
+
+def _stream_is_rewindable(data) -> bool:
+    seekable = getattr(data, 'seekable', None)
+    if not callable(seekable):
+        return False
+    try:
+        return bool(seekable())
+    except (OSError, ValueError):
+        return False
+
+
+def _parse_canonical_member(data, want_triangles=True):
+    """Parse canonical ASCII 3MF mesh payloads without per-tag Expat callbacks (#1779).
+
+    Members up to ``_CANONICAL_BUFFER_MAX_BYTES`` use one split of the buffer.
+    Larger members are parsed in ``/>``-aligned chunks into preallocated
+    vertex and triangle arrays (#2023), which keeps the large-mesh memory
+    contract instead of peaking near 12x the member size. Streamed ZIP
+    members take the chunked path directly.
+
+    Returns ``(tables, structure_bytes)`` identical to Expat ``_parse_member``
+    for plain double-quoted ``<vertex x= y= z=/><triangle v1= v2= v3=/>`` bodies,
+    or ``None`` when any non-canonical construct appears (entities, comments,
+    non-ASCII, single quotes, extra/painted attributes, unexpected elements) so
+    the Expat path decides identically. Safety ceilings still raise ``ValueError``.
+    """
+    if not want_triangles:
+        return None
+    if isinstance(data, (bytes, bytearray, memoryview)):
+        if len(data) <= _CANONICAL_BUFFER_MAX_BYTES:
+            raw = data if isinstance(data, bytes) else bytes(data)
+            return _parse_canonical_buffer(raw)
+        return _parse_canonical_chunked(_RewindReader(data))
+    return None
+
+
+def _parse_canonical_buffer(raw):
+    if b'&' in raw or b'\x00' in raw or b'<!' in raw:
+        return None
+    if raw.startswith(_BOM):
+        return None
+    if b'<?' in raw:
+        stripped = raw.lstrip()
+        if not stripped.startswith(b'<?xml'):
+            return None
+        pi_end = stripped.find(b'?>')
+        if pi_end == -1 or b'<?' in stripped[pi_end + 2:]:
+            return None
+    if any(tok in raw for tok in _PREFIX_MARKS):
+        return None
+    if _NON_BARE_MESH_RE.search(raw):
+        return None
+
+    skeleton_parts = []
+    bodies = []
+    pos = 0
+    while True:
+        start = raw.find(b'<mesh>', pos)
+        if start == -1:
+            break
+        end = raw.find(b'</mesh>', start + 6)
+        if end == -1:
+            return None
+        body = raw[start + 6:end]
+        if b'<mesh' in body:
+            return None
+        skeleton_parts.append(raw[pos:start])
+        skeleton_parts.append(b'<mesh/>')
+        bodies.append(body)
+        pos = end + 7
+    if not bodies:
+        return None
+    skeleton_parts.append(raw[pos:])
+    skeleton = b''.join(skeleton_parts)
+
+    if b'xmlns:' in skeleton:
+        for _pfx, quoted_a, quoted_b in _XMLNS_PREFIX_RE.findall(skeleton):
+            if (quoted_a or quoted_b) == _CORE_URI_BYTES:
+                return None
+
+    try:
+        root = ET.fromstring(skeleton)
+    except ET.ParseError:
+        return None
+    ordered = _canonical_mesh_order(root)
+    if ordered is None or len(ordered[0]) != len(bodies):
+        return None
+    mesh_order, element_total = ordered
 
     tables = {}
     vertex_total = face_total = 0
@@ -362,12 +1031,24 @@ def _parse_canonical_member(data, want_triangles=True):
 
     return tables, ET.tostring(root, encoding='utf-8', xml_declaration=True)
 
+
+
 def _parse_member(data, want_triangles=True):
     """Parse a byte string or readable stream; never retain mesh XML nodes."""
     if want_triangles and isinstance(data, (bytes, bytearray, memoryview)):
         canonical = _parse_canonical_member(data, want_triangles=want_triangles)
         if canonical is not None:
             return canonical
+    elif want_triangles and hasattr(data, 'read') and _stream_is_rewindable(data):
+        # Chunked fast path for a seekable ZIP member. A decline rewinds so
+        # Expat still sees the member; a non-seekable stream never enters here.
+        canonical = _parse_canonical_stream(data)
+        if canonical is not None:
+            return canonical
+        try:
+            data.seek(0)
+        except (OSError, AttributeError, ValueError):
+            return None
     tables = {}
     root = None
     # (Clark tag, Element-or-None). Mesh descendants deliberately have no ET node.
@@ -834,7 +1515,9 @@ def bounds_and_volume(triangles):
 
 _TABLE_CACHE = {}
 _TABLE_CACHE_LOCK = threading.Lock()
-_ARCHIVE_READ_MAX_BYTES = _CANONICAL_MAX_BYTES  # larger members stream through Expat
+# Do not slurp a large member into the decode cache. archive_tables streams
+# it through the chunked canonical parser (or Expat, if that declines).
+_ARCHIVE_READ_MAX_BYTES = _CANONICAL_BUFFER_MAX_BYTES
 
 
 def archive_tables(archive, name):

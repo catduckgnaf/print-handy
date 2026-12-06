@@ -43,6 +43,7 @@ def test_large_mesh_streams_successfully(tmp_path):
     finally:
         tracemalloc.stop()
     assert len(tables['1'].triangles) == count
+    assert tables['1'].plain_xml is True
     assert tables['1'].triangles.nbytes == count * 12
     assert len(structure) < 1024
     assert peak < 64 * limits.MIB

@@ -254,16 +254,175 @@ def test_nested_inventory_scope_reuses_check_source_and_parse_across_slice(tmp_p
     assert len(parses) == 1
 
 
-def test_members_above_the_canonical_cap_stream_through_expat(tmp_path, monkeypatch):
-    # The whole-buffer fast parse peaks near 12x the member size, so members
-    # above the cap keep the streaming Expat path and its memory contract
-    # (tests/test_intake_resources.py::test_large_mesh_streams_successfully).
+def test_members_above_the_buffer_cap_use_the_chunked_fast_path(tmp_path, monkeypatch):
+    """Members too big for one ``bytes.split`` still take the canonical fast path (#2023).
+
+    The whole-buffer split peaks near 12x the member, so anything larger is cut
+    on ``/>`` into a bounded carry and filled into preallocated arrays.
+    ``archive_tables`` keeps streaming those members (it does not slurp them).
+    """
     src = _write_3mf(tmp_path / 'box.3mf')
     with zipfile.ZipFile(src) as archive:
         raw = archive.read('3D/3dmodel.model')
-    assert mesh_fast._parse_canonical_member(raw) is not None
-    monkeypatch.setattr(mesh_fast, '_CANONICAL_MAX_BYTES', len(raw) - 1)
-    assert mesh_fast._parse_canonical_member(raw) is None
-    tables, _struct = mesh_fast._parse_member(raw)  # Expat still parses it
-    assert len(tables['1'].triangles) == len(BOX_F)
+    monkeypatch.setattr(mesh_fast, '_CANONICAL_BUFFER_MAX_BYTES', len(raw) - 1)
+    monkeypatch.setattr(mesh_fast, '_CANONICAL_CHUNK_BYTES', 8)  # cuts inside elements
+    fast = mesh_fast._parse_canonical_member(raw)
+    assert fast is not None and fast[0]['1'].plain_xml is True
+    buffered = mesh_fast._parse_canonical_buffer(raw)
+    assert fast[0]['1'].xml_layout == buffered[0]['1'].xml_layout
+    monkeypatch.setattr(mesh_fast, '_parse_canonical_member', lambda *a, **kw: None)
+    monkeypatch.setattr(mesh_fast, '_parse_canonical_stream', lambda *a, **kw: None)
+    expat_res = mesh_fast._parse_member(raw)
+    assert fast[1] == expat_res[1]
+    assert fast[0]['1'] == expat_res[0]['1']
     assert mesh_fast._ARCHIVE_READ_MAX_BYTES <= 4 * 1024 * 1024
+
+
+def _elementtree_meshes(raw):
+    root = ET.fromstring(raw)
+    found = {}
+    for obj in root.findall(f'{{{NS}}}resources/{{{NS}}}object'):
+        verts = [
+            (float(v.get('x')), float(v.get('y')), float(v.get('z')))
+            for v in obj.findall(f'.//{{{NS}}}vertex')
+        ]
+        tris = [
+            (int(t.get('v1')), int(t.get('v2')), int(t.get('v3')))
+            for t in obj.findall(f'.//{{{NS}}}triangle')
+        ]
+        found[obj.get('id')] = (verts, tris)
+    return found
+
+
+def _multi_mesh_xml(*, crlf=False, spaced=False):
+    nl = '\r\n' if crlf else '\n'
+    slash = ' ' if spaced else ''
+    bodies = []
+    for oid, z in (('1', '0'), ('2', '1.5')):
+        verts = ''.join(
+            f'{nl}     <vertex x="{i}" y="{z}" z="0"{slash}/>'
+            for i in range(3)
+        )
+        tris = f'{nl}     <triangle v1="0" v2="1" v3="2"{slash}/>'
+        # Object 2's later triangles use a different raw gap (indent, and no
+        # space before the slash), so uniformity has to survive a chunk cut
+        # that splits ``/>`` from the whitespace on either side of it.
+        if oid == '2':
+            tris += f'{nl}<triangle v1="2" v2="1" v3="0"/>'
+            if spaced:
+                tris += f'{nl}  <triangle v1="0" v2="2" v3="1"/>'
+        bodies.append(
+            f'  <object id="{oid}" type="model">{nl}'
+            f'   <mesh>{nl}'
+            f'    <vertices>{verts}{nl}    </vertices>{nl}'
+            f'    <triangles>{tris}{nl}    </triangles>{nl}'
+            f'   </mesh>{nl}'
+            f'  </object>'
+        )
+    return (
+        f'<?xml version="1.0" encoding="UTF-8"?>{nl}'
+        f'<model unit="millimeter" xmlns="{NS}">{nl}'
+        f' <resources>{nl}{nl.join(bodies)}{nl} </resources>{nl}'
+        f' <build><item objectid="1"/>{nl}<item objectid="2"/></build>{nl}'
+        f'</model>{nl}'
+    ).encode()
+
+
+@pytest.mark.parametrize('chunk', [1, 7, 64])
+@pytest.mark.parametrize('crlf', [False, True])
+def test_chunked_parse_matches_expat_and_elementtree_across_cuts(tmp_path, monkeypatch, chunk, crlf):
+    """Chunk cuts that land inside elements, plus CRLF, stay identical to Expat and ElementTree."""
+    src = _write_3mf(tmp_path / 'box.3mf', crlf=crlf)
+    with zipfile.ZipFile(src) as archive:
+        raw = archive.read('3D/3dmodel.model')
+    monkeypatch.setattr(mesh_fast, '_CANONICAL_BUFFER_MAX_BYTES', 0)
+    monkeypatch.setattr(mesh_fast, '_CANONICAL_CHUNK_BYTES', chunk)
+    fast = mesh_fast._parse_member(raw)
+    assert fast is not None and fast[0]['1'].plain_xml is True
+    monkeypatch.setattr(mesh_fast, '_parse_canonical_member', lambda *a, **kw: None)
+    monkeypatch.setattr(mesh_fast, '_parse_canonical_stream', lambda *a, **kw: None)
+    expat_res = mesh_fast._parse_member(raw)
+    assert fast[1] == expat_res[1]
+    assert fast[0]['1'] == expat_res[0]['1']
+    et = _elementtree_meshes(raw)['1']
+    assert [tuple(point) for point in fast[0]['1'].vertices.tolist()] == et[0]
+    assert [tuple(map(int, face)) for face in fast[0]['1'].triangles.tolist()] == et[1]
+
+
+def test_chunked_multi_mesh_crlf_and_uneven_gaps_match_expat_and_elementtree(monkeypatch):
+    raw = _multi_mesh_xml(crlf=True, spaced=True)
+    monkeypatch.setattr(mesh_fast, '_CANONICAL_BUFFER_MAX_BYTES', 0)
+    monkeypatch.setattr(mesh_fast, '_CANONICAL_CHUNK_BYTES', 3)
+    fast = mesh_fast._parse_member(raw)
+    assert fast is not None and set(fast[0]) == {'1', '2'}
+    buffered = mesh_fast._parse_canonical_buffer(raw)
+    assert fast[1] == buffered[1]
+    for oid in ('1', '2'):
+        assert fast[0][oid] == buffered[0][oid]
+        assert fast[0][oid].xml_layout == buffered[0][oid].xml_layout
+    assert fast[0]['1'].xml_layout is not None
+    assert fast[0]['2'].xml_layout is None
+    monkeypatch.setattr(mesh_fast, '_parse_canonical_member', lambda *a, **kw: None)
+    monkeypatch.setattr(mesh_fast, '_parse_canonical_stream', lambda *a, **kw: None)
+    expat_res = mesh_fast._parse_member(raw)
+    assert fast[1] == expat_res[1]
+    assert fast[0]['1'] == expat_res[0]['1'] and fast[0]['2'] == expat_res[0]['2']
+    et = _elementtree_meshes(raw)
+    for oid in ('1', '2'):
+        assert [tuple(point) for point in fast[0][oid].vertices.tolist()] == et[oid][0]
+        assert [tuple(map(int, face)) for face in fast[0][oid].triangles.tolist()] == et[oid][1]
+
+
+def test_chunked_export_matches_elementtree_bytes(tmp_path, monkeypatch):
+    src = _write_3mf(tmp_path / 'src.3mf', crlf=True)
+    monkeypatch.setattr(mesh_fast, '_CANONICAL_BUFFER_MAX_BYTES', 0)
+    monkeypatch.setattr(mesh_fast, '_CANONICAL_CHUNK_BYTES', 5)
+    out_fast = tmp_path / 'fast.3mf'
+    out_slow = tmp_path / 'slow.3mf'
+    color_geometry.export_volume_plate(src, out_fast)
+    monkeypatch.setattr(mesh_fast, 'archive_tables', lambda z, n: (z.read(n), None))
+    color_geometry.export_volume_plate(src, out_slow)
+    with zipfile.ZipFile(out_fast) as fast, zipfile.ZipFile(out_slow) as slow:
+        assert fast.read('3D/3dmodel.model') == slow.read('3D/3dmodel.model')
+
+
+def test_painted_stream_declines_chunked_path_for_expat(tmp_path, monkeypatch):
+    src = _write_3mf(tmp_path / 'painted.3mf', tri_extra=' paint_color="4"')
+    monkeypatch.setattr(mesh_fast, '_ARCHIVE_READ_MAX_BYTES', 0)
+    monkeypatch.setattr(mesh_fast, '_CANONICAL_CHUNK_BYTES', 6)
+    with zipfile.ZipFile(src) as archive:
+        _structure, tables = mesh_fast.archive_tables(archive, '3D/3dmodel.model')
+    assert tables['1'].plain_xml is False
+    assert len(tables['1'].triangles) == len(BOX_F)
+
+
+def test_chunked_parser_raises_the_geometry_ceiling(tmp_path, monkeypatch):
+    src = _write_3mf(tmp_path / 'box.3mf')
+    with zipfile.ZipFile(src) as archive:
+        raw = archive.read('3D/3dmodel.model')
+    monkeypatch.setattr(mesh_fast, '_CANONICAL_BUFFER_MAX_BYTES', 0)
+    monkeypatch.setattr(mesh_fast, '_CANONICAL_CHUNK_BYTES', 9)
+    monkeypatch.setattr(mesh_fast, '_MAX_TRIANGLES', 3)
+    with pytest.raises(ValueError, match='safety ceiling'):
+        mesh_fast._parse_canonical_member(raw)
+
+
+def test_nonseekable_stream_stays_on_expat():
+    class _Once:
+        def __init__(self, payload):
+            self._payload = payload
+            self._pos = 0
+
+        def read(self, n=-1):
+            if self._pos >= len(self._payload):
+                return b''
+            if n is None or n < 0:
+                n = len(self._payload) - self._pos
+            chunk = self._payload[self._pos:self._pos + n]
+            self._pos += len(chunk)
+            return chunk
+
+    raw = _multi_mesh_xml()
+    parsed = mesh_fast._parse_member(_Once(raw))
+    assert parsed is not None and parsed[0]['1'].plain_xml is False
+    assert len(parsed[0]['2'].triangles) == 2
