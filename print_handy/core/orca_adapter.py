@@ -1578,8 +1578,6 @@ def apply_supports_decision(process, supports, painted, first_layer=False):
     return changed, notes
 
 
-@painted_geometry.decode_scoped
-@source_colors.inventory_scope()
 def _validate_slice_decisions(manifest, color_decisions, state, resolve, *, object_ids=None):
     """Validate slice color decisions, scoping to selected plates/objects when ``object_ids`` is given."""
     from .color_geometry import _narrow_manifest_for_objects
@@ -1615,6 +1613,8 @@ def _validate_slice_decisions(manifest, color_decisions, state, resolve, *, obje
     return validate_decisions(manifest, color_decisions, state, resolve)
 
 
+@painted_geometry.decode_scoped
+@source_colors.inventory_scope()
 def slice_model(source, folder, state, brim=None, first_layer=False, color_decisions=None, preserve_layout=False, filament_slot=None, item_shifts=None, fit_by_object=None, copies=None, scale=None, rotation=None, supports=None, object_ids=None, adapter=None, brim_policy=None, edits=None, towerless=False):
     _slice_started = time.monotonic()
     _slicer_runs = []  # elapsed seconds of each slicer subprocess, for the provenance timing split (#952)

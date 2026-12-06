@@ -307,12 +307,13 @@ def test_phase6_verified_artifact_hash_real_orca(phase6_env):
         assert stored_hash == digest
     text = gcode.read_text(errors="replace")
     assert "OrcaSlicer" in text
+    prov = job.get("provenance") or ((job.get("artifacts") or [{}])[0].get("provenance") or {})
+    tool_mapping = job.get("tool_mapping") or prov.get("tool_mapping") or {}
     tool_slots = {
         int(str(tool).lstrip("T")): int(slot)
-        for tool, slot in (job.get("tool_mapping") or {}).items()
+        for tool, slot in tool_mapping.items()
     }
-    assert tool_slots, f"expected non-empty tool_mapping in job: {sorted(job)}"
-    prov = job.get("provenance") or ((job.get("artifacts") or [{}])[0].get("provenance") or {})
+    assert tool_slots, f"expected non-empty tool_mapping in job/provenance: {sorted(job)} / {sorted(prov)}"
     filament_paths = [
         p for p in (prov.get("config_sha256") or {})
         if Path(p).is_file() and "filament" in Path(p).name.lower()
