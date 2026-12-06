@@ -10,12 +10,14 @@ import hashlib
 import json
 import os
 import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace as S
 
 import pytest
 
-from print_handy import diagnostics, settings
+from print_handy import diagnostics, printers, settings
 from print_handy.core import link_intake, orca_adapter, prepared_intake, printer_state, slice_failure, slice_guard
 from print_handy.core.prompts import gateway as prompts_gateway
 from print_handy.core.slice_refusal import SliceRefusal
@@ -42,8 +44,61 @@ LINK_URL = "https://makerworld.com/en/models/900101-phase6-fixture#profileId-900
 SINGLE_LINK_URL = "https://makerworld.com/en/models/900102-phase6-single#profileId-900203"
 
 
-def _ad5x_state():
-    return copy.deepcopy(json.loads(STATE_FIXTURE.read_text(encoding="utf-8")))
+def _ad5x_state(moonraker_url=None):
+    st = copy.deepcopy(json.loads(STATE_FIXTURE.read_text(encoding="utf-8")))
+    if moonraker_url:
+        st["moonraker_url"] = moonraker_url
+    return st
+
+
+def _start_stub_moonraker():
+    """Local loopback Moonraker HTTP stub so heavy_worker verify_gcode passes offline."""
+
+    class _Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_GET(self):  # noqa: N802
+            if self.path.startswith("/printer/objects/query?configfile=settings"):
+                code, body = 200, {
+                    "result": {
+                        "status": {
+                            "configfile": {
+                                "settings": {
+                                    "extruder": {"nozzle_diameter": 0.4},
+                                    "probe": {"z_offset": 0.025},
+                                }
+                            }
+                        }
+                    }
+                }
+            elif self.path.startswith("/printer/objects/query?save_variables"):
+                code, body = 200, {
+                    "result": {
+                        "status": {
+                            "save_variables": {
+                                "variables": {"display_off": 0, "use_trash_on_print": 1}
+                            }
+                        }
+                    }
+                }
+            elif self.path.startswith("/server/files/config/Adventurer5M.json"):
+                code, body = 200, {"leftExtruderOffset": {"zProbeOffset": 0.025}}
+            elif self.path.startswith("/server/spoolman/spool_id"):
+                code, body = 200, {"result": {"spool_id": 10}}
+            else:
+                code, body = 404, {"error": "not found"}
+            raw = json.dumps(body).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, f"http://127.0.0.1:{server.server_address[1]}"
 
 
 def _build_two_plate_two_color_3mf(path):
@@ -147,37 +202,56 @@ def phase6_env(monkeypatch):
             "downloaded_file": str(single_src),
         }), encoding="utf-8")
 
-        state_home = root / "state_home"
-        hw = state_home / "state" / "printers" / "flashforge-ad5x" / "printer_hardware.json"
-        hw.parent.mkdir(parents=True, exist_ok=True)
-        hw.write_text(STATE_FIXTURE.read_text(encoding="utf-8"), encoding="utf-8")
-        monkeypatch.setenv("PRINT_HANDY__PATHS__STATE_HOME", str(state_home))
-        monkeypatch.setattr(printer_state, "STATE_ROOT", state_home / "state")
-        monkeypatch.setattr(
-            runtime_config,
-            "_override",
-            settings.load(local=False, environ={"PRINT_HANDY__PATHS__STATE_HOME": str(state_home)}),
-        )
-        setattr_bound(monkeypatch, jobs_common, "ARCHIVE", archive)
-        monkeypatch.setattr(print_summary, "ARCHIVE", archive)
-        monkeypatch.setattr(runtime_config, "cache_dir", lambda: cache)
-        monkeypatch.setattr(printer_state, "load", lambda *_a, **_k: _ad5x_state())
-        monkeypatch.setattr(printer_state, "check", lambda *_a, **_k: (True, [], {}))
-        monkeypatch.setattr(orca_adapter, "orca_plate_capacity", lambda *_a, **_k: 2)
+        moonraker_server, moonraker_url = _start_stub_moonraker()
+        try:
+            state_home = root / "state_home"
+            hw = state_home / "state" / "printers" / "flashforge-ad5x" / "printer_hardware.json"
+            hw.parent.mkdir(parents=True, exist_ok=True)
+            hw.write_text(json.dumps(_ad5x_state(moonraker_url)), encoding="utf-8")
+            monkeypatch.setenv("PRINT_HANDY__PATHS__STATE_HOME", str(state_home))
+            monkeypatch.setenv("PRINT_HANDY__SERVICES__MOONRAKER_URL", moonraker_url)
+            monkeypatch.setattr(printer_state, "STATE_ROOT", state_home / "state")
+            monkeypatch.setattr(
+                runtime_config,
+                "_override",
+                settings.load(
+                    local=False,
+                    environ={
+                        "PRINT_HANDY__PATHS__STATE_HOME": str(state_home),
+                        "PRINT_HANDY__SERVICES__MOONRAKER_URL": moonraker_url,
+                    },
+                ),
+            )
+            setattr_bound(monkeypatch, jobs_common, "ARCHIVE", archive)
+            monkeypatch.setattr(print_summary, "ARCHIVE", archive)
+            monkeypatch.setattr(runtime_config, "cache_dir", lambda: cache)
+            monkeypatch.setattr(printer_state, "load", lambda *_a, **_k: _ad5x_state(moonraker_url))
+            monkeypatch.setattr(printer_state, "check", lambda *_a, **_k: (True, [], {}))
+            monkeypatch.setattr(orca_adapter, "orca_plate_capacity", lambda *_a, **_k: 2)
 
-        def _forbid_network(*_a, **_k):
-            raise AssertionError("cached MakerWorld replay must make zero network calls")
+            def _forbid_network(*_a, **_k):
+                raise AssertionError("cached MakerWorld replay must make zero network calls")
 
-        monkeypatch.setattr(jobs_sources, "request_json", _forbid_network)
+            monkeypatch.setattr(jobs_sources, "request_json", _forbid_network)
 
-        starts = []
+            starts = []
 
-        async def _stub_start(target):
-            starts.append(target)
-            return False, "REFUSED: offline phase6 test stub. Nothing uploaded or started."
+            async def _stub_start(target):
+                starts.append(target)
+                return False, "REFUSED: offline phase6 test stub. Nothing uploaded or started."
 
-        monkeypatch.setattr(print_next, "start", _stub_start)
-        yield S(root=root, archive=archive, receipts=receipts, src=src, starts=starts)
+            monkeypatch.setattr(print_next, "start", _stub_start)
+            yield S(
+                root=root,
+                archive=archive,
+                receipts=receipts,
+                src=src,
+                starts=starts,
+                moonraker_url=moonraker_url,
+            )
+        finally:
+            moonraker_server.shutdown()
+            moonraker_server.server_close()
 
 
 def _run_cached_link(
@@ -192,7 +266,7 @@ def _run_cached_link(
         message_id=mid,
         text=link_url + text_suffix,
     )
-    asyncio.run(prepared_intake.prepare_link(event, adapter, _ad5x_state(), target_receipts, timeout=1))
+    asyncio.run(prepared_intake.prepare_link(event, adapter, _ad5x_state(phase6_env.moonraker_url), target_receipts, timeout=1))
     receipt = json.loads(next(target_receipts.glob("*.json")).read_text(encoding="utf-8"))
     job = json.loads(Path(receipt["job_json"]).read_text(encoding="utf-8"))
     return adapter, receipt, job
@@ -233,7 +307,27 @@ def test_phase6_verified_artifact_hash_real_orca(phase6_env):
         assert stored_hash == digest
     text = gcode.read_text(errors="replace")
     assert "OrcaSlicer" in text
-    assert slice_guard.post_slice(gcode).errors == []
+    tool_slots = {
+        int(str(tool).lstrip("T")): int(slot)
+        for tool, slot in (job.get("tool_mapping") or {}).items()
+    }
+    assert tool_slots, f"expected non-empty tool_mapping in job: {sorted(job)}"
+    prov = job.get("provenance") or ((job.get("artifacts") or [{}])[0].get("provenance") or {})
+    filament_paths = [
+        p for p in (prov.get("config_sha256") or {})
+        if Path(p).is_file() and "filament" in Path(p).name.lower()
+    ]
+    printer = printers.get("flashforge.ad5x")
+    post = slice_guard.post_slice(
+        gcode,
+        tool_slots=tool_slots,
+        filament_slots=int(printer.slot_count),
+        templates=printer.templates_dir(),
+        profile_paths=filament_paths,
+        envelope=printer.motion_envelope_mm,
+    )
+    assert post.status != "blocked", post.blocked
+    assert post.blocked == []
 
 
 def test_phase6_forced_refusal_exact_failure_facts(phase6_env):
