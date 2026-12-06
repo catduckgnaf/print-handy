@@ -15,7 +15,7 @@ from types import SimpleNamespace as S
 
 import pytest
 
-from print_handy import settings
+from print_handy import diagnostics, settings
 from print_handy.core import link_intake, orca_adapter, prepared_intake, printer_state, slice_failure, slice_guard
 from print_handy.core.prompts import gateway as prompts_gateway
 from print_handy.core.slice_refusal import SliceRefusal
@@ -23,8 +23,9 @@ from print_handy.intake import fit_flow as intake_fit_flow
 from print_handy.jobs import common as jobs_common
 from print_handy.jobs import slice as jobs_slice
 from print_handy.jobs import sources as jobs_sources
+from print_handy.launch import gates as launch_gates
 from print_handy.runtime import _config as runtime_config
-from print_handy.runtime import print_next
+from print_handy.runtime import discord_print_summary as print_summary, print_next
 from tests.bound_names import setattr_bound
 from tests.corpus.make_models import box, write_3mf
 
@@ -38,6 +39,7 @@ ROOT = Path(__file__).resolve().parents[2]
 WORK = settings.ROOT / ".slicer-work"
 STATE_FIXTURE = ROOT / "tests" / "pipeline" / "fixtures" / "printer_hardware.json"
 LINK_URL = "https://makerworld.com/en/models/900101-phase6-fixture#profileId-900201"
+SINGLE_LINK_URL = "https://makerworld.com/en/models/900102-phase6-single#profileId-900203"
 
 
 def _ad5x_state():
@@ -59,6 +61,17 @@ def _build_two_plate_two_color_3mf(path):
     return Path(path)
 
 
+def _build_single_plate_single_color_3mf(path):
+    """Build a redistributable CC0 1-plate, 1-color 3MF fixture for copy-count & approval tests."""
+    write_3mf(
+        path,
+        shapes=[("SingleBox", 1, box(20, 20, 8), (50, 50))],
+        plates=[("Plate 1", [0])],
+        palette=[("#FFFFFF", "PLA")],
+    )
+    return Path(path)
+
+
 class _PolicyAdapter:
     """Scripted chat adapter selecting choices by prefix without disabling fit/progress checks."""
 
@@ -69,14 +82,16 @@ class _PolicyAdapter:
         self.message_edits = []
 
     def _pick(self, choices):
-        for prefix in self.rules:
+        for target in self.rules:
             for choice in choices:
-                if choice.startswith(prefix):
+                if choice.startswith(target) or target.casefold() in choice.casefold():
                     return choice
         return choices[-1]
 
     async def send_clarify(self, **kw):
         self.questions.append(kw)
+        if kw["choices"] == ["Stop"]:
+            return S(success=True, message_id=f"q-{len(self.questions)}")
         chosen = self._pick(kw["choices"])
         prompts_gateway().resolve_gateway_clarify(kw["clarify_id"], chosen)
         return S(success=True, message_id=f"q-{len(self.questions)}")
@@ -119,7 +134,21 @@ def phase6_env(monkeypatch):
             "downloaded_file": str(src),
         }), encoding="utf-8")
 
+        single_src = _build_single_plate_single_color_3mf(root / "cached" / "phase6_single.3mf")
+        prior_single = archive / "prior-cached-single" / "JOB.json"
+        prior_single.parent.mkdir(parents=True, exist_ok=True)
+        prior_single.write_text(json.dumps({
+            "site": "makerworld",
+            "model_id": "900102",
+            "slug": "phase6-single",
+            "title": "Phase 6 Single",
+            "sources": [{"instance_id": 900203, "title": "Single-plate single-color profile"}],
+            "selected_source": {"instance_id": 900203, "title": "Single-plate single-color profile"},
+            "downloaded_file": str(single_src),
+        }), encoding="utf-8")
+
         setattr_bound(monkeypatch, jobs_common, "ARCHIVE", archive)
+        monkeypatch.setattr(print_summary, "ARCHIVE", archive)
         monkeypatch.setattr(runtime_config, "cache_dir", lambda: cache)
         monkeypatch.setattr(printer_state, "load", lambda *_a, **_k: _ad5x_state())
         monkeypatch.setattr(printer_state, "check", lambda *_a, **_k: (True, [], {}))
@@ -140,16 +169,17 @@ def phase6_env(monkeypatch):
         yield S(root=root, archive=archive, receipts=receipts, src=src, starts=starts)
 
 
-def _run_cached_link(phase6_env, *, mid, text_suffix=" print plate 1, quantity 2", receipt_dir=None):
+def _run_cached_link(
+    phase6_env, *, mid, text_suffix=" print plate 1", receipt_dir=None, rules=None, link_url=LINK_URL,
+):
     target_receipts = receipt_dir or phase6_env.receipts
     target_receipts.mkdir(parents=True, exist_ok=True)
     # Use defaults: Use these colors -> Slice and Download -> Done, don't print
-    adapter = _PolicyAdapter(["Use these colors", "Slice and Download", "Done, don't print"])
-    # Set adapter.__dict__ picks marker? No — keep real FitStatus; only questions select via rules.
+    adapter = _PolicyAdapter(rules or ["Use these colors", "Same colors as last time", "Slice and Download", "Done, don't print"])
     event = S(
         source=S(chat_id="c1", thread_id=None, user_id="u-owner"),
         message_id=mid,
-        text=LINK_URL + text_suffix,
+        text=link_url + text_suffix,
     )
     asyncio.run(prepared_intake.prepare_link(event, adapter, _ad5x_state(), target_receipts, timeout=1))
     receipt = json.loads(next(target_receipts.glob("*.json")).read_text(encoding="utf-8"))
@@ -197,7 +227,7 @@ def test_phase6_verified_artifact_hash_real_orca(phase6_env):
 
 def test_phase6_forced_refusal_exact_failure_facts(phase6_env):
     """A forced slice refusal reports exact typed failure facts and non-retryable plain cause."""
-    bad = phase6_env.root / "corrupt.3mf"
+    bad = phase6_env.root / "notes.txt"
     bad.write_bytes(b"not a valid 3mf or geometry")
     job_dir = phase6_env.archive / "forced-refusal"
     job_dir.mkdir(parents=True, exist_ok=True)
@@ -210,9 +240,17 @@ def test_phase6_forced_refusal_exact_failure_facts(phase6_env):
     with pytest.raises(SliceRefusal) as caught:
         jobs_slice._slice_job(jp)
     explained = slice_failure.explain(caught.value)
-    assert explained["retryable"] is False
-    assert explained["kind"]
-    assert explained["plain"]
+    rep = slice_failure.report(caught.value)
+    assert caught.value.diagnostic_category == "configuration"
+    assert "only STL/3MF can be sliced" in str(caught.value)
+    assert explained.retryable is False
+    assert explained.stage == "slice"
+    assert explained.category == diagnostics.Category.CONFIGURATION
+    assert explained.plain == caught.value.plain and explained.plain
+    assert explained.next_step == caught.value.next_step and explained.next_step
+    assert rep.retryable is False
+    assert rep.stage == "slice"
+    assert rep.cause == caught.value.plain
 
 
 def test_phase6_progress_timers_stop_after_terminal_and_cancel(monkeypatch):
@@ -269,7 +307,7 @@ def test_phase6_authorization_boundary_requires_owner_approval(phase6_env):
     link_intake._typed_prompts[("c1", "", "u-owner", "p6-owner-key")] = (cid, lambda text: text)
     try:
         assert link_intake.typed_reply(intruder, "Slice and print now") is None
-        assert prompts_gateway().wait_for_response(cid, 0.01) is None
+        assert prompts_gateway().is_open(cid) is True
         assert link_intake.typed_reply(owner, "Slice and print now") == ""
         assert prompts_gateway().wait_for_response(cid, 0.01) == "Slice and print now"
     finally:
@@ -278,13 +316,44 @@ def test_phase6_authorization_boundary_requires_owner_approval(phase6_env):
 
 
 def test_phase6_approval_exact_plates_artifact_stage_and_quantity_scope(phase6_env):
-    """Approval prompt and receipt pin exact selected plate, artifact hash, stage, and quantity."""
-    adapter, receipt, job = _run_cached_link(phase6_env, mid="p6-approval-scope")
+    """Approval flow pins plate, artifact hash, stage, quantity scope, and rejects stale artifacts."""
+    # Per-part multicolor job narrows extra copies to 1 on one plate (#37).
+    adapter_mc, receipt_mc, job_mc = _run_cached_link(
+        phase6_env,
+        mid="p6-scope-mc",
+        receipt_dir=phase6_env.root / "r-mc",
+    )
+    assert job_mc["selected_plates"] == ["1"]
+    assert int(job_mc.get("copies", 1)) == 1
+    assert jobs_slice.copies_supported(job_mc) is False
+    assert any(
+        "Extra copies only work for jobs that print on one plate in one color" in msg
+        for msg in adapter_mc.sent
+    )
+    assert receipt_mc["status"] == "SLICED_NOT_STARTED"
+
+    # 1-plate, 1-color job supports 2 copies and drives "Slice and print now" through approval -> print_next.start.
+    adapter, receipt, job = _run_cached_link(
+        phase6_env,
+        mid="p6-approval-scope",
+        link_url=SINGLE_LINK_URL,
+        text_suffix="",
+        receipt_dir=phase6_env.root / "r-print",
+        rules=["slot 1", "white", "Two copies", "Slice and print now"],
+    )
     ready_q = next(q for q in adapter.questions if q["question"].startswith("Ready to slice"))
     assert "2 copies" in ready_q["question"]
-    assert job["selected_plates"] == ["1"]
     assert int(job["copies"]) == 2
     assert jobs_slice.copies_supported(job) is True
-    assert receipt["status"] == "SLICED_NOT_STARTED"
-    assert Path(job["gcode"]).is_file()
-    assert job["artifact_binding"]["source_sha256"]
+    assert receipt["slice_approval"]["intake_id"] == job["intake_id"]
+    assert receipt["slice_approval"]["source_sha256"] == job["artifact_binding"]["source_sha256"]
+    assert receipt["status"] == "START_REFUSED"
+    assert receipt["bed_clear_approval"]["gcode_sha256"] == job["artifact_binding"]["gcode_sha256"]
+    assert len(phase6_env.starts) == 1
+    assert phase6_env.starts[0]["gcode_sha256"] == job["artifact_binding"]["gcode_sha256"]
+
+    gcode = Path(job["gcode"])
+    assert gcode.is_file()
+    gcode.write_text(gcode.read_text(encoding="utf-8", errors="replace") + "\n; tampered\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="stale color artifact"):
+        launch_gates.require_current_artifact(job, gcode)
