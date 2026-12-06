@@ -361,39 +361,35 @@ def _frustum_tris(x0, x1, y0, y1, z0, bx0, bx1, by0, by1, z1) -> np.ndarray:
     return tris
 
 
-def _union_added_solid(orig_tris: np.ndarray, add_csg: np.ndarray, add_flush: np.ndarray):
-    """Union ``add_csg`` into ``orig_tris`` via OpenSCAD when installed, else append closed flush solid."""
+def _union_added_solid(orig_tris: np.ndarray, add_csg: np.ndarray):
+    """Union ``add_csg`` into ``orig_tris`` via OpenSCAD; refuse when OpenSCAD is absent."""
     import subprocess
     exe = shutil.which('openscad')
-    if exe:
-        with tempfile.TemporaryDirectory(prefix='ph-repair-union-') as tmpdir:
-            tmp = Path(tmpdir)
-            orig_stl = tmp / 'orig.stl'
-            add_stl = tmp / 'add.stl'
-            out_stl = tmp / 'out.stl'
-            scad = tmp / 'union.scad'
-            support_clearance._write_binary_stl(orig_stl, orig_tris)
-            support_clearance._write_binary_stl(add_stl, add_csg)
-            scad.write_text('union() {\n  import("orig.stl", convexity=10);\n  import("add.stl", convexity=10);\n}\n',
-                            encoding='utf-8')
-            proc = subprocess.run([exe, '-o', str(out_stl), '--export-format', 'binstl', str(scad)],
-                                  capture_output=True, text=True, timeout=180, cwd=tmp)
-            combined_out = (proc.stdout or '') + '\n' + (proc.stderr or '')
-            if (proc.returncode != 0 or 'ERROR:' in combined_out or 'CGAL error' in combined_out
-                    or not out_stl.is_file() or out_stl.stat().st_size < 84):
-                return None, f'could not union repair geometry cleanly: {combined_out.strip() or "openscad failed"}'
-            merged = mesh_repair.load_triangles(out_stl)
-            err = _require_closed_source(merged)
-            if err:
-                return None, 'the unioned repair mesh was not watertight, so nothing was changed'
-            if mesh_repair.signed_volume(merged) <= 0:
-                merged = merged[:, [0, 2, 1]]
-            return merged, None
-    combined = np.concatenate((orig_tris, add_flush))
-    err = _require_closed_source(combined)
-    if err:
-        return None, err
-    return combined, None
+    if not exe:
+        return None, 'openscad is required to union repair geometry cleanly, so nothing was changed'
+    with tempfile.TemporaryDirectory(prefix='ph-repair-union-') as tmpdir:
+        tmp = Path(tmpdir)
+        orig_stl = tmp / 'orig.stl'
+        add_stl = tmp / 'add.stl'
+        out_stl = tmp / 'out.stl'
+        scad = tmp / 'union.scad'
+        support_clearance._write_binary_stl(orig_stl, orig_tris)
+        support_clearance._write_binary_stl(add_stl, add_csg)
+        scad.write_text('union() {\n  import("orig.stl", convexity=10);\n  import("add.stl", convexity=10);\n}\n',
+                        encoding='utf-8')
+        proc = subprocess.run([exe, '-o', str(out_stl), '--export-format', 'binstl', str(scad)],
+                              capture_output=True, text=True, timeout=180, cwd=tmp)
+        combined_out = (proc.stdout or '') + '\n' + (proc.stderr or '')
+        if (proc.returncode != 0 or 'ERROR:' in combined_out or 'CGAL error' in combined_out
+                or not out_stl.is_file() or out_stl.stat().st_size < 84):
+            return None, f'could not union repair geometry cleanly: {combined_out.strip() or "openscad failed"}'
+        merged = mesh_repair.load_triangles(out_stl)
+        err = _require_closed_source(merged)
+        if err:
+            return None, 'the unioned repair mesh was not watertight, so nothing was changed'
+        if mesh_repair.signed_volume(merged) <= 0:
+            merged = merged[:, [0, 2, 1]]
+        return merged, None
 
 
 def _gusset_45(session, mesh, overhang_region, wall_x):
@@ -444,11 +440,9 @@ def _gusset_45(session, mesh, overhang_region, wall_x):
 
     inset_x = min(0.15, span * 0.25)
     inset_z = min(0.15, height * 0.1)
-    flush_eps = min(0.002, span * 0.05, height * 0.05)
-    add_flush = _extrude_prism(_profile(wall_x + dir_x * flush_eps, z_top - flush_eps), (ymin, ymax), axis='y')
     add_csg = _extrude_prism(_profile(wall_x - dir_x * inset_x, z_top + inset_z), (ymin, ymax), axis='y')
 
-    merged, err = _union_added_solid(tris, add_csg, add_flush)
+    merged, err = _union_added_solid(tris, add_csg)
     if merged is None:
         return _fail(None, err or 'gusset_45 failed, so nothing was changed')
     before = abs(float(mesh_repair.signed_volume(tris)))
@@ -528,8 +522,6 @@ def _fill_under_lip(session, mesh, region):
                 return [(w, z0), (foot, z0), (outer, zt), (w, zt)]
             return [(w, zt - abs(outer - w)), (outer, zt), (w, zt)]
 
-        flush_eps = min(0.002, span * 0.05, height * 0.05)
-        add_flush = _extrude_prism(_x_prof(wall + dir_x * flush_eps, z_top - flush_eps), (ymin, ymax), axis='y')
         add_csg = _extrude_prism(_x_prof(wall - dir_x * inset_w, z_top + inset_z), (ymin, ymax), axis='y')
     elif side in ('ymin', 'ymax'):
         span = ymax - ymin
@@ -545,8 +537,6 @@ def _fill_under_lip(session, mesh, region):
                 return [(w, z0), (foot, z0), (outer, zt), (w, zt)]
             return [(w, zt - abs(outer - w)), (outer, zt), (w, zt)]
 
-        flush_eps = min(0.002, span * 0.05, height * 0.05)
-        add_flush = _extrude_prism(_y_prof(wall + dir_y * flush_eps, z_top - flush_eps), (xmin, xmax), axis='x')
         add_csg = _extrude_prism(_y_prof(wall - dir_y * inset_w, z_top + inset_z), (xmin, xmax), axis='x')
     else:
         dx = xmax - xmin
@@ -555,11 +545,9 @@ def _fill_under_lip(session, mesh, region):
         taper_y = min(height, max(0.0, (dy - min(1.0, dy * 0.5)) / 2.0))
         bx0, bx1 = xmin + taper_x, xmax - taper_x
         by0, by1 = ymin + taper_y, ymax - taper_y
-        flush_eps = min(0.002, height * 0.05)
-        add_flush = _frustum_tris(xmin, xmax, ymin, ymax, z0, bx0, bx1, by0, by1, z_top - flush_eps)
         add_csg = _frustum_tris(xmin, xmax, ymin, ymax, z0, bx0, bx1, by0, by1, z_top + inset_z)
 
-    merged, err = _union_added_solid(tris, add_csg, add_flush)
+    merged, err = _union_added_solid(tris, add_csg)
     if merged is None:
         return _fail(None, err or 'fill_under_lip failed, so nothing was changed')
     before = abs(float(mesh_repair.signed_volume(tris)))

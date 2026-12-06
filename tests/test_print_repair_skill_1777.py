@@ -303,19 +303,65 @@ def _cantilever_mesh(*, negative_x=False, z_bottom=20.0, z_top=24.0):
     if not negative_x:
         wall = box(0, 0, 0, 10, 20, 30)
         shelf_csg = box(9.85, 0, z_bottom, 20, 20, z_top)
-        shelf_flush = box(10, 0, z_bottom, 20, 20, z_top)
     else:
         wall = box(10, 0, 0, 20, 20, 30)
         shelf_csg = box(0, 0, z_bottom, 10.15, 20, z_top)
-        shelf_flush = box(0, 0, z_bottom, 10, 20, z_top)
-    return wall, shelf_csg, shelf_flush
+    return wall, shelf_csg
 
 
-def test_gusset_45_eliminates_cantilever_overhang_and_keeps_source(workspace):
+def test_gusset_45_and_fill_under_lip_refuse_without_writing_when_openscad_missing(workspace, monkeypatch):
     import shutil
-    wall, shelf_csg, shelf_flush = _cantilever_mesh()
+    monkeypatch.setattr(shutil, 'which', lambda _name: None)
+    src = workspace / 'source' / 'floating.stl'
+    support_clearance._write_binary_stl(
+        src, np.concatenate((box(0, 0, 0, 10, 10, 10), box(20, 0, 5, 28, 10, 9))))
+    before = src.read_bytes()
+    before_files = sorted(p.relative_to(workspace).as_posix() for p in workspace.rglob('*'))
+    session = print_repair.Session(workspace)
+
+    g = session.run('gusset_45', {
+        'mesh': 'source/floating.stl', 'overhang_region': [20, 0, 28, 10], 'wall_x': 20})
+    assert g['ok'] is False and 'openscad' in g['error'] and 'nothing was changed' in g['error']
+
+    f = session.run('fill_under_lip', {
+        'mesh': 'source/floating.stl', 'region': [20, 0, 28, 10]})
+    assert f['ok'] is False and 'openscad' in f['error'] and 'nothing was changed' in f['error']
+    assert src.read_bytes() == before
+    assert sorted(p.relative_to(workspace).as_posix() for p in workspace.rglob('*')) == before_files
+
+
+def test_gusset_45_and_fill_under_lip_refuse_bad_inputs(workspace):
+    session = print_repair.Session(workspace)
+    before_files = sorted(p.relative_to(workspace).as_posix() for p in workspace.rglob('*'))
+
+    bad_wall = session.run('gusset_45', {
+        'mesh': 'source/part.stl', 'overhang_region': [0, 0, 10, 10], 'wall_x': 5})
+    assert bad_wall['ok'] is False and 'nothing was changed' in bad_wall['error']
+
+    no_lip = session.run('fill_under_lip', {
+        'mesh': 'source/part.stl', 'region': [50, 50, 60, 60]})
+    assert no_lip['ok'] is False and 'nothing was changed' in no_lip['error']
+
+    open_src = workspace / 'source' / 'open.stl'
+    solid = box(0, 0, 0, 10, 10, 10)
+    support_clearance._write_binary_stl(open_src, solid[:-1])
+    bad_open = session.run('gusset_45', {
+        'mesh': 'source/open.stl', 'overhang_region': [10, 0, 20, 10], 'wall_x': 10})
+    assert bad_open['ok'] is False and 'nothing was changed' in bad_open['error']
+    assert sorted(p.relative_to(workspace).as_posix() for p in workspace.rglob('*') if p != open_src) == before_files
+
+
+def _needs_openscad():
+    import shutil
+    return pytest.mark.skipif(not shutil.which('openscad'), reason='openscad not installed')
+
+
+@_needs_openscad()
+def test_gusset_45_eliminates_cantilever_overhang_and_keeps_source(workspace):
+    wall, shelf_csg = _cantilever_mesh()
     src = workspace / 'source' / 'bracket.stl'
-    tris = tools._union_added_solid(wall, shelf_csg, shelf_flush)[0]
+    tris, err = tools._union_added_solid(wall, shelf_csg)
+    assert err is None and tris is not None
     support_clearance._write_binary_stl(src, tris)
     before = src.read_bytes()
     session = print_repair.Session(workspace)
@@ -335,20 +381,19 @@ def test_gusset_45_eliminates_cantilever_overhang_and_keeps_source(workspace):
     assert made.is_file() and made.resolve() != src.resolve()
     assert src.read_bytes() == before
 
-    wt = session.run('watertight', {'mesh': result['new_mesh']})['result']
-    assert wt['watertight'] is True
-    if shutil.which('openscad'):
-        assert session.run('bodies', {'mesh': result['new_mesh']})['result']['count'] == 1
-    after_ov = session.run('overhang_scan', {'mesh': result['new_mesh'], 'layer_mm': 0.2})['result']
-    assert after_ov['overhang_count'] == 0, after_ov
+    assert session.run('watertight', {'mesh': result['new_mesh']})['result']['watertight'] is True
+    assert session.run('bodies', {'mesh': result['new_mesh']})['result']['count'] == 1
+    assert session.run('overhang_scan', {'mesh': result['new_mesh'], 'layer_mm': 0.2})['result']['overhang_count'] == 0
     assert tools.UNAVAILABLE_REPAIRS == frozenset()
     assert 'gusset_45' in {item['function']['name'] for item in tools.openai_tools()}
 
 
-def test_gusset_45_low_cantilever_and_negative_x_and_refusals(workspace):
-    wall, shelf_csg, shelf_flush = _cantilever_mesh(negative_x=True, z_bottom=4.0, z_top=8.0)
+@_needs_openscad()
+def test_gusset_45_low_cantilever_and_negative_x(workspace):
+    wall, shelf_csg = _cantilever_mesh(negative_x=True, z_bottom=4.0, z_top=8.0)
     src = workspace / 'source' / 'neg_bracket.stl'
-    tris = tools._union_added_solid(wall, shelf_csg, shelf_flush)[0]
+    tris, err = tools._union_added_solid(wall, shelf_csg)
+    assert err is None and tris is not None
     support_clearance._write_binary_stl(src, tris)
     session = print_repair.Session(workspace)
     reply = session.run('gusset_45', {
@@ -360,34 +405,16 @@ def test_gusset_45_low_cantilever_and_negative_x_and_refusals(workspace):
     out = workspace / reply['result']['new_mesh']
     out_tris = support_clearance._stl_tris(out)
     assert float(out_tris[:, :, 2].min()) == pytest.approx(0.0, abs=1e-4)
+    assert session.run('bodies', {'mesh': reply['result']['new_mesh']})['result']['count'] == 1
     assert session.run('overhang_scan', {'mesh': reply['result']['new_mesh'], 'layer_mm': 0.2})['result']['overhang_count'] == 0
 
-    before_files = sorted(p.relative_to(workspace).as_posix() for p in workspace.rglob('*'))
-    bad_wall = session.run('gusset_45', {
-        'mesh': 'source/neg_bracket.stl',
-        'overhang_region': [0, 0, 10, 20],
-        'wall_x': 5,
-    })
-    assert bad_wall['ok'] is False and 'nothing was changed' in bad_wall['error']
-    assert sorted(p.relative_to(workspace).as_posix() for p in workspace.rglob('*')) == before_files
 
-    open_src = workspace / 'source' / 'open.stl'
-    solid = box(0, 0, 0, 10, 10, 10)
-    support_clearance._write_binary_stl(open_src, solid[:-1])
-    bad_open = session.run('gusset_45', {
-        'mesh': 'source/open.stl',
-        'overhang_region': [10, 0, 20, 10],
-        'wall_x': 10,
-    })
-    assert bad_open['ok'] is False and 'nothing was changed' in bad_open['error']
-
-
-def test_fill_under_lip_attached_and_floating_and_refusals(workspace):
-    import shutil
+@_needs_openscad()
+def test_fill_under_lip_attached_and_floating(workspace):
     wall = box(0, 0, 0, 10, 20, 12)
     lip_csg = box(9.85, 0, 5, 22, 20, 9)
-    lip_flush = box(10, 0, 5, 22, 20, 9)
-    tris = tools._union_added_solid(wall, lip_csg, lip_flush)[0]
+    tris, err = tools._union_added_solid(wall, lip_csg)
+    assert err is None and tris is not None
     src = workspace / 'source' / 'lip.stl'
     support_clearance._write_binary_stl(src, tris)
     before = src.read_bytes()
@@ -398,8 +425,7 @@ def test_fill_under_lip_attached_and_floating_and_refusals(workspace):
     assert result['volume_added_mm3'] > 500
     assert src.read_bytes() == before
     assert session.run('watertight', {'mesh': result['new_mesh']})['result']['watertight'] is True
-    if shutil.which('openscad'):
-        assert session.run('bodies', {'mesh': result['new_mesh']})['result']['count'] == 1
+    assert session.run('bodies', {'mesh': result['new_mesh']})['result']['count'] == 1
     assert session.run('overhang_scan', {'mesh': result['new_mesh'], 'layer_mm': 0.2})['result']['overhang_count'] == 0
     assert 'fill_under_lip' in {item['function']['name'] for item in tools.openai_tools()}
 
@@ -409,6 +435,3 @@ def test_fill_under_lip_attached_and_floating_and_refusals(workspace):
     assert f_reply['ok'], f_reply
     assert session.run('island_scan', {'mesh': f_reply['result']['new_mesh'], 'layer_mm': 0.2})['result']['island_count'] == 0
     assert session.run('overhang_scan', {'mesh': f_reply['result']['new_mesh'], 'layer_mm': 0.2})['result']['overhang_count'] == 0
-
-    no_lip = session.run('fill_under_lip', {'mesh': 'source/lip.stl', 'region': [50, 50, 60, 60]})
-    assert no_lip['ok'] is False and 'nothing was changed' in no_lip['error']
