@@ -113,6 +113,13 @@ def _et_name(name):
     return name
 
 
+# The whole-buffer parse peaks at roughly 12x the member size (splits,
+# joined text and float64/int64 staging arrays). Above this size the Expat
+# path streams the member instead, which keeps the large-mesh memory
+# contract (tests/test_intake_resources.py: a 900k-triangle mesh under
+# 64 MiB peak). A bounded, chunked fast parse for large members is tracked
+# separately.
+_CANONICAL_MAX_BYTES = 4 * 1024 * 1024
 _WS_ONLY_RE = re.compile(rb'[ \t\r\n]*')
 _XMLNS_PREFIX_RE = re.compile(
     rb'xmlns:([A-Za-z_][\w.-]*)[ \t\r\n]*=[ \t\r\n]*(?:"([^"]*)"|\x27([^\x27]*)\x27)'
@@ -140,7 +147,7 @@ def _parse_canonical_member(data, want_triangles=True):
     non-ASCII, single quotes, extra/painted attributes, unexpected elements) so
     the Expat path decides identically. Safety ceilings still raise ``ValueError``.
     """
-    if not want_triangles:
+    if not want_triangles or len(data) > _CANONICAL_MAX_BYTES:
         return None
     raw = data if isinstance(data, bytes) else bytes(data)
     if b'&' in raw or b'\x00' in raw or b'<!' in raw:
@@ -827,7 +834,7 @@ def bounds_and_volume(triangles):
 
 _TABLE_CACHE = {}
 _TABLE_CACHE_LOCK = threading.Lock()
-_ARCHIVE_READ_MAX_BYTES = 256 * 1024 * 1024
+_ARCHIVE_READ_MAX_BYTES = _CANONICAL_MAX_BYTES  # larger members stream through Expat
 
 
 def archive_tables(archive, name):

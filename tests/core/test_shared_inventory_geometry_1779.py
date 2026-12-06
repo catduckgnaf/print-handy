@@ -252,3 +252,18 @@ def test_nested_inventory_scope_reuses_check_source_and_parse_across_slice(tmp_p
 
     assert len(checks) == 1
     assert len(parses) == 1
+
+
+def test_members_above_the_canonical_cap_stream_through_expat(tmp_path, monkeypatch):
+    # The whole-buffer fast parse peaks near 12x the member size, so members
+    # above the cap keep the streaming Expat path and its memory contract
+    # (tests/test_intake_resources.py::test_large_mesh_streams_successfully).
+    src = _write_3mf(tmp_path / 'box.3mf')
+    with zipfile.ZipFile(src) as archive:
+        raw = archive.read('3D/3dmodel.model')
+    assert mesh_fast._parse_canonical_member(raw) is not None
+    monkeypatch.setattr(mesh_fast, '_CANONICAL_MAX_BYTES', len(raw) - 1)
+    assert mesh_fast._parse_canonical_member(raw) is None
+    tables, _struct = mesh_fast._parse_member(raw)  # Expat still parses it
+    assert len(tables['1'].triangles) == len(BOX_F)
+    assert mesh_fast._ARCHIVE_READ_MAX_BYTES <= 4 * 1024 * 1024
