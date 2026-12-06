@@ -213,13 +213,16 @@ def _phone_css():
 
 def test_phone_width_gives_the_tabs_the_full_header_width():
     phone = _phone_css()
-    # The desktop rule reserves 12rem on the right for the theme toggle;
-    # at phone width that squeezed the tabs into a narrow column.
-    assert "header.site .wrap { padding-right: 1rem;" in phone
+    assert "padding-right: 12rem" not in shell.CSS
+    assert ".header-quicklinks { display: flex; flex-wrap: wrap; gap: 0.375rem; margin-left: auto; }" in shell.CSS
+    assert "nav.pills { width: 100%; }" in phone
+    assert "header.site nav.pills { flex-wrap: nowrap; overflow-x: auto;" in phone
+    assert "header.site nav.pills a { flex: 0 0 auto; white-space: nowrap; }" in phone
     assert ".chrome-right { flex-basis: 100%; }" in phone
     # Dark-only pages have no theme toggle to overlap the header.
     page = shell.page("status", "", path="/")
     assert 'data-theme="dark"' in page
+    assert 'nav class="pills" data-horizontal-scroll="1"' in page
     assert "theme-toggle" not in page
 
 

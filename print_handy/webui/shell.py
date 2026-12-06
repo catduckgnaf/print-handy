@@ -135,7 +135,7 @@ header.site .wrap {
   position: relative;
   display: flex; flex-wrap: wrap; align-items: center;
   justify-content: space-between; gap: 0.75rem;
-  padding-top: 0.75rem; padding-bottom: 0.75rem; padding-right: 12rem;
+  padding-top: 0.75rem; padding-bottom: 0.75rem;
 }
 .brand { display: flex; align-items: center; gap: 0.75rem; }
 .brand .tile {
@@ -145,7 +145,7 @@ header.site .wrap {
 }
 .brand .name { font-weight: 600; font-size: 0.875rem; line-height: 1.2; }
 .brand .sub { font-family: var(--font-mono); font-size: 0.75rem; color: var(--color-muted); }
-.chrome-right { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.chrome-right { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; flex-basis: 100%; min-width: 0; }
 nav.pills { display: flex; flex-wrap: wrap; gap: 0.25rem; }
 nav.pills a {
   padding: 0.5rem 0.75rem; border-radius: var(--radius-card);
@@ -161,7 +161,7 @@ nav.subnav a {
 }
 nav.subnav a:hover { color: var(--color-ink); }
 nav.subnav a.active { color: var(--color-ink); border-bottom-color: var(--color-accent); }
-.header-quicklinks { display: flex; flex-wrap: wrap; gap: 0.375rem; }
+.header-quicklinks { display: flex; flex-wrap: wrap; gap: 0.375rem; margin-left: auto; }
 .header-quicklinks a { padding: 0.375rem 0.625rem; border-radius: var(--radius-card); color: var(--color-ink); text-decoration: none; font-size: 0.875rem; }
 .header-quicklinks a:hover, .header-quicklinks a.active { background: var(--color-line); }
 main .wrap { padding-top: 1rem; padding-bottom: 2rem; }
@@ -236,6 +236,19 @@ button.secondary, .button.secondary {
   background: var(--color-surface); color: var(--color-ink); border-color: var(--color-line);
 }
 button.accent, .button.accent { background: var(--color-accent); color: var(--color-accent-ink); }
+button.danger, .button.danger {
+  background: var(--color-bad-bg); color: var(--color-bad); border-color: var(--color-bad);
+}
+.control { box-sizing: border-box; }
+details.disclosure {
+  border: 1px solid var(--color-line); border-radius: var(--radius-card);
+  padding: var(--space-3) var(--space-4); margin: var(--space-3) 0;
+  background: var(--color-surface);
+}
+details.disclosure > summary {
+  cursor: pointer; font-weight: 600; list-style-position: inside;
+}
+details.disclosure[open] > summary { margin-bottom: var(--space-3); }
 button:disabled { opacity: 0.55; cursor: default; }
 .error { color: var(--color-bad); }
 .chat-log { list-style: none; margin: 1rem 0; padding: 0; display: grid; gap: 0.75rem; }
@@ -449,6 +462,7 @@ img { max-width: 100%; }
     box-sizing: border-box;
   }
   .slot-link, summary { min-height: 2.75rem; box-sizing: border-box; }
+  details.disclosure > summary { min-height: 2.75rem; display: flex; align-items: center; }
   .printer-layout { display: grid; grid-template-columns: minmax(0, 1fr); }
   .printer-settings-col p { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
   .printer-settings-col p .button { display: inline-flex; margin: 0; }
@@ -460,7 +474,8 @@ img { max-width: 100%; }
   .slot-link { min-height: 10rem; }
   .slot-link .slot-action { white-space: normal; }
   nav.pills { width: 100%; }
-  nav.pills a { white-space: normal; }
+  header.site nav.pills { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: thin; }
+  header.site nav.pills a { flex: 0 0 auto; white-space: nowrap; }
   .table-scroll form.inline label { white-space: nowrap; }
   .table-scroll form.inline select { max-width: 13rem; }
   /* File picker buttons are controls too; align their box with other mobile inputs. */
@@ -478,7 +493,7 @@ img { max-width: 100%; }
   }
   .spools-page > nav[aria-label="Printer"] a { display: inline-flex; align-items: center; min-height: 2.75rem; box-sizing: border-box; }
   /* Keep the brand and quick destinations readable above full-width tabs. */
-  header.site .wrap { padding-right: 1rem; gap: 0.5rem; }
+  header.site .wrap { gap: 0.5rem; }
   .header-quicklinks { margin-left: auto; }
   .header-quicklinks a { padding: 0.375rem 0.5rem; }
   .chrome-right { flex-basis: 100%; }
@@ -703,7 +718,7 @@ def _header(path, theme, nav=None):
             f'<a href="/config"{" class=\"active\"" if _at(path, '/config') else ''}>Settings</a>'
             f'<a href="/notifications"{" class=\"active\"" if _at(path, '/notifications') else ''}>Notifications</a></nav>'
             '<div class="chrome-right">'
-            f'<nav class="pills" aria-label="Web UI pages">{"".join(items)}</nav>'
+            f'<nav class="pills" data-horizontal-scroll="1" aria-label="Web UI pages">{"".join(items)}</nav>'
             "</div></div></header>" + sub)
 
 
@@ -853,6 +868,57 @@ def render_kv_table(rows, *, table_class="", caption="", scroll=False, wrap_clas
     )
 
 
+
+def render_button(label, *, kind="primary", type="submit", href=None, attrs=""):
+    """Shared button or action-link hierarchy: primary, secondary, accent, or danger."""
+    classes = []
+    if href is not None:
+        classes.append("button")
+    if kind in ("secondary", "accent", "danger"):
+        classes.append(kind)
+    merged = _merge_attr_class(attrs, " ".join(classes))
+    if href is not None:
+        return (
+            f'<a href="{_esc(href)}"{merged} data-component="button">'
+            f"{_esc(label)}</a>"
+        )
+    return (
+        f'<button type="{_esc(type)}"{merged} data-component="button">'
+        f"{_esc(label)}</button>"
+    )
+
+
+def render_field(label_html, control_html, *, help_text="", error_text="", extra_html="",
+                 label_for=None, field_id=None, attrs=""):
+    """Shared field wrapper with label, control, error/extra notes, and help text."""
+    merged = _merge_attr_class(attrs, "field")
+    id_attr = f' id="{_esc(field_id)}"' if field_id else ""
+    for_attr = f' for="{_esc(label_for)}"' if label_for else ""
+    parts = [
+        f'<div{merged}{id_attr} data-component="field">',
+        f"<label{for_attr}>{label_html}</label> " if label_for else f"<label>{label_html}</label> ",
+        control_html,
+    ]
+    if error_text:
+        parts.append(f'<p class="error">{_esc(error_text)}</p>')
+    if extra_html:
+        parts.append(extra_html)
+    if help_text:
+        parts.append(f'<p class="help">{_esc(help_text)}</p>')
+    parts.append("</div>")
+    return "".join(parts)
+
+
+def render_disclosure(summary, body_html, *, open=False, attrs=""):
+    """Shared styled disclosure component (`<details class="disclosure">`)."""
+    merged = _merge_attr_class(attrs, "disclosure")
+    open_attr = " open" if open else ""
+    return (
+        f'<details{merged} data-component="disclosure"{open_attr}>'
+        f"<summary>{_esc(summary)}</summary>"
+        f'<div class="disclosure-body">{body_html}</div></details>'
+    )
+
 def page(title, body, *, path="", theme=DEFAULT_THEME, chrome=True, heading=None,
          eyebrow="", banner="", nav=None, head_extra=""):
     """One full HTML document in the shared shell.
@@ -914,5 +980,6 @@ def page(title, body, *, path="", theme=DEFAULT_THEME, chrome=True, heading=None
 __all__ = [
     "CSS", "DEFAULT_THEME", "ICON_HEAD_TAGS", "NAV", "NAV_GROUPS", "PWA_HEAD_TAGS",
     "PWA_SCRIPT", "SUBMIT_SCRIPT",
-    "page", "render_kv_table", "render_table",
+    "page", "render_button", "render_disclosure", "render_field",
+    "render_kv_table", "render_table",
 ]

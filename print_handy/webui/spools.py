@@ -752,6 +752,7 @@ CSS = """
   border-radius: var(--radius-card); padding: 0.875rem 1rem; min-width: 0;
 }
 .spools-page .sp-card .sp-head { display: flex; align-items: center; gap: 0.75rem; }
+.spools-page .sp-card .sp-head > div { min-width: 0; flex: 1 1 auto; }
 .spools-page .sp-card .sp-name { font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
 .spools-page .sp-card .sp-where { color: var(--color-muted); font-size: 0.8125rem; }
 .spools-page .sp-card .sp-amount { margin: 0.5rem 0 0; }

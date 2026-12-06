@@ -76,3 +76,20 @@ def test_other_webui_pages_do_not_duplicate_tokens_or_breakpoints():
         text = path.read_text(encoding="utf-8")
         assert ":root {" not in text, f"{path.name} duplicates :root tokens"
         assert "@media (" not in text, f"{path.name} duplicates @media breakpoints"
+
+def test_shell_header_nav_single_row_scroll_and_aligned_quicklinks():
+    """Header drops theme-toggle right padding, aligns quicklinks to content edge, and scrolls tabs in one phone row."""
+    assert "padding-right: 12rem" not in shell.CSS
+    assert ".header-quicklinks { display: flex; flex-wrap: wrap; gap: 0.375rem; margin-left: auto; }" in shell.CSS
+    assert ".chrome-right { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; flex-basis: 100%; min-width: 0; }" in shell.CSS
+
+    phone_css = shell.CSS[shell.CSS.index("@media (max-width: 40rem)"):].split("\n}\n")[0]
+    assert "nav.pills { width: 100%; }" in phone_css
+    assert "header.site nav.pills { flex-wrap: nowrap; overflow-x: auto;" in phone_css
+    assert "header.site nav.pills a { flex: 0 0 auto; white-space: nowrap; }" in phone_css
+
+    rendered = shell.page("Status", "<p>ok</p>", path="/")
+    assert 'nav class="pills" data-horizontal-scroll="1"' in rendered
+    assert 'class="header-quicklinks"' in rendered
+    assert 'href="/config"' in rendered
+    assert 'href="/notifications"' in rendered

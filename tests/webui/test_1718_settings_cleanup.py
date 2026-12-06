@@ -147,12 +147,12 @@ def test_cost_page_fills_and_names_defaults_and_calculate_is_top_right():
     # File auto-fill precedes the calculator, and Calculate cost follows the fields.
     assert page.index('name="file"') < page.index('name="technology"')
     assert page.index('name="technology"') < page.index("<details") < page.index("Calculate cost")
-    assert '<details><summary>Advanced</summary>' in page
+    assert '<details class="disclosure" data-component="disclosure"><summary>Advanced</summary>' in page
     assert 'data-advanced' in page
     assert page.index('name="amount"') < page.index("<details")
     assert "Print Handy Print cost" not in page
     advanced_form = {"technology": ["fdm"], "watts": ["77"], "failure_percent": ["9"]}
     advanced_error = cost_page.render_cost_page(data, form=advanced_form, error="Check the fields")
-    assert '<details open><summary>Advanced</summary>' in advanced_error
+    assert '<details class="disclosure" data-component="disclosure" open><summary>Advanced</summary>' in advanced_error
     assert 'name="watts" inputmode="decimal" value="77"' in advanced_error
     assert 'name="failure_percent" inputmode="decimal" value="9"' in advanced_error

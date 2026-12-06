@@ -225,6 +225,35 @@ class WebUIBrowserSmokeTests(unittest.TestCase):
                         self.assertEqual(audit["oneChar"], [], f"one-character line {pattern}")
                         if width == 375:
                             self.assertEqual(audit["smallTargets"], [], f"target below 44px {pattern}")
+                        if pattern == "/":
+                            header_metrics = self.page.evaluate("""() => {
+                                const nav = document.querySelector("header.site nav.pills");
+                                const tabs = Array.from(document.querySelectorAll("header.site nav.pills a")).map(el => {
+                                    const r = el.getBoundingClientRect();
+                                    return {top: r.top, height: r.height};
+                                });
+                                const quick = document.querySelector("header.site .header-quicklinks");
+                                const wrap = document.querySelector("header.site .wrap");
+                                const mainWrap = document.querySelector("main .wrap");
+                                const wrapCs = getComputedStyle(wrap);
+                                const mainCs = getComputedStyle(mainWrap);
+                                return {
+                                    overflowX: getComputedStyle(nav).overflowX,
+                                    tabs,
+                                    quickRight: quick.getBoundingClientRect().right,
+                                    wrapContentRight: wrap.getBoundingClientRect().right - parseFloat(wrapCs.paddingRight),
+                                    mainContentRight: mainWrap.getBoundingClientRect().right - parseFloat(mainCs.paddingRight),
+                                };
+                            }""")
+                            if label == "mobile":
+                                self.assertIn(header_metrics["overflowX"], ("auto", "scroll"))
+                                first_top = header_metrics["tabs"][0]["top"]
+                                for tab in header_metrics["tabs"]:
+                                    self.assertLessEqual(abs(tab["top"] - first_top), 4.0)
+                                    self.assertGreaterEqual(tab["height"], 44.0)
+                            elif label in ("tablet", "desktop"):
+                                self.assertLessEqual(abs(header_metrics["quickRight"] - header_metrics["wrapContentRight"]), 2.0)
+                                self.assertLessEqual(abs(header_metrics["quickRight"] - header_metrics["mainContentRight"]), 2.0)
                         links = self.page.locator("header a[href], nav a[href]").evaluate_all("""els =>
                             els.map(a => new URL(a.href)).filter(u => u.origin === location.origin)
                                .map(u => u.pathname + u.search)""")
@@ -506,6 +535,32 @@ class WebUIBrowserSmokeTests(unittest.TestCase):
         self.page.locator('ol.chat-log img[src*="/preview?turn=2"]').wait_for(timeout=30000)
         self.assertIn("Design turn 2", self.page.locator("ol.chat-log").inner_text())
         self.assertEqual(self.page.locator("form.design-composer").count(), 1)
+
+
+    def test_spools_page_has_no_horizontal_overflow_across_phone_and_tablet_widths(self):
+        """#1762: Spools page passes layout audit at 375 / 390 / 430 / 768 and formats weights in whole grams."""
+        from print_handy import settings
+        from tests.webui_layout_audit import measure_layout
+
+        self.login()
+        printer = settings.default_printer_id(self.httpd.settings_data)
+        self.seed.fake_spoolman.spools[20]["remaining_weight"] = 865.722
+        route = f"/spools/{printer}"
+        for width, height in ((375, 812), (390, 844), (430, 932), (768, 1024)):
+            with self.subTest(width=width, height=height):
+                self.page.set_viewport_size({"width": width, "height": height})
+                response = self.page.goto(self.base + route, wait_until="load")
+                self.assertIsNotNone(response)
+                self.assertEqual(response.status, 200)
+                body_text = self.page.locator("body").inner_text()
+                self.assertIn("866 g", body_text)
+                self.assertNotIn("865.722 g", body_text)
+                audit = measure_layout(self.page)
+                self.assertLessEqual(audit["docWidth"], width + 2, f"document overflow at {width}px")
+                self.assertEqual(audit["overflow"], [], f"element overflow at {width}px")
+                self.assertEqual(audit["oneChar"], [], f"one-character line at {width}px")
+                if width <= 430:
+                    self.assertEqual(audit["smallTargets"], [], f"small targets at {width}px")
 
 
 if __name__ == "__main__":
