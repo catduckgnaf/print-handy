@@ -435,3 +435,41 @@ def test_fill_under_lip_attached_and_floating(workspace):
     assert f_reply['ok'], f_reply
     assert session.run('island_scan', {'mesh': f_reply['result']['new_mesh'], 'layer_mm': 0.2})['result']['island_count'] == 0
     assert session.run('overhang_scan', {'mesh': f_reply['result']['new_mesh'], 'layer_mm': 0.2})['result']['overhang_count'] == 0
+
+
+def test_union_refuses_a_repair_solid_that_does_not_join_the_part(monkeypatch, tmp_path):
+    # Watertight is not enough (#2019 review): a repair solid that misses the
+    # part unions into a separate body. The union must not add a body, so a
+    # disconnected result is refused and an attached one is accepted, also
+    # when the source already has a separate solid of its own.
+    import shutil
+    import subprocess
+    part = box(0, 0, 0, 10, 10, 10)
+    other = box(40, 0, 0, 50, 10, 10)
+    attached = box(0, 0, 0, 20, 10, 10)  # the part grown by the repair: one body
+    floating = box(20, 0, 5, 28, 10, 9)  # a repair that never touches the part
+    outputs = []
+
+    def fake_openscad(cmd, **kwargs):
+        out = cmd[cmd.index('-o') + 1]
+        support_clearance._write_binary_stl(out, outputs.pop(0))
+        return subprocess.CompletedProcess(cmd, 0, '', '')
+
+    monkeypatch.setattr(shutil, 'which', lambda _name: '/usr/bin/openscad')
+    monkeypatch.setattr(subprocess, 'run', fake_openscad)
+
+    outputs.append(np.concatenate((part, floating)))
+    merged, err = tools._union_added_solid(part, floating)
+    assert merged is None and 'did not connect' in err and 'nothing was changed' in err
+
+    outputs.append(attached)
+    merged, err = tools._union_added_solid(part, box(10, 0, 0, 20, 10, 10))
+    assert err is None and tools._body_count(merged) == 1
+
+    outputs.append(np.concatenate((attached, other)))  # two bodies in, two out
+    merged, err = tools._union_added_solid(np.concatenate((part, other)), box(10, 0, 0, 20, 10, 10))
+    assert err is None and tools._body_count(merged) == 2
+
+    outputs.append(np.concatenate((part, other, floating)))  # two in, three out
+    merged, err = tools._union_added_solid(np.concatenate((part, other)), floating)
+    assert merged is None and 'did not connect' in err

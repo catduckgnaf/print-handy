@@ -361,6 +361,18 @@ def _frustum_tris(x0, x1, y0, y1, z0, bx0, bx1, by0, by1, z1) -> np.ndarray:
     return tris
 
 
+def _body_count(tris) -> int:
+    """Connected solids in a triangle soup, joined through shared welded vertices."""
+    points, faces = mesh_repair.weld(tris)
+    if not len(faces):
+        return 0
+    faces = np.asarray(faces)
+    edges_a = np.concatenate((faces[:, 0], faces[:, 1]))
+    edges_b = np.concatenate((faces[:, 1], faces[:, 2]))
+    labels = layer_scan._components(len(points), edges_a, edges_b)
+    return int(len(np.unique(labels[np.unique(faces)])))
+
+
 def _union_added_solid(orig_tris: np.ndarray, add_csg: np.ndarray):
     """Union ``add_csg`` into ``orig_tris`` via OpenSCAD; refuse when OpenSCAD is absent."""
     import subprocess
@@ -387,6 +399,14 @@ def _union_added_solid(orig_tris: np.ndarray, add_csg: np.ndarray):
         err = _require_closed_source(merged)
         if err:
             return None, 'the unioned repair mesh was not watertight, so nothing was changed'
+        # Watertight is not enough: a repair solid that does not touch the
+        # part unions into a separate body and supports nothing. The repair
+        # must join the part, so the union may not add a body: one body in,
+        # one body out, and a source that already has several bodies keeps
+        # its count.
+        if _body_count(merged) > _body_count(orig_tris):
+            return None, ('the repair geometry did not connect to the part (it would print as a '
+                          'separate piece), so nothing was changed')
         if mesh_repair.signed_volume(merged) <= 0:
             merged = merged[:, [0, 2, 1]]
         return merged, None
