@@ -728,21 +728,26 @@ def render_upload_page(data, *, form_token, notice=None, error=None,
     usage = (f"<p>{esc(_mib(inbox_usage(data)))} of the inbox's "
              f"{esc(_mib(INBOX_QUOTA_BYTES))} are in use.</p>")
     if rows:
-        body = "".join(
-            f'<tr><td class="wrap-anywhere">{esc(name)}</td><td>{size} bytes</td>'
-            f"<td>{time.strftime('%Y-%m-%d %H:%M', time.localtime(mtime))}</td>"
-            '<td><form method="post" action="/workflow/start" class="inline">'
-            f'<input type="hidden" name="_csrf" value="{esc(form_token)}">'
-            f'<input type="hidden" name="name" value="{esc(name)}">'
-            '<button type="submit">Start workflow</button></form> '
-            '<form method="post" action="/upload" class="inline">'
-            f'<input type="hidden" name="_csrf" value="{esc(form_token)}">'
-            '<input type="hidden" name="action" value="delete_file">'
-            f'<input type="hidden" name="name" value="{esc(name)}">'
-            '<button type="submit">Delete</button></form></td></tr>'
-            for name, size, mtime in rows)
-        parts.append('<h2>Inbox</h2><div class="table-scroll"><table><tr><th>File</th><th>Size</th>'
-                     f"<th>Uploaded</th><th></th></tr>{body}</table></div>{usage}")
+        inbox_rows = [
+            (
+                (esc(name), 'class="wrap-anywhere"'),
+                f"{size} bytes",
+                time.strftime("%Y-%m-%d %H:%M", time.localtime(mtime)),
+                '<form method="post" action="/workflow/start" class="inline">'
+                f'<input type="hidden" name="_csrf" value="{esc(form_token)}">'
+                f'<input type="hidden" name="name" value="{esc(name)}">'
+                '<button type="submit">Start workflow</button></form> '
+                '<form method="post" action="/upload" class="inline">'
+                f'<input type="hidden" name="_csrf" value="{esc(form_token)}">'
+                '<input type="hidden" name="action" value="delete_file">'
+                f'<input type="hidden" name="name" value="{esc(name)}">'
+                '<button type="submit">Delete</button></form>',
+            )
+            for name, size, mtime in rows
+        ]
+        parts.append("<h2>Inbox</h2>"
+                     + shell.render_table(("File", "Size", "Uploaded", ("Actions", "")), inbox_rows)
+                     + usage)
     else:
         parts.append(f"<h2>Inbox</h2><p>The inbox is empty.</p>{usage}")
     parts.append(
@@ -754,20 +759,21 @@ def render_upload_page(data, *, form_token, notice=None, error=None,
         "whichever comes first.</p>")
     links = list_links(data, fingerprint)
     if links:
-        body = "".join(
-            "<tr>"
-            f"<td class=\"mono\">link …{esc(digest[:8])}</td>"
-            f"<td>{time.strftime('%Y-%m-%d', time.localtime(created))}</td>"
-            f"<td>{time.strftime('%Y-%m-%d %H:%M', time.localtime(expires))}</td>"
-            f"<td>{uses} upload(s)</td>"
-            '<td><form method="post" action="/upload">'
-            f'<input type="hidden" name="_csrf" value="{esc(form_token)}">'
-            f'<input type="hidden" name="action" value="revoke_link">'
-            f'<input type="hidden" name="digest" value="{esc(digest)}">'
-            '<button type="submit">Revoke</button></form></td></tr>'
-            for digest, created, uses, expires in links)
-        parts.append('<div class="table-scroll"><table><tr><th>Link</th><th>Created</th><th>Expires</th>'
-                     f"<th>Used</th><th></th></tr>{body}</table></div>")
+        link_rows = [
+            (
+                (f"link …{esc(digest[:8])}", 'class="mono"'),
+                time.strftime("%Y-%m-%d", time.localtime(created)),
+                time.strftime("%Y-%m-%d %H:%M", time.localtime(expires)),
+                f"{uses} upload(s)",
+                '<form method="post" action="/upload">'
+                f'<input type="hidden" name="_csrf" value="{esc(form_token)}">'
+                '<input type="hidden" name="action" value="revoke_link">'
+                f'<input type="hidden" name="digest" value="{esc(digest)}">'
+                '<button type="submit">Revoke</button></form>',
+            )
+            for digest, created, uses, expires in links
+        ]
+        parts.append(shell.render_table(("Link", "Created", "Expires", "Used", ("Actions", "")), link_rows))
     parts.append(
         '<form method="post" action="/upload">'
         f'<input type="hidden" name="_csrf" value="{esc(form_token)}">'

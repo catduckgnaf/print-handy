@@ -298,14 +298,13 @@ def render_page(data, cards, *, theme=shell.DEFAULT_THEME, nav=None,
         parts.append("<p>No draft cards yet. A file becomes a card once it is "
                      "stable across two visits to this page.</p>")
     for card in cards:
-        parts.append(
-            "<table>"
-            f"<tr><th>File</th><td>{_esc(Path(str(card.get('path') or '')).name)}</td></tr>"
-            f"<tr><th>Source</th><td>{_esc(card.get('source_kind') or 'unknown')} "
-            f"({_esc(card.get('source_class') or 'unknown')})</td></tr>"
-            f"<tr><th>SHA-256</th><td>{_esc(card.get('sha256'))}</td></tr>"
-            f"<tr><th>Status</th><td>{_esc(card.get('status'))}</td></tr>"
-            "</table>")
+        parts.append(shell.render_kv_table([
+            ("File", _esc(Path(str(card.get("path") or "")).name), 'class="wrap-anywhere"'),
+            ("Source", f"{_esc(card.get('source_kind') or 'unknown')} "
+                       f"({_esc(card.get('source_class') or 'unknown')})"),
+            ("SHA-256", _esc(card.get("sha256")), 'class="wrap-anywhere"'),
+            ("Status", _esc(card.get("status"))),
+        ]))
         if card.get("status") != "printed":
             parts.append(
                 "<form method=\"post\" action=\"/external-intake/confirm\">"

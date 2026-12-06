@@ -69,14 +69,13 @@ def render_result_page(artifacts, job_id, *, theme=shell.DEFAULT_THEME, nav=None
                 f"<p><img src=\"/slice-result/{_esc(job_id)}/thumbnail/{index}\" "
                 "alt=\"The plate thumbnail the slicer embedded\" "
                 "style=\"max-width:320px\"></p>")
-        parts.append(
-            '<div class="table-scroll"><table class="rows">'
-            f"<tr><th>Thumbnail</th><td>{'shown from the plate file' if artifact.get('thumbnail_present') else 'not present'}</td></tr>"
-            f"<tr><th>Layers</th><td>{artifact.get('layer_count') if artifact.get('layer_count') is not None else 'unknown'}</td></tr>"
-            f"<tr><th>Estimated time</th><td>{_esc(artifact.get('estimated_time') or 'unknown')}</td></tr>"
-            f"<tr><th>Total estimated grams</th><td>{artifact.get('total_estimated_grams') if artifact.get('total_estimated_grams') is not None else 'unknown'}</td></tr>"
-            f"<tr><th>Statistics source</th><td>{_esc(artifact.get('statistics_source') or 'unknown')}</td></tr>"
-            "</table></div>")
+        parts.append(shell.render_kv_table([
+            ("Thumbnail", "shown from the plate file" if artifact.get("thumbnail_present") else "not present"),
+            ("Layers", _esc(artifact.get("layer_count") if artifact.get("layer_count") is not None else "unknown")),
+            ("Estimated time", _esc(artifact.get("estimated_time") or "unknown")),
+            ("Total estimated grams", _esc(artifact.get("total_estimated_grams") if artifact.get("total_estimated_grams") is not None else "unknown")),
+            ("Statistics source", _esc(artifact.get("statistics_source") or "unknown")),
+        ], scroll=True))
         rows = []
         for row in artifact.get("filaments") or ():
             grams = row.get("estimated_grams")
@@ -84,18 +83,17 @@ def render_result_page(artifacts, job_id, *, theme=shell.DEFAULT_THEME, nav=None
             suggestions = "; ".join(
                 f"spool #{s.get('spool_id')} ({s.get('confidence')} match)"
                 for s in row.get("spool_suggestions") or ()) or "none — unconfirmed"
-            rows.append(
-                "<tr>"
-                f"<td>{_esc(row.get('logical_filament'))}</td>"
-                f"<td>{_esc(row.get('material') or 'unknown')}</td>"
-                f"<td>{swatch_module.labeled(row.get('color'), row.get('color') or 'unknown')}</td>"
-                f"<td>{grams if grams is not None else 'unknown'}</td>"
-                f"<td>{slot if slot is not None else 'unmapped'}</td>"
-                f"<td>{_esc(suggestions)}</td>"
-                "</tr>")
-        parts.append('<div class="table-scroll"><table><tr><th>Filament</th><th>Material</th><th>Color</th>'
-                     "<th>Estimated grams</th><th>Slot</th><th>Spool suggestions</th></tr>"
-                     + "".join(rows) + "</table></div>")
+            rows.append((
+                _esc(row.get("logical_filament")),
+                _esc(row.get("material") or "unknown"),
+                swatch_module.labeled(row.get("color"), row.get("color") or "unknown"),
+                _esc(grams if grams is not None else "unknown"),
+                _esc(slot if slot is not None else "unmapped"),
+                _esc(suggestions),
+            ))
+        parts.append(shell.render_table(
+            ("Filament", "Material", "Color", "Estimated grams", "Slot", "Spool suggestions"),
+            rows))
         parts.append(f"<p>{_esc(artifact.get('note') or '')}</p>")
     if has_source:
         parts.append(f"<p><a href=\"/u1-feasibility/{_esc(job_id)}\">U1 feasibility "

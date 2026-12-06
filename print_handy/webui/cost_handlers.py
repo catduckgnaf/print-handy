@@ -13,6 +13,7 @@ import logging
 from ..core import cost_parse
 from . import cost_page as cost_page_module
 from . import data as data_module
+from . import shell
 
 logger = logging.getLogger(__name__)
 
@@ -87,10 +88,9 @@ def cost_history_fragment(data, records_vault=None):
     from ..core import print_stats
     vault = data_module._vault(data, records_vault)
     records, _skipped = print_stats.load_records(vault)
-    rows = cost_page_module.history_cost_rows(records)
+    rows = cost_page_module.history_cost_cells(records)
     if not rows:
         return ""
     return ("<h2>Recorded print costs</h2><p>The 20 most recent finished prints, "
-            "frozen when each one finished.</p><div class=\"table-scroll\"><table><tr><th>Print</th>"
-            "<th>Outcome</th><th>Out of pocket</th><th>Full cost</th></tr>"
-            + "".join(rows) + "</table></div>")
+            "frozen when each one finished.</p>"
+            + shell.render_table(("Print", "Outcome", "Out of pocket", "Full cost"), rows))

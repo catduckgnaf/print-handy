@@ -932,7 +932,7 @@ jobs:
           test "$deployed" = "$BAMBU_FLATPAK_COMMIT"
           flatpak info --user "$BAMBU_FLATPAK_APP_ID" | grep -E 'Version|Ref'
       - name: Run slicer tests against Bambu Studio
-        run: xvfb-run -a python -m pytest -v -s tests/slicer/test_bambu_real_a1.py tests/slicer/test_cross_slicer_bambu_real.py
+        run: xvfb-run -a python -m pytest -v -s tests/slicer/test_bambu_real_a1.py tests/slicer/test_cross_slicer_bambu_real.py tests/slicer/test_bambu_fallback_real.py
 
   spoolman:
     # spool_sync against a real, throwaway Spoolman.

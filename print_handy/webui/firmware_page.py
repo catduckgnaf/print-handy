@@ -99,20 +99,15 @@ def _firmware_rows(rows, channel="stable"):
             pre_cell = (f"<br>Prerelease: {_release_cell(release)} "
                         f"({_esc(track)})<br><span class=\"muted\">"
                         f"{_esc(_date(release))}</span>")
-        out.append(
-            "<tr>"
-            f"<td>{_esc(row.name)}</td>"
-            f"<td>{_release_cell(row.latest)}<br><span class=\"muted\">"
-            f"{_esc(_date(row.latest))}</span>{pre_cell}</td>"
-            f"<td>{_esc(row.audited or 'not audited')}</td>"
-            f"<td>{_esc(row.update)}"
-            + (f"<br><span class=\"muted\">{_esc('; '.join(notes))}</span>" if notes else "")
-            + "</td></tr>")
-    return "".join(out)
-
-
-_FIRMWARE_HEAD = ("<table><tr><th>Firmware</th><th>Newest release</th>"
-                  "<th>Audited against</th><th>How it updates</th></tr>")
+        out.append((
+            _esc(row.name),
+            f"{_release_cell(row.latest)}<br><span class=\"muted\">"
+            f"{_esc(_date(row.latest))}</span>{pre_cell}",
+            _esc(row.audited or "not audited"),
+            _esc(row.update)
+            + (f"<br><span class=\"muted\">{_esc('; '.join(notes))}</span>" if notes else ""),
+        ))
+    return out
 
 
 def _grouped_tables(rows, heading, model_key=None, channel="stable"):
@@ -131,11 +126,15 @@ def _grouped_tables(rows, heading, model_key=None, channel="stable"):
         if not group:
             continue
         title = firmware_feed.KIND_TITLES[kind]
-        head = _FIRMWARE_HEAD.replace("<th>Firmware</th>",
-                                      f"<th>{'Plugin' if kind == 'plugin' else 'Firmware'}</th>")
-        out.append(f"<{heading}>{_esc(title)}</{heading}>"
-                   + '<div class="table-scroll firmware-table-scroll">' + head
-                   + _firmware_rows(group, channel) + "</table></div>")
+        first_col = "Plugin" if kind == "plugin" else "Firmware"
+        out.append(
+            f"<{heading}>{_esc(title)}</{heading}>"
+            + shell.render_table(
+                (first_col, "Newest release", "Audited against", "How it updates"),
+                _firmware_rows(group, channel),
+                wrap_class="firmware-table-scroll",
+            )
+        )
     return "".join(out)
 
 

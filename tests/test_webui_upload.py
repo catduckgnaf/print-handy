@@ -233,8 +233,8 @@ class LinkTests(unittest.TestCase):
         upload.save_upload(self.data, long_name, b"PK\x03\x04" + b"0" * 32)
         upload.create_link(self.data)
         html = upload.render_upload_page(self.data, form_token="tok")
-        self.assertEqual(html.count('<div class="table-scroll"><table>'), 2)
-        self.assertIn(f'<td class="wrap-anywhere">{long_name}</td>', html)
+        self.assertEqual(html.count('data-table-helper="1"'), 2)
+        self.assertIn(f'<td data-label="File" class="wrap-anywhere">{long_name}</td>', html)
 
 
 class ConcurrentLinkTests(unittest.TestCase):

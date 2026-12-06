@@ -856,14 +856,14 @@ def _page(data, title, body, *, path, theme=shell.DEFAULT_THEME):
 def _breakdown_table(title, table):
     if not table:
         return f"<h2>{_esc(title)}</h2><p>(nothing recorded)</p>"
-    rows = "".join(
-        f"<tr><td>{_esc(label)}</td><td>{row['count']}</td>"
-        f"<td>{_esc(data_page.weight(row['filament_used_g']))}</td>"
-        f"<td>{_esc(data_page.duration(row['print_duration_seconds']))}</td></tr>"
-        for label, row in table.items())
-    return (f"<h2>{_esc(title)}</h2><div class=\"table-scroll\"><table>"
-            f"<tr><th>{_esc(title)}</th><th>prints</th><th>filament</th><th>time</th></tr>"
-            f"{rows}</table></div>")
+    rows = [
+        ((_esc(label), 'class="wrap-anywhere"'), str(row["count"]),
+         _esc(data_page.weight(row["filament_used_g"])),
+         _esc(data_page.duration(row["print_duration_seconds"])))
+        for label, row in table.items()
+    ]
+    return f"<h2>{_esc(title)}</h2>" + shell.render_table(
+        (title, "prints", "filament", "time"), rows)
 
 
 def _undated_text(count):
@@ -954,21 +954,22 @@ def _cost_section(costs, backfill=None):
     if priciest:
         rows.append(("Most expensive print", f"{_esc(priciest['title'])}, "
                      + _money(costs, priciest["out_of_pocket"])))
-    body = "".join(f"<tr><th>{_esc(k)}</th><td>{v}</td></tr>" for k, v in rows)
+    kv_html = shell.render_kv_table(rows)
     tables = ""
     for title, table in (("By printer", costs.get("out_of_pocket_by_printer") or {}),
                          ("By material", costs.get("by_material") or {}),
                          ("By color", costs.get("by_color") or {})):
         if table:
-            items = "".join(f"<tr><td>{_esc(k)}</td><td>{_money(costs, v)}</td></tr>"
-                            for k, v in sorted(table.items(), key=lambda kv: -kv[1]))
-            tables += f"<h3>{_esc(title)}</h3><table>{items}</table>"
+            item_rows = [(_esc(k), _money(costs, v))
+                         for k, v in sorted(table.items(), key=lambda kv: -kv[1])]
+            tables += f"<h3>{_esc(title)}</h3>" + shell.render_table(
+                (title.removeprefix("By "), "out of pocket"), item_rows, scroll=False)
     note = f'<p class="note">{_esc(costs["note"])}</p>' if costs.get("note") else ""
     others = costs.get("other_currencies") or {}
     if others:
         note += ('<p class="note">Not included (another currency): '
                  + _esc(", ".join(f"{n} in {code}" for code, n in others.items())) + ".</p>")
-    return (f"<h2>Print costs</h2><table class=\"rows\">{body}</table>{tables}{note}"
+    return (f"<h2>Print costs</h2>{kv_html}{tables}{note}"
             "<p>Frozen when each print finished: later price edits never change these.</p>"
             + _backfill_line(backfill))
 
@@ -1102,23 +1103,24 @@ def render_data_page(data, payload, *, theme=shell.DEFAULT_THEME):
         "These three numbers are always shown separately, never merged. "
         f"{_esc(outcomes['stopped_note'])}</p>")
     if stats.get("per_color_state") == "recorded":
-        color_rows = "".join(
-            f"<tr><td>{_esc(color)}</td><td>{grams:g} g</td></tr>"
-            for color, grams in stats["per_color_grams"].items())
+        color_rows = [
+            (_esc(color), f"{grams:g} g")
+            for color, grams in stats["per_color_grams"].items()
+        ]
         parts.append(
             "<h2>Filament per color (per-tool split)</h2>"
             "<p>Per-color grams from each print's per-tool filament split "
             "(recorded at slice time, or recovered from the archived job's "
             "G-code header). Shown only where that data exists.</p>"
-            f"<div class=\"table-scroll\"><table><tr><th>color</th>"
-            f"<th>filament</th></tr>{color_rows}</table></div>")
+            + shell.render_table(("color", "filament"), color_rows))
     enrich = stats.get("enrichments") or {}
     if enrich:
         almost = enrich.get("almost_made") or {}
-        selection_rows = "".join(
-            f"<tr><td>{number}</td><td>{_esc(_selection_text(entry))}</td></tr>"
+        selection_rows = [
+            (_esc(number), _esc(_selection_text(entry)))
             for number, entry in sorted((enrich.get("per_print") or {}).items())
-            if entry.get("filament_selection"))
+            if entry.get("filament_selection")
+        ]
         parts.append(
             f"<h2>Intake joins</h2><p>Support waivers: "
             f"{enrich.get('support_waivers', 0)} (receipts that waived a "
@@ -1128,8 +1130,7 @@ def render_data_page(data, payload, *, theme=shell.DEFAULT_THEME):
                if almost.get("titles") else "")
             + ". Receipts carry no creation date, so the almost-made list "
             "is not split by year.</p>"
-            + (f"<div class=\"table-scroll\"><table><tr><th>print</th>"
-               f"<th>filament selection</th></tr>{selection_rows}</table></div>"
+            + (shell.render_table(("print", "filament selection"), selection_rows)
                if selection_rows else ""))
     maintenance = payload.get("maintenance")
     if maintenance and maintenance.get("state") == "ok":
@@ -1143,16 +1144,16 @@ def render_data_page(data, payload, *, theme=shell.DEFAULT_THEME):
     lifetime = payload.get("spoolman_lifetime")
     if lifetime:
         if lifetime.get("state") == "ok":
-            spool_rows = "".join(
-                f"<tr><td>{_esc(row['label'])}</td><td>{row['used_g']:g} g</td>"
-                f"<td>{'archived' if row['archived'] else 'active'}</td></tr>"
-                for row in lifetime["spools"] if row.get("used_g") is not None)
+            spool_rows = [
+                ((_esc(row["label"]), 'class="wrap-anywhere"'), f"{row['used_g']:g} g",
+                 "archived" if row["archived"] else "active")
+                for row in lifetime["spools"] if row.get("used_g") is not None
+            ]
             parts.append(
                 "<h2>Spoolman lifetime (all-time)</h2><p>All-time per-spool "
                 "usage (initial minus remaining, archived spools included) "
                 "— not a per-year number.</p>"
-                + (f"<div class=\"table-scroll\"><table><tr><th>spool</th>"
-                   f"<th>used</th><th>state</th></tr>{spool_rows}</table></div>"
+                + (shell.render_table(("spool", "used", "state"), spool_rows)
                    if spool_rows else "<p>(no spool has both weights recorded)</p>"))
         else:
             parts.append(
@@ -1160,37 +1161,36 @@ def render_data_page(data, payload, *, theme=shell.DEFAULT_THEME):
                 "unavailable — Spoolman did not answer, so no lifetime "
                 "numbers are shown.</p>")
     repeats = stats["repeats"]
-    repeat_rows = "".join(
-        f"<tr><td>{_esc(entry['title'])}</td><td>{entry['count']}</td>"
-        f"<td>{entry['total_hours']:g} h</td><td>{entry['total_filament_g']:g} g</td></tr>"
-        for entry in repeats["most_reprinted"])
+    repeat_rows = [
+        ((_esc(entry["title"]), 'class="wrap-anywhere"'), str(entry["count"]),
+         f"{entry['total_hours']:g} h", f"{entry['total_filament_g']:g} g")
+        for entry in repeats["most_reprinted"]
+    ]
     parts.append(
         f"<h2>Repeats</h2><p>Distinct prints: {repeats['distinct_prints']}. "
         f"Reprints (prints beyond the first of the same print): {repeats['reprint_count']}. "
         "A print counts as the same print only when both its title and its "
         "G-code file name match exactly.</p>"
-        + (f"<div class=\"table-scroll\"><table><tr><th>print</th><th>times printed</th>"
-           f"<th>time</th><th>filament</th></tr>{repeat_rows}</table></div>"
+        + (shell.render_table(("print", "times printed", "time", "filament"), repeat_rows)
            if repeat_rows else "<p>(no print was repeated)</p>"))
-    hour_rows = "".join(f"<tr><td>{_esc(hour)}:00</td><td>{count}</td></tr>"
-                        for hour, count in stats["by_hour"].items())
+    hour_rows = [(f"{_esc(hour)}:00", str(count)) for hour, count in stats["by_hour"].items()]
     weekday = ", ".join(f"{_esc(day)}: {count}"
                         for day, count in stats["by_weekday"].items()) or "none recorded"
     parts.append(
         f"<h2>Time of prints</h2><p>By weekday: {weekday}. "
         "Hours and weekdays are in the configured display timezone.</p>"
-        + (f"<div class=\"table-scroll\"><table><tr><th>hour</th><th>prints</th></tr>"
-           f"{hour_rows}</table></div>" if hour_rows else "<p>(nothing recorded)</p>"))
+        + (shell.render_table(("hour", "prints"), hour_rows)
+           if hour_rows else "<p>(nothing recorded)</p>"))
     for title, key in (("Starter", "by_starter"),
                        ("Printer", "by_printer"), ("Printer profile", "by_printer_profile"),
                        ("Material", "by_material"), ("Color", "by_color"),
                        ("Vendor", "by_vendor"), ("Spool", "by_spool"), ("Nozzle", "by_nozzle"),
                        ("Source", "by_source")):
         parts.append(_breakdown_table(title, stats["breakdowns"][key]))
-    monthly = "".join(f"<tr><td>{_esc(month)}</td><td>{count}</td></tr>"
-                      for month, count in stats["monthly"].items())
-    parts.append(f"<h2>Activity by month</h2><div class=\"table-scroll\"><table><tr><th>month</th>"
-                 f"<th>prints</th></tr>{monthly}</table></div>" if monthly else "<h2>Activity by month</h2><p>(nothing recorded)</p>")
+    monthly_rows = [(_esc(month), str(count)) for month, count in stats["monthly"].items()]
+    parts.append(
+        "<h2>Activity by month</h2>" + shell.render_table(("month", "prints"), monthly_rows)
+        if monthly_rows else "<h2>Activity by month</h2><p>(nothing recorded)</p>")
     charts = ["<h2>Graphs</h2>"]
     charts.append(_bar_chart("Prints per month", list(stats["monthly"].items())))
     charts.append(_bar_chart(

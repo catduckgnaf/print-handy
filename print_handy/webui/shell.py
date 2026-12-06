@@ -193,8 +193,14 @@ th, td {
 tr:last-child > th, tr:last-child > td { border-bottom: none; }
 th { color: var(--color-muted); font-weight: 500; }
 .wrap-anywhere { overflow-wrap: anywhere; }
+.table-wrap { margin: 1rem 0; }
 .table-scroll { overflow-x: auto; margin: 1rem 0; }
-.table-scroll > table { margin: 0; }
+.table-wrap > table, .table-scroll > table { margin: 0; }
+.table-hidden-cue { display: none; }
+.table-hidden-list {
+  margin: var(--space-2) 0 0; padding-left: var(--space-4);
+  color: var(--color-muted); font-size: var(--text-sm);
+}
 form label { display: block; margin: 0 0 0.75rem; font-weight: 500; }
 form label > input:not([type=checkbox]), form label > select { margin-top: 0.375rem; }
 table.rows th { width: 12rem; }
@@ -369,6 +375,69 @@ img { max-width: 100%; }
   .table-scroll td { min-width: 7rem; }
   /* Keep wide tables readable instead of squeezing words into columns. */
   .table-scroll { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .table-hidden-cue {
+    display: block; margin: 0 0 var(--space-3); padding: var(--space-2) var(--space-3);
+    background: var(--color-surface); border: 1px solid var(--color-line);
+    border-radius: var(--radius-card);
+  }
+  .table-hidden-cue > summary {
+    display: flex; align-items: center; cursor: pointer;
+    font-size: var(--text-sm); font-weight: 500; color: var(--color-accent);
+  }
+  .table-wrap table.data-table {
+    border: 0; border-radius: 0; background: transparent;
+    min-width: 0; overflow: visible;
+  }
+  .table-wrap table.data-table thead { display: none; }
+  .table-wrap table.data-table,
+  .table-wrap table.data-table tbody,
+  .table-wrap table.data-table tr,
+  .table-wrap table.data-table td { display: block; width: 100%; }
+  .table-wrap table.data-table tr {
+    background: var(--color-surface); border: 1px solid var(--color-line);
+    border-radius: var(--radius-card); padding: var(--space-3); margin-bottom: var(--space-3);
+  }
+  .table-wrap table.data-table tr:last-child { margin-bottom: 0; }
+  .table-wrap table.data-table td {
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1);
+    padding: var(--space-2) 0; min-width: 0; white-space: normal;
+    border-bottom: 1px solid var(--color-line); overflow-wrap: break-word;
+  }
+  .table-wrap table.data-table td.wrap-anywhere { overflow-wrap: anywhere; }
+  .table-wrap table.data-table td a,
+  .table-wrap table.rows td a {
+    display: inline-flex; align-items: center;
+    min-height: 2.75rem; min-width: 2.75rem; width: fit-content; box-sizing: border-box;
+  }
+  .table-wrap table.data-table td:last-child { border-bottom: none; padding-bottom: 0; }
+  .table-wrap table.data-table td:first-child { padding-top: 0; }
+  .table-wrap table.data-table td::before {
+    content: attr(data-label); font-size: var(--text-xs); font-weight: 600;
+    color: var(--color-muted); text-transform: uppercase; letter-spacing: 0.04em;
+  }
+  .table-wrap table.data-table td[data-label=""]::before { display: none; }
+  .table-wrap table.data-table td.col-mobile-hidden,
+  .table-wrap table.data-table th.col-mobile-hidden { display: none; }
+  .table-wrap table.data-table td form.inline { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+  .table-wrap table.data-table td form.inline label { white-space: normal; }
+  .table-wrap table.data-table td form.inline select { max-width: 100%; }
+  .table-wrap table.rows,
+  .table-wrap table.rows tbody,
+  .table-wrap table.rows tr,
+  .table-wrap table.rows th,
+  .table-wrap table.rows td { display: block; width: 100%; }
+  .table-wrap table.rows tr {
+    padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--color-line);
+  }
+  .table-wrap table.rows tr:last-child { border-bottom: none; }
+  .table-wrap table.rows th {
+    width: auto; padding: 0 0 var(--space-1); border-bottom: none;
+    font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.04em;
+  }
+  .table-wrap table.rows td {
+    padding: 0; border-bottom: none; min-width: 0; overflow-wrap: break-word;
+  }
+  .table-wrap table.rows td.wrap-anywhere { overflow-wrap: anywhere; }
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
   select, textarea, button { max-width: 100%; min-height: 2.75rem; box-sizing: border-box; }
   input[type="checkbox"], input[type="radio"] { min-height: 1.25rem; }
@@ -638,6 +707,152 @@ def _header(path, theme, nav=None):
             "</div></div></header>" + sub)
 
 
+def _merge_attr_class(attrs, extra_class):
+    """Merge ``extra_class`` into an HTML attribute fragment cleanly."""
+    import re
+    extra_class = str(extra_class or "").strip()
+    attrs = str(attrs or "").strip()
+    if not extra_class:
+        return f" {attrs}" if attrs else ""
+    match = re.search(r'\bclass=(["\'])(.*?)\1', attrs)
+    if match:
+        existing = match.group(2).strip()
+        combined = f"{existing} {extra_class}".strip() if existing else extra_class
+        updated = attrs[:match.start()] + f'class="{_esc(combined)}"' + attrs[match.end():]
+        return f" {updated}"
+    prefix = f'class="{_esc(extra_class)}"'
+    return f" {prefix} {attrs}" if attrs else f" {prefix}"
+
+
+def _parse_header(spec):
+    if isinstance(spec, (tuple, list)):
+        if len(spec) == 2:
+            label, content = spec
+            return str(label), str(content), ""
+        if len(spec) == 3:
+            label, content, th_attrs = spec
+            return str(label), str(content), str(th_attrs or "")
+    label = str(spec)
+    return label, _esc(label), ""
+
+
+def _parse_cell(cell):
+    if isinstance(cell, dict):
+        content = str(cell.get("html") or "")
+        cls = str(cell.get("class") or "")
+        cell_attrs = str(cell.get("attrs") or "")
+        tag = str(cell.get("tag") or "td")
+        if cls:
+            cell_attrs = _merge_attr_class(cell_attrs, cls).strip()
+        return content, cell_attrs, tag
+    if isinstance(cell, tuple) and len(cell) == 2:
+        return str(cell[0]), str(cell[1] or ""), "td"
+    return str(cell), "", "td"
+
+
+def _parse_row(row):
+    if isinstance(row, dict):
+        return str(row.get("attrs") or ""), row.get("cells") or (), str(row.get("section") or "body")
+    return "", row, "body"
+
+
+def render_table(headers, rows, *, table_class="", caption="", mobile_hidden=(),
+                 scroll=True, wrap_class="", attrs=""):
+    """Render one responsive data table through the shared shell helper (#1762)."""
+    parsed_headers = [_parse_header(h) for h in headers]
+    hidden_set = {int(i) for i in (mobile_hidden or ()) if 0 <= int(i) < len(parsed_headers)}
+    th_html = []
+    for idx, (_label, header_html, th_attrs) in enumerate(parsed_headers):
+        merged = _merge_attr_class(th_attrs, "col-mobile-hidden" if idx in hidden_set else "")
+        th_html.append(f'<th scope="col"{merged}>{header_html}</th>')
+    body_rows = []
+    foot_rows = []
+    hidden_items = []
+    for row in rows:
+        row_attrs, cells, section = _parse_row(row)
+        row_attr_s = f" {row_attrs.strip()}" if row_attrs.strip() else ""
+        td_html = []
+        row_hidden_pairs = []
+        primary_preview = ""
+        for idx, cell in enumerate(cells):
+            content, cell_attrs, tag = _parse_cell(cell)
+            label = parsed_headers[idx][0] if idx < len(parsed_headers) else ""
+            if idx == 0:
+                primary_preview = content
+            if idx in hidden_set and label:
+                row_hidden_pairs.append((label, content))
+            extra_cls = "col-mobile-hidden" if idx in hidden_set else ""
+            merged = _merge_attr_class(cell_attrs, extra_cls)
+            if tag not in ("td", "th"):
+                tag = "td"
+            td_html.append(f'<{tag} data-label="{_esc(label)}"{merged}>{content}</{tag}>')
+        if row_hidden_pairs:
+            summary_bits = ", ".join(f"{_esc(k)}: {v}" for k, v in row_hidden_pairs)
+            lead = f"{primary_preview} — " if primary_preview else ""
+            hidden_items.append(f"<li>{lead}{summary_bits}</li>")
+        rendered_row = f"<tr{row_attr_s}>{''.join(td_html)}</tr>"
+        if section == "foot":
+            foot_rows.append(rendered_row)
+        else:
+            body_rows.append(rendered_row)
+    cue_html = ""
+    if hidden_set:
+        hidden_names = ", ".join(parsed_headers[i][0] or f"Column {i + 1}"
+                                 for i in sorted(hidden_set))
+        list_html = f'<ul class="table-hidden-list">{"".join(hidden_items)}</ul>' if hidden_items else ""
+        cue_html = (
+            '<details class="table-hidden-cue" data-hidden-columns-cue="1">'
+            f"<summary>Compact phone view — hidden columns: {_esc(hidden_names)}</summary>"
+            f"{list_html}</details>"
+        )
+    tbl_cls = f"data-table {table_class}".strip() if table_class else "data-table"
+    tbl_attrs = _merge_attr_class(attrs, tbl_cls)
+    cap_html = f"<caption>{_esc(caption)}</caption>" if caption else ""
+    foot_html = f"<tfoot>{''.join(foot_rows)}</tfoot>" if foot_rows else ""
+    wrap_classes = ["table-wrap"]
+    if scroll:
+        wrap_classes.append("table-scroll")
+    if wrap_class:
+        wrap_classes.extend(wrap_class.split())
+    wrap_cls_s = " ".join(dict.fromkeys(wrap_classes))
+    return (
+        f'<div class="{_esc(wrap_cls_s)}" data-table-helper="1">'
+        f"{cue_html}"
+        f"<table{tbl_attrs}>{cap_html}"
+        f"<thead><tr>{''.join(th_html)}</tr></thead>"
+        f"<tbody>{''.join(body_rows)}</tbody>"
+        f"{foot_html}</table></div>"
+    )
+
+
+def render_kv_table(rows, *, table_class="", caption="", scroll=False, wrap_class="", attrs=""):
+    """Render a two-column key/value ``table.rows`` through the shell helper (#1762)."""
+    tr_html = []
+    for row in rows:
+        td_attrs = ""
+        if len(row) == 2:
+            key, val = row
+        elif len(row) == 3:
+            key, val, td_attrs = row
+        else:
+            raise ValueError(f"kv row must have 2 or 3 items, got {len(row)}")
+        attr_s = f" {str(td_attrs).strip()}" if str(td_attrs or "").strip() else ""
+        tr_html.append(f'<tr><th scope="row">{_esc(key)}</th><td{attr_s}>{val}</td></tr>')
+    tbl_cls = f"rows {table_class}".strip() if table_class else "rows"
+    tbl_attrs = _merge_attr_class(attrs, tbl_cls)
+    cap_html = f"<caption>{_esc(caption)}</caption>" if caption else ""
+    wrap_classes = ["table-wrap"]
+    if scroll:
+        wrap_classes.append("table-scroll")
+    if wrap_class:
+        wrap_classes.extend(wrap_class.split())
+    wrap_cls_s = " ".join(dict.fromkeys(wrap_classes))
+    return (
+        f'<div class="{_esc(wrap_cls_s)}" data-table-helper="1">'
+        f"<table{tbl_attrs}>{cap_html}<tbody>{''.join(tr_html)}</tbody></table></div>"
+    )
+
+
 def page(title, body, *, path="", theme=DEFAULT_THEME, chrome=True, heading=None,
          eyebrow="", banner="", nav=None, head_extra=""):
     """One full HTML document in the shared shell.
@@ -699,5 +914,5 @@ def page(title, body, *, path="", theme=DEFAULT_THEME, chrome=True, heading=None
 __all__ = [
     "CSS", "DEFAULT_THEME", "ICON_HEAD_TAGS", "NAV", "NAV_GROUPS", "PWA_HEAD_TAGS",
     "PWA_SCRIPT", "SUBMIT_SCRIPT",
-    "page",
+    "page", "render_kv_table", "render_table",
 ]

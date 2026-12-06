@@ -608,12 +608,12 @@ def test_page_shows_firmware_stock_and_plugins_as_separate_tables(monkeypatch):
     assert "ZMod" in every[fw_at:stock_at] and "HelixScreen" not in every[fw_at:stock_at]
     assert "Prusa Buddy (MK4S)" in every[stock_at:plugin_at]
     assert "HelixScreen" in every[plugin_at:] and "ZMod" not in every[plugin_at:]
-    assert "<th>Plugin</th>" in every[plugin_at:]
+    assert '<th scope="col">Plugin</th>' in every[plugin_at:]
     # The AD5X's own section splits the same way: ZMod under Firmware,
     # HelixScreen under Plugins, and no empty Stock firmware heading.
     ad5x = page[page.index("Garage AD5X"):page.index("Shop &lt;Creator&gt;")]
-    assert ad5x.index("<h3>Firmware</h3>") < ad5x.index("<td>ZMod</td>") < ad5x.index("<h3>Plugins</h3>")
-    assert ad5x.index("<h3>Plugins</h3>") < ad5x.index("<td>HelixScreen</td>")
+    assert ad5x.index("<h3>Firmware</h3>") < ad5x.index('<td data-label="Firmware">ZMod</td>') < ad5x.index("<h3>Plugins</h3>")
+    assert ad5x.index("<h3>Plugins</h3>") < ad5x.index('<td data-label="Plugin">HelixScreen</td>')
     assert "<h3>Stock firmware</h3>" not in ad5x
 
 

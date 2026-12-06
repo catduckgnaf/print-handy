@@ -219,9 +219,15 @@ def render_cost_page(data, *, theme=shell.DEFAULT_THEME, form=None, result=None,
         + '</form>')
     if result is not None:
         cur = _esc(result.currency_code)
-        lines = "".join(
-            f"<tr><td>{_esc(entry['label'])}</td><td>{cur} {entry['amount']:.2f}</td></tr>"
-            for entry in result.lines)
+        breakdown_rows = [
+            (_esc(entry["label"]), f"{cur} {entry['amount']:.2f}")
+            for entry in result.lines
+        ] + [
+            {"section": "foot", "cells": ("<strong>Cost per build</strong>",
+                                          f"<strong>{cur} {result.cost_per_build:.2f}</strong>")},
+            {"section": "foot", "cells": ("<strong>Cost per part</strong>",
+                                          f"<strong>{cur} {result.cost_per_part:.2f}</strong>")},
+        ]
         tiers = "".join(
             f"<li>{_esc(rate)} percent {_esc(str(result.selling.get('mode')))}: "
             f"{cur} {price:.2f}</li>"
@@ -230,10 +236,8 @@ def render_cost_page(data, *, theme=shell.DEFAULT_THEME, form=None, result=None,
         detail = result.totals_detail
         body.append(
             "<h2>Breakdown</h2>"
-            f'<div class="table-scroll"><table><tr><th>Line</th><th>Amount</th></tr>{lines}'
-            f"<tr><th>Cost per build</th><th>{cur} {result.cost_per_build:.2f}</th></tr>"
-            f"<tr><th>Cost per part</th><th>{cur} {result.cost_per_part:.2f}</th></tr></table></div>"
-            f"<p>Cost per gram: {cur} {detail.get('cost_per_gram') if detail.get('cost_per_gram') is not None else 'not available'}; "
+            + shell.render_table(("Line", "Amount"), breakdown_rows)
+            + f"<p>Cost per gram: {cur} {detail.get('cost_per_gram') if detail.get('cost_per_gram') is not None else 'not available'}; "
             f"cost per print hour: {cur} {detail.get('cost_per_print_hour') if detail.get('cost_per_print_hour') is not None else 'not available'}.</p>"
             f"<h2>Selling prices ({_esc(str(result.selling.get('mode_label')))})</h2><ul>{tiers}</ul>"
             f"<p>Priced from: {_esc(', '.join(result.provenance.get('price_sources') or []))}; "
@@ -250,11 +254,8 @@ def render_cost_page(data, *, theme=shell.DEFAULT_THEME, form=None, result=None,
                       heading="Print cost")
 
 
-def history_cost_rows(records, limit=20):
-    """Rows for finished prints that carry a frozen cost, newest first (#1632 review).
-
-    Each row: the print, its outcome, out of pocket, and the full cost.
-    """
+def history_cost_cells(records, limit=20):
+    """Cell tuples for finished prints carrying frozen costs, newest first."""
     rows = []
     priced = [r for r in records or [] if isinstance(r, dict) and isinstance(r.get("cost"), dict)]
     priced.sort(key=lambda r: str(r.get("completed_at") or r.get("started_at") or ""), reverse=True)
@@ -265,6 +266,21 @@ def history_cost_rows(records, limit=20):
         status = html.escape(str(record.get("status") or frozen.get("outcome") or ""))
         pocket = frozen.get("out_of_pocket")
         pocket = float(frozen.get("cost_per_build") or 0) if pocket is None else float(pocket)
-        rows.append(f"<tr><td>{title}</td><td>{status}</td><td>{cur} {pocket:.2f}</td>"
-                    f"<td>{cur} {float(frozen.get('cost_per_build') or 0):.2f}</td></tr>")
+        rows.append((
+            (title, 'class="wrap-anywhere"'),
+            status,
+            f"{cur} {pocket:.2f}",
+            f"{cur} {float(frozen.get('cost_per_build') or 0):.2f}",
+        ))
     return rows
+
+
+def history_cost_rows(records, limit=20):
+    """Rows for finished prints that carry a frozen cost, newest first (#1632 review).
+
+    Each row: the print, its outcome, out of pocket, and the full cost.
+    """
+    return [
+        f"<tr><td>{c[0][0]}</td><td>{c[1]}</td><td>{c[2]}</td><td>{c[3]}</td></tr>"
+        for c in history_cost_cells(records, limit=limit)
+    ]

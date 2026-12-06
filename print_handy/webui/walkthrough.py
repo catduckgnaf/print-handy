@@ -345,16 +345,14 @@ def _provider_rows(environ):
             value = None
         badge = ('<span class="badge ok">connected</span>' if value
                  else '<span class="badge">not connected</span>')
-        rows.append(f"<tr><th>{_esc(site.label)}</th><td>{badge}</td></tr>")
-    rows.append('<tr><th>Printables</th><td><span class="badge ok">no account '
-                "needed</span></td></tr>")
-    return "".join(rows)
+        rows.append((_esc(site.label), badge))
+    rows.append(("Printables", '<span class="badge ok">no account needed</span>'))
+    return rows
 
 
 def _providers_html(environ):
-    return ("<table><tr><th>Model site</th><th>State</th></tr>"
-            + _provider_rows(environ) + "</table>"
-            '<p class="note">Tokens live in files on this machine or in environment '
+    return (shell.render_table(("Model site", "State"), _provider_rows(environ), scroll=False)
+            + '<p class="note">Tokens live in files on this machine or in environment '
             "variables, never in the settings file — that is why there is nothing "
             "to type here. The bot asks in chat when one is first needed.</p>")
 
@@ -377,12 +375,10 @@ def _review_html(field_values, data, environ):
         field_value = by_id.get(field_id)
         if field_value is None or not config_page_visible(field_value.field, data):
             continue
-        rows.append(f"<tr><th>{_esc(field_value.field.label)}</th>"
-                    f"<td>{_esc(pages._show(field_value.value))}</td></tr>")
+        rows.append((field_value.field.label, _esc(pages._show(field_value.value))))
     connected, total = _connected_count(environ)
-    rows.append(f"<tr><th>Model sites</th><td>{connected} of {total} connected; "
-                "Printables needs no account</td></tr>")
-    return '<table class="rows">' + "".join(rows) + "</table>"
+    rows.append(("Model sites", f"{connected} of {total} connected; Printables needs no account"))
+    return shell.render_kv_table(rows)
 
 
 def _login_html(data, environ, submitted_username="", *, loopback=False):

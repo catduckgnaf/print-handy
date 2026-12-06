@@ -550,10 +550,12 @@ def render_preview_page(entries, submitted, *, form_token, theme=shell.DEFAULT_T
     (#1192): each gets an unticked confirmation box, and the save is
     refused unless it is ticked.
     """
-    rows = "".join(
-        f"<tr><th>{_esc(field.label)} ({_esc(field.id)})</th>"
-        f"<td>{_esc(_show(old))}</td><td>{_esc(_show(new))}</td></tr>"
-        for field, old, new in entries)
+    table_rows = [
+        ((f"{_esc(field.label)} ({_esc(field.id)})", 'class="wrap-anywhere"'),
+         (_esc(_show(old)), 'class="wrap-anywhere"'),
+         (_esc(_show(new)), 'class="wrap-anywhere"'))
+        for field, old, new in entries
+    ]
     hidden = [f'<input type="hidden" name="{CSRF_FIELD}" value="{_esc(form_token)}">',
               f'<input type="hidden" name="{CONFIRM_FIELD}" value="yes">',
               f'<input type="hidden" name="{FIELDS_FIELD}" '
@@ -586,7 +588,7 @@ def render_preview_page(entries, submitted, *, form_token, theme=shell.DEFAULT_T
         '<p>Nothing has been written yet. Saving writes only these keys to '
         'the settings file (a timestamped backup of the current file is '
         'kept), and every change needs a restart to take effect.</p>',
-        f"<table><tr><th>Setting</th><th>Current</th><th>New</th></tr>{rows}</table>",
+        shell.render_table(("Setting", "Current", "New"), table_rows, scroll=False),
         '<form method="post" action="/config">', "".join(hidden),
         "".join(
             f'<p class="notice">This change moves the {_esc(move.service)} address from '
