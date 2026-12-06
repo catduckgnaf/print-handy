@@ -46,7 +46,7 @@ DEFAULT_THEME = "dark"
 NAV = (
     ("/", "Status"),
     ("/designs", "Chat / Design"),
-    ("/sliced", "Sliced files"),
+    ("/sliced", "Files"),
     ("/workflow", "Workflow"),
     ("/convert", "Convert"),
     ("/printers", "Printers"),
@@ -56,7 +56,8 @@ NAV = (
 )
 
 NAV_GROUPS = {
-    "/designs": ("Designs pages", ("/designs", "/chat", "/sliced", "/workflow", "/convert")),
+    "/designs": ("Designs pages", ("/designs", "/chat", "/workflow", "/convert")),
+    "/sliced": ("Files", ("/sliced", "/upload", "/sources", "/external-intake")),
     # A printer's own settings open from its card on the Printers page,
     # which keeps the Printers tab highlighted, so they are not in the strip.
     "/printers": ("Printer pages", ("/printers", "/firmware")),
@@ -306,6 +307,10 @@ form.printer-add:has(option[data-connection="bambulab_lan"]:checked) .bambu-only
 .dash-health .stat { background: var(--color-surface); border: 1px solid var(--color-line); border-radius: var(--radius-card); padding: 0.75rem 1rem; }
 .dash-health .stat .v { font-size: 1.25rem; font-weight: 600; }
 .dash-top { display: flex; flex-wrap: wrap; gap: 1rem; }
+.chat-composer { position: sticky; bottom: 0; z-index: 2; background: var(--color-bg); padding-top: 0.5rem; }
+nav.config-tabs { flex-wrap: nowrap; overflow-x: auto; }
+.config-save { position: sticky; bottom: 0; z-index: 3; background: var(--color-bg); padding: 0.75rem 0; }
+.restock-cards { display: grid; gap: 0.75rem; }
 .dash-cam { flex: 2 1 20rem; min-width: 0; }
 .dash-cam img { width: 100%; display: block; border-radius: var(--radius-card); }
 .dash-screen img { width: 100%; display: block; border-radius: var(--radius-card); }
@@ -515,6 +520,8 @@ img { max-width: 100%; }
   .wrap.wide { max-width: var(--content-wide); }
   .two-col { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: start; }
   .dash-top { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr); align-items: start; }
+  .config-layout { display: grid; grid-template-columns: 14rem minmax(0, 1fr); align-items: start; gap: 1.5rem; }
+  .restock-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 /* Pasta Wrapped: the Wrapped page is a scrolling story of
    full-screen sections. Every rule is scoped to .wrapped (or, for

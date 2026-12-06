@@ -29,7 +29,8 @@ def test_vision_endpoint_and_model_are_not_webui_fields():
     assert catalog.field_by_id("design.chat_url") is None
     assert catalog.field_by_id("agent.chat_url") is None
     note = catalog.GROUP_FILE_ONLY_NOTES["ai"]
-    assert "[ai.small]" in note and "model name" in note
+    assert "ai.small" in note and "model name" in note
+    assert "[" not in note
     # No catalog text shown on the page names a proxy or an internal
     # model alias.
     for field in catalog.CATALOG:

@@ -26,24 +26,62 @@ REFRESH_SECONDS = 3
 WORKING_TEXT = "Working on it…"
 POLL_FAST_MS = 600     # poll interval right after a message is sent
 POLL_SLOW_MS = 3000    # the interval it backs off to while the turn keeps running
-# Reload when the transcript grew or the turn ended. Only numbers and a
-# boolean come back from the state route; nothing from it is put on the page.
+# Patch the transcript in place. Only numbers come back from the state
+# route; the fragment is HTML this server already escaped. The composer
+# stays outside #live-region, so typed text and focus survive a reply.
+# No full-page refresh: that wiped the box (#1763).
 POLL_SCRIPT = (
     "<script>(function(){var seq=__SEQ__,wait=" + str(POLL_FAST_MS) + ";"
-    "function tick(){fetch('__STATE__',{credentials:'same-origin',cache:'no-store'})"
+    "function apply(html){var doc=new DOMParser().parseFromString(html,'text/html');"
+    "var next=doc.getElementById('live-region');var cur=document.getElementById('live-region');"
+    "if(next&&cur){cur.replaceWith(document.importNode(next,true));}}"
+    "function pull(){fetch('/chat/live',{credentials:'same-origin',cache:'no-store'})"
+    ".then(function(r){return r.text();}).then(apply).catch(function(){});}"
+    "function tick(){fetch('/chat/state',{credentials:'same-origin',cache:'no-store'})"
     ".then(function(r){return r.ok?r.json():null;}).then(function(s){"
-    "if(s&&(s.seq!==seq||!s.pending)){location.reload();return;}"
+    "if(!s){setTimeout(tick," + str(POLL_SLOW_MS) + ");return;}"
+    "if(s.seq!==seq){seq=s.seq;pull();}"
+    "if(!s.pending){return;}"
     "wait=Math.min(wait*1.5," + str(POLL_SLOW_MS) + ");setTimeout(tick,wait);})"
     ".catch(function(){setTimeout(tick," + str(POLL_SLOW_MS) + ");});}"
+    "try{var es=new EventSource('/api/v1/events?since='+seq);"
+    "es.addEventListener('chat',function(){tick();});"
+    "es.addEventListener('resync',function(){pull();});}catch(e){}"
     "setTimeout(tick,wait);})();</script>")
 
 
 def poll_script(seq, state_path="/chat/state"):
-    """The reload-on-reply poll for a conversation whose state is served at
-    ``state_path`` (one of our fixed routes, never request text), from the
-    transcript position ``seq`` the page was rendered at. Chat, Workflow
-    and Designs all poll this way."""
-    return POLL_SCRIPT.replace("__STATE__", state_path).replace("__SEQ__", str(int(seq)))
+    """The in-place transcript poll. ``state_path`` is kept for callers
+    that still pass it; the chat fragment is always ``/chat/live``."""
+    del state_path
+    return POLL_SCRIPT.replace("__SEQ__", str(int(seq)))
+
+
+def _open_prompts(service):
+    """Every open question the page should give buttons, oldest first."""
+    if service is None:
+        return []
+    many = getattr(service, "open_prompts", None)
+    if callable(many):
+        return [row for row in (many() or []) if row]
+    one = service.open_prompt()
+    return [one] if one else []
+
+
+def render_live_region(service, *, form_token):
+    """The transcript and any open questions. Not the composer."""
+    prompts = _open_prompts(service)
+    pending = bool(service.busy() and not prompts) if service is not None else False
+    entries = service.entries() if service is not None else []
+    log = transcript.render_log(
+        entries, open_prompt=prompts[-1] if prompts else None, working=pending,
+        empty="<p>Nothing here yet. Paste a model link, or describe something "
+              "to design. Chat does everything the Discord bot "
+              "does, including printing, through the same confirmation questions.</p>")
+    questions = "".join(
+        transcript.render_prompt(prompt, action="/chat/choice", form_token=form_token)
+        for prompt in prompts)
+    return f'<div id="live-region">{log}{questions}</div>'
 
 
 def chat_state(service):
@@ -90,9 +128,31 @@ def prefill_text(raw):
     return text if text in PREFILL_COMMANDS else ""
 
 
+def _conversation_list(conversations, form_token):
+    """New chat and the saved conversations. Empty when the caller has none."""
+    if not conversations:
+        return ""
+    bits = ['<nav class="chat-list" aria-label="Conversations">']
+    bits.append(
+        '<form method="post" action="/chat/conversations" class="inline">'
+        f'<input type="hidden" name="_csrf" value="{_esc(form_token)}">'
+        '<button type="submit" name="conv" value="new" class="secondary">New chat</button></form>')
+    for row in conversations:
+        title = row.get("title") or "Chat"
+        conv = row.get("id") or "main"
+        current = " aria-current=\"true\"" if row.get("current") else ""
+        bits.append(
+            '<form method="post" action="/chat/conversations" class="inline">'
+            f'<input type="hidden" name="_csrf" value="{_esc(form_token)}">'
+            f'<button type="submit" name="conv" value="{_esc(conv)}"{current}>'
+            f'{_esc(title)}</button></form>')
+    bits.append("</nav>")
+    return "".join(bits)
+
+
 def render_chat_page(service, *, form_token, notice=None, error=None,
                      theme=shell.DEFAULT_THEME, nav=None, prefill="",
-                     ask_ai_default=False, active_design=None):
+                     ask_ai_default=False, active_design=None, conversations=None):
     """The GET /chat page for a WebChatService.
 
     The AI lane is selected by server configuration, not a per-message
@@ -103,18 +163,10 @@ def render_chat_page(service, *, form_token, notice=None, error=None,
     # only while a reply is actually pending — the bot is mid-turn and
     # no question is waiting on the operator (an open question is
     # already rendered; the page can sit still for the answer).
-    prompt = service.open_prompt()
-    pending = service.busy() and not prompt
+    prompts = _open_prompts(service)
+    pending = service.busy() and not prompts
     entries = service.entries()
     parts = []
-    if pending:
-        # With scripts on, a small poll of /chat/state reloads the page as
-        # soon as a reply lands (the page itself is still rendered here,
-        # escaped, never built in the browser). Without scripts the timed
-        # refresh in <noscript> does the same, a little later.
-        seq = entries[-1]["seq"] if entries else 0
-        parts.append(f'<noscript><meta http-equiv="refresh" content="{REFRESH_SECONDS}"></noscript>')
-        parts.append(poll_script(seq))
     if notice:
         parts.append(f'<p class="notice">{_esc(notice)}</p>')
     if error:
@@ -125,23 +177,33 @@ def render_chat_page(service, *, form_token, notice=None, error=None,
             designs_module.catalog_rows(active_design["data"]),
             theme=theme, nav=nav, workshop=active_design["workshop"],
             form_token=form_token, notice=notice, error=error, route="/chat")
-    # The working line is the browser's typing indicator: the turn is
-    # running, so the operator sees the message was taken before the first
-    # reply arrives.
-    parts.append(transcript.render_log(
-        entries, open_prompt=prompt, working=pending,
-        empty="<p>Nothing here yet. Paste a model link, or describe something "
-              "to design. Chat does everything the Discord bot "
-              "does, including printing, through the same confirmation questions.</p>"))
-    parts.append(transcript.render_prompt(prompt, action="/chat/choice", form_token=form_token))
+    parts.append(render_live_region(service, form_token=form_token))
+    if pending:
+        parts.append(f'<noscript><meta http-equiv="refresh" content="{REFRESH_SECONDS}"></noscript>')
+    if pending or prompts:
+        seq = entries[-1]["seq"] if entries else 0
+        parts.append(poll_script(seq))
+    parts.append('<script>var live=document.getElementById("live-region");'
+                 'if(live&&live.lastElementChild){live.lastElementChild.scrollIntoView();}</script>')
     parts.append(
-        '<form method="post" action="/chat">'
+        '<form method="post" action="/chat" class="chat-composer">'
         f'<input type="hidden" name="_csrf" value="{_esc(form_token)}">'
         '<div class="field"><label for="c-text">Message</label>'
         '<input id="c-text" name="text" autocomplete="off" '
         + (f'value="{_esc(prefill_text(prefill))}" autofocus ' if prefill_text(prefill) else "")
         + 'placeholder="A model link, or describe a design"></div>'
         '<button type="submit" class="accent">Send</button></form>')
+    parts.append(_conversation_list(conversations, form_token))
+    # Attaching a model here starts a print intake, the same submit a
+    # file dropped in chat uses. Editing a part is the other form.
+    parts.append(
+        '<form method="post" action="/chat/attach" '
+        'enctype="multipart/form-data" class="chat-attach">'
+        f'<input type="hidden" name="_csrf" value="{_esc(form_token)}">'
+        '<div class="field"><label for="c-attach">Attach a model to print '
+        '(.stl or .3mf)</label>'
+        '<input id="c-attach" type="file" name="file" accept=".stl,.3mf"></div>'
+        '<button type="submit">Start print intake</button></form>')
     # Upload a part to edit it (#1721): the file rides a /print-design
     # message into this chat, the same edit a dropped file starts on
     # Discord. The change is optional — with none, the part is shown as
@@ -165,4 +227,5 @@ def render_chat_page(service, *, form_token, notice=None, error=None,
                       heading="Chat", nav=nav)
 
 
-__all__ = ["REFRESH_SECONDS", "chat_state", "poll_script", "render_chat_disabled_page", "render_chat_page"]
+__all__ = ["REFRESH_SECONDS", "chat_state", "poll_script", "render_chat_disabled_page",
+           "render_chat_page", "render_live_region"]

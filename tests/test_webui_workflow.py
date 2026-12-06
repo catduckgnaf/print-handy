@@ -221,9 +221,9 @@ def test_inbox_file_starts_from_the_upload_page(harness, tmp_path):
                           content_type=ctype)
     assert status == 200
     status, _h, page = call(port, "GET", "/upload", headers=me)
-    assert 'action="/workflow/start"' in page.decode()
+    assert 'action="/chat/inbox"' in page.decode()
     body = urllib.parse.urlencode({"_csrf": srv.session_store.form_token, "name": "inboxed.stl"})
-    status, _h, _p = call(port, "POST", "/workflow/start", body=body, headers=me)
+    status, _h, _p = call(port, "POST", "/chat/inbox", body=body, headers=me)
     assert status == 303
     drive_to_menu(port, srv, me)
     answer_current_question(port, srv, me, 2)  # Done, don't print

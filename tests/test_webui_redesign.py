@@ -120,7 +120,7 @@ def test_config_page_has_tabs_autosave_and_restart_setup(tmp_path):
     html = pages.render_config_page(fields, data=data, form_token="t")
     assert 'class="pills config-tabs"' in html and 'href="/config?section=' in html
     assert "/config/field" in html  # changes save as they are made
-    assert 'id="field-search"' not in html and "Preview changes" not in html
+    assert 'id="field-search"' in html and "Preview changes" not in html
     assert 'name="action" value="restart"' in html
 
 

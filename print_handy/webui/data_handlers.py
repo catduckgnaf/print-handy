@@ -74,7 +74,8 @@ def data_route(handler, path):
         if code != 200:
             handler._json(code, payload)
             return
-        handler._send(200, data_module.render_data_page(data, payload, theme=handler._theme()),
+        handler._send(200, data_module.render_data_page(
+            data, payload, theme=handler._theme(), form_token=handler._form_token()),
                    "text/html; charset=utf-8")
         return
     code, payload = data_module.wrapped_view(data, year=year, user=user, printer=printer)
@@ -89,6 +90,70 @@ def data_route(handler, path):
     handler._send(200, data_module.render_wrapped_page(
         data, payload, form_token=handler._form_token(), theme=handler._theme(),
         notice=done or None), "text/html; charset=utf-8")
+
+
+def restock_csv_route(handler):
+    """GET /data/restock.csv: the same rows the Data page restock section shows."""
+    from ..core.filament_forecast import csv_text
+    data = handler.server.settings_data
+    year, error = handler._year_param()
+    if error:
+        handler._json(error[0], error[1])
+        return
+    user, printer = selection_params(handler)
+    code, payload = data_module.data_view(data, year=year, user=user, printer=printer)
+    if code != 200:
+        handler._json(code, payload)
+        return
+    block = payload.get("filament_forecast") or {}
+    text = csv_text(block.get("restock") or {"rows": []})
+    handler._send(200, text, "text/csv; charset=utf-8",
+                  headers=[("Content-Disposition", 'attachment; filename="restock.csv"')])
+
+
+def restock_post(handler, form):
+    """POST /data/restock: mark a material ordered, clear it, or pin it.
+
+    Print Handy stores the flag locally. It does not place an order and
+    it does not write the spool.
+    """
+    from datetime import datetime, timezone
+    material = (form.get("material") or [""])[0].strip()
+    color = (form.get("color") or [""])[0].strip()
+    action = (form.get("action") or [""])[0].strip()
+    if not material or action not in {"ordered", "clear", "pin"}:
+        handler._redirect("/data")
+        return
+    data = handler.server.settings_data
+    current = {}
+    for row in data_module.load_restock_orders(data):
+        if (str(row.get("material") or "").upper(), str(row.get("color") or "")) == (
+                material.upper(), color):
+            current = row
+            break
+    now = datetime.now(timezone.utc).isoformat()
+    order = {
+        "material": material,
+        "color": color,
+        "pinned": bool(current.get("pinned")),
+        "cleared": bool(current.get("cleared")),
+    }
+    if current.get("ordered_at"):
+        order["ordered_at"] = current["ordered_at"]
+    if current.get("expected"):
+        order["expected"] = current["expected"]
+    if action == "ordered":
+        order["ordered_at"] = now
+        order["cleared"] = False
+    elif action == "clear":
+        order["cleared"] = True
+    else:
+        order["pinned"] = not bool(current.get("pinned"))
+        if order["pinned"]:
+            order["cleared"] = False
+    data_module.save_restock_order(data, order)
+    handler._redirect("/data#data-running-low")
+
 
 def wrapped_video_file_route(handler, kind="video"):
     """GET /wrapped/video-file?year=<year> (#981 step 4), and

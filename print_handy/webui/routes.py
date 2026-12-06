@@ -190,6 +190,14 @@ ROUTES = (
     _get("/slice-result/*", SESSION, "_slice_result_route", decode=False),
     _get("/u1-feasibility/*", SESSION, "_u1_feasibility_route", decode=False),
     _get("/external-intake", SESSION, "_external_intake_route"),
+    # Running-low restock export (#1757). Exact path, above the catch-all.
+    _get("/data/restock.csv", SESSION, "_restock_csv_route"),
+    # Chat transcript fragment (#1763): the poll patches this, it does not reload.
+    _get("/chat/live", SESSION, "_chat_live"),
+    # Versioned reads and the event stream (#1755). The events row is
+    # exact so it wins over /api/v1/*.
+    _get("/api/v1/events", SESSION, "_api_v1_events"),
+    _get("/api/v1/*", SESSION, "_api_v1_get", decode=False),
     # Anything else: the themed 404 for a browser, JSON otherwise, behind
     # the read rule like every page.
     _get("*", SESSION, "_not_found", decode=False),
@@ -198,8 +206,11 @@ ROUTES = (
     _post("/login", PUBLIC, "_login_submit"),
     _post("/chat", SESSION_CSRF, "_chat_post", back="/chat"),
     _post("/chat/upload", SESSION_CSRF, "_chat_upload_post", back="/chat", multipart=True),
+    _post("/chat/attach", SESSION_CSRF, "_chat_attach_post", back="/chat", multipart=True),
     _post("/chat/choice", SESSION_CSRF, "_chat_choice_post", back="/chat"),
     _post("/chat/new", SESSION_CSRF, "_chat_design_new_post", back="/chat"),
+    _post("/chat/inbox", SESSION_CSRF, "_chat_inbox_post", back="/upload"),
+    _post("/chat/conversations", SESSION_CSRF, "_chat_conversations_post", back="/chat"),
     _post("/designs", SESSION_CSRF, "_designs_post", back="/designs"),
     _post("/designs/upload", SESSION_CSRF, "_designs_upload_post", back="/designs", multipart=True),
     _post("/designs/choice", SESSION_CSRF, "_designs_choice_post", back="/designs"),
@@ -225,6 +236,7 @@ ROUTES = (
     _post("/wrapped/video", SESSION_CSRF, "_wrapped_video_post", back="/wrapped"),
     _post("/wrapped/reel", SESSION_CSRF, "_wrapped_reel_post", back="/wrapped"),
     _post("/wrapped/share", SESSION_CSRF, "_wrapped_share_post", back="/wrapped"),
+    _post("/data/restock", SESSION_CSRF, "_restock_post", back="/data"),
     # The Firmware page's update confirmation form (#1610): a browser
     # form POST, so session+csrf like the other browser writes; the
     # handler additionally requires [webui] controls_enabled.

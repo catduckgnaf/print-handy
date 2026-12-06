@@ -226,6 +226,8 @@ def _field_row(field_value, *, data, errors, submitted, reveal=None):
         'is not written to the settings file.</p>'
         if disabled else ""
     )
+    if getattr(field, "danger", ""):
+        extra_html += f'<p class="danger">{_esc(field.danger)}</p>'
     return shell.render_field(
         label_html,
         _control(field, _current(field, field_value, submitted),
@@ -235,6 +237,7 @@ def _field_row(field_value, *, data, errors, submitted, reveal=None):
         extra_html=extra_html,
         label_for=f"f-{field.id}",
         field_id=f"row-{field.id}",
+        attrs=f'data-level="{_esc(field.level)}"',
     )
 
 
@@ -458,7 +461,10 @@ def render_config_page(field_values, *, data, form_token, errors=None,
     # Sub-tabs: one link per section, each a server-side selection
     # (/config?section=<name>) the walkthrough and error pages can
     # target; the shown section also keeps its group-<name> anchor id.
-    parts.insert(0, '<nav class="pills config-tabs" aria-label="Settings sections">'
+    parts.insert(0, '<div class="config-layout">')
+    parts.insert(1, '<label class="field" for="field-search">Search settings '
+                 '<input id="field-search" type="search" autocomplete="off"></label>'
+                 '<nav class="pills config-tabs" aria-label="Settings sections">'
                  + "".join(
                      f'<a href="/config?section={quote(name, safe="")}" '
                      f'data-section="{_esc(name)}"'
@@ -482,9 +488,22 @@ def render_config_page(field_values, *, data, form_token, errors=None,
                      f'data-section="{_esc(name)}"'
                      + ("" if name == selected else " hidden")
                      + f"><h2>{_esc(heading)}</h2>")
-        parts.extend(_field_row(fv, data=data, errors=errors, submitted=submitted,
-                                reveal=reveal)
-                     for fv in rows)
+        if name == "printers":
+            parts.append('<p><a href="/printer-settings">Printer settings</a> '
+                         'edits one printer. The fields here are the shared defaults.</p>')
+        basic, advanced = [], []
+        for fv in rows:
+            row_html = _field_row(fv, data=data, errors=errors, submitted=submitted,
+                                  reveal=reveal)
+            if 'data-level="advanced"' in row_html:
+                advanced.append(row_html)
+            else:
+                basic.append(row_html)
+        parts.extend(basic)
+        if advanced:
+            parts.append(shell.render_disclosure(
+                "Show advanced settings", "".join(advanced),
+                attrs='class="advanced-settings"'))
         if name == "platform":
             # Stage 4 reveal rows: a chat platform the rule hides gets a
             # named way in, so first-time setup stays reachable.
@@ -525,8 +544,9 @@ def render_config_page(field_values, *, data, form_token, errors=None,
         parts.append("</section>")
     # Without scripts the page cannot autosave, so it keeps the reviewed
     # whole-form save: preview, then confirm.
-    parts.append('<noscript><p>' + shell.render_button('Review and save changes', kind='accent')
-                 + '</p></noscript></form>')
+    parts.append('<div class="config-save"><noscript><p>'
+                 + shell.render_button('Review and save changes', kind='accent')
+                 + '</p></noscript></div></form></div>')
     # Restart setup lives under Printers only (#1718): the block is
     # rendered once, hidden unless the Printers section is the selected
     # one, and the config script above unhides it only for that section.
@@ -540,7 +560,16 @@ def render_config_page(field_values, *, data, form_token, errors=None,
         'every step starts from the current settings.</p>'
         + shell.render_button('Restart setup', kind='secondary') + '</form></div>')
     parts.append(_CONFIG_SCRIPT)
-    return _page("configuration", "".join(parts), theme=theme, path="/config")
+    parts.append(
+        '<script>(function(){var q=document.getElementById("field-search");'
+        'if(!q){return;}q.addEventListener("input",function(){'
+        'var needle=q.value.trim().toLowerCase();'
+        'document.querySelectorAll("[data-level]").forEach(function(row){'
+        'var show=!needle||row.textContent.toLowerCase().indexOf(needle)>=0;'
+        'row.hidden=!show;});'
+        'document.querySelectorAll("details.advanced-settings").forEach(function(d){'
+        'if(needle){d.open=true;}});});})();</script>')
+    return _page("settings", "".join(parts), theme=theme, path="/config")
 
 
 def render_preview_page(entries, submitted, *, form_token, theme=shell.DEFAULT_THEME,
@@ -601,6 +630,10 @@ def render_preview_page(entries, submitted, *, form_token, theme=shell.DEFAULT_T
         'the settings file (a timestamped backup of the current file is '
         'kept), and every change needs a restart to take effect.</p>',
         shell.render_table(("Setting", "Current", "New"), table_rows, scroll=False),
+        (('<h2>Before you save</h2><ul>'
+          + "".join(f'<li>{_esc(field.label)}: {_esc(field.danger)}</li>'
+                    for field, _old, _new in entries if getattr(field, "danger", ""))
+          + "</ul>") if any(getattr(field, "danger", "") for field, _o, _n in entries) else ""),
         '<form method="post" action="/config">', "".join(hidden),
         "".join(
             f'<p class="notice">This change moves the {_esc(move.service)} address from '

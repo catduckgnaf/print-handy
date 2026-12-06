@@ -98,6 +98,8 @@ OPTIONAL_KEYS = {("printer", "nozzle_type"): str, ("printer", "tool_count"): int
                  ("vision", "light_object"): str,
                  ("spool", "prompt_brand"): bool,
                  ("spool", "accounting"): str,
+                 ("spool", "low_days"): int,
+                 ("spool", "days_on_hand"): int,
                  ("services", "octoprint_url"): str,
                  ("bambu", "lan_host"): str, ("bambu", "lan_serial"): str,
                  ("bambu", "lan_access_code_env"): str,
@@ -1951,6 +1953,11 @@ def _validate_spool(data):
         raise SettingsError(f"[spool] accounting must be one of auto, print_handy or printer, "
                             f"got {accounting!r}")
     spool["accounting"] = normalized
+    for key, default in (("low_days", 14), ("days_on_hand", 30)):
+        value = spool.setdefault(key, default)
+        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 365:
+            raise SettingsError(
+                f"[spool] {key} must be a whole number from 1 to 365, got {value!r}")
 
 
 def _validate_design(data):

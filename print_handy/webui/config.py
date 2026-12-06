@@ -495,7 +495,10 @@ def _backup(target, stamp):
 
     The copy carries the source file's own mode, never a wider one:
     the backup holds the same content as the settings file, tolerated
-    credential-shaped keys included, so it needs the same protection."""
+    credential-shaped keys included, so it needs the same protection.
+    Only the newest ``BACKUP_KEEP`` copies of this file are kept.
+    Settings, printer settings and the walkthrough all save through here.
+    """
     if not target.is_file():
         return None
     backup = target.with_name(f"{target.name}.bak-{stamp}")
@@ -507,7 +510,21 @@ def _backup(target, stamp):
     mode = _existing_mode(target)
     if mode is not None:
         os.chmod(backup, mode)
+    _prune_backups(target)
     return backup
+
+
+BACKUP_KEEP = 5
+
+
+def _prune_backups(target):
+    backups = sorted(target.parent.glob(f"{target.name}.bak-*"),
+                     key=lambda path: path.stat().st_mtime)
+    for old in backups[:-BACKUP_KEEP]:
+        try:
+            old.unlink()
+        except OSError:
+            pass
 
 
 # ------------------------------------------------------- the printer's name

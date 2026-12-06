@@ -177,7 +177,7 @@ VIEW["spools"] = [VIEW["slots"][0]["spool"], VIEW["shelf"][0]]
 def test_spools_page_renders_cards_with_discs_and_remaining_bars():
     page = spools.render_spools_page(VIEW, form_token="token")
     assert 'class="spools-page"' in page
-    assert page.count('class="sp-card') >= 4  # 2 slots + 2 spools
+    assert page.count('class="sp-card') >= 3  # 2 slots + the shelf spool; loaded is not repeated
     assert 'id="slot-1"' in page and 'id="slot-2"' in page
     assert 'data-color="#FF7A00"' in page and 'data-color="#1E64C8"' in page
     assert 'style="width:50%"' in page  # the loaded spool's remaining bar

@@ -366,7 +366,7 @@ class WebUIBrowserSmokeTests(unittest.TestCase):
         self.assertTrue(self.page.url.endswith("/config?section=camera"), self.page.url)
         self.assertEqual(self.page.locator(
             '.config-tabs a[data-section="camera"]').get_attribute("aria-current"), "page")
-        self.assertEqual(self.page.locator("#field-search").count(), 0)
+        self.assertEqual(self.page.locator("#field-search").count(), 1)
 
     def _is_expected_refusal(self, url):
         return self._expected_settings_refusal and url == self.base + "/config/field"

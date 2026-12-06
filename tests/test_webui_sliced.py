@@ -73,7 +73,7 @@ def test_downloads_stay_inside_the_jobs_own_folder(tmp_path):
 
 def test_page_lists_downloads_and_the_empty_state(tmp_path):
     page = sliced.render_sliced_page(sliced.list_sliced(_archive(tmp_path)))
-    assert "Duplo swing" in page and "plate_1.gcode" in page and "plate_1.gcode.3mf" in page
+    assert "Duplo swing" in page and "plate_1.gcode" not in page
     assert 'href="/sliced/job-1/0"' in page and 'href="/sliced/job-1/1"' in page
     assert "Nothing on this page starts a print" in page
     empty = sliced.render_sliced_page(sliced.list_sliced(tmp_path / "nope"))
@@ -152,11 +152,12 @@ def test_server_lists_and_downloads_sliced_files(tmp_path):
     thread.start()
     try:
         port = httpd.server_address[1]
-        # Sliced files lives under the Designs tab's page strip.
-        status, _headers, body = _get(port, "/chat?view=design")
-        assert status == 200 and b'href="/sliced"' in body.split(b'aria-label="Designs pages"')[1]
+        # Sliced files are the Files tab. The old Designs strip no longer owns them.
         status, _headers, body = _get(port, "/sliced")
-        assert status == 200 and b"Duplo swing" in body and b"plate_1.gcode.3mf" in body
+        assert status == 200 and b">Files</a>" in body
+        status, _headers, body = _get(port, "/sliced")
+        assert status == 200 and b"Duplo swing" in body and b"plate_1.gcode" not in body
+        assert b'href="/sliced/job-1/1"' in body
         status, headers, body = _get(port, "/sliced/job-1/0")
         assert status == 200 and body == GCODE.encode()
         assert headers["Content-Disposition"] == 'attachment; filename="plate_1.gcode"'

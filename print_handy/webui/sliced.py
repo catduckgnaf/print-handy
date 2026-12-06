@@ -176,7 +176,7 @@ def _fmt_size(size) -> str:
 
 
 def render_sliced_page(rows, *, theme=shell.DEFAULT_THEME, nav=None) -> str:
-    """The GET /sliced page: every archived sliced job, with a download per plate."""
+    """The GET /sliced page: one card per model, downloads without a plate-name column."""
     parts = ["<p>Files Print Handy has already sliced, ready to download and "
              "print by other means — a USB stick, an SD card, the printer's own "
              "screen. To slice something new, paste a model link on the "
@@ -189,26 +189,37 @@ def render_sliced_page(rows, *, theme=shell.DEFAULT_THEME, nav=None) -> str:
         parts.append("<p>No sliced files are in the archive yet.</p>")
         return shell.page("sliced", "".join(parts), path="/sliced",
                           theme=theme, heading="Sliced files", nav=nav)
-    body = []
+    groups = []
+    index = {}
     for row in rows:
-        report = ('<a href="/settings-report/' + _esc(row['job_id']) + '">Settings report</a>'
-                  if row.get("settings_report") else "")
-        report += (' <a href="/slice-result/' + _esc(row['job_id']) + '">Slice result</a>')
-        if row.get("has_source"):
-            report += (' <a href="/u1-feasibility/' + _esc(row['job_id'])
-                       + '">U1 feasibility</a>')
-        for number, plate in enumerate(row["plates"]):
+        title = row["title"]
+        if title not in index:
+            index[title] = len(groups)
+            groups.append([])
+        groups[index[title]].append(row)
+    for jobs in groups:
+        body = []
+        for row in jobs:
+            links = " ".join(
+                f'<a href="/sliced/{_esc(row["job_id"])}/{int(plate["index"])}">Download</a>'
+                for plate in row["plates"])
+            size = sum(plate["size"] for plate in row["plates"])
+            report = ('<a href="/settings-report/' + _esc(row['job_id']) + '">Settings report</a>'
+                      if row.get("settings_report") else "")
+            report += (' <a href="/slice-result/' + _esc(row['job_id']) + '">Slice result</a>')
+            if row.get("has_source"):
+                report += (' <a href="/u1-feasibility/' + _esc(row['job_id'])
+                           + '">U1 feasibility</a>')
             body.append((
                 (_esc(row["title"]), 'class="wrap-anywhere"'),
                 _esc(row["when"]),
-                (_esc(plate["name"]), 'class="wrap-anywhere"'),
-                _esc(_fmt_size(plate["size"])),
-                f'<a href="/sliced/{_esc(row["job_id"])}/{int(plate["index"])}">Download</a>',
-                report if number == 0 else "",
+                _esc(_fmt_size(size)),
+                links,
+                report,
             ))
-    parts.append(shell.render_table(
-        ("Model", "Sliced", "File", "Size", ("Download", ""), ("Report", "")),
-        body))
+        parts.append('<article class="card file-card">' + shell.render_table(
+            ("Model", "Sliced", "Size", ("Download", ""), ("Report", "")),
+            body) + "</article>")
     return shell.page("sliced", "".join(parts), path="/sliced",
                       theme=theme, heading="Sliced files", nav=nav)
 

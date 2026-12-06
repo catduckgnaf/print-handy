@@ -196,6 +196,7 @@ from . import notifications as notifications_module
 from . import config_handlers as config_handlers_module
 from . import chat_handlers as chat_handlers_module
 from . import upload_handlers as upload_handlers_module
+from . import api_v1 as api_v1_module
 from . import convert_handlers as convert_handlers_module
 from . import walkthrough_handlers as walkthrough_handlers_module
 from . import cost_handlers as cost_handlers_module
@@ -1039,6 +1040,18 @@ class _Handler(BaseHTTPRequestHandler):
             return design_handlers_module.design_chat_state(self)
         return chat_handlers_module.chat_state(self)
 
+    def _chat_live(self):
+        return chat_handlers_module.chat_live(self)
+
+    def _chat_inbox_post(self, form):
+        return chat_handlers_module.chat_inbox_post(self, form)
+
+    def _chat_attach_post(self, form):
+        return chat_handlers_module.chat_attach_post(self, form)
+
+    def _chat_conversations_post(self, form):
+        return chat_handlers_module.chat_conversations_post(self, form)
+
     def _upload_page(self):
         return upload_handlers_module.upload_page(self)
 
@@ -1157,6 +1170,18 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _data_route(self, path):
         return data_handlers_module.data_route(self, path)
+
+    def _restock_csv_route(self):
+        return data_handlers_module.restock_csv_route(self)
+
+    def _restock_post(self, form):
+        return data_handlers_module.restock_post(self, form)
+
+    def _api_v1_events(self):
+        return api_v1_module.events_route(self)
+
+    def _api_v1_get(self, rest):
+        return api_v1_module.api_v1_get(self, rest)
 
     def _diagnostics_download_route(self):
         return diagnostics_module.diagnostics_route(self)

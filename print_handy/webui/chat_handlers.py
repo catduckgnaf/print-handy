@@ -25,7 +25,9 @@ from . import workflow as workflow_module
 from .sessions import REMEMBER_TTL_S
 
 CHAT_COOKIE = "webui_chat"
+CONV_COOKIE = "webui_chat_conv"
 _CHAT_COOKIE_VALUE = re.compile(r"[A-Za-z0-9_-]{32,64}")
+_CONV_VALUE = re.compile(r"[0-9a-f]{8}")
 TOKEN_HEADER = "X-WebUI-Token"
 
 log = logging.getLogger(__name__)
@@ -75,10 +77,18 @@ def chat_page(handler, notice=None, error=None):
     view = handler._chat_view()
     headers = handler._chat_cookie_headers()
     prefill = (parse_qs(urlparse(handler.path).query).get("text") or [""])[0]
+    browser = getattr(handler, "_chat_browser_scope", "")
+    current = getattr(handler, "_chat_conv", "")
+    rows = []
+    lister = getattr(handler._chat_service(), "conversation_rows", None)
+    if lister is not None:
+        rows = lister(browser)
+    conversations = [{**row, "current": (row.get("id") or "") == (current or "")}
+                     for row in rows]
     handler._send(200, chat_module.render_chat_page(
         view, form_token=ft, notice=notice, error=error,
         theme=handler._theme(), prefill=prefill,
-        nav=data_module.nav_for(data)),
+        nav=data_module.nav_for(data), conversations=conversations),
         "text/html; charset=utf-8", headers=headers)
 
 def cookie_value(handler, name):
@@ -115,7 +125,14 @@ def chat_view(handler, issue=True):
             secret = secrets.token_urlsafe(32)
             if issue:
                 handler._new_chat_cookie = secret
-    return handler._chat_service().view(scope_for(secret))
+    browser = scope_for(secret)
+    handler._chat_browser_scope = browser
+    conv = handler._cookie_value(CONV_COOKIE)
+    if _CONV_VALUE.fullmatch(conv or ""):
+        handler._chat_conv = conv
+        return handler._chat_service().view(browser + "c" + conv)
+    handler._chat_conv = ""
+    return handler._chat_service().view(browser)
 
 def chat_cookie_headers(handler):
     """The Set-Cookie header for a chat cookie issued on this request."""
@@ -125,6 +142,78 @@ def chat_cookie_headers(handler):
     flags = "; Secure" if handler._cookie_secure() else ""
     return [("Set-Cookie", f"{CHAT_COOKIE}={value}; HttpOnly; SameSite=Strict; "
                            f"Path=/; Max-Age={REMEMBER_TTL_S}{flags}")]
+
+def conv_cookie_headers(handler):
+    """Set-Cookie for switching the active conversation, or clearing it."""
+    value = getattr(handler, "_new_conv_cookie", None)
+    clear = getattr(handler, "_clear_conv_cookie", False)
+    if not value and not clear:
+        return []
+    flags = "; Secure" if handler._cookie_secure() else ""
+    if clear:
+        payload = f"{CONV_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0{flags}"
+    else:
+        payload = (f"{CONV_COOKIE}={value}; HttpOnly; SameSite=Strict; "
+                   f"Path=/; Max-Age={REMEMBER_TTL_S}{flags}")
+    return [("Set-Cookie", payload)]
+
+
+def chat_conversations_post(handler, form):
+    """POST /chat/conversations: start a new chat or open a saved one."""
+    if not handler._web_chat_enabled():
+        handler._chat_page()
+        return
+    handler._chat_view()
+    choice = (form.get("conv") or [""])[0]
+    if choice == "new":
+        handler._new_conv_cookie = secrets.token_hex(4)
+    elif choice == "main":
+        handler._clear_conv_cookie = True
+    elif _CONV_VALUE.fullmatch(choice or ""):
+        handler._new_conv_cookie = choice
+    else:
+        handler._redirect("/chat", headers=handler._chat_cookie_headers())
+        return
+    handler._redirect("/chat", headers=handler._chat_cookie_headers() + conv_cookie_headers(handler))
+
+
+def chat_attach_post(handler, form):
+    """POST /chat/attach: an attached model starts a print intake in this chat.
+
+    Editing a part stays on POST /chat/upload. This is the same submit
+    a file dropped in chat uses, not a new print path.
+    """
+    del form
+    if not handler._web_chat_enabled():
+        handler._chat_page()
+        return
+
+    def handle(fields, files):
+        del fields
+        if not files:
+            handler._chat_page(error="No file was attached.")
+            return
+        saved, reason = upload_module.save_upload(
+            handler.server.settings_data, files[0][0], files[0][1])
+        if saved is None:
+            handler._chat_page(error=reason)
+            return
+        view = handler._chat_view()
+        if not view.submit("", media_urls=[str(saved)]):
+            handler._chat_page(error="Too many messages in the last minute; "
+                                     "give the bot a moment to catch up.")
+            return
+        handler._redirect("/chat", headers=handler._chat_cookie_headers())
+
+    refused = handler._receive_upload(handle)
+    if refused:
+        headers = [("Retry-After", "30")] if refused[0] == 503 else []
+        handler._send(refused[0], shell.page(
+            "error", f'<p class="error">{html.escape(refused[1])}</p>'
+                     '<p><a href="/chat">Back</a></p>',
+            path="/chat", theme=handler._theme()),
+            "text/html; charset=utf-8", headers=headers)
+
 
 def chat_post(handler, form):
     if not handler._web_chat_enabled():
@@ -228,6 +317,45 @@ def chat_choice_post(handler, form):
 def chat_state(handler):
     handler._json(200, chat_module.chat_state(
         handler._chat_view(issue=False) if handler._web_chat_enabled() else None))
+
+def chat_live(handler):
+    """GET /chat/live: the transcript fragment, not a full page.
+
+    The chat poll replaces #live-region with this. The composer is not
+    in the fragment, so typed text and focus stay put.
+    """
+    if not handler._web_chat_enabled():
+        handler._send(200, '<div id="live-region"></div>', "text/html; charset=utf-8")
+        return
+    view = handler._chat_view(issue=False)
+    handler._send(200, chat_module.render_live_region(view, form_token=handler._form_token()),
+                  "text/html; charset=utf-8", headers=handler._chat_cookie_headers())
+
+def chat_inbox_post(handler, form):
+    """POST /chat/inbox: start a print intake from one inbox file, in chat.
+
+    The same submit POST /workflow/start uses. The file stays in the
+    inbox. The browser lands on /chat, not /workflow.
+    """
+    if not handler._web_chat_enabled():
+        handler._chat_page()
+        return
+    name = (form.get("name") or [""])[0]
+    data = handler.server.settings_data
+    if name not in {row[0] for row in upload_module.list_inbox(data)}:
+        handler._redirect("/upload")
+        return
+    view = handler._chat_view()
+    if view.busy() or view.open_prompt():
+        handler._chat_page(error="A conversation is already running. "
+                                 "Finish it before starting another file.")
+        return
+    path = upload_module.inbox_dir(data) / name
+    if not view.submit("", media_urls=[str(path)]):
+        handler._chat_page(error="Too many messages in the last minute; "
+                                 "give the bot a moment to catch up.")
+        return
+    handler._redirect("/chat", headers=handler._chat_cookie_headers())
 
 def workflow_page(handler, notice=None, error=None):
     if not handler._web_chat_enabled():

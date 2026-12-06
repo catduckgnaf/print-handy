@@ -61,10 +61,16 @@ class Field:
     # The /config page group (stage 3); every field is in exactly one,
     # assigned from GROUP_OF below so the page order stays declarative.
     group: str = ""
+    # basic is the default view. advanced stays behind "Show advanced settings".
+    level: str = "advanced"
+    # Shown on the field and in the save review when set.
+    danger: str = ""
 
     def __post_init__(self):
         if self.kind not in KINDS:
             raise ValueError(f"field {self.section}.{self.key}: unknown kind {self.kind!r}")
+        if self.level not in ("basic", "advanced"):
+            raise ValueError(f"field {self.section}.{self.key}: level must be basic or advanced")
 
     @property
     def id(self):
@@ -144,6 +150,8 @@ GROUP_OF = {
     "services.spoolman_url": "spools",
     "spool.prompt_brand": "spools",
     "spool.accounting": "spools",
+    "spool.low_days": "spools",
+    "spool.days_on_hand": "spools",
     "cost.currency_code": "cost",
     "cost.electricity_rate_per_kwh": "cost",
     "cost.labor_rate_per_hour": "cost",
@@ -265,31 +273,38 @@ GROUP_OF = {
 # config page renders the note inside the group so the file-only home is
 # discoverable from the UI instead of silent.
 GROUP_FILE_ONLY_NOTES = {
-    "cost": "File-only in this section: the [cost_printers] table holds one "
+    "cost": "File-only in this section: the cost_printers table holds one "
             "cost profile per printer (technology, purchase price, lifetime "
             "hours, watts, resin screen and film figures), keyed by roster id "
             "or printer name. It is a table of tables, so it is edited in the "
             "settings file only; the workspace defaults above are fields.",
-    "ai": "File-only in this section: the [ai] tier tables — [ai.small], "
-          "[ai.chat] and [ai.heavy] — hold a per-purpose model name only "
+    "ai": "File-only in this section: the ai tier tables — ai.small, "
+          "ai.chat and ai.heavy — hold a per-purpose model name only "
           "and are edited in the settings file only; there are no fields "
           "for them here. Every model call posts to the one endpoint "
-          "above ([llm]). The llm.api_key_env setting stays file-only "
+          "above (llm). The llm.api_key_env setting stays file-only "
           "too: it names an environment variable, never a key value.",
     "slicing": "File-only in this section: the per-material tables "
-               "[material_temps], [material_tuning], [nozzle_temp_offsets] "
-               "and [cold_pull] (you choose their keys, so there is no "
+               "material_temps, material_tuning, nozzle_temp_offsets "
+               "and cold_pull (you choose their keys, so there is no "
                "fixed field for each one), the optional purge "
                "flush_multiplier (unset means the profile's own flush "
                "volumes, which a number field cannot leave unset), "
-               "[zmod] plugins (auto or a list of plugin names), the "
+               "zmod plugins (auto or a list of plugin names), the "
                "OrcaSlicer and Bambu Studio commands and the Orca "
                "template folder. Edit them in the settings file.",
 }
 
 
+def _plain_help(text):
+    """Help shown on the page never uses [section] or [[table]] syntax."""
+    import re
+    text = text.replace("[[printers]]", "the printers roster")
+    return re.sub(r"\[([A-Za-z0-9_.]+)\]", r"\1", text)
+
+
 def _field(section, key, label, kind, help, **kwargs):
-    return Field(section, key, label, kind, help=help,
+    return Field(section, key, label, kind, help=_plain_help(help),
                  group=GROUP_OF[f"{section}.{key}"], **kwargs)
 
 
@@ -300,21 +315,21 @@ CATALOG = (
            "messages. An install with a declared [[printers]] roster keeps the name in "
            "the roster entry instead — the walkthrough's Printer step edits it there, "
            "and a save here is refused with the reason rather than mixing the two shapes.",
-           validator="settings printer name type check"),
+           validator="settings printer name type check", level="basic"),
     _field("printer", "model", "Printer model", "picker",
            "The printer model key; sets every model default for that printer.",
-           choices_source=SOURCE_PRINTER_REGISTRY, validator="guided model / settings model check"),
+           choices_source=SOURCE_PRINTER_REGISTRY, validator="guided model / settings model check", level="basic"),
     _field("printer", "slicer", "Slicer", "picker",
            "Slicer for this printer; only the ones its vendor profile offers.",
-           choices_source=SOURCE_VENDOR_SLICERS, validator="settings vendor choices"),
+           choices_source=SOURCE_VENDOR_SLICERS, validator="settings vendor choices", level="advanced"),
     _field("delivery", "methods", "Delivery methods", "picker",
            "Post-slice options offered, as a list; only the ones the printer's vendor profile offers.",
-           choices_source=SOURCE_VENDOR_DELIVERY, validator="settings vendor choices"),
+           choices_source=SOURCE_VENDOR_DELIVERY, validator="settings vendor choices", level="advanced"),
     _field("layout", "spacing", "Plate spacing", "picker",
            "How much room auto-layout leaves between parts it arranges on a plate: "
            "minimum, low, medium or high. A gap named explicitly in the settings "
            "file wins over the preset for that gap.",
-           choices=tuple(settings.SPACING_PRESETS), validator="settings layout check"),
+           choices=tuple(settings.SPACING_PRESETS), validator="settings layout check", level="advanced"),
     # The gaps the spacing preset fills, one field each. The /config save
     # writes only the fields you change, so an untouched gap keeps
     # following the preset; a changed one is pinned in the settings file
@@ -325,58 +340,58 @@ CATALOG = (
            "Room auto-layout leaves between parts it rearranges onto one plate. "
            "Changing it pins this gap; the Plate spacing preset no longer sets it. "
            "In a printer roster it applies to the default printer.",
-           validator="settings layout check", minimum=0.1, maximum=100),
+           validator="settings layout check", minimum=0.1, maximum=100, level="advanced"),
     _field("layout", "arrange_edge_mm", "Bed-edge margin for arranged parts (mm)", "number",
            "How close rearranged parts may come to the bed edge; a job's brim is "
            "added on top. Changing it pins this gap; the Plate spacing preset no "
            "longer sets it. In a printer roster it applies to the default printer.",
-           validator="settings layout check", minimum=0.1, maximum=100),
+           validator="settings layout check", minimum=0.1, maximum=100, level="advanced"),
     _field("layout", "merge_spacing_mm", "Gap between merged plates (mm)", "number",
            "Room kept between the parts of plates merged onto one bed. Changing it "
            "pins this gap; the Plate spacing preset no longer sets it. In a printer "
            "roster it applies to the default printer.",
-           validator="settings layout check", minimum=0.1, maximum=100),
+           validator="settings layout check", minimum=0.1, maximum=100, level="advanced"),
     _field("layout", "merge_edge_margin_mm", "Bed-edge margin for merged plates (mm)", "number",
            "How close merged plates may come to the bed edge. Changing it pins this "
            "gap; the Plate spacing preset no longer sets it. In a printer roster it "
            "applies to the default printer.",
-           validator="settings layout check", minimum=0.1, maximum=100),
+           validator="settings layout check", minimum=0.1, maximum=100, level="advanced"),
     _field("layout", "single_copy_edge_mm", "Bed-edge margin for one copy (mm)", "number",
            "How close a lone part may sit to the bed edge. The Plate spacing preset "
            "does not change this one; the printer model sets its default. In a "
            "printer roster it applies to the default printer.",
-           validator="settings layout check", minimum=0.1, maximum=100),
+           validator="settings layout check", minimum=0.1, maximum=100, level="advanced"),
     _field("layout", "multi_copy_edge_mm", "Bed-edge margin for several copies (mm)", "number",
            "How close copies of a part may sit to the bed edge when several share a "
            "plate. The Plate spacing preset does not change this one; the printer "
            "model sets its default. In a printer roster it applies to the default "
            "printer.",
-           validator="settings layout check", minimum=0.1, maximum=100),
+           validator="settings layout check", minimum=0.1, maximum=100, level="advanced"),
     _field("layout", "max_merged_hours", "Longest merged plate (hours)", "number",
            "Plates are only merged onto one bed when the merged print would take at "
            "most this many hours; longer ones stay separate prints. 12 by default.",
-           validator="settings layout check", minimum=0.5, maximum=168),
+           validator="settings layout check", minimum=0.5, maximum=168, level="advanced"),
     _field("prime_tower", "size_mm", "Prime tower size (mm)", "number",
            "Width of the prime tower a multicolor slice reserves room for. Only "
            "printers that print more than one filament use a tower. In a printer "
            "roster it applies to the default printer.",
-           validator="settings layout check", minimum=5, maximum=100),
+           validator="settings layout check", minimum=5, maximum=100, level="advanced"),
     _field("prime_tower", "part_clearance_mm", "Prime tower to part clearance (mm)", "number",
            "Room kept between the prime tower and any part. Changing it pins this "
            "gap; the Plate spacing preset no longer sets it. In a printer roster it "
            "applies to the default printer.",
-           validator="settings layout check", minimum=0.1, maximum=100),
+           validator="settings layout check", minimum=0.1, maximum=100, level="advanced"),
     _field("prime_tower", "edge_mm", "Prime tower to bed edge clearance (mm)", "number",
            "How close the prime tower (with its brim and wipe passes) may sit to the "
            "bed edge. Changing it pins this gap; the Plate spacing preset no longer "
            "sets it. In a printer roster it applies to the default printer.",
-           validator="settings layout check", minimum=0.1, maximum=100),
+           validator="settings layout check", minimum=0.1, maximum=100, level="advanced"),
     _field("prime_tower", "merge_slack_mm", "Prime tower room when merging (mm)", "number",
            "Extra room reserved for the prime tower when plates are merged. Every "
            "tower spot is still checked by the tower search. Changing it pins this "
            "gap; the Plate spacing preset no longer sets it. In a printer roster it "
            "applies to the default printer.",
-           validator="settings layout check", minimum=0.1, maximum=100),
+           validator="settings layout check", minimum=0.1, maximum=100, level="advanced"),
     _field("purge", "mode", "ZMod color-change purge", "picker",
            "ZMod printers (the AD5X family) only: where the purge at each color "
            "change goes. auto follows the printer's own use_trash_on_print setting; "
@@ -385,123 +400,123 @@ CATALOG = (
            "= the slicer's filament-change G-code, which is refused for now. A fixed "
            "choice is honored even when the printer cannot be read. Applies to every "
            "ZMod printer in a roster.",
-           choices=tuple(settings.PURGE_MODES), validator="settings purge check"),
+           choices=tuple(settings.PURGE_MODES), validator="settings purge check", level="advanced"),
     _field("purge", "prime_tower", "ZMod prime tower", "picker",
            "ZMod printers only: whether the slice gets a prime tower and the fit "
            "check keeps room for one. auto = off when the purge goes to the printer's "
            "chute, on otherwise (including when the printer's setting cannot be "
            "read); on and off force it.",
-           choices=tuple(settings.PURGE_TOWER_CHOICES), validator="settings purge check"),
+           choices=tuple(settings.PURGE_TOWER_CHOICES), validator="settings purge check", level="advanced"),
     _field("printer", "start_macro", "Klipper start macro", "text",
            "Stock Klipper printers (generic Klipper, Sovol and Snapmaker models) "
            "only: the macro name each sliced file calls to start a print, with the "
            "bed and nozzle temperatures, for example PRINT_START or START_PRINT. "
            "It must match a macro in your printer.cfg. In a printer roster it "
            "applies to the default printer.",
-           validator="settings printer macro check"),
+           validator="settings printer macro check", level="advanced"),
     _field("printer", "end_macro", "Klipper end macro", "text",
            "Stock Klipper printers only: the macro name each sliced file ends with, "
            "for example PRINT_END or END_PRINT. A file that does not end with it is "
            "refused before it reaches the printer. In a printer roster it applies to "
            "the default printer.",
-           validator="settings printer macro check"),
+           validator="settings printer macro check", level="advanced"),
     _field("slicer", "flash_studio_path", "Flash Studio executable", "text",
            "Flashforge printers only: the path to a Flash Studio program you "
            "installed yourself, used to slice instead of OrcaSlicer. Empty (the "
            "default) keeps OrcaSlicer. A path that is missing or not executable "
            "makes slicing fail with that reason rather than quietly falling back. "
            "Print Handy never downloads or bundles Flash Studio.",
-           validator="settings slicer path check"),
+           validator="settings slicer path check", level="advanced"),
     _field("slicer", "parallel_preview", "Slice both previews at once", "toggle",
            "Opt in: slices the with-supports and without-supports previews at "
            "the same time on a host with at least 4 CPUs, never more than two slicer "
            "runs at once. Off (the default), a Flatpak slicer, or a host with fewer or unknown CPUs "
-           "slices one preview at a time."),
+           "slices one preview at a time.", level="advanced"),
     _field("printer", "build_plate", "Build plate", "picker",
            "The plate on this printer. Empty means unknown: nothing warns and the slicer's default "
            "plate stands. Set, the slicer uses that plate's bed type and temperature, and the "
            "preparation message warns when a material can damage it (PETG on smooth PEI).",
            choices=("", "smooth_pei", "textured_pei", "smooth_pc", "cool_plate"),
-           validator="settings build plate check"),
+           validator="settings build plate check", level="advanced"),
     _field("printer", "zmod_delivery_format", "ZMod delivery format", "picker",
            "Flashforge/ZMod printers only: auto sends the sliced .gcode.3mf when the printer "
            "reports ZMod 1.7.5+ and plain .gcode otherwise; gcode always sends .gcode; "
            "3mf always sends the package.",
-           choices=("auto", "gcode", "3mf"), validator="settings zmod delivery format check"),
+           choices=("auto", "gcode", "3mf"), validator="settings zmod delivery format check", level="advanced"),
     _field("printer", "opencreator_flow_calibration", "OpenCreator: Flow calibration", "picker",
            "OpenCreator printers only. printer leaves flow (pressure advance) calibration at print start to the printer's own switch; "
            "on or off overrides it for every print Print Handy slices, by writing the full "
            "C5_PRINT_START line into the file.",
-           choices=("printer", "on", "off"), validator="settings opencreator override check"),
+           choices=("printer", "on", "off"), validator="settings opencreator override check", level="advanced"),
     _field("printer", "opencreator_purge", "OpenCreator: Bucket purge", "picker",
            "OpenCreator printers only. printer leaves purging each prepared tool into the bucket to the printer's own switch; "
            "on or off overrides it for every print Print Handy slices, by writing the full "
            "C5_PRINT_START line into the file.",
-           choices=("printer", "on", "off"), validator="settings opencreator override check"),
+           choices=("printer", "on", "off"), validator="settings opencreator override check", level="advanced"),
     _field("printer", "opencreator_purge_line", "OpenCreator: Purge line", "picker",
            "OpenCreator printers only. printer leaves the purge line drawn in front of the print to the printer's own switch; "
            "on or off overrides it for every print Print Handy slices, by writing the full "
            "C5_PRINT_START line into the file.",
-           choices=("printer", "on", "off"), validator="settings opencreator override check"),
+           choices=("printer", "on", "off"), validator="settings opencreator override check", level="advanced"),
     _field("printer", "opencreator_purge_line_all_tools", "OpenCreator: Purge line for every tool", "picker",
            "OpenCreator printers only. printer leaves a purge line for every used tool to the printer's own switch; "
            "on or off overrides it for every print Print Handy slices, by writing the full "
            "C5_PRINT_START line into the file.",
-           choices=("printer", "on", "off"), validator="settings opencreator override check"),
+           choices=("printer", "on", "off"), validator="settings opencreator override check", level="advanced"),
     _field("printer", "opencreator_bed_leveling", "OpenCreator: Bed leveling", "picker",
            "OpenCreator printers only. printer leaves a fresh adaptive mesh before each print to the printer's own switch; "
            "on or off overrides it for every print Print Handy slices, by writing the full "
            "C5_PRINT_START line into the file.",
-           choices=("printer", "on", "off"), validator="settings opencreator override check"),
+           choices=("printer", "on", "off"), validator="settings opencreator override check", level="advanced"),
     _field("printer", "opencreator_host_pressure_advance", "OpenCreator: Host pressure advance test", "picker",
            "OpenCreator printers only. printer leaves the experimental host pressure advance test to the printer's own switch; "
            "on or off overrides it for every print Print Handy slices, by writing the full "
            "C5_PRINT_START line into the file.",
-           choices=("printer", "on", "off"), validator="settings opencreator override check"),
+           choices=("printer", "on", "off"), validator="settings opencreator override check", level="advanced"),
     _field("printer", "opencreator_buildplate_check", "OpenCreator: build plate check", "picker",
            "OpenCreator printers only. printer leaves the firmware's build plate check on; off "
            "skips it for prints Print Handy slices, by writing the full C5_PRINT_START line "
            "into the file.",
-           choices=("printer", "off"), validator="settings opencreator override check"),
+           choices=("printer", "off"), validator="settings opencreator override check", level="advanced"),
     _field("printer", "forgex_timelapse", "Forge-X: timelapse", "picker",
            "Forge-X printers only. printer leaves the printer's own timelapse switch in charge; "
            "off adds TIMELAPSE=0 to the start line of prints Print Handy slices, so they make "
            "no timelapse. Forge-X cannot be told to make one for a single print.",
-           choices=("printer", "off"), validator="settings forgex timelapse check"),
+           choices=("printer", "off"), validator="settings forgex timelapse check", level="advanced"),
     _field("printer", "pause_prompt", "Pause reason pop-up", "toggle",
            "When Print Handy pauses this printer it always puts the reason in the printer "
            "message (M117), which HelixScreen, the printer's LCD, Mainsail and Fluidd show. "
            "Turn this on to also pop up a Klipper prompt with the reason, for screens that "
            "never show that message, such as Guppy Screen. Off by default, so a screen that "
            "already shows the reason does not show it twice. Klipper printers only.",
-           validator="settings pause prompt check"),
+           validator="settings pause prompt check", level="advanced"),
     # Bot and chat platform (guided setup: mode, plus bot platform from #164).
     _field("bot", "platform", "Bot platform", "picker",
            "Chat platform the standalone bot talks to.",
-           choices_source=SOURCE_BOT_PLATFORMS, validator="settings bot platform check"),
+           choices_source=SOURCE_BOT_PLATFORMS, validator="settings bot platform check", level="basic"),
     _field("discord", "chat_id", "Discord print channel", "text",
            "Numeric ID of the print channel (Developer Mode > Copy Channel ID).",
-           validator="guided chat ID"),
+           validator="guided chat ID", level="advanced"),
     _field("discord", "allowed_user_ids", "Discord allowed users", "id_list",
            "Optional whitelist: numeric Discord user IDs allowed to use Print Handy, separated "
            "by commas or spaces. Empty (the default) lets everyone in the print channel use it.",
-           validator="guided user IDs / settings.user_ids"),
+           validator="guided user IDs / settings.user_ids", level="advanced"),
     _field("discord", "denied_user_ids", "Discord denied users", "id_list",
            "Optional deny list: numeric Discord user IDs refused even when listed or the "
            "approval user, separated by commas or spaces.",
-           validator="settings.user_ids"),
+           validator="settings.user_ids", level="advanced"),
     _field("discord", "approval_user_id", "Discord approval users", "id_list",
            "Numeric Discord user IDs allowed to approve prints, separated by commas or spaces. "
            "Each one is always allowed to use the bot. Add everyone who should be able to approve.",
-           validator="settings.user_ids"),
+           validator="settings.user_ids", level="advanced"),
     _field("discord", "approval_all_users", "Anyone in the channel can approve", "toggle",
            "When on, every user allowed to use the bot in the print channel can approve prints, "
            "and the approval users above are no longer required for that. Off by default; "
            "leave it off to restrict approval to the approval users above.",
-           validator="settings approval check"),
+           validator="settings approval check", level="advanced"),
     _field("discord", "timezone", "Timezone", "picker",
            "IANA timezone name used for display and the daily reset.",
-           choices_source=SOURCE_TIMEZONES),
+           choices_source=SOURCE_TIMEZONES, level="basic"),
     _field("discord", "mention_starter", "Mention who started the print", "toggle",
            "On by default: when a print needs its starter (Discord, Telegram or Matrix), the post @mentions "
            "only the user who started that print — the post that ends it (complete, "
@@ -512,7 +527,7 @@ CATALOG = (
            "unpinged by other people's prints. Off: no post mentions anyone, as before. "
            "A print started outside the bot (at the printer, from another app) has no "
            "recorded starter and never mentions anyone.",
-           validator="settings discord check"),
+           validator="settings discord check", level="advanced"),
     _field("discord", "ask_which_parts", "Ask which parts to print", "toggle",
            "Off by default: when a model's files are all different parts (a shell, a "
            "lid and a spring, with no versions to choose between), every part prints "
@@ -520,61 +535,61 @@ CATALOG = (
            "first, so you can print only some of them. Versions of one part, and a "
            "3MF offered next to its STL files, are always asked. Applies on every "
            "chat platform.",
-           validator="settings discord check"),
+           validator="settings discord check", level="advanced"),
     _field("telegram", "chat_id", "Telegram chat", "text",
            "Telegram chat (group) ID; group and channel IDs are negative.",
-           validator="settings telegram check"),
+           validator="settings telegram check", level="advanced"),
     _field("telegram", "allowed_user_ids", "Telegram allowed users", "id_list",
            "Telegram user IDs allowed to use the standalone bot, separated by commas or spaces.",
-           validator="settings.user_ids (telegram)"),
+           validator="settings.user_ids (telegram)", level="advanced"),
     _field("telegram", "approval_user_id", "Telegram approval users", "id_list",
            "Telegram user IDs allowed to approve prints, separated by commas or spaces; always allowed.",
-           validator="settings.user_ids (telegram)"),
+           validator="settings.user_ids (telegram)", level="advanced"),
     _field("matrix", "homeserver_url", "Matrix homeserver URL", "url",
            "Matrix homeserver base URL, for example https://matrix.org.",
-           validator="settings matrix check"),
+           validator="settings matrix check", level="advanced"),
     _field("matrix", "room_id", "Matrix room", "text",
            "Matrix room ID of the print room (starts with '!'); the room must be unencrypted.",
-           validator="settings matrix check"),
+           validator="settings matrix check", level="advanced"),
     _field("matrix", "allowed_user_ids", "Matrix allowed users", "id_list",
            "Matrix user IDs allowed to use the standalone bot, full @user:server form, "
            "separated by commas or spaces.",
-           validator="settings.matrix_user_ids"),
+           validator="settings.matrix_user_ids", level="advanced"),
     _field("matrix", "approval_user_id", "Matrix approval users", "id_list",
            "Matrix user IDs allowed to approve prints, full @user:server form, separated by "
            "commas or spaces; always allowed.",
-           validator="settings.matrix_user_ids"),
+           validator="settings.matrix_user_ids", level="advanced"),
     # Printer connections and Spoolman (guided setup: Moonraker and Spoolman URLs).
     _field("services", "moonraker_url", "Moonraker URL", "url",
            "The address Print Handy uses to talk to a Moonraker printer. That can be "
            "Moonraker on the printer, or Klipper on another computer. Example: "
            "http://printer.local:7125. Leave empty when this model does not use Moonraker.",
-           validator="guided service URL / settings services check"),
+           validator="guided service URL / settings services check", level="basic"),
     _field("services", "octoprint_url", "OctoPrint URL", "url",
            "The address Print Handy uses to talk to OctoPrint, including an OctoPi "
            "that is not running on the printer. Example: http://octopi.local. "
            "Leave empty when this model does not use OctoPrint.",
-           validator="settings services check"),
+           validator="settings services check", level="basic"),
     _field("bambu", "lan_host", "Bambu Lab LAN host", "host",
            "Bambu Lab LAN hostname or IP. Not a full URL. Empty means no LAN connection.",
-           validator="settings bambu check"),
+           validator="settings bambu check", level="basic"),
     _field("bambu", "lan_serial", "Printer serial", "text",
            "Bambu Lab printer serial number. The LAN connection needs the host and "
            "the serial together — settings validation refuses one without the other. "
            "The LAN access code itself stays in the environment, never here.",
-           validator="settings bambu check"),
+           validator="settings bambu check", level="basic"),
     _field("prusa", "link_host", "PrusaLink host", "host",
            "PrusaLink hostname or IP. Not a full URL. Empty means no LAN connection.",
-           validator="settings prusa check"),
+           validator="settings prusa check", level="basic"),
     _field("flashforge_stock", "host", "Flashforge stock host", "host",
            "Stock Flashforge LAN hostname or IP. Not a full URL. Empty means offline.",
-           validator="settings flashforge stock check"),
+           validator="settings flashforge stock check", level="basic"),
     _field("elegoo_sdcp", "host", "Elegoo SDCP host", "host",
            "Elegoo SDCP hostname or IP. Not a full URL. Empty means no LAN connection.",
-           validator="settings elegoo sdcp check"),
+           validator="settings elegoo sdcp check", level="basic"),
     _field("services", "spoolman_url", "Spoolman URL", "url",
            "Spoolman URL for filament inventory; empty when Spoolman is not used.",
-           validator="guided Spoolman URL / settings services check"),
+           validator="guided Spoolman URL / settings services check", level="basic"),
     _field("spool", "accounting", "Spoolman accounting", "picker",
            "Who counts filament usage: auto keeps Print Handy counting, "
            "except on firmware that picks the active spool itself (OpenCreator) "
@@ -582,13 +597,20 @@ CATALOG = (
            "other side never charges, so nothing is counted twice. A printer "
            "entry's spoolman_accounting overrides this for that printer.",
            choices=settings.SPOOL_ACCOUNTING_VALUES[1:],
-           validator="settings spool check"),
+           validator="settings spool check", level="basic"),
     _field("spool", "prompt_brand", "Ask brand for new spools", "toggle",
            "Ask for the brand/vendor during the conversational new-spool "
            "walkthrough. On by default: the brand step is part of the "
            "walkthrough; off skips brand and the spool is created "
            "without one.",
-           validator="settings spool check"),
+           validator="settings spool check", level="basic"),
+    _field("spool", "low_days", "Running low after", "number",
+           "How many days of filament left counts as running low on the Data page.",
+           validator="settings spool check", minimum=1, maximum=365, level="basic"),
+    _field("spool", "days_on_hand", "Days of filament to keep", "number",
+           "The restock list suggests enough grams to cover this many days, "
+           "minus what is already on hand, including sealed spools.",
+           validator="settings spool check", minimum=1, maximum=365, level="basic"),
     # Print cost calculator (#1625): the workspace defaults the one cost
     # engine reads. Every field here is consumed by core.cost; per-printer
     # profiles are the file-only [cost_printers] table (see the group note).
@@ -600,73 +622,73 @@ CATALOG = (
                     "CNY", "HKD", "SGD", "SEK", "NOK", "DKK", "PLN", "CZK",
                     "HUF", "KRW", "INR", "BRL", "MXN", "ZAR", "TRY", "ILS",
                     "AED"),
-           validator="settings cost check"),
+           validator="settings cost check", level="basic"),
     _field("cost", "electricity_rate_per_kwh", "Electricity rate per kWh", "number",
            "Your electricity price per kilowatt hour. Print energy is "
            "average watts times hours, never the power supply rating.",
-           validator="settings cost check", minimum=0),
+           validator="settings cost check", minimum=0, level="basic"),
     _field("cost", "labor_rate_per_hour", "Labor rate per hour", "number",
            "Prep, post-processing and packing time priced at this rate. "
            "Set 0 for the hobby preset: the labor line still shows, at zero.",
-           validator="settings cost check", minimum=0),
+           validator="settings cost check", minimum=0, level="advanced"),
     _field("cost", "failure_rate_fdm", "Failure rate (FDM)", "number",
            "Share of FDM attempts that fail, as a fraction (0.05 is 5 "
            "percent). Repeatable lines are divided by 1 minus this rate.",
-           validator="settings cost check", minimum=0, maximum=0.95),
+           validator="settings cost check", minimum=0, maximum=0.95, level="advanced"),
     _field("cost", "failure_rate_resin", "Failure rate (resin)", "number",
            "Share of resin attempts that fail, as a fraction (0.10 is 10 "
            "percent). Repeatable lines are divided by 1 minus this rate.",
-           validator="settings cost check", minimum=0, maximum=0.95),
+           validator="settings cost check", minimum=0, maximum=0.95, level="advanced"),
     _field("cost", "pricing_mode", "Selling price mode", "picker",
            "Margin (share of the final price): price is cost divided by "
            "1 minus the margin. Markup (added to cost): price is cost "
            "times 1 plus the markup. The two are not interchangeable.",
-           choices=("margin", "markup"), validator="settings cost check"),
+           choices=("margin", "markup"), validator="settings cost check", level="advanced"),
     _field("cost", "default_margin", "Default margin or markup", "number",
            "The default profit fraction for selling prices, read as a "
            "margin or a markup according to the selling price mode.",
-           validator="settings cost check", minimum=0, maximum=0.95),
+           validator="settings cost check", minimum=0, maximum=0.95, level="advanced"),
     _field("cost", "tax_rate", "Tax rate", "number",
            "Sales tax or VAT rate as a fraction (0.20 is 20 percent), "
            "applied to selling prices according to the tax mode.",
-           validator="settings cost check", minimum=0),
+           validator="settings cost check", minimum=0, level="advanced"),
     _field("cost", "tax_mode", "Tax mode", "picker",
            "add_on_top adds tax to the selling price; included means the "
            "selling price already contains the tax; none applies no tax.",
-           choices=("add_on_top", "included", "none"), validator="settings cost check"),
+           choices=("add_on_top", "included", "none"), validator="settings cost check", level="advanced"),
     _field("cost", "marketplace_fee_rate", "Marketplace fee rate", "number",
            "Marketplace fee as a fraction of the selling price; the "
            "price is grossed up by it before tax. 0 means no marketplace.",
-           validator="settings cost check", minimum=0, maximum=0.95),
+           validator="settings cost check", minimum=0, maximum=0.95, level="advanced"),
     _field("cost", "overhead_percent", "Overhead percent", "number",
            "Optional overhead as a fraction of the job subtotal (rent, "
            "software, support time), counted once per job. 0 is off.",
-           validator="settings cost check", minimum=0),
+           validator="settings cost check", minimum=0, level="advanced"),
     _field("cost", "flat_fee_per_job", "Flat fee per job", "number",
            "Optional flat fee added to every job at cost. 0 is off.",
-           validator="settings cost check", minimum=0),
+           validator="settings cost check", minimum=0, level="advanced"),
     _field("cost", "default_filament_cost_per_kg", "Default filament cost per kilogram", "number",
            "Fallback material price when neither Spoolman nor the slicer "
            "embedded a price for a filament line.",
-           validator="settings cost check", minimum=0),
+           validator="settings cost check", minimum=0, level="advanced"),
     _field("cost", "cost_mode", "Cost mode", "picker",
            "hobby leads answers and Wrapped with what a print cost out of "
            "pocket (filament, power, consumables). seller leads with the "
            "full cost a quote must recover, labor and machine wear "
            "included, and shows selling prices. Both are always recorded.",
-           choices=("hobby", "seller"), validator="settings cost check"),
+           choices=("hobby", "seller"), validator="settings cost check", level="advanced"),
     _field("cost", "resin_ipa_per_print", "Resin IPA per print", "number",
            "IPA lost per wash, priced per resin print.",
-           validator="settings cost check", minimum=0),
+           validator="settings cost check", minimum=0, level="advanced"),
     _field("cost", "resin_ppe_per_print", "Resin cleanup and PPE per print", "number",
            "Gloves, towels and other cleanup per resin print.",
-           validator="settings cost check", minimum=0),
+           validator="settings cost check", minimum=0, level="advanced"),
     _field("cost", "ready_card_estimate", "Show estimated cost on the Ready card", "toggle",
            "Turn this on to add an Estimated cost line to the chat Ready card once a job "
            "is sliced, and to the convert result. Off by default, including every other "
            "message and screen. The /print-cost command, the Web UI calculator "
            "and the stored cost are not affected.",
-           validator="settings cost check"),
+           validator="settings cost check", level="advanced"),
     # Event notifications (#622): print events out of chat, over MQTT
     # and/or ntfy. Neither channel's credential is a field: the MQTT
     # password is MQTT_PASSWORD and the ntfy access token is
@@ -676,23 +698,23 @@ CATALOG = (
            "Publish print events (started, paused, runout, complete, failed) to "
            "an MQTT broker. Off by default; a failed publish never "
            "blocks chat or a print.",
-           validator="settings notify check"),
+           validator="settings notify check", level="advanced"),
     _field("notify", "mqtt_host", "MQTT broker host", "host",
            "MQTT broker hostname or IP; empty keeps MQTT off even with the "
            "switch on.",
-           validator="settings notify check"),
+           validator="settings notify check", level="advanced"),
     _field("notify", "mqtt_port", "MQTT broker port", "number",
            "MQTT broker port; 0 uses the default 1883.",
-           validator="settings notify check", minimum=0, maximum=65535),
+           validator="settings notify check", minimum=0, maximum=65535, level="advanced"),
     _field("notify", "mqtt_topic", "MQTT topic root", "text",
            "Topic root each event is published under, as <topic root>/<event> — "
            "for example print-handy/print_started.",
-           validator="settings notify check"),
+           validator="settings notify check", level="advanced"),
     _field("notify", "mqtt_username", "MQTT username", "text",
            "MQTT broker username; empty connects anonymously. The password is "
            "MQTT_PASSWORD in the environment — it is never a setting and has "
            "no field here.",
-           validator="settings notify check"),
+           validator="settings notify check", level="advanced"),
     _field("notify", "mqtt_roast", "MQTT last-roast sensor", "toggle",
            "Publish each printer's last roast as a retained MQTT sensor "
            "for Home Assistant, with discovery, on the broker above: "
@@ -700,20 +722,20 @@ CATALOG = (
            "the MQTT switch and the roast switch, so it is off whenever "
            "either is. Turn it off to keep the event topics without the "
            "per-printer roast sensor.",
-           validator="settings notify check"),
+           validator="settings notify check", level="advanced"),
     _field("notify", "ntfy_enabled", "ntfy events", "toggle",
            "Publish the same print events to an ntfy topic. Off by "
            "default; a failed publish never blocks chat or a print.",
-           validator="settings notify check"),
+           validator="settings notify check", level="advanced"),
     _field("notify", "ntfy_url", "ntfy server URL", "url",
            "ntfy server URL, for example https://ntfy.sh. The topic below is "
            "appended to it, or name the topic in the URL itself and leave "
            "the topic empty.",
-           validator="settings notify check"),
+           validator="settings notify check", level="advanced"),
     _field("notify", "ntfy_topic", "ntfy topic", "text",
            "ntfy topic the events are published to. A protected topic's access "
            "token is NTFY_ACCESS_TOKEN in the environment — never a setting.",
-           validator="settings notify check"),
+           validator="settings notify check", level="advanced"),
     # Firmware update alerts: one chat alert per new release of a
     # component an apply-eligible printer's Moonraker reports, with an
     # Update button that runs the confirmed /print-firmware update path.
@@ -725,11 +747,11 @@ CATALOG = (
            "Update button asks once more and "
            "checks the printer is idle before anything is sent; nothing updates "
            "on its own.",
-           validator="settings firmware check"),
+           validator="settings firmware check", level="advanced"),
     _field("firmware", "update_check_hours", "Update check interval (hours)", "number",
            "Hours between update checks for each printer (1 to 168). A check is "
            "skipped while the printer is printing.",
-           validator="settings firmware check", minimum=1, maximum=168),
+           validator="settings firmware check", minimum=1, maximum=168, level="advanced"),
     _field("firmware", "update_channel", "Firmware prerelease subscription", "picker",
            "The least stable prerelease track to hear about, for firmware that "
            "publishes prereleases: stable hears about finals only, rc adds "
@@ -739,16 +761,16 @@ CATALOG = (
            "through the confirmed update path. Forge-X follows its beta line "
            "whatever this says.",
            choices=tuple(settings.FIRMWARE_UPDATE_CHANNELS),
-           validator="settings firmware check"),
+           validator="settings firmware check", level="advanced"),
     _field("firmware", "hide_bundled_updates", "Hide bundled component updates", "toggle",
            "On by default for all printers. Off shows bundled components in reports only. "
            "It does not allow independent installs or bypass stock firmware compatibility checks.",
-           validator="settings firmware check"),
+           validator="settings firmware check", level="advanced"),
     _field("firmware", "forgex_apply", "Forge-X: install updates from chat", "toggle",
            "Off by default. On lets /print-firmware update forge-x install a Forge-X "
            "update within your version line, after a confirmation, only while the printer "
            "is idle, verified by re-reading. Not yet verified on a real Forge-X printer.",
-           validator="settings firmware check"),
+           validator="settings firmware check", level="advanced"),
     _field("firmware", "notice_firmwares", "Firmware release notices", "picker",
            "Which firmware lines get a chat notice when they publish a new release. "
            "Forge-X follows the 1.4.2 beta until it ships stable. Others show on the "
@@ -757,7 +779,7 @@ CATALOG = (
                     "octoprint", "marlin", "prusa-buddy-mk4s", "prusa-buddy-coreone",
                     "prusa-buddy-xl", "prusa-buddy-mini", "qidi-q1pro", "qidi-xplus3",
                     "qidi-xplus4", "qidi-xmax3", "qidi-xsmart3"),
-           validator="settings firmware check"),
+           validator="settings firmware check", level="advanced"),
     # External sliced-job intake (#1525): the opt-in watched folder. The
     # directory is the one allowlisted folder; a draft card never prints
     # or charges on its own.
@@ -766,15 +788,15 @@ CATALOG = (
            "folder named below for jobs sliced outside Print Handy and show "
            "them as draft cards. A card never prints or charges a spool; "
            "recording a print takes the page's Mark as printed confirmation.",
-           validator="settings external intake check"),
+           validator="settings external intake check", level="advanced"),
     _field("external_intake", "directory", "External intake folder", "text",
            "The one folder the external intake may look in. Empty scans "
            "nothing. Files elsewhere are never intake, and links out of "
            "this folder are refused.",
-           validator="settings external intake check"),
+           validator="settings external intake check", level="advanced"),
     _field("external_intake", "max_bytes", "External intake max file size (bytes)", "number",
            "Largest single file the intake accepts, in bytes.",
-           validator="settings external intake check", minimum=1, maximum=2147483648),
+           validator="settings external intake check", minimum=1, maximum=2147483648, level="advanced"),
     # AI and models: the one OpenAI-compatible endpoint in one group.
     # Only the URL and model names are fields — the endpoint's API key
     # stays in the environment, like every other secret. Every model
@@ -787,25 +809,25 @@ CATALOG = (
            "Web Chat replies, design, camera and image checks, label and "
            "purchase reads and model-file edits. Empty leaves every AI "
            "feature off. Its API key stays in the environment.",
-           validator="settings llm check"),
+           validator="settings llm check", level="advanced"),
     _field("llm", "model", "AI model", "text",
            "Model the AI endpoint uses, unless a per-purpose model name "
            "(design model below, or a file-only [ai] tier table) overrides "
-           "it for that purpose."),
+           "it for that purpose.", level="advanced"),
     _field("design", "model", "Design model", "text",
            "Model name /print-design uses on the AI endpoint; empty uses "
-           "the AI model. Also the heavy tier's default model name."),
+           "the AI model. Also the heavy tier's default model name.", level="advanced"),
     _field("ai", "allowed_users", "AI edit users", "id_list",
            "Who may use the AI edit lane: user IDs in the form your platform "
            "uses — numeric IDs on Discord and Telegram, full Matrix IDs like "
            "@user:server on Matrix — separated by commas or spaces. Empty "
            "(the default) leaves the lane open to every user the gateway "
            "already authorizes.",
-           validator="settings ai check"),
+           validator="settings ai check", level="advanced"),
     _field("ai", "edit_requests_per_hour", "AI edit requests per hour", "number",
            "How many AI edit requests each authorized user may make per "
            "hour; 20 by default. 0 disables the limit.",
-           validator="settings ai check", minimum=0),
+           validator="settings ai check", minimum=0, level="advanced"),
     _field("vision", "ai_enabled", "Send camera frames to the AI endpoint", "toggle",
            "Off by default: camera checks run on this machine with the local "
            "failure detector (Camera, timelapse and images), and no frame or "
@@ -813,7 +835,7 @@ CATALOG = (
            "endpoint (the [ai.small] tier over [llm]) for the camera watchdog, "
            "the idle plate checks, spool label reads and purchase reads. With "
            "an endpoint configured it is tried before the local detector.",
-           validator="settings vision check"),
+           validator="settings vision check", level="advanced"),
     # Images (the camera source type and the snapshot URL the watchdog
     # uses; visual_watch itself is the next group. The endpoint's API key
     # stays in the environment, and there is no key field.)
@@ -826,18 +848,18 @@ CATALOG = (
            "the timelapse capture source and the Bambu camera paths all honor "
            "the pin and name it when they refuse. bambu is offered only when a "
            "Bambu Lab printer is configured.",
-           choices_source=SOURCE_CAMERA_SOURCES, validator="settings camera source check"),
+           choices_source=SOURCE_CAMERA_SOURCES, validator="settings camera source check", level="advanced"),
     _field("services", "camera_snapshot_url", "Camera snapshot URL", "url",
            "Camera snapshot URL for status images and the camera watchdog. Left "
            "empty in the settings file, it is derived from the Moonraker host "
            "(http://<host>/webcam/?action=snapshot), and this field shows that "
            "derived address; saving it unchanged keeps it derived.",
-           validator="settings services check"),
+           validator="settings services check", level="advanced"),
     _field("timelapse", "capture_source_url", "RTSP stream URL", "text",
            "An rtsp:// or rtsps:// address. Print Handy hands it to go2rtc, which holds "
            "the one camera connection and fans the stream out for timelapse and live view. "
            "A go2rtc ffmpeg: source is also accepted. Empty keeps the snapshot URL.",
-           validator="settings timelapse check"),
+           validator="settings timelapse check", level="advanced"),
     _field("vision", "local_detector_enabled", "Local failure detector", "toggle",
            "On by default: the camera watchdog checks prints with a failure "
            "detector that runs on this machine, so spaghetti and other failed "
@@ -849,7 +871,7 @@ CATALOG = (
            "pinned PrintGuard GitHub commit. It is SHA-256 verified. It spots "
            "failures only: the empty-plate check needs the local empty-plate "
            "reference or a vision endpoint. Off turns it off.",
-           validator="settings vision check"),
+           validator="settings vision check", level="advanced"),
     _field("vision", "watch_source", "Watchdog verdict source", "picker",
            "Which route judges the camera watchdog's frames: auto (the default) "
            "uses the local failure detector, unless camera frames go to a vision "
@@ -858,13 +880,13 @@ CATALOG = (
            "endpoint, and counts as turning the detector on for the watch; "
            "endpoint uses only the vision endpoint and never the local "
            "detector. Spool-label reads and roasts never follow this setting.",
-           choices=tuple(settings.WATCH_SOURCES), validator="settings vision check"),
+           choices=tuple(settings.WATCH_SOURCES), validator="settings vision check", level="advanced"),
     _field("vision", "local_model_path", "Local detector model path", "text",
            "Where the local failure detector's ONNX model file lives. "
            "Empty uses the default location (a models folder under the "
            "data folder) and the pinned model; name a model file you "
            "placed yourself to run fully offline.",
-           validator="settings vision check"),
+           validator="settings vision check", level="advanced"),
     _field("vision", "roast_enabled", "Roasts", "toggle",
            "The one-line roast: one per print on the completion post, and on "
            "request in chat (\"roast my last print\"), on every platform. "
@@ -872,18 +894,18 @@ CATALOG = (
            "LLM or endpoint. Off turns roasts off everywhere — chat posts, "
            "the printer screen tip and the Home Assistant roast sensor — "
            "without disabling camera checks.",
-           validator="settings vision check"),
+           validator="settings vision check", level="advanced"),
     _field("vision", "roast_intensity", "Roast intensity", "text",
            "Tone preference for labelled jokes: mild, sharp (default), or harsh. "
            "Not a safety filter for older unlabelled jokes.",
-           validator="settings vision check"),
+           validator="settings vision check", level="advanced"),
     _field("vision", "roast_custom_bank", "Roast custom bank", "text",
            "Path to a JSON file of your own roast lines, drawn alongside the "
            "shipped local corpus on completed prints. "
            "Empty (the default) means no custom bank. Entries pass the "
            "same validation as the shipped corpus; a file that cannot be "
            "read is ignored with the problem named in the log.",
-           validator="settings vision check"),
+           validator="settings vision check", level="advanced"),
     _field("vision", "local_empty_enabled", "Local empty-plate reference", "toggle",
            "The idle empty-plate checks (auto light-off, the next-plate "
            "offer) can judge the plate against a reference photo of your "
@@ -892,7 +914,7 @@ CATALOG = (
            "Off by default. Idle checks only; a reference older than "
            "30 days stops being trusted, so capture again after moving "
            "the camera or the plate.",
-           validator="settings vision check"),
+           validator="settings vision check", level="advanced"),
     _field("vision", "auto_light_off_minutes", "Auto light-off minutes", "number",
            "Auto light-off: the printer light turns on when a print "
            "starts and off again after the camera has seen an empty plate "
@@ -901,7 +923,7 @@ CATALOG = (
            "detector cannot tell an empty plate. Covers Moonraker, Bambu "
            "Lab and Elegoo SDCP printers; other families have no light "
            "to switch.",
-           validator="settings vision check", minimum=0),
+           validator="settings vision check", minimum=0, level="advanced"),
     _field("vision", "light_object", "Light object", "text",
            "The Moonraker light object the auto light-off switches, for "
            "example 'led chamber_led', 'neopixel sb_leds' or "
@@ -909,23 +931,23 @@ CATALOG = (
            "light object is used only when there is exactly one. Bambu "
            "Lab and Elegoo SDCP printers ignore this — their chamber "
            "light is a fixed protocol target.",
-           validator="settings vision check"),
+           validator="settings vision check", level="advanced"),
     # Camera watch.
     _field("visual_watch", "enabled", "Camera watch", "toggle",
            "Camera watchdog switch; the watchdog is alert-only and never controls the printer.",
-           validator="settings visual_watch check"),
+           validator="settings visual_watch check", level="advanced"),
     _field("visual_watch", "sensitivity", "Camera watch sensitivity", "number",
            "Camera watchdog sensitivity, 1 (quietest) to 5 (most alerts).",
-           validator="settings visual_watch check", minimum=1, maximum=5),
+           validator="settings visual_watch check", minimum=1, maximum=5, level="advanced"),
     _field("visual_watch", "early_layers", "Camera watch early layers", "number",
            "Risky prints (slicer finding, print anyway, supports decision) are checked on every layer change for this many first layers.",
-           validator="settings visual_watch check", minimum=1, maximum=1000),
+           validator="settings visual_watch check", minimum=1, maximum=1000, level="advanced"),
     _field("visual_watch", "early_interval_s", "Camera watch early interval", "number",
            "Seconds between camera checks of a risky print during its early layers, even when no layer changes.",
-           validator="settings visual_watch check", minimum=1, maximum=3600),
+           validator="settings visual_watch check", minimum=1, maximum=3600, level="advanced"),
     _field("visual_watch", "auto_pause_early", "Camera watch auto-pause (pauses the printer)", "toggle",
            "PAUSES THE PRINTER after two suspicious camera verdicts in a row during a risky print's early layers. Never cancels; the alert keeps stop and resume. Off by default.",
-           validator="settings visual_watch check"),
+           validator="settings visual_watch check", level="advanced"),
     # Timelapse (the mode type picker, render waiting, size cap, retention,
     # and the SSH archive target). ssh_key is a filesystem *path* — the
     # same plain string the YAML already stores — never key contents, so
@@ -936,26 +958,26 @@ CATALOG = (
            "preferred over the printer-rendered clip; in container mode "
            "capture is the timelapse; mode off stops capture whatever "
            "this says.",
-           validator="settings timelapse check"),
+           validator="settings timelapse check", level="advanced"),
     _field("timelapse", "capture_trigger", "Capture trigger", "picker",
            "How in-container capture takes frames: interval = "
            "a frame every capture interval; layer = a frame on each layer "
            "change the printer reports; both = either trigger takes a frame.",
            choices=tuple(settings.CAPTURE_TRIGGERS),
-           validator="settings timelapse check"),
+           validator="settings timelapse check", level="advanced"),
     _field("timelapse", "capture_interval_s", "Capture interval", "number",
            "Seconds between captured frames for the interval capture "
            "trigger; above 0, at most 3600.",
-           validator="settings timelapse check", maximum=3600),
+           validator="settings timelapse check", maximum=3600, level="advanced"),
     _field("timelapse", "capture_max_frames", "Capture max frames", "number",
            "Most frames captured for one print. Capture stops "
            "at the cap and keeps the frames already taken; 0 turns the cap off.",
-           validator="settings timelapse check", minimum=0),
+           validator="settings timelapse check", minimum=0, level="advanced"),
     _field("timelapse", "capture_max_bytes", "Capture max size", "number",
            "Largest total size of one print's captured frames, in bytes. "
            "Capture stops at the cap and keeps the frames "
            "already taken; 0 turns the cap off.",
-           validator="settings timelapse check", minimum=0),
+           validator="settings timelapse check", minimum=0, level="advanced"),
     _field("timelapse", "mode", "Timelapse mode", "picker",
            "How timelapses are made: rendered = the printer renders it "
            "(moonraker-timelapse), with in-container capture preferred when on; "
@@ -964,60 +986,60 @@ CATALOG = (
            "and the rendered path both stop. A file value left empty derives "
            "rendered when a Moonraker URL is configured, else container when "
            "in-container capture is on, else off.",
-           choices=tuple(settings.TIMELAPSE_MODES), validator="settings timelapse check"),
+           choices=tuple(settings.TIMELAPSE_MODES), validator="settings timelapse check", level="advanced"),
     _field("timelapse", "encoder", "Timelapse encoder", "picker",
            "ffmpeg encoder for the timelapse sizing shrink: cpu (libx264), "
            "vaapi, qsv or nvenc. Hardware choices need the GPU passed "
            "through to the container; a hardware encode that fails falls "
            "back to cpu automatically.",
-           choices=tuple(settings.TIMELAPSE_ENCODERS), validator="settings timelapse check"),
+           choices=tuple(settings.TIMELAPSE_ENCODERS), validator="settings timelapse check", level="advanced"),
     _field("timelapse", "capture_encoder", "Capture encoder", "picker",
            "Encoder preference for the in-container capture assembly "
            "encode: cpu (libx264, no GPU probing), auto (VAAPI, then "
            "NVENC, then QSV, then CPU), vaapi, nvenc or qsv. A failing or "
            "unavailable hardware encoder falls back to CPU.",
-           choices=tuple(settings.CAPTURE_ENCODERS), validator="settings timelapse check"),
+           choices=tuple(settings.CAPTURE_ENCODERS), validator="settings timelapse check", level="advanced"),
     _field("timelapse", "render_wait_s", "Timelapse render wait", "number",
            "How long to wait for a printer-rendered timelapse to appear after a print "
            "finishes, in seconds.",
-           validator="settings type check", minimum=1),
+           validator="settings type check", minimum=1, level="advanced"),
     _field("timelapse", "render_poll_s", "Timelapse render poll", "number",
            "How often to check for the rendered timelapse while waiting, in seconds.",
-           validator="settings type check", minimum=1),
+           validator="settings type check", minimum=1, level="advanced"),
     _field("timelapse", "max_bytes", "Timelapse max size", "number",
            "Largest timelapse file kept or sent, in bytes.",
-           validator="settings type check", minimum=1),
+           validator="settings type check", minimum=1, level="advanced"),
     _field("timelapse", "local_retention_days", "Timelapse local retention", "number",
            "Days a rendered timelapse is kept locally before cleanup.",
-           validator="settings type check", minimum=0),
+           validator="settings type check", minimum=0, level="advanced"),
     _field("timelapse", "target_length_s", "Target timelapse length", "number",
            "Length in seconds the finished timelapse aims for; frames per second is chosen from the frame count to hit it.",
-           validator="settings type check", minimum=1),
+           validator="settings type check", minimum=1, level="advanced"),
     _field("timelapse", "min_fps", "Timelapse minimum fps", "number",
            "Lowest playback frames per second. A long capture is decimated to stay at or under the target length.",
-           validator="settings type check", minimum=1),
+           validator="settings type check", minimum=1, level="advanced"),
     _field("timelapse", "max_fps", "Timelapse maximum fps", "number",
            "Highest playback frames per second. A short capture is held on each frame to reach the minimum length.",
-           validator="settings type check", minimum=1),
+           validator="settings type check", minimum=1, level="advanced"),
     _field("timelapse", "min_length_s", "Timelapse minimum length", "number",
            "Shortest finished timelapse in seconds; a very short capture holds frames to reach it. 0 turns it off.",
-           validator="settings type check", minimum=0),
+           validator="settings type check", minimum=0, level="advanced"),
     _field("timelapse", "hold_last_frame_s", "Timelapse end hold", "number",
            "Seconds the last frame stays on screen at the end. 0 turns it off.",
-           validator="settings type check", minimum=0),
+           validator="settings type check", minimum=0, level="advanced"),
     _field("timelapse", "plan_clip_retention_days", "Plan clip retention", "number",
            "Days an unfinished plan's timelapse clip store is kept before cleanup.",
-           validator="settings type check", minimum=0),
+           validator="settings type check", minimum=0, level="advanced"),
     _field("timelapse", "archive_host", "Timelapse archive host", "host",
            "SSH host finished timelapses are copied to for archiving; empty turns archiving off.",
-           validator="settings type check"),
+           validator="settings type check", level="advanced"),
     _field("timelapse", "archive_dir", "Timelapse archive directory", "text",
            "Directory on the archive host that receives timelapse files.",
-           validator="settings type check"),
+           validator="settings type check", level="advanced"),
     _field("timelapse", "ssh_key", "Timelapse archive SSH key path", "text",
            "Filesystem path of the SSH private key for the archive host; only the path "
            "is stored here, never the key contents.",
-           validator="settings type check"),
+           validator="settings type check", level="advanced"),
     _field("timelapse", "wrapped_enabled", "Wrapped", "toggle",
            "Pasta Wrapped: the once-a-year recap over the "
            "print records. On by default and counting all year, but like any good "
@@ -1025,7 +1047,7 @@ CATALOG = (
            "tab shows under Data only in December and January. While off, the "
            "Wrapped page is not in the navigation and its routes refuse by name. "
            "The Data tab has its own switch below.",
-           validator="settings timelapse check"),
+           validator="settings timelapse check", level="advanced"),
     _field("timelapse", "data_enabled", "Data tab", "toggle",
            "The Data tab: read-only statistics over the print "
            "records. On by default; while the key is unset it follows "
@@ -1036,14 +1058,14 @@ CATALOG = (
            "this toggle is what sets it. While off, the "
            "Data page is not in the navigation and its routes refuse "
            "by name.",
-           validator="settings timelapse check"),
+           validator="settings timelapse check", level="advanced"),
     _field("timelapse", "wrapped_video", "Wrapped video", "toggle",
            "The on-demand Wrapped video compile: a local video of the "
            "year's slides, the local commentary and the year's timelapses. No "
            "AI model is used. On by "
            "default, and it needs the Wrapped switch above on. "
            "The video is generated only when the operator asks, and never sent anywhere.",
-           validator="settings timelapse check"),
+           validator="settings timelapse check", level="advanced"),
     _field("timelapse", "wrapped_tts_engine", "Wrapped narration", "picker",
            "Spoken narration for the Wrapped video: piper (the default; the "
            "local Piper binary, paths.piper with the voice model at "
@@ -1052,65 +1074,65 @@ CATALOG = (
            "made, without narration) or none (no narration). No AI model "
            "and no cloud service: the narration never leaves this machine.",
            choices=tuple(settings.WRAPPED_TTS_ENGINES),
-           validator="settings timelapse check"),
+           validator="settings timelapse check", level="advanced"),
     _field("timelapse", "vertical_short", "Vertical short timelapse", "toggle",
            "Also post a 9:16 vertical version of each finished timelapse, "
            "alongside the timelapse itself. Off by default.",
-           validator="settings timelapse check"),
+           validator="settings timelapse check", level="advanced"),
     _field("timelapse", "vertical_short_mode", "Vertical short fill", "picker",
            "How a vertical short fills its 9:16 frame: pad fills it with a "
            "blurred background; crop center-crops.",
            choices=tuple(settings.VERTICAL_SHORT_MODES),
-           validator="settings timelapse check"),
+           validator="settings timelapse check", level="advanced"),
     _field("timelapse", "vertical_short_overlay", "Vertical short overlay", "toggle",
            "Burn the print title, printer, filament and time overlay into "
            "the vertical short. On by default.",
-           validator="settings timelapse check"),
+           validator="settings timelapse check", level="advanced"),
     _field("timelapse", "wrapped_music_file", "Wrapped music file", "text",
            "An audio file you supply, used as the music bed of the Wrapped "
            "video and the pasta reel instead of the bundled track (Pole "
            "Position Nights). Empty keeps the bundled track; a file that "
            "cannot be read is named in the video result and the bundled "
            "track is used.",
-           validator="settings timelapse check"),
+           validator="settings timelapse check", level="advanced"),
     # Logging.
     _field("logging", "level", "Log level", "picker",
            "Log verbosity.",
-           choices=tuple(settings.LOG_LEVELS)),
+           choices=tuple(settings.LOG_LEVELS), level="advanced"),
     _field("logging", "format", "Log format", "picker",
            "text is one readable line per event; json is one JSON object per line.",
-           choices=tuple(settings.LOG_FORMATS)),
+           choices=tuple(settings.LOG_FORMATS), level="advanced"),
     _field("logging", "retention_days", "Log retention", "number",
            "Days of daily log files kept when a log file is set (the Docker image keeps "
            "them under /data/state/logs); older files are deleted.",
-           validator="settings type check", minimum=1),
+           validator="settings type check", minimum=1, level="advanced"),
     # The Web UI itself. access_token_env is deliberately not editable here:
     # no *_env key is in the catalog (see the module docstring).
     _field("webui", "enabled", "Web UI", "toggle",
            "Web UI switch; on by default, and nothing listens while disabled or while no port is chosen.",
-           validator="settings webui check"),
+           validator="settings webui check", level="basic"),
     _field("webui", "host", "Web UI host", "host",
            "Host the Web UI binds to when enabled; a plain IP address or hostname.",
-           validator="settings webui check"),
+           validator="settings webui check", level="basic"),
     _field("webui", "port", "Web UI port", "number",
            "Port the Web UI binds to when enabled; 0 means no port has been chosen yet.",
-           validator="settings webui check", minimum=0, maximum=65535),
+           validator="settings webui check", minimum=0, maximum=65535, level="basic"),
     _field("webui", "require_auth", "Web UI login", "toggle",
            "On: the Web UI access token or a saved password is required once one "
            "is set. Off: the access token is neither required nor checked, even "
            "on a LAN bind — anyone who can reach the port gets the Web UI. Only "
            "for a network you trust.",
-           validator="settings webui check"),
+           validator="settings webui check", level="advanced"),
     _field("webui", "controls_enabled", "Web UI printer controls", "toggle",
            "On: the Web UI printer control routes (pause, resume, cancel, target "
            "temperature and the rest) send commands. Off: they answer 403 and "
            "send nothing. Off by default.",
-           validator="settings webui check"),
+           validator="settings webui check", level="advanced", danger="Turning this on lets the browser pause, cancel and send commands to the printer."),
     _field("webui", "cookie_secure", "Secure session cookie", "toggle",
            "On: the Web UI session cookie is marked Secure, so browsers send it "
            "only over HTTPS. Keep off for plain-HTTP LAN access; turn on when "
            "the Web UI is exposed through an HTTPS reverse proxy.",
-           validator="settings webui check"),
+           validator="settings webui check", level="advanced"),
     _field("webui", "chat_llm_enabled", "Web chat AI replies", "toggle",
            "Off by default. On: text in the Web UI chat page that no command or handler "
            "takes may be answered by the configured [llm] lane — the one "
@@ -1120,14 +1142,14 @@ CATALOG = (
            "and unmatched text gets the short not-understood reply. If the Web UI "
            "is left open on the LAN with no password or token, anyone who can "
            "reach it can spend the model endpoint's budget through web chat.",
-           validator="settings webui check"),
+           validator="settings webui check", level="advanced"),
     _field("webui", "chat_enabled", "Web chat", "toggle",
            "On by default: the Web UI chat page — the bot in the browser. "
            "Off: the chat page shows that web chat is turned off, and no web "
            "chat message or button press is processed. This is the page's "
            "own switch; Web chat AI replies above only governs the model "
            "lane.",
-           validator="settings webui check"),
+           validator="settings webui check", level="advanced"),
     # Live camera in Discord (#311): the [live_stream] section. No secret
     # is a field here — the Discord client secret and the Activity
     # session secret live only in the environment, and the tunnel token
@@ -1136,17 +1158,17 @@ CATALOG = (
     _field("live_stream", "enabled", "Live camera in Discord", "toggle",
            "Live camera viewing in Discord switch; off by default, and "
            "/print-live only reports that while disabled.",
-           validator="settings live_stream check"),
+           validator="settings live_stream check", level="advanced"),
     _field("live_stream", "voice_channel_id", "Live voice channel", "text",
            "Numeric ID of the one private Discord voice channel the live "
            "Activity is launched in; the bot never names another channel.",
-           validator="settings live_stream check"),
+           validator="settings live_stream check", level="advanced"),
     _field("live_stream", "auto_start_on_print", "Auto-start on print", "toggle",
            "Start the live view automatically when a print starts and post "
            "the Activity pointer; off by default — /print-live start is the "
            "manual trigger. The session still ends itself after the empty "
            "timeout below.",
-           validator="settings live_stream check"),
+           validator="settings live_stream check", level="advanced"),
     _field("live_stream", "max_height", "Live feed height", "number",
            "Live feed height cap in pixels; width follows the camera's aspect. "
            "While all four feed values (height, frame rate, bitrate cap, "
@@ -1156,36 +1178,36 @@ CATALOG = (
            "Changing any one makes the live view a transcoded feed with "
            "all four applied. Timelapse capture keeps the camera's own "
            "stream either way.",
-           validator="settings live_stream check", minimum=144, maximum=2160),
+           validator="settings live_stream check", minimum=144, maximum=2160, level="advanced"),
     _field("live_stream", "fps", "Live feed frame rate", "number",
            "Live feed frame-rate cap, in frames per second; applied by the "
            "live transcode described under Live feed height.",
-           validator="settings live_stream check", minimum=1, maximum=60),
+           validator="settings live_stream check", minimum=1, maximum=60, level="advanced"),
     _field("live_stream", "max_bitrate_kbps", "Live feed bitrate cap", "number",
            "Live feed bitrate cap in kbit/s; applied by the live transcode "
            "described under Live feed height.",
-           validator="settings live_stream check", minimum=100, maximum=20000),
+           validator="settings live_stream check", minimum=100, maximum=20000, level="advanced"),
     _field("live_stream", "encoder", "Live feed encoder", "picker",
            "Encoder preference for the live feed's transcode: auto picks the "
            "best encoder the machine's ffmpeg reports (hardware first, CPU "
            "last); a named encoder is preferred and falls back in that order "
            "when it is unavailable.",
            choices=tuple(settings.LIVE_STREAM_ENCODERS),
-           validator="settings live_stream check"),
+           validator="settings live_stream check", level="advanced"),
     _field("live_stream", "empty_timeout_s", "Live empty timeout", "number",
            "Seconds the live view may stay empty of viewers before the "
            "session ends itself.",
-           validator="settings live_stream check", minimum=1),
+           validator="settings live_stream check", minimum=1, level="advanced"),
     _field("live_stream", "activity_origin", "Live Activity origin", "url",
            "Public https origin the Discord Activity page is served from: "
            "the named Cloudflare Tunnel hostname mapped in the Developer "
            "Portal (see docs/DISCORD-BOT-SETUP.md).",
-           validator="settings live_stream check"),
+           validator="settings live_stream check", level="advanced"),
     _field("live_stream", "port", "Live Activity port", "number",
            "Loopback port the supervised Activity server binds inside the "
            "deployment; 0 means no port has been chosen yet, so the server "
            "does not start.",
-           validator="settings live_stream check", minimum=0, maximum=65535),
+           validator="settings live_stream check", minimum=0, maximum=65535, level="advanced"),
 )
 
 _FIELDS = {field.id: field for field in CATALOG}

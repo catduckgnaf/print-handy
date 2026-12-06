@@ -127,6 +127,11 @@ def render_log(entries, *, open_prompt=None, working=False, empty="") -> str:
                                        f'alt="{_esc(caption or "Preview")}" loading="lazy">'
                                        + (f"<figcaption>{_inline(caption)}</figcaption>"
                                           if caption else "") + "</figure>", "Print Handy"))
+        elif kind == "file" and entry.get("url"):
+            rows.append(_bubble(
+                "bot",
+                f'<a href="{_esc(entry["url"])}">{_esc(entry.get("name") or "Download")}</a>',
+                "Print Handy"))
     if working:
         rows.append(f'<li class="chat-msg chat-bot chat-working" aria-live="polite">'
                     f'<span class="chat-who">Print Handy</span>'

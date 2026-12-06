@@ -331,6 +331,84 @@ def _spoolman_lifetime(data):
     return _cached(("spoolman", base), build, ttl=SPOOLMAN_TTL_S, serialize=False)
 
 
+def _orders_path(data):
+    from pathlib import Path
+    home = ((data or {}).get("paths") or {}).get("state_home") or ""
+    return Path(str(home)) / "restock_orders.json" if home else None
+
+
+def load_restock_orders(data):
+    """Local ordered/pinned rows. Print Handy never writes them to Spoolman."""
+    import json
+    path = _orders_path(data)
+    if path is None or not path.is_file():
+        return []
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    orders = payload.get("orders") if isinstance(payload, dict) else None
+    return [row for row in orders or [] if isinstance(row, dict)]
+
+
+def save_restock_order(data, order):
+    """Insert or replace one material/color order and return the list."""
+    import json
+    path = _orders_path(data)
+    if path is None:
+        return []
+    orders = [row for row in load_restock_orders(data)
+              if (str(row.get("material")).upper(), str(row.get("color")))
+              != (str(order.get("material")).upper(), str(order.get("color")))]
+    orders.append(order)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"orders": orders}, indent=1) + "\n", encoding="utf-8")
+    return orders
+
+
+def _forecast_block(data, records):
+    """The running-low and restock numbers the Data page and /api/data share."""
+    from datetime import datetime, timezone
+    from ..core import filament_forecast
+    from ..core.cost import WorkspaceCost
+    empty = {"state": "off", "rows": [], "restock": {"rows": [], "total": None,
+             "total_label": "partial", "days_on_hand": 30}}
+    base = str(((data or {}).get("services") or {}).get("spoolman_url") or "").strip()
+    if not base:
+        return empty
+    try:
+        from ..core import spoolman_client
+        spools = spoolman_client.list_spools(
+            base_url=base, timeout=SPOOLMAN_TIMEOUT_S, allow_archived=True)
+    except Exception:
+        off = dict(empty)
+        off["state"] = "unreachable"
+        return off
+    if not isinstance(spools, list):
+        off = dict(empty)
+        off["state"] = "unreachable"
+        return off
+    spool_cfg = (data or {}).get("spool") or {}
+    try:
+        low_days = int(spool_cfg.get("low_days") or filament_forecast.LOW_DAYS_DEFAULT)
+    except (TypeError, ValueError):
+        low_days = filament_forecast.LOW_DAYS_DEFAULT
+    try:
+        days_on_hand = int(spool_cfg.get("days_on_hand") or filament_forecast.DAYS_ON_HAND_DEFAULT)
+    except (TypeError, ValueError):
+        days_on_hand = filament_forecast.DAYS_ON_HAND_DEFAULT
+    now = datetime.now(timezone.utc)
+    rows = filament_forecast.forecast(records, spools, now=now, low_days=low_days)
+    restock = filament_forecast.restock(
+        rows, now=now, days_on_hand=days_on_hand,
+        workspace=WorkspaceCost.from_settings(data),
+        orders=load_restock_orders(data))
+    public = []
+    for row in rows:
+        public.append({key: value for key, value in row.items() if key != "_spools"})
+    return {"state": "ok", "low_days": low_days, "rows": public, "restock": restock}
+
+
 def _maintenance(data, records_vault, year, tz):
     vault = _vault(data, records_vault)
     path = vault / "Maintenance" / "maintenance.jsonl"
@@ -488,12 +566,14 @@ def data_view(data, year=None, *, records_vault=None, user=None, printer=None):
         return 400, {"ok": False, "reason": "year must be a whole number. Nothing shown."}
     summary = _summary(data, year_value, records_vault, "stats",
                        user=user, printer=printer)
+    forecast = _forecast_block(data, summary["records"])
     return 200, {"ok": True, **summary["stats"], "skipped_records": summary["skipped"],
                  "skipped_event_lines": summary["skipped_events"],
                  "selection": summary["selection"], "filters": summary["filters"],
                  "filter_options": summary["filter_options"],
                  "maintenance": _maintenance(data, records_vault, year_value, summary["tz"]),
-                 "spoolman_lifetime": _spoolman_lifetime(data)}
+                 "spoolman_lifetime": _spoolman_lifetime(data),
+                 "filament_forecast": forecast}
 
 
 def wrapped_view(data, year=None, *, records_vault=None, now=None,
@@ -1036,7 +1116,7 @@ def _selection_banner(payload):
             "Clear the filter for the whole history.</p>")
 
 
-def render_data_page(data, payload, *, theme=shell.DEFAULT_THEME):
+def render_data_page(data, payload, *, theme=shell.DEFAULT_THEME, form_token=""):
     """GET /data as HTML, from a :func:`data_view` success payload.
 
     The everyday sections come first (:mod:`.data_page`); the full
@@ -1052,6 +1132,7 @@ def render_data_page(data, payload, *, theme=shell.DEFAULT_THEME):
     if form:
         lead.append(form)
     lead.append(data_page.render_sections(stats))
+    lead.append(data_page.running_low(stats, form_token=form_token))
     if stats.get("year") is not None and stats.get("undated_prints"):
         lead.append(f'<p class="note">{_undated_text(stats["undated_prints"])}</p>')
     parts = []

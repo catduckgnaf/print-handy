@@ -311,7 +311,7 @@ class OverrideTests(unittest.TestCase):
                        "local_detector_enabled",
                        "local_model_path", "watch_source", "local_empty_enabled",
                        "auto_light_off_minutes", "light_object"},
-            "spool": {"prompt_brand", "accounting"},
+            "spool": {"prompt_brand", "accounting", "low_days", "days_on_hand"},
             "cost": {"currency_code", "electricity_rate_per_kwh", "labor_rate_per_hour",
                      "failure_rate_fdm", "failure_rate_resin", "pricing_mode",
                      "default_margin", "tax_rate", "tax_mode", "marketplace_fee_rate",

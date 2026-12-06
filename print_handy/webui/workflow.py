@@ -40,6 +40,7 @@ from pathlib import Path
 
 from .. import settings
 from . import chat as chat_module
+from . import page_poll
 from . import shell, sliced, transcript
 
 _esc = shell._esc
@@ -84,6 +85,29 @@ def _for_scope(receipt, scope):
     """A receipt belongs to the web session whose scope it ran in."""
     return (receipt.get("platform") == "webui"
             and str(receipt.get("thread_id") or "") == str(scope or ""))
+
+
+def download_url_for_path(data, path):
+    """The receipt-scoped download URL for a sliced file, or None.
+
+    The URL only serves a file when the requesting session owns that
+    receipt (:func:`download_target`). Another scope gets 404.
+    """
+    try:
+        wanted = Path(str(path)).resolve()
+    except OSError:
+        return None
+    for receipt in _receipts(data):
+        intake = str(receipt.get("intake_id") or "")
+        if not intake:
+            continue
+        for index, raw in enumerate(receipt.get("gcodes") or []):
+            try:
+                if Path(str(raw)).resolve() == wanted:
+                    return f"/workflow/download/{intake}/{index}"
+            except OSError:
+                continue
+    return None
 
 
 def latest_receipt(data, scope):
@@ -230,7 +254,7 @@ def render_workflow_page(view, receipt, *, form_token, notice=None, error=None,
         seq = entries[-1]["seq"] if entries else 0
         parts.append(f'<noscript><meta http-equiv="refresh" content="{REFRESH_SECONDS}"></noscript>')
         # The chat page's poll, against this page's own state route.
-        parts.append(chat_module.poll_script(seq, "/workflow/state"))
+        parts.append(page_poll.reload_poll_script(seq, "/workflow/state"))
     if notice:
         parts.append(f'<p class="notice">{_esc(notice)}</p>')
     if error:

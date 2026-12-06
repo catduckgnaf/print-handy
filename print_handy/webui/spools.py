@@ -808,9 +808,13 @@ def _amount_text(spool):
 
 def _picker_label(spool):
     from ..runtime.discord_print_summary import spool_picker_label
-    return spool_picker_label(spool.get("color"), spool.get("material"),
+    base = spool_picker_label(spool.get("color"), spool.get("material"),
                               spool.get("id"), spool.get("remaining_weight"),
                               filament=spool.get("filament"))
+    nick = str((spool or {}).get("nickname") or "").strip()
+    if nick and nick not in base:
+        return f"{nick} — {base}"
+    return base
 
 
 def _remaining_bar(spool):
@@ -836,10 +840,16 @@ def _spool_card(spool, *, where_text, actions):
             f'<div class="sp-actions">{actions}</div></article>')
 
 
-def _options(items, *, selected=None):
-    return "".join(
-        f'<option value="{_esc(value)}"{" selected" if selected is not None and str(value) == str(selected) else ""}>'
-        f'{_esc(label)}</option>' for value, label in items)
+def _options(items, *, selected=None, placeholder=None):
+    head = ""
+    if placeholder is not None:
+        head = f'<option value="" selected>{_esc(placeholder)}</option>'
+    body = "".join(
+        f'<option value="{_esc(value)}"'
+        + ("" if placeholder is not None else
+           (" selected" if selected is not None and str(value) == str(selected) else ""))
+        + f'>{_esc(label)}</option>' for value, label in items)
+    return head + body
 
 
 _OTHER = "__other__"
@@ -938,19 +948,26 @@ def _weight_form(form_token, pid, spool):
 
 
 def _load_form(form_token, pid, spool_id, slot_options, *, label="Load into"):
-    """One-step load of a spool into a slot; a spool already there goes back on the shelf."""
+    """One-step load of a spool into an empty slot. Occupied slots are not listed."""
+    if not slot_options:
+        return ""
     return _form(form_token, pid, "assign",
                  f'<input type="hidden" name="spool_id" value="{_esc(spool_id)}">'
-                 f'<label>{_esc(label)} <select name="slot">{_options(slot_options)}</select></label> '
+                 f'<label>{_esc(label)} <select name="slot" required>'
+                 f'{_options(slot_options, placeholder="Choose an empty slot")}</select></label> '
                  '<button type="submit" class="secondary">Load</button>', attrs='class="inline"')
 
 
-def _replace_form(form_token, pid, slot, shelf_options, *, label):
+def _replace_form(form_token, pid, slot, shelf_options, *, label, confirm=""):
     """One-step swap of what a slot holds for a spool from the shelf."""
+    attrs = 'class="inline"'
+    if confirm:
+        attrs += f' data-confirm="{_esc(confirm)}"'
     return _form(form_token, pid, "assign",
                  f'<input type="hidden" name="slot" value="{_esc(slot)}">'
-                 f'<label>{_esc(label)} <select name="spool_id">{_options(shelf_options)}</select></label> '
-                 '<button type="submit" class="secondary">Load</button>', attrs='class="inline"')
+                 f'<label>{_esc(label)} <select name="spool_id" required>'
+                 f'{_options(shelf_options, placeholder="Choose a spool")}</select></label> '
+                 '<button type="submit" class="secondary">Load</button>', attrs=attrs)
 
 
 def _spool_cards(view, form_token, pid, slot_options, *, show_archived):
@@ -965,8 +982,8 @@ def _spool_cards(view, form_token, pid, slot_options, *, show_archived):
             continue
         sid = spool["id"]
         if sid in where:
-            place = f"Slot {where[sid]}"
-        elif spool["archived"]:
+            continue
+        if spool["archived"]:
             place = "Archived"
         elif sid in shelf:
             place = "Shelf"
@@ -1014,6 +1031,8 @@ def render_spools_page(view, *, form_token, notice=None, error=None, proposed=No
     if error:
         parts.append(f'<p class="error">{esc(error)}</p>')
     slot_options = [(row["slot"], f"Slot {row['slot']}") for row in view["slots"]]
+    empty_slot_options = [(row["slot"], f"Slot {row['slot']}")
+                          for row in view["slots"] if not row["spool"]]
     loaded_slot_options = [
         (row["slot"], f"Slot {row['slot']}: {_picker_label(row['spool'])}")
         for row in view["slots"] if row["spool"]]
@@ -1028,20 +1047,27 @@ def render_spools_page(view, *, form_token, notice=None, error=None, proposed=No
         else:
             actions = ""
         if controls_enabled and shelf_options:
+            named = _picker_label(spool) if spool else ""
+            confirm = f"Replace {named} in slot {row['slot']}?" if spool else ""
             actions += _replace_form(form_token, pid, row["slot"], shelf_options,
-                                     label="Replace with" if spool else "Load")
+                                     label="Replace with" if spool else "Load",
+                                     confirm=confirm)
+        more = ""
         if controls_enabled and spool:
-            actions += _form(form_token, pid, "edit",
+            more += _form(form_token, pid, "edit",
                 f'<input type="hidden" name="spool_id" value="{esc(spool["id"])}">'
                 '<label>Rename <input name="nickname" maxlength="60" required></label> '
                 '<button type="submit" class="secondary">Rename</button>', attrs='class="inline"')
-            actions += _form(form_token, pid, "unassign",
+            more += _form(form_token, pid, "unassign",
                 f'<input type="hidden" name="slot" value="{row["slot"]}">'
                 '<button type="submit" class="secondary">Put back on shelf</button>', attrs='class="inline"')
-            actions += _form(form_token, pid, "edit",
+            more += _form(form_token, pid, "edit",
                 f'<input type="hidden" name="spool_id" value="{esc(spool["id"])}">'
                 '<input type="hidden" name="archived" value="true">'
                 '<button type="submit" class="secondary">Archive</button>', attrs='class="inline"')
+        if more:
+            actions += ('<details class="disclosure"><summary>More</summary>'
+                        f'{more}</details>')
         if spool:
             disc = swatch_module.swatch(spool.get("color_hex"), size="large", empty=True)
             loaded_cards.append(
@@ -1064,7 +1090,7 @@ def render_spools_page(view, *, form_token, notice=None, error=None, proposed=No
                    "goes back on the shelf. Rename gives this one spool a nickname (other spools of the same filament keep theirs), Put back on shelf "
                    "empties the slot and keeps the spool, and Archive retires it."
                    if controls_enabled else
-                   " Printer controls are off ([webui] controls_enabled), so slots are read only.")
+                   " Printer controls are off, so slots are read only.")
     parts.append(f'<h2>Loaded</h2><div class="sp-grid">{"".join(loaded_cards)}</div>'
                  '<p class="help">Set corrects the grams left on the spool in Spoolman.'
                  f"{picker_help}</p>")
@@ -1076,7 +1102,7 @@ def render_spools_page(view, *, form_token, notice=None, error=None, proposed=No
         toggle = f'<a href="{base}?archived=1">Show archived spools ({archived_count})</a>'
     else:
         toggle = ""
-    spool_cards = _spool_cards(view, form_token, pid, slot_options, show_archived=show_archived)
+    spool_cards = _spool_cards(view, form_token, pid, empty_slot_options, show_archived=show_archived)
     parts.append("<h2>Spools</h2>" + (f"<p>{toggle}</p>" if toggle else ""))
     if spool_cards:
         parts.append(f'<div class="sp-grid">{"".join(spool_cards)}</div>')
@@ -1090,8 +1116,10 @@ def render_spools_page(view, *, form_token, notice=None, error=None, proposed=No
     parts.append("<h2>Assign a spool to a slot</h2>")
     if shelf_options:
         parts.append(_form(form_token, pid, "assign",
-                           f'<label>Slot <select name="slot">{_options(slot_options)}</select></label> '
-                           f'<label>Spool <select name="spool_id">{_options(shelf_options)}</select></label> '
+                           f'<label>Slot <select name="slot" required>'
+                           f'{_options(empty_slot_options, placeholder="Choose an empty slot")}</select></label> '
+                           f'<label>Spool <select name="spool_id" required>'
+                           f'{_options(shelf_options, placeholder="Choose a spool")}</select></label> '
                            '<button type="submit">Assign</button>'
                            "<p>A spool already in the slot goes back on the shelf.</p>"))
     else:
@@ -1100,7 +1128,7 @@ def render_spools_page(view, *, form_token, notice=None, error=None, proposed=No
     if len(loaded_slot_options) >= 1 and len(slot_options) >= 2:
         parts.append(_form(form_token, pid, "swap",
                            f'<label>First slot <select name="slot_a">{_options(loaded_slot_options)}</select></label> '
-                           f'<label>Second slot <select name="slot_b">{_options(slot_options)}</select></label> '
+                           f'<label>Second slot <select name="slot_b" required>{_options(slot_options, placeholder="Choose a slot")}</select></label> '
                            '<button type="submit">Swap</button>',
                            attrs='data-confirm="Swap the spools in these two slots?"'))
     else:

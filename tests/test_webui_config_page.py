@@ -172,7 +172,7 @@ class ConfigPageTests(unittest.TestCase):
             self.assertIn(f'name="{name}"', joined, name)
         # The AI section carries its file-only note (the [ai] tier tables
         # have no fields); it renders only inside the selected section.
-        self.assertIn("File-only in this section: the [ai] tier tables",
+        self.assertIn("File-only in this section: the ai tier tables",
                       bodies["ai"])
         # Provenance badges: the file value, the home value, a model default.
         self.assertIn("settings file", row_segment(bodies["platform"], "discord.chat_id"))
@@ -1091,7 +1091,7 @@ class OneNavigationTests(unittest.TestCase):
             self.assertEqual(len(set(navs.values())), 1, navs)
             # Wrapped (in season) and the other grouped pages live in their
             # tab's page strip, not as tabs of their own.
-            for grouped in ("/wrapped", "/sliced", "/workflow", "/printer-settings", "/firmware"):
+            for grouped in ("/wrapped", "/workflow", "/printer-settings", "/firmware"):
                 self.assertNotIn(f'href="{grouped}"', navs["/"])
             code, body = self.request(port, "GET", "/data")
             self.assertIn('href="/wrapped"', body.split('aria-label="Data pages"')[1])

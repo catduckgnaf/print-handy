@@ -63,6 +63,7 @@ from pathlib import Path
 
 from ..core import design
 from . import chat as chat_module
+from . import page_poll
 from . import shell, transcript
 
 # The file kinds a session exposes, with their download presentation:
@@ -283,6 +284,29 @@ def upload_shown(change, filename):
     """How an uploaded part shows in the thread: the file, then the change."""
     change = " ".join(str(change or "").split())
     return f"📎 {filename} — {change}" if change else f"📎 {filename}"
+
+
+def turn_preview_allowed(session, request_scope):
+    """Whether this browser may see one design turn's preview.
+
+    A web design thread is visible to the browser that started it.
+    Another web chat scope gets nothing. A session started in Discord,
+    Telegram or Matrix stays available, the same as the designs catalog.
+    """
+    if not session:
+        return False
+    from ..bot import web
+    parts = str(session.get("owner_key") or "").split(":")
+    if len(parts) != 3 or parts[0] != web.CHAT_ID or parts[2] != web.OPERATOR_ID:
+        return True
+    owner_scope = parts[1]
+    request = str(request_scope or "")
+    if len(request) > 33 and request[33:34] == "c":
+        request = request[:33]
+    if owner_scope == request:
+        return True
+    parsed = web.design_thread_of(owner_scope)
+    return bool(parsed and parsed[0] == request)
 
 
 def thread_of(session):
@@ -524,7 +548,7 @@ def _render_workshop(workshop, *, form_token, route="/designs"):
         # chat page (this page's own state route) until the reply lands.
         parts.append(f'<noscript><meta http-equiv="refresh" '
                      f'content="{chat_module.REFRESH_SECONDS}"></noscript>')
-        parts.append(chat_module.poll_script(workshop["seq"], _route_action(route, "/state")))
+        parts.append(page_poll.reload_poll_script(workshop["seq"], _route_action(route, "/state")))
     parts.append(transcript.render_log(entries, open_prompt=workshop["prompt"],
                                        working=workshop["pending"], empty=INTRO))
     parts.append(transcript.render_prompt(
@@ -607,7 +631,7 @@ def render_designs_page(rows, *, theme=shell.DEFAULT_THEME, nav=None, workshop=N
                    f'alt="Preview of {_esc(row["name"])}" width="160">'
                    if row["has_preview"] else "(no preview)")
         table_rows.append((
-            (f'<a href="/designs/{_esc(row["id"])}">{_esc(row["name"])}</a>',
+            (f'<a href="/chat?view=design">{_esc(row["name"])}</a>',
              'class="wrap-anywhere"'),
             _esc(row["kind"]),
             _esc(row["state"]),

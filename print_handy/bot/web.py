@@ -89,11 +89,13 @@ import asyncio
 import concurrent.futures
 import contextvars
 import hashlib
+import json
 import logging
 import re
 import threading
 import time
 import uuid
+from pathlib import Path
 
 from . import rest, runtime, web_feed
 from .platform import BasePlatformAdapter, SendResult, _prompts_guard
@@ -186,13 +188,16 @@ class WebAdapter(BasePlatformAdapter):
     uses_llm = True
     supports_live_stream = False
 
-    def __init__(self, outbox, *, registry=None, image_for=None):
+    def __init__(self, outbox, *, registry=None, image_for=None, file_for=None):
         kwargs = {"registry": registry} if registry is not None else {}
         super().__init__([OPERATOR_ID], approver=OPERATOR_ID, **kwargs)
         self._outbox = outbox
         # path -> {"url", "caption", ...} for a file the page can show
         # as a picture (a design turn's preview), or None.
         self._image_for = image_for
+        # path -> {"url", "name"} for a sliced file this session's receipt
+        # names. The URL is the receipt-scoped download; another scope 404s.
+        self._file_for = file_for
 
     @staticmethod
     def _scope(metadata=None):
@@ -238,6 +243,9 @@ class WebAdapter(BasePlatformAdapter):
             if path.name.endswith((".gcode", ".gcode.3mf")):
                 note += " — download it from the Web UI's Sliced files page."
             self._outbox.append({"kind": "message", "content": note}, scope)
+            linked = self._file(path)
+            if linked is not None:
+                self._outbox.append({"kind": "file", **linked}, scope)
         return SendResult(True, message_id="web")
 
     def _image(self, path):
@@ -249,6 +257,16 @@ class WebAdapter(BasePlatformAdapter):
             logger.debug("web chat could not resolve an image for %s", path, exc_info=True)
             return None
         return dict(image) if image and image.get("url") else None
+
+    def _file(self, path):
+        if self._file_for is None or not str(path.name).endswith((".gcode", ".gcode.3mf")):
+            return None
+        try:
+            row = self._file_for(path)
+        except Exception:
+            logger.debug("web chat could not resolve a download for %s", path, exc_info=True)
+            return None
+        return dict(row) if row and row.get("url") else None
 
     async def send_clarify(self, chat_id, question, choices, clarify_id,
                            session_key, metadata=None):
@@ -329,7 +347,8 @@ class WebChatService:
             def append(self, entry, scope=""):
                 outer._append(entry, scope)
 
-        self.adapter = WebAdapter(_Outbox(), image_for=self._threads.image_for)
+        self.adapter = WebAdapter(_Outbox(), image_for=self._threads.image_for,
+                                  file_for=self._linked_file)
         webui = cfg.get("webui") or {}
         self.core = runtime.BotCore(
             None, cfg, platform_name="webui", adapter=self.adapter,
@@ -365,33 +384,134 @@ class WebChatService:
     def _append(self, entry, scope=""):
         """Record one outbox entry in its scope's transcript (or the shared
         one). The oldest scopes are forgotten past MAX_SCOPES, and each
-        transcript keeps its newest OUTBOX_LIMIT entries."""
+        transcript keeps its newest OUTBOX_LIMIT entries. The same rows
+        are written under the state folder so a restart keeps them."""
         scope = str(scope or "")
         with self._lock:
+            if scope:
+                entries = self._transcripts.pop(scope, None)
+                if entries is None:
+                    entries = self._read_scope_locked(scope)
+                self._transcripts[scope] = entries
             self._seq += 1
             row = {"seq": self._seq, **entry}
             if not scope:
                 self._shared.append(row)
                 del self._shared[:-OUTBOX_LIMIT]
-                return
-            entries = self._transcripts.pop(scope, None)
-            if entries is None:
-                entries = []
-            # Most recently used last, so the trim drops the stalest.
-            self._transcripts[scope] = entries
-            entries.append(row)
-            del entries[:-OUTBOX_LIMIT]
-            while len(self._transcripts) > MAX_SCOPES:
-                self._transcripts.pop(next(iter(self._transcripts)))
-        if design_thread_of(scope):
+            else:
+                entries.append(row)
+                del entries[:-OUTBOX_LIMIT]
+                while len(self._transcripts) > MAX_SCOPES:
+                    self._transcripts.pop(next(iter(self._transcripts)))
+            self._persist_locked(scope)
+        try:
+            from ..webui.api_v1 import publish
+            publish("chat")
+        except Exception:
+            pass
+        if scope and design_thread_of(scope):
             self._threads.record(scope, row)
+
+    def _chat_dir(self):
+        return Path(_state_dir(self.cfg)) / "web-chat"
+
+    def _store_path(self, scope):
+        """Where one browser transcript is saved. Shared posts are not saved.
+
+        The listener feed is not replayed after a restart, and the
+        unscoped transcript is the one tests and a header client share
+        in memory only. A browser conversation (a session scope) is the
+        transcript that has to come back.
+        """
+        scope = str(scope or "")
+        if not re.fullmatch(r"s[0-9a-f]{32}(?:c[0-9a-f]{8}|d[0-9a-f]{0,16})?", scope):
+            return None
+        return self._chat_dir() / (scope + ".json")
+
+    def _read_scope_locked(self, scope):
+        """Entries already saved for ``scope``. Caller holds ``_lock``."""
+        path = self._store_path(scope)
+        if path is None or not path.is_file():
+            return []
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        rows = payload.get("entries") if isinstance(payload, dict) else None
+        if not isinstance(rows, list):
+            return []
+        clean = [row for row in rows if isinstance(row, dict) and "seq" in row]
+        for row in clean:
+            try:
+                seq = int(row["seq"])
+            except (TypeError, ValueError):
+                continue
+            if seq > self._seq:
+                self._seq = seq
+        return clean[-OUTBOX_LIMIT:]
+
+    def _persist_locked(self, scope):
+        path = self._store_path(scope)
+        if path is None:
+            return
+        rows = self._shared if not scope else self._transcripts.get(scope, [])
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"entries": rows}, ensure_ascii=False),
+                           encoding="utf-8")
+            tmp.replace(path)
+        except OSError:
+            logger.debug("could not save web chat transcript %s", path, exc_info=True)
+
+    def _linked_file(self, path):
+        """A receipt-scoped download for one sliced file, or None."""
+        from ..webui.workflow import download_url_for_path
+        url = download_url_for_path(self.cfg, path)
+        if not url:
+            return None
+        return {"url": url, "name": Path(path).name}
+
+    def conversation_rows(self, browser_scope):
+        """Main chat plus each saved side conversation for this browser."""
+        browser_scope = str(browser_scope or "")
+        if not re.fullmatch(r"s[0-9a-f]{32}", browser_scope):
+            return [{"id": "", "title": "Main chat"}]
+        folder = self._chat_dir()
+        rows = [{"id": "", "title": self._title_of(self._store_path(browser_scope))
+                 or "Main chat"}]
+        if not folder.is_dir():
+            return rows
+        prefix = browser_scope + "c"
+        for path in sorted(folder.glob(prefix + "*.json")):
+            conv = path.stem[len(prefix):]
+            if not re.fullmatch(r"[0-9a-f]{8}", conv):
+                continue
+            rows.append({"id": conv, "title": self._title_of(path) or "New chat"})
+        return rows
+
+    @staticmethod
+    def _title_of(path):
+        if path is None or not Path(path).is_file():
+            return ""
+        try:
+            payload = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return ""
+        for row in (payload.get("entries") if isinstance(payload, dict) else ()) or ():
+            if isinstance(row, dict) and row.get("kind") == "operator" and row.get("content"):
+                text = " ".join(str(row["content"]).split())
+                return text[:48]
+        return ""
 
     def _touch_locked(self, scope):
         """Mark ``scope`` most recently used (caller holds the lock) and
         return its transcript; an unknown scope is not created."""
         entries = self._transcripts.pop(scope, None)
         if entries is None:
-            return []
+            entries = self._read_scope_locked(scope)
+            if not entries:
+                return []
         self._transcripts[scope] = entries
         return entries
 
@@ -745,8 +865,22 @@ class WebChatService:
             rows = [dict(entry) for entry in (*common, *own) if entry["seq"] > since]
         return sorted(rows, key=lambda entry: entry["seq"])
 
+    def open_prompts(self, scope="", shared=True):
+        """Every open prompt this scope may answer, oldest first."""
+        scope = str(scope or "")
+        found = []
+        for cid, row in self.adapter.prompts_snapshot():
+            owner = self.adapter.prompt_scope(cid)
+            if (owner and owner != scope) or (not owner and not shared):
+                continue
+            if self.adapter.registry.is_open(cid):
+                found.append({"clarify_id": str(cid),
+                              "question": row.get("question") or "",
+                              "choices": list(row.get("choices") or [])})
+        return found
+
     def open_prompt(self, scope="", shared=True):
-        """{clarify_id, question, choices} for this scope's open prompt, or None.
+        """{clarify_id, question, choices} for this scope's newest open prompt, or None.
 
         The page answers by clarify id (the button-press path every
         platform uses), so the open prompt is the newest recorded one
@@ -754,16 +888,8 @@ class WebChatService:
         under their own session keys, not the chat session's — among
         the prompts this scope may see: its own and the shared ones.
         """
-        scope = str(scope or "")
-        for cid, row in reversed(self.adapter.prompts_snapshot()):
-            owner = self.adapter.prompt_scope(cid)
-            if (owner and owner != scope) or (not owner and not shared):
-                continue
-            if self.adapter.registry.is_open(cid):
-                return {"clarify_id": str(cid),
-                        "question": row.get("question") or "",
-                        "choices": list(row.get("choices") or [])}
-        return None
+        found = self.open_prompts(scope, shared=shared)
+        return found[-1] if found else None
 
 
 class ScopedChat:
@@ -791,6 +917,9 @@ class ScopedChat:
 
     def busy(self):
         return self.service.busy(self.scope)
+
+    def open_prompts(self):
+        return self.service.open_prompts(self.scope, shared=self.shared)
 
     def open_prompt(self):
         return self.service.open_prompt(self.scope, shared=self.shared)

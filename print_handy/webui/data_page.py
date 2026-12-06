@@ -516,6 +516,79 @@ def favorites(payload):
             f'<ul class="dp-list">{items}</ul></section>')
 
 
+def running_low(payload, *, form_token=""):
+    """Running low and the restock list (#1756, #1757). Cards, not a table."""
+    if "filament_forecast" not in (payload or {}):
+        return ""
+    block = payload.get("filament_forecast") or {}
+    if block.get("state") != "ok":
+        return ('<section id="data-running-low" class="card"><h2>Running low</h2>'
+                '<p>Spoolman is not set up, so there is no filament on hand to forecast '
+                'and nothing is shown as zero. <a href="/config?section=spools">Set up '
+                'Spoolman</a>.</p></section>')
+    rows = block.get("rows") or []
+    restock = block.get("restock") or {}
+    bits = ['<section id="data-running-low"><h2>Running low</h2>']
+    if not rows:
+        bits.append("<p>No spools and no recent filament use.</p>")
+    else:
+        bits.append('<div class="restock-cards">')
+        for row in rows:
+            held = "weight unknown" if row.get("on_hand_g") is None else f"{row['on_hand_g']} g on hand"
+            bits.append(
+                '<article class="card restock-card">'
+                f'<h3>{_esc(row.get("material"))} {_esc(row.get("color"))}</h3>'
+                f'<p>{_esc(held)}. {_esc(row.get("reason") or "")}</p>'
+                f'<p class="muted">Last 30 days {_esc(row.get("used_30_g"))} g · '
+                f'last 90 days {_esc(row.get("used_90_g"))} g'
+                + (' · running low' if row.get("low") else '')
+                + '</p></article>')
+        bits.append("</div>")
+    bits.append("<h2>Restock</h2>")
+    items = restock.get("rows") or []
+    if not items:
+        bits.append("<p>Nothing to restock from the current forecast.</p>")
+    else:
+        bits.append('<div class="restock-cards">')
+        for row in items:
+            qty = "quantity unknown" if row.get("suggest_g") is None else f"{row['suggest_g']} g"
+            price = ("price unknown" if row.get("price_per_kg") is None
+                     else f"{row['price_per_kg']} per kg")
+            link = (f' <a href="{_esc(row["purchase_url"])}">Purchase link</a>'
+                    if row.get("purchase_url") else "")
+            flags = []
+            if row.get("ordered"):
+                flags.append("ordered")
+            if row.get("pinned"):
+                flags.append("pinned")
+            if row.get("low"):
+                flags.append("running low")
+            form = ""
+            if form_token:
+                form = (
+                    '<form method="post" action="/data/restock">'
+                    f'<input type="hidden" name="_csrf" value="{_esc(form_token)}">'
+                    f'<input type="hidden" name="material" value="{_esc(row.get("material"))}">'
+                    f'<input type="hidden" name="color" value="{_esc(row.get("color"))}">'
+                    '<button type="submit" name="action" value="ordered">Mark ordered</button> '
+                    '<button type="submit" name="action" value="clear">Clear ordered</button> '
+                    '<button type="submit" name="action" value="pin">Pin</button></form>')
+            bits.append(
+                '<article class="card restock-card">'
+                f'<h3>{_esc(row.get("material"))} {_esc(row.get("color"))}</h3>'
+                f'<p>{_esc(qty)}. {_esc(row.get("suggest_reason") or "")}</p>'
+                f'<p>{_esc(price)} ({_esc(row.get("price_source") or "price unknown")}).{link}</p>'
+                + (f'<p class="muted">{_esc(", ".join(flags))}</p>' if flags else "")
+                + form + "</article>")
+        bits.append("</div>")
+    total = restock.get("total")
+    label = restock.get("total_label") or "partial"
+    shown = "price unknown" if total is None else f"{total:.2f}"
+    bits.append(f'<p>Total {shown} ({_esc(label)}). {_esc(restock.get("currency_note") or "")}</p>')
+    bits.append('<p><a href="/data/restock.csv">Download CSV</a></p></section>')
+    return "".join(bits)
+
+
 def render_sections(payload):
     """The everyday part of the Data tab as HTML, from an ``/api/data`` payload.
 

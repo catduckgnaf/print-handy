@@ -111,7 +111,9 @@ def test_spools_page_shows_a_swatch_beside_each_spool():
     # #1719: the spool list is cards, not a table; each spool's card
     # still carries its color disc.
     cards = page.split("<h2>Spools</h2>")[1]
-    assert 'data-color="#FF7A00"' in cards and 'data-color="#1E64C8"' in cards
+    # Loaded spools stay on the slot card; the shelf list is the unloaded one.
+    assert 'data-color="#FF7A00"' not in cards.split("<h2>")[0]
+    assert 'data-color="#1E64C8"' in cards
 
 
 def test_slice_result_shows_a_swatch_beside_the_color_code():
@@ -281,6 +283,4 @@ def test_every_page_header_reaches_chat():
             httpd.server_close()
     assert 'href="/designs">Chat / Design</a>' in chat
     assert 'href="/chat"' not in chat
-    sub = sliced_page.split('aria-label="Designs pages"')[1].split("</nav>")[0]
-    assert 'href="/sliced" class="active" aria-current="page">Sliced files</a>' in sub
-    assert 'href="/chat"' not in sub
+    assert 'href="/sliced" class="active">Files</a>' in sliced_page

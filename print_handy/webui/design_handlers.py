@@ -307,6 +307,22 @@ def design_route(handler, rest):
     if len(segments) == 2 and segments[0] and segments[1] in designs_module.FILE_KINDS:
         turn = (parse_qs(urlparse(handler.path).query).get("turn") or [None])[0]
         if segments[1] == "preview" and turn is not None:
+            session = None
+            try:
+                from ..core import design as design_core
+                session = design_core.load_session(
+                    designs_module.designs_root(data), segments[0])
+            except Exception:
+                session = None
+            scope = ""
+            if handler._web_chat_enabled():
+                try:
+                    scope = handler._chat_view(issue=False).scope
+                except Exception:
+                    scope = ""
+            if not designs_module.turn_preview_allowed(session, scope):
+                handler._json(404, {"ok": False, "reason": "no such design file"})
+                return
             found = designs_module.turn_preview_for(data, segments[0], turn)
         else:
             found = designs_module.file_for(data, segments[0], segments[1])
