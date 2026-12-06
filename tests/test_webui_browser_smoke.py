@@ -508,5 +508,31 @@ class WebUIBrowserSmokeTests(unittest.TestCase):
         self.assertEqual(self.page.locator("form.design-composer").count(), 1)
 
 
+    def test_spools_page_has_no_horizontal_overflow_across_phone_and_tablet_widths(self):
+        """#1762: Spools page passes layout audit at 375 / 390 / 430 / 768 and formats weights in whole grams."""
+        from print_handy import settings
+        from tests.webui_layout_audit import measure_layout
+
+        self.login()
+        printer = settings.default_printer_id(self.httpd.settings_data)
+        self.seed.fake_spoolman.spools[0]["remaining_weight"] = 865.722
+        route = f"/spools/{printer}"
+        for width, height in ((375, 812), (390, 844), (430, 932), (768, 1024)):
+            with self.subTest(width=width, height=height):
+                self.page.set_viewport_size({"width": width, "height": height})
+                response = self.page.goto(self.base + route, wait_until="load")
+                self.assertIsNotNone(response)
+                self.assertEqual(response.status, 200)
+                body_text = self.page.locator("body").inner_text()
+                self.assertIn("866 g", body_text)
+                self.assertNotIn("865.722 g", body_text)
+                audit = measure_layout(self.page)
+                self.assertLessEqual(audit["docWidth"], width + 2, f"document overflow at {width}px")
+                self.assertEqual(audit["overflow"], [], f"element overflow at {width}px")
+                self.assertEqual(audit["oneChar"], [], f"one-character line at {width}px")
+                if width <= 430:
+                    self.assertEqual(audit["smallTargets"], [], f"small targets at {width}px")
+
+
 if __name__ == "__main__":
     unittest.main()
