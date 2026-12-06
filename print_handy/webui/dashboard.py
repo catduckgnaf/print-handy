@@ -961,18 +961,24 @@ def _health_row(dash, snap):
     ready = components.get("ready", snap.get("ok"))
     fails = sum(1 for row in snap.get("doctor") or [] if row.get("status") == "fail")
     states = [card["state"] for card in dash["cards"]]
+    unavailable = states.count("unavailable")
     tiles = []
-    if states and all(state == "unavailable" for state in states):
+    if states and unavailable == len(states):
         tiles.append(("Printer unavailable", "/printers"))
-    elif not ready:
-        tiles.append(("Not ready", "/printers"))
+    else:
+        if unavailable:
+            noun = "printer" if unavailable == 1 else "printers"
+            tiles.append((f"{unavailable} {noun} unavailable", "/printers"))
+        if not ready:
+            tiles.append(("Not ready", "/printers"))
     if fails:
         tiles.append((f"{fails} checks failing", "#status-advanced"))
     elif not snap.get("ok", True):
         tiles.append(("Needs attention", "#status-advanced"))
     elif not tiles:
-        # "Checks passed" beside an unavailable or not-ready printer tile
-        # would contradict it; the printer tile already says what to fix.
+        # "Checks passed" beside any unavailable printer (all of the roster
+        # or only some of it) or a not-ready tile would contradict it; the
+        # printer tile already says what to fix.
         tiles.append(("Checks passed", "#status-advanced"))
     return ('<div class="dash-health">' + "".join(
         f'<div class="stat"><a href="{_esc(href)}">{_esc(label)}</a></div>'

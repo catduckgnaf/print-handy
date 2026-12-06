@@ -113,10 +113,13 @@ _HEALTHY_SNAP = {
 }
 
 
-def _health_tiles(live_state):
+def _health_tiles(*live_states, ready=True):
+    """The Status page health row for one printer per state, through the page render."""
+    by_id = {f"p{index}": state for index, state in enumerate(live_states)}
+
     def status_for(printer_id):
-        return 200, {"ok": True, "id": printer_id, "name": "Garage", "model": "flashforge.ad5x",
-                     "status": {"state": live_state, "filename": "", "progress": None,
+        return 200, {"ok": True, "id": printer_id, "name": printer_id, "model": "flashforge.ad5x",
+                     "status": {"state": by_id[printer_id], "filename": "", "progress": None,
                                 "hotend_c": None, "bed_c": None,
                                 "detail": "no Moonraker URL is configured"}}
 
@@ -124,13 +127,18 @@ def _health_tiles(live_state):
         return 200, {"ok": True, "id": printer_id, "slots": [], "shelf": [],
                      "spools": [], "conflicts": []}
 
+    roster = "".join(f"  - id: {pid}\n    name: {pid}\n    model: flashforge.ad5x\n"
+                     for pid in by_id)
+    snap = {**_HEALTHY_SNAP, "components": {"ready": ready}}
     with tempfile.TemporaryDirectory() as tmp:
         local = Path(tmp) / "local.yaml"
-        local.write_text(f"paths:\n  state_home: {tmp}/hermes\n  records_vault: {tmp}/vault\n")
+        local.write_text(f"paths:\n  state_home: {tmp}/hermes\n  records_vault: {tmp}/vault\n"
+                         f"printers:\n{roster}")
         data = settings.load(local=local, environ={})
         dash = dashboard.build_dashboard(data, status_for=status_for, spools_for=spools_for,
                                          history=dashboard.TempHistory())
-        page = server.render_status_html(_HEALTHY_SNAP, dashboard=dash)
+        assert [card["state"] for card in dash["cards"]] == list(live_states)
+        page = server.render_status_html(snap, dashboard=dash)
     return page.split('<div class="dash-health">', 1)[1].split("</div></div>", 1)[0]
 
 
@@ -145,6 +153,26 @@ def test_health_row_says_checks_passed_when_the_printer_answers():
     tiles = _health_tiles("idle")
     assert "Checks passed" in tiles
     assert "Printer unavailable" not in tiles
+
+
+def test_health_row_never_says_checks_passed_beside_one_unavailable_printer_of_several():
+    """Second review on #2025: a mixed roster, snapshot ok, no doctor failure."""
+    tiles = _health_tiles("idle", "unavailable")
+    assert "1 printer unavailable" in tiles
+    assert 'href="/printers"' in tiles
+    assert "Checks passed" not in tiles
+
+
+def test_health_row_counts_every_unavailable_printer_in_a_mixed_roster():
+    tiles = _health_tiles("unavailable", "printing", "unavailable")
+    assert "2 printers unavailable" in tiles
+    assert "Checks passed" not in tiles
+
+
+def test_health_row_never_says_checks_passed_beside_not_ready_in_a_mixed_roster():
+    tiles = _health_tiles("idle", "unavailable", ready=False)
+    assert "1 printer unavailable" in tiles and "Not ready" in tiles
+    assert "Checks passed" not in tiles
 
 
 def test_unreadable_roster_is_logged_and_not_reported_as_missing(monkeypatch, caplog):
