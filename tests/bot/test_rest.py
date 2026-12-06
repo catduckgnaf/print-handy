@@ -232,3 +232,31 @@ def test_discord_edit_text_never_cuts_a_docs_link_at_the_length_cap():
     assert len(out) <= rest.LIMIT and out.startswith(quiet_line)
     for text in (short, exact, over, "plain " * 500):
         assert len(rest.discord_edit_text(text)) <= rest.LIMIT
+
+
+def test_discord_chunks_never_split_a_docs_link_across_messages():
+    # A docs link straddling the 2000-character boundary moves whole into
+    # the next message instead of being split (#2022 review).
+    from print_handy import diagnostics
+    line = diagnostics.reference_line("PH_INTAKE_PROGRAMMING")
+    url = diagnostics.docs_url_for("PH_INTAKE_PROGRAMMING")
+    quiet_link = f"[PH_INTAKE_PROGRAMMING](<{url}>)"
+    for offset in range(1, len(quiet_link)):
+        text = "x" * (rest.LIMIT - len("Reference: ") - offset) + line + " tail"
+        pieces = rest.discord_chunks(text)
+        assert all(len(piece) <= rest.LIMIT for piece in pieces)
+        assert any(quiet_link in piece for piece in pieces), offset
+        assert "".join(pieces) == rest.quiet_docs_links(text)
+
+
+def test_discord_edit_text_backs_a_straddling_cut_up_to_the_link_start():
+    # Over the cap, a cut that falls inside a docs link moves to the link's
+    # start, so the edit never ends in a broken partial link (#2022 review).
+    from print_handy import diagnostics
+    line = diagnostics.reference_line("PH_INTAKE_PROGRAMMING")
+    for offset in range(1, len(line)):
+        prefix = "x" * (rest.LIMIT - offset)
+        out = rest.discord_edit_text(prefix + line + "y" * 50)
+        assert len(out) <= rest.LIMIT
+        assert "](" not in out or out.endswith(">)"), offset
+        assert "[PH_" not in out or "PH_INTAKE_PROGRAMMING](<" in out, offset

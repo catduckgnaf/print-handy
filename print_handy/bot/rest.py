@@ -163,7 +163,21 @@ def discord_chunks(text, limit=LIMIT):
     first. Local your way.") under the error. ``[code](<url>)`` keeps the
     masked link and suppresses its preview; other platforms never see it.
     """
-    return chunks(quiet_docs_links(text), limit)
+    return chunks(quiet_docs_links(text), limit, keep_whole=_docs_link_start)
+
+
+# A whole masked docs link, quiet or not: [text](url) or [text](<url>).
+_MASKED_DOCS_LINK = re.compile(r"\[[^\[\]\n]*\]\(<?" + re.escape(DOCS_BASE_URL) + r"[^\s()<>]*>?\)")
+
+
+def _docs_link_start(text, cut):
+    """``cut`` moved back to the start of a docs link it would split; unchanged otherwise."""
+    for match in _MASKED_DOCS_LINK.finditer(text, 0, min(len(text), cut + 2 * LIMIT)):
+        if match.start() >= cut:
+            break
+        if match.start() < cut < match.end() and match.start() > 0:
+            return match.start()
+    return cut
 
 
 def discord_edit_text(text, limit=LIMIT):
@@ -177,7 +191,8 @@ def discord_edit_text(text, limit=LIMIT):
     * only the original fits: keep the original, every link whole and
       clickable (it may preview; a broken link is worse than a card);
     * neither fits: the text is truncated anyway, so cut the original
-      short enough that its rewritten form fits.
+      short enough that its rewritten form fits, and never inside a docs
+      link (the cut backs up to the link's start).
     """
     raw = str(text or "")
     quiet = quiet_docs_links(raw)
@@ -187,6 +202,7 @@ def discord_edit_text(text, limit=LIMIT):
         return raw
     cut = limit
     while True:
+        cut = _docs_link_start(raw, cut)
         out = quiet_docs_links(raw[:cut])
         if len(out) <= limit:
             return out
@@ -198,13 +214,19 @@ def quiet_docs_links(text):
     return _DOCS_LINK.sub(r"](<\1>)", str(text or ""))
 
 
-def chunks(text, limit=LIMIT):
-    """Discord's 2000 character limit: split on line breaks where possible."""
+def chunks(text, limit=LIMIT, *, keep_whole=None):
+    """Discord's 2000 character limit: split on line breaks where possible.
+
+    ``keep_whole(text, cut)`` may move a cut earlier so a span (a docs link,
+    for Discord) is never split across two messages.
+    """
     text = str(text or "")
     out = []
     while len(text) > limit:
         cut = text.rfind("\n", 0, limit)
         cut = cut if cut > limit // 2 else limit
+        if keep_whole is not None:
+            cut = keep_whole(text, cut)
         out.append(text[:cut])
         text = text[cut:].lstrip("\n")
     if text or not out:
