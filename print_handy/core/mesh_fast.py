@@ -118,6 +118,10 @@ _CANONICAL_CHUNK_BYTES = 256 * 1024
 # One element or the whitespace between two elements. Longer than this, and
 # the member is not the compact canonical grammar: decline to Expat.
 _CANONICAL_CARRY_MAX = 1024 * 1024
+# The member outside its mesh bodies, kept to rebuild the model structure.
+# The whole-buffer parser never holds more than its own cap, so a member whose
+# structure alone is larger is left to Expat rather than buffered here.
+_CANONICAL_SKELETON_MAX = 4 * 1024 * 1024
 _WS_ONLY_RE = re.compile(rb'[ \t\r\n]*')
 _XMLNS_PREFIX_RE = re.compile(
     rb'xmlns:([A-Za-z_][\w.-]*)[ \t\r\n]*=[ \t\r\n]*(?:"([^"]*)"|\x27([^\x27]*)\x27)'
@@ -310,12 +314,14 @@ def _take_ws_tag(buf: bytearray, tag: bytes, eof: bool):
     idx = buf.find(tag)
     lt = buf.find(b'<')
     if idx != -1 and lt == idx:
+        if idx > _CANONICAL_CARRY_MAX:
+            return 'bad', b'', 0
         ws = bytes(buf[:idx])
         if not _WS_ONLY_RE.fullmatch(ws):
             return 'bad', b'', 0
         return 'ok', ws, idx + len(tag)
     if lt != -1:
-        if not _WS_ONLY_RE.fullmatch(bytes(buf[:lt])):
+        if lt > _CANONICAL_CARRY_MAX or not _WS_ONLY_RE.fullmatch(bytes(buf[:lt])):
             return 'bad', b'', 0
         tail = bytes(buf[lt:])
         if not eof and len(tail) < len(tag) and tag.startswith(tail) and len(buf) <= _CANONICAL_CARRY_MAX:
@@ -498,11 +504,21 @@ def _accept_run(acc: _MeshParts, info, kind: str, target, filling: bool = False)
 
 
 def _element_cut(buf: bytearray, end_tag: bytes):
+    """``(end tag offset, last ``/>`` of the next run)``; the cut is None to decline.
+
+    The first element, with the whitespace before it, must fit in
+    ``_CANONICAL_CARRY_MAX``. A longer one, or a longer run of whitespace
+    before the end tag, is not the compact grammar and goes to Expat.
+    """
     end_at = buf.find(end_tag)
     search_end = end_at if end_at != -1 else len(buf)
     first = buf.find(b'/>', 0, search_end)
     if first == -1:
+        if end_at > _CANONICAL_CARRY_MAX:
+            return end_at, None
         return end_at, -1
+    if first + 2 > _CANONICAL_CARRY_MAX:
+        return end_at, None
     cap = search_end
     bound = max(first + 2, max(1, int(_CANONICAL_CHUNK_BYTES)))
     if bound < cap:
@@ -639,6 +655,14 @@ class _Scan:
         self.filling = targets is not None
 
 
+def _add_skeleton(ctx: _Scan, data) -> bool:
+    """Keep non-mesh bytes for the structure; False (decline) past ``_CANONICAL_SKELETON_MAX``."""
+    if len(ctx.skeleton) + len(data) > _CANONICAL_SKELETON_MAX:
+        return False
+    ctx.skeleton += data
+    return True
+
+
 def _pump(ctx: _Scan, buf: bytearray, eof: bool, normalizer: _NewlineNorm):
     while True:
         if ctx.state != 'seek':
@@ -649,7 +673,8 @@ def _pump(ctx: _Scan, buf: bytearray, eof: bool, normalizer: _NewlineNorm):
         if ctx.state == 'seek':
             idx = buf.find(b'<mesh>')
             if idx != -1:
-                ctx.skeleton += buf[:idx]
+                if not _add_skeleton(ctx, buf[:idx]):
+                    return None
                 rest = bytes(buf[idx + 6:])
                 del buf[:]
                 ctx.acc = _MeshParts()
@@ -665,14 +690,17 @@ def _pump(ctx: _Scan, buf: bytearray, eof: bool, normalizer: _NewlineNorm):
                 continue
             hold = 0 if eof else _partial_tag_len(buf, b'<mesh>')
             if hold and len(buf) > hold:
-                ctx.skeleton += buf[:-hold]
+                if not _add_skeleton(ctx, buf[:-hold]):
+                    return None
                 del buf[:-hold]
             if not hold:
-                ctx.skeleton += buf
+                if not _add_skeleton(ctx, buf):
+                    return None
                 del buf[:]
             if eof:
                 if buf:
-                    ctx.skeleton += buf
+                    if not _add_skeleton(ctx, buf):
+                        return None
                     del buf[:]
                 ctx.state = 'done'
                 return 'done'
@@ -691,6 +719,8 @@ def _pump(ctx: _Scan, buf: bytearray, eof: bool, normalizer: _NewlineNorm):
             kind = 'v' if ctx.state == 'verts' else 't'
             end_tag = b'</vertices>' if kind == 'v' else b'</triangles>'
             end_at, cut = _element_cut(buf, end_tag)
+            if cut is None:
+                return None
             if cut != -1:
                 info = _analyze_run(bytes(buf[:cut + 2]), kind, extract_only=ctx.filling)
                 if info is None or not _accept_run(ctx.acc, info, kind, ctx.target, ctx.filling):
@@ -730,7 +760,8 @@ def _pump(ctx: _Scan, buf: bytearray, eof: bool, normalizer: _NewlineNorm):
         del buf[:end]
         if ctx.target is not None and not _close_filled_mesh(ctx.target):
             return None
-        ctx.skeleton += b'<mesh/>'
+        if not _add_skeleton(ctx, b'<mesh/>'):
+            return None
         ctx.mesh_i += 1
         ctx.acc = None
         ctx.target = None

@@ -499,6 +499,89 @@ def test_chunked_multi_mesh_ceiling_refuses_before_allocating(monkeypatch, ceili
     assert allocated == []
 
 
+def _expat_only(monkeypatch, raw):
+    with monkeypatch.context() as patch:
+        patch.setattr(mesh_fast, '_parse_canonical_member', lambda *a, **kw: None)
+        patch.setattr(mesh_fast, '_parse_canonical_stream', lambda *a, **kw: None)
+        return mesh_fast._parse_member(raw)
+
+
+_CARRY_LIMIT = 256
+
+
+def _oversized_member(case):
+    raw = _multi_mesh_xml()
+    if case == 'element':
+        # One vertex whose x attribute alone is longer than the carry limit.
+        old = b'<vertex x="1" y="0"'
+        new = b'<vertex x="' + b'0' * (2 * _CARRY_LIMIT) + b'1" y="0"'
+    else:
+        # A whitespace gap between two vertices longer than the carry limit.
+        old = b'/>\n     <vertex x="1" y="0"'
+        new = b'/>' + b' ' * (2 * _CARRY_LIMIT) + b'<vertex x="1" y="0"'
+    assert raw.count(old) == 1
+    return raw.replace(old, new)
+
+
+@pytest.mark.parametrize('source', ['one_read', 'chunked_bytes'])
+@pytest.mark.parametrize('case', ['element', 'gap'])
+def test_chunked_path_declines_an_element_or_gap_over_the_carry_limit(monkeypatch, case, source):
+    """One element, or the whitespace between two, longer than the carry limit goes to Expat.
+
+    The chunked parser must not hand a run longer than ``_CANONICAL_CARRY_MAX``
+    to ``_analyze_run``, even when the stream returns it in one read. The
+    result must match Expat. Driven through ``_parse_member``.
+    """
+    raw = _oversized_member(case)
+    expat_res = _expat_only(monkeypatch, raw)
+    monkeypatch.setattr(mesh_fast, '_CANONICAL_CARRY_MAX', _CARRY_LIMIT)
+    monkeypatch.setattr(mesh_fast, '_CANONICAL_BUFFER_MAX_BYTES', 0)
+    monkeypatch.setattr(mesh_fast, '_CANONICAL_CHUNK_BYTES', 16)
+    runs = []
+    real_analyze = mesh_fast._analyze_run
+
+    def spy_analyze(block, *args, **kwargs):
+        runs.append(len(block))
+        return real_analyze(block, *args, **kwargs)
+
+    monkeypatch.setattr(mesh_fast, '_analyze_run', spy_analyze)
+    data = _CutStream(raw, []) if source == 'one_read' else raw
+    parsed = mesh_fast._parse_member(data)
+    assert parsed is not None
+    assert parsed[0]['1'].plain_xml is False
+    assert max(runs, default=0) <= _CARRY_LIMIT
+    assert parsed[1] == expat_res[1]
+    for oid in ('1', '2'):
+        assert parsed[0][oid] == expat_res[0][oid]
+
+
+@pytest.mark.parametrize('source', ['one_read', 'chunked_bytes'])
+def test_chunked_path_declines_structure_over_the_skeleton_limit(monkeypatch, source):
+    """Bytes outside the mesh bodies are capped too: a larger structure goes to Expat unbuilt."""
+    raw = _multi_mesh_xml()
+    expat_res = _expat_only(monkeypatch, raw)
+    monkeypatch.setattr(mesh_fast, '_CANONICAL_BUFFER_MAX_BYTES', 0)
+    monkeypatch.setattr(mesh_fast, '_CANONICAL_CHUNK_BYTES', 16)
+    bound = []
+    real_bind = mesh_fast._bind_chunked_meshes
+
+    def spy_bind(skeleton, meshes):
+        bound.append(len(skeleton))
+        return real_bind(skeleton, meshes)
+
+    monkeypatch.setattr(mesh_fast, '_bind_chunked_meshes', spy_bind)
+    fits = mesh_fast._parse_member(_CutStream(raw, []) if source == 'one_read' else raw)
+    assert fits[0]['1'].plain_xml is True and len(bound) == 1
+    bound.clear()
+    monkeypatch.setattr(mesh_fast, '_CANONICAL_SKELETON_MAX', 64, raising=False)
+    parsed = mesh_fast._parse_member(_CutStream(raw, []) if source == 'one_read' else raw)
+    assert parsed[0]['1'].plain_xml is False
+    assert bound == []
+    assert parsed[1] == expat_res[1]
+    for oid in ('1', '2'):
+        assert parsed[0][oid] == expat_res[0][oid]
+
+
 def test_nonseekable_stream_stays_on_expat():
     class _Once:
         def __init__(self, payload):
