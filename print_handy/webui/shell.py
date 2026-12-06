@@ -135,7 +135,7 @@ header.site .wrap {
   position: relative;
   display: flex; flex-wrap: wrap; align-items: center;
   justify-content: space-between; gap: 0.75rem;
-  padding-top: 0.75rem; padding-bottom: 0.75rem; padding-right: 12rem;
+  padding-top: 0.75rem; padding-bottom: 0.75rem;
 }
 .brand { display: flex; align-items: center; gap: 0.75rem; }
 .brand .tile {
@@ -145,7 +145,7 @@ header.site .wrap {
 }
 .brand .name { font-weight: 600; font-size: 0.875rem; line-height: 1.2; }
 .brand .sub { font-family: var(--font-mono); font-size: 0.75rem; color: var(--color-muted); }
-.chrome-right { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.chrome-right { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; flex-basis: 100%; min-width: 0; }
 nav.pills { display: flex; flex-wrap: wrap; gap: 0.25rem; }
 nav.pills a {
   padding: 0.5rem 0.75rem; border-radius: var(--radius-card);
@@ -161,7 +161,7 @@ nav.subnav a {
 }
 nav.subnav a:hover { color: var(--color-ink); }
 nav.subnav a.active { color: var(--color-ink); border-bottom-color: var(--color-accent); }
-.header-quicklinks { display: flex; flex-wrap: wrap; gap: 0.375rem; }
+.header-quicklinks { display: flex; flex-wrap: wrap; gap: 0.375rem; margin-left: auto; }
 .header-quicklinks a { padding: 0.375rem 0.625rem; border-radius: var(--radius-card); color: var(--color-ink); text-decoration: none; font-size: 0.875rem; }
 .header-quicklinks a:hover, .header-quicklinks a.active { background: var(--color-line); }
 main .wrap { padding-top: 1rem; padding-bottom: 2rem; }
@@ -459,8 +459,8 @@ img { max-width: 100%; }
   .firmware-help code { overflow-wrap: anywhere; }
   .slot-link { min-height: 10rem; }
   .slot-link .slot-action { white-space: normal; }
-  nav.pills { width: 100%; }
-  nav.pills a { white-space: normal; }
+  nav.pills { width: 100%; flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: thin; }
+  nav.pills a { flex: 0 0 auto; white-space: nowrap; }
   .table-scroll form.inline label { white-space: nowrap; }
   .table-scroll form.inline select { max-width: 13rem; }
   /* File picker buttons are controls too; align their box with other mobile inputs. */
@@ -478,7 +478,7 @@ img { max-width: 100%; }
   }
   .spools-page > nav[aria-label="Printer"] a { display: inline-flex; align-items: center; min-height: 2.75rem; box-sizing: border-box; }
   /* Keep the brand and quick destinations readable above full-width tabs. */
-  header.site .wrap { padding-right: 1rem; gap: 0.5rem; }
+  header.site .wrap { gap: 0.5rem; }
   .header-quicklinks { margin-left: auto; }
   .header-quicklinks a { padding: 0.375rem 0.5rem; }
   .chrome-right { flex-basis: 100%; }
@@ -703,7 +703,7 @@ def _header(path, theme, nav=None):
             f'<a href="/config"{" class=\"active\"" if _at(path, '/config') else ''}>Settings</a>'
             f'<a href="/notifications"{" class=\"active\"" if _at(path, '/notifications') else ''}>Notifications</a></nav>'
             '<div class="chrome-right">'
-            f'<nav class="pills" aria-label="Web UI pages">{"".join(items)}</nav>'
+            f'<nav class="pills" data-horizontal-scroll="1" aria-label="Web UI pages">{"".join(items)}</nav>'
             "</div></div></header>" + sub)
 
 

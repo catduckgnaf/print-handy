@@ -225,6 +225,35 @@ class WebUIBrowserSmokeTests(unittest.TestCase):
                         self.assertEqual(audit["oneChar"], [], f"one-character line {pattern}")
                         if width == 375:
                             self.assertEqual(audit["smallTargets"], [], f"target below 44px {pattern}")
+                        if pattern == "/":
+                            header_metrics = self.page.evaluate("""() => {
+                                const nav = document.querySelector("header.site nav.pills");
+                                const tabs = Array.from(document.querySelectorAll("header.site nav.pills a")).map(el => {
+                                    const r = el.getBoundingClientRect();
+                                    return {top: r.top, height: r.height};
+                                });
+                                const quick = document.querySelector("header.site .header-quicklinks");
+                                const wrap = document.querySelector("header.site .wrap");
+                                const mainWrap = document.querySelector("main .wrap");
+                                const wrapCs = getComputedStyle(wrap);
+                                const mainCs = getComputedStyle(mainWrap);
+                                return {
+                                    overflowX: getComputedStyle(nav).overflowX,
+                                    tabs,
+                                    quickRight: quick.getBoundingClientRect().right,
+                                    wrapContentRight: wrap.getBoundingClientRect().right - parseFloat(wrapCs.paddingRight),
+                                    mainContentRight: mainWrap.getBoundingClientRect().right - parseFloat(mainCs.paddingRight),
+                                };
+                            }""")
+                            if label == "mobile":
+                                self.assertIn(header_metrics["overflowX"], ("auto", "scroll"))
+                                first_top = header_metrics["tabs"][0]["top"]
+                                for tab in header_metrics["tabs"]:
+                                    self.assertLessEqual(abs(tab["top"] - first_top), 4.0)
+                                    self.assertGreaterEqual(tab["height"], 44.0)
+                            elif label in ("tablet", "desktop"):
+                                self.assertLessEqual(abs(header_metrics["quickRight"] - header_metrics["wrapContentRight"]), 2.0)
+                                self.assertLessEqual(abs(header_metrics["quickRight"] - header_metrics["mainContentRight"]), 2.0)
                         links = self.page.locator("header a[href], nav a[href]").evaluate_all("""els =>
                             els.map(a => new URL(a.href)).filter(u => u.origin === location.origin)
                                .map(u => u.pathname + u.search)""")
