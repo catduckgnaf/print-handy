@@ -182,9 +182,11 @@ class WebUIAPIAuditTests(unittest.TestCase):
         for action in EXPECTED_SPOOL_ACTIONS:
             with self.subTest(spool_action=action):
                 self.assertIn(f"`{action}`", doc)
-        for _method, pattern, policy in NON_API_POLL_AND_JSON_ROUTES:
+        declared_routes = {(r.method, r.pattern, r.policy) for r in routes.ROUTES}
+        for method, pattern, policy in NON_API_POLL_AND_JSON_ROUTES:
             doc_path = pattern.replace("*", "<id>")
             with self.subTest(poller=doc_path):
+                self.assertIn((method, pattern, policy), declared_routes)
                 self.assertIn(doc_path, doc)
                 self.assertIn(f"`{policy}`", doc)
 
