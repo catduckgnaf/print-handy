@@ -767,12 +767,19 @@ def _inventory(path):
                             and own not in ('', '0') and own != (meta.get('extruder') or '').strip()):
                         row['modifier_extruder'] = int(own)
                     parts.append(row)
+        scope_cache = painted_geometry._SCOPE.get()
+        filename = getattr(archive, 'filename', None)
+        file_key = painted_geometry._file_key(filename) if scope_cache is not None and filename else None
         for name in names:
             if name.lower().endswith('.model'):
-                # Same test as walking every node, without building a million-element tree
-                # or holding the whole member in memory.
-                with archive.open(name) as member:
-                    painted |= _has_paint_stream(member)
+                cached = scope_cache.get(('member', file_key, name)) if file_key is not None else None
+                if cached is not None:
+                    painted |= _has_paint(cached)
+                else:
+                    # Same test as walking every node, without building a million-element tree
+                    # or holding the whole member in memory.
+                    with archive.open(name) as member:
+                        painted |= _has_paint_stream(member)
         if not painted and 'Metadata/model_settings.config' not in names and '3D/3dmodel.model' in names:
             # Core per-triangle colors (p1/p2/p3), multiproperties, and
             # texture2d (#714) are not slicer paint and cannot be split into

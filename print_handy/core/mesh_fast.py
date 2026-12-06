@@ -7,7 +7,10 @@ Unsupported XML is returned to ElementTree unchanged rather than partially
 interpreted.
 """
 from array import array
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+import os
+import re
+import threading
 import xml.etree.ElementTree as ET
 from xml.parsers import expat
 
@@ -30,6 +33,8 @@ class MeshTable:
     """Array-backed mesh: float64 vertices and int32 triangle indices."""
     vertices: np.ndarray
     triangles: np.ndarray
+    plain_xml: bool = field(default=False, compare=False, repr=False)
+    xml_layout: tuple[str, ...] | None = field(default=None, compare=False, repr=False)
 
     def __eq__(self, other):
         if isinstance(other, MeshTable):
@@ -108,8 +113,254 @@ def _et_name(name):
     return name
 
 
+_WS_ONLY_RE = re.compile(rb'[ \t\r\n]*')
+_XMLNS_PREFIX_RE = re.compile(
+    rb'xmlns:([A-Za-z_][\w.-]*)[ \t\r\n]*=[ \t\r\n]*(?:"([^"]*)"|\x27([^\x27]*)\x27)'
+)
+_NON_BARE_MESH_RE = re.compile(rb'<mesh(?=[ \t\r\n/])')
+_CORE_URI_BYTES = _CORE_URI.encode('ascii')
+_VERTEX_ALLOWED = bytes(range(256)).translate(None, b'0123456789.-+eE\n')
+_TRIANGLE_ALLOWED = bytes(range(256)).translate(None, b'0123456789\n')
+
+
+def _parse_block_gap(gap: bytes, open_tag: bytes) -> bytes | None:
+    pre, sep, post = gap.partition(b'/>')
+    if not sep or not _WS_ONLY_RE.fullmatch(pre) or not post.endswith(open_tag):
+        return None
+    mid = post[:-len(open_tag)]
+    return mid if _WS_ONLY_RE.fullmatch(mid) else None
+
+
+def _parse_canonical_member(data, want_triangles=True):
+    """Parse canonical ASCII 3MF mesh payloads without per-tag Expat callbacks (#1779).
+
+    Returns ``(tables, structure_bytes)`` identical to Expat ``_parse_member``
+    for plain double-quoted ``<vertex x= y= z=/><triangle v1= v2= v3=/>`` bodies,
+    or ``None`` when any non-canonical construct appears (entities, comments,
+    non-ASCII, single quotes, extra/painted attributes, unexpected elements) so
+    the Expat path decides identically. Safety ceilings still raise ``ValueError``.
+    """
+    if not want_triangles:
+        return None
+    raw = data if isinstance(data, bytes) else bytes(data)
+    if b'&' in raw or b'\x00' in raw or b'<!' in raw:
+        return None
+    if raw.startswith((b'\xff\xfe', b'\xfe\xff', b'\xef\xbb\xbf')):
+        return None
+    if b'<?' in raw:
+        stripped = raw.lstrip()
+        if not stripped.startswith(b'<?xml'):
+            return None
+        pi_end = stripped.find(b'?>')
+        if pi_end == -1 or b'<?' in stripped[pi_end + 2:]:
+            return None
+    if any(tok in raw for tok in (b':mesh', b':vertex', b':triangle', b':vertices', b':triangles')):
+        return None
+    if _NON_BARE_MESH_RE.search(raw):
+        return None
+
+    skeleton_parts = []
+    bodies = []
+    pos = 0
+    while True:
+        start = raw.find(b'<mesh>', pos)
+        if start == -1:
+            break
+        end = raw.find(b'</mesh>', start + 6)
+        if end == -1:
+            return None
+        body = raw[start + 6:end]
+        if b'<mesh' in body:
+            return None
+        skeleton_parts.append(raw[pos:start])
+        skeleton_parts.append(b'<mesh/>')
+        bodies.append(body)
+        pos = end + 7
+    if not bodies:
+        return None
+    skeleton_parts.append(raw[pos:])
+    skeleton = b''.join(skeleton_parts)
+
+    if b'xmlns:' in skeleton:
+        for _pfx, a, b in _XMLNS_PREFIX_RE.findall(skeleton):
+            if (a or b) == _CORE_URI_BYTES:
+                return None
+
+    try:
+        root = ET.fromstring(skeleton)
+    except ET.ParseError:
+        return None
+    if root.tag != _CORE + 'model':
+        return None
+
+    object_ids = set()
+    obj_mesh_counts = {}
+    mesh_order = []
+    element_total = 0
+
+    def walk(elem, parent_tag, current_oid):
+        nonlocal element_total
+        element_total += 1
+        local = elem.tag.rsplit('}', 1)[-1]
+        if local == 'object' and elem.tag != _CORE + 'object':
+            return False
+        next_oid = current_oid
+        if elem.tag == _CORE + 'object':
+            if parent_tag != _CORE + 'resources':
+                return False
+            oid = elem.get('id')
+            if not oid or oid in object_ids:
+                return False
+            object_ids.add(oid)
+            obj_mesh_counts[oid] = 0
+            next_oid = oid
+        elif elem.tag == _CORE + 'mesh':
+            if parent_tag != _CORE + 'object' or current_oid is None:
+                return False
+            obj_mesh_counts[current_oid] += 1
+            if obj_mesh_counts[current_oid] != 1:
+                return False
+            mesh_order.append(current_oid)
+        for child in elem:
+            if not walk(child, elem.tag, next_oid):
+                return False
+        return True
+
+    if not walk(root, None, None) or len(mesh_order) != len(bodies):
+        return None
+
+    tables = {}
+    vertex_total = face_total = 0
+    for oid, raw_body in zip(mesh_order, bodies, strict=True):
+        # Match Expat XML 1.0 newline normalization so mixed CRLF/LF sources
+        # keep uniform separator layout without changing coordinates.
+        body = raw_body.replace(b'\r\n', b'\n').replace(b'\r', b'\n') if b'\r' in raw_body else raw_body
+        v_open = body.find(b'<vertices>')
+        v_close = body.find(b'</vertices>', v_open + 10) if v_open != -1 else -1
+        t_open = body.find(b'<triangles>', v_close + 11) if v_close != -1 else -1
+        t_close = body.find(b'</triangles>', t_open + 11) if t_open != -1 else -1
+        if v_open == -1 or v_close == -1 or t_open == -1 or t_close == -1:
+            return None
+        mesh_text = body[:v_open]
+        verts_tail = body[v_close + 11:t_open]
+        tris_tail = body[t_close + 12:]
+        if not (_WS_ONLY_RE.fullmatch(mesh_text)
+                and _WS_ONLY_RE.fullmatch(verts_tail)
+                and _WS_ONLY_RE.fullmatch(tris_tail)):
+            return None
+        v_block = body[v_open + 10:v_close]
+        t_block = body[t_open + 11:t_close]
+        if b"\x27" in v_block or b"\x27" in t_block:
+            return None
+
+        vp = v_block.split(b'"')
+        if len(vp) < 7 or (len(vp) - 1) % 6 != 0:
+            return None
+        n_verts = (len(vp) - 1) // 6
+        if not vp[0].endswith(b'<vertex x='):
+            return None
+        verts_text = vp[0][:-10]
+        if not _WS_ONLY_RE.fullmatch(verts_text):
+            return None
+        v_pre, v_sep, v_tail_last = vp[-1].partition(b'/>')
+        if not v_sep or not _WS_ONLY_RE.fullmatch(v_pre) or not _WS_ONLY_RE.fullmatch(v_tail_last):
+            return None
+        if set(vp[2::6]) != {b' y='} or set(vp[4::6]) != {b' z='}:
+            return None
+        v_tail_mid = b''
+        v_uniform = True
+        if n_verts > 1:
+            v_gaps = set(vp[6:-1:6])
+            for gap in v_gaps:
+                parsed_mid = _parse_block_gap(gap, b'<vertex x=')
+                if parsed_mid is None:
+                    return None
+                v_tail_mid = parsed_mid
+            v_uniform = len(v_gaps) == 1
+
+        tp = t_block.split(b'"')
+        if len(tp) < 7 or (len(tp) - 1) % 6 != 0:
+            return None
+        n_tris = (len(tp) - 1) // 6
+        if not tp[0].endswith(b'<triangle v1='):
+            return None
+        tris_text = tp[0][:-13]
+        if not _WS_ONLY_RE.fullmatch(tris_text):
+            return None
+        t_pre, t_sep, t_tail_last = tp[-1].partition(b'/>')
+        if not t_sep or not _WS_ONLY_RE.fullmatch(t_pre) or not _WS_ONLY_RE.fullmatch(t_tail_last):
+            return None
+        if set(tp[2::6]) != {b' v2='} or set(tp[4::6]) != {b' v3='}:
+            return None
+        t_tail_mid = b''
+        t_uniform = True
+        if n_tris > 1:
+            t_gaps = set(tp[6:-1:6])
+            for gap in t_gaps:
+                parsed_mid = _parse_block_gap(gap, b'<triangle v1=')
+                if parsed_mid is None:
+                    return None
+                t_tail_mid = parsed_mid
+            t_uniform = len(t_gaps) == 1
+
+        v_vals = vp[1::2]
+        v_joined = b'\n'.join(v_vals)
+        if not v_joined or v_joined.startswith(b'\n') or v_joined.endswith(b'\n') or b'\n\n' in v_joined:
+            return None
+        if v_joined.translate(None, b'0123456789.-+eE\n'):
+            return None
+        t_vals = tp[1::2]
+        t_joined = b'\n'.join(t_vals)
+        if not t_joined or t_joined.startswith(b'\n') or t_joined.endswith(b'\n') or b'\n\n' in t_joined:
+            return None
+        if t_joined.translate(None, b'0123456789\n'):
+            return None
+        if max(map(len, t_vals)) > 10:
+            return None
+
+        element_total += 2 + n_verts + n_tris
+        if element_total > _MAX_ELEMENTS:
+            raise ValueError('3MF XML element count exceeds hard safety ceiling')
+        vertex_total += n_verts
+        if vertex_total > _MAX_VERTICES or (vertex_total + face_total) * 32 > _MAX_SOURCE_BUFFER_BYTES:
+            raise ValueError('3MF source geometry exceeds hard safety ceiling')
+        face_total += n_tris
+        if face_total > _MAX_TRIANGLES or (vertex_total + face_total) * 32 > _MAX_SOURCE_BUFFER_BYTES:
+            raise ValueError('3MF source geometry exceeds hard safety ceiling')
+
+        try:
+            v_arr = np.fromstring(v_joined.decode('ascii') + '\n0', dtype=np.float64, sep='\n')
+            if len(v_arr) != 3 * n_verts + 1:
+                return None
+            vertices = v_arr[:-1].reshape((n_verts, 3))
+
+            tris64 = np.fromstring(t_joined.decode('ascii') + '\n0', dtype=np.int64, sep='\n')
+            if len(tris64) != 3 * n_tris + 1:
+                return None
+        except ValueError:
+            return None
+        tris64 = tris64[:-1].reshape((n_tris, 3))
+        if int(tris64.min()) < 0 or int(tris64.max()) >= n_verts or int(tris64.max()) > 2_147_483_647:
+            return None
+        triangles = tris64.astype(np.int32)
+
+        layout = (
+            (mesh_text.decode('ascii'), verts_text.decode('ascii'), verts_tail.decode('ascii'),
+             v_tail_mid.decode('ascii'), v_tail_last.decode('ascii'),
+             tris_text.decode('ascii'), tris_tail.decode('ascii'),
+             t_tail_mid.decode('ascii'), t_tail_last.decode('ascii'))
+            if (v_uniform and t_uniform) else None
+        )
+        tables[oid] = MeshTable(vertices, triangles, plain_xml=True, xml_layout=layout)
+
+    return tables, ET.tostring(root, encoding='utf-8', xml_declaration=True)
+
 def _parse_member(data, want_triangles=True):
     """Parse a byte string or readable stream; never retain mesh XML nodes."""
+    if want_triangles and isinstance(data, (bytes, bytearray, memoryview)):
+        canonical = _parse_canonical_member(data, want_triangles=want_triangles)
+        if canonical is not None:
+            return canonical
     tables = {}
     root = None
     # (Clark tag, Element-or-None). Mesh descendants deliberately have no ET node.
@@ -575,34 +826,57 @@ def bounds_and_volume(triangles):
 
 
 _TABLE_CACHE = {}
+_TABLE_CACHE_LOCK = threading.Lock()
+_ARCHIVE_READ_MAX_BYTES = 256 * 1024 * 1024
 
 
 def archive_tables(archive, name):
     """Return structure XML and compact tables, cached for one archive version."""
     info = archive.getinfo(name)
-    source = str(getattr(archive, 'filename', '') or id(archive))
+    filename = getattr(archive, 'filename', None)
+    source = str(filename or id(archive))
+    mtime_ns = None
+    if filename:
+        try:
+            mtime_ns = os.stat(filename).st_mtime_ns
+        except OSError:
+            mtime_ns = None
+    source_tag = (source, mtime_ns)
     key = (name, info.CRC, info.file_size)
-    if _TABLE_CACHE.get('source') != source:
-        _TABLE_CACHE.clear()
-        _TABLE_CACHE['source'] = source
-    hit = _TABLE_CACHE.get(key)
-    if hit is not None:
-        return hit
+    with _TABLE_CACHE_LOCK:
+        if _TABLE_CACHE.get('source') != source_tag:
+            _TABLE_CACHE.clear()
+            _TABLE_CACHE['source'] = source_tag
+        hit = _TABLE_CACHE.get(key)
+        if hit is not None:
+            return hit
     # The combine step's own tables for this exact file, when it recorded
     # them (#1790): the same structure and tables this parse would return.
     from .mesh_sidecar import tables as recorded_tables
-    filename = getattr(archive, 'filename', None)
     parsed = recorded_tables(filename, info) if filename else None
     if parsed is not None:
         structure, tables = parsed
-        _TABLE_CACHE[key] = (structure, tables)
-        return structure, tables
-    with archive.open(info) as member:
-        parsed = _parse_member(member)
-    if parsed is None:
-        result = (archive.read(info), None)
-    else:
-        tables, structure = parsed
         result = (structure, tables)
-    _TABLE_CACHE[key] = result
+    elif info.file_size <= _ARCHIVE_READ_MAX_BYTES:
+        from . import painted_geometry
+        raw = painted_geometry.read_member(archive, name)
+        parsed = _parse_member(raw)
+        if parsed is None:
+            result = (raw, None)
+        else:
+            tables, structure = parsed
+            result = (structure, tables)
+    else:
+        with archive.open(info) as member:
+            parsed = _parse_member(member)
+        if parsed is None:
+            result = (archive.read(info), None)
+        else:
+            tables, structure = parsed
+            result = (structure, tables)
+    with _TABLE_CACHE_LOCK:
+        if _TABLE_CACHE.get('source') != source_tag:
+            _TABLE_CACHE.clear()
+            _TABLE_CACHE['source'] = source_tag
+        _TABLE_CACHE[key] = result
     return result

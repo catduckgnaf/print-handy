@@ -1038,14 +1038,38 @@ def export_volume_plate(source, target, scale=1.0, rotation=None, bed=None):
     manifest = inventory(source)
     kind = {p['instance_key']: (p, p.get('subtype', 'normal_part'))
             for p in manifest['parts'] + manifest.get('cutters', [])}
+    from . import mesh_fast
+    import numpy as np
     with zipfile.ZipFile(source) as archive:
         # PrusaSlicer volumes (#1260) are split by inventory; a model config
         # that cannot be read leaves them unknown, which refuses here.
-        source_colors.prusa_volume_layout(archive, strict=True)
+        prusa_layout = source_colors.prusa_volume_layout(archive, strict=True)
         models = {}
+        fast_tables_by_model = {}
+        et_models = {}
+
+        def _load_et_mesh(mname, oid, mirrored):
+            if mname not in et_models:
+                with zipfile.ZipFile(source) as lazy_archive:
+                    eroot = ET.fromstring(painted_geometry.read_member(lazy_archive, mname))
+                require_millimeter(eroot)
+                et_models[mname] = {
+                    n.get('id'): n for r in eroot if r.tag.split('}')[-1] == 'resources'
+                    for n in r if n.tag.split('}')[-1] == 'object'
+                }
+            eobj = et_models[mname][oid]
+            emesh = next(n for n in eobj if n.tag.split('}')[-1] == 'mesh')
+            return _rewound(emesh) if mirrored else emesh
+
         for name in archive.namelist():
             if name.endswith('.model'):
-                root = ET.fromstring(painted_geometry.read_member(archive, name))
+                structure, fast_tables = mesh_fast.archive_tables(archive, name)
+                if (not prusa_layout and fast_tables is not None
+                        and all(isinstance(t, mesh_fast.MeshTable) and t.plain_xml for t in fast_tables.values())):
+                    root = ET.fromstring(structure)
+                    fast_tables_by_model[name] = fast_tables
+                else:
+                    root = ET.fromstring(painted_geometry.read_member(archive, name))
                 require_millimeter(root)
                 models[name] = (root, {n.get('id'): n for r in root if r.tag.split('}')[-1] == 'resources'
                                        for n in r if n.tag.split('}')[-1] == 'object'})
@@ -1061,6 +1085,34 @@ def export_volume_plate(source, target, scale=1.0, rotation=None, bed=None):
             obj = models[name][1][oid]
             mesh = next((n for n in obj if n.tag.split('}')[-1] == 'mesh'), None)
             if mesh is not None:
+                model_tables = fast_tables_by_model.get(name)
+                if model_tables is not None and oid in model_tables:
+                    table = model_tables[oid]
+                    pts_arr = np.asarray(table.vertices, dtype=np.float64).reshape((-1, 3))
+                    for m in chain:
+                        x, y, z = pts_arr[:, 0], pts_arr[:, 1], pts_arr[:, 2]
+                        pts_arr = np.stack((
+                            0.0 + x * m[0] + y * m[3] + z * m[6] + m[9],
+                            0.0 + x * m[1] + y * m[4] + z * m[7] + m[10],
+                            0.0 + x * m[2] + y * m[5] + z * m[8] + m[11],
+                        ), axis=1)
+                    if rotation is not None:
+                        r = rotation
+                        x, y, z = pts_arr[:, 0], pts_arr[:, 1], pts_arr[:, 2]
+                        pts_arr = np.stack((
+                            r[0] * x + r[1] * y + r[2] * z,
+                            r[3] * x + r[4] * y + r[5] * z,
+                            r[6] * x + r[7] * y + r[8] * z,
+                        ), axis=1)
+                    if scale != 1.0:
+                        pts_arr = pts_arr * scale
+                    mirrored = transform_mirrors(chain)
+                    leaf_mesh = _TableMesh(
+                        tail=mesh.tail, table=table, mirrored=mirrored,
+                        load_et=lambda mname=name, moid=oid, mmir=mirrored: _load_et_mesh(mname, moid, mmir),
+                    )
+                    leaves.append((key, item_id, leaf_mesh, pts_arr))
+                    return
                 verts = next(n for n in mesh if n.tag.split('}')[-1] == 'vertices')
                 pts = []
                 for vertex in verts:
@@ -1096,10 +1148,30 @@ def export_volume_plate(source, target, scale=1.0, rotation=None, bed=None):
             visit(path, item.get('objectid'), [transform(item)], f'build:{i}', i)
     if set(k for k, *_ in leaves) != set(kind):
         raise RuntimeError('geometry and volume inventory disagree')
-    printed = [pt for k, _, _, pts in leaves if kind[k][1] == 'normal_part' for pt in pts]
-    if not printed:
+    lo = [math.inf, math.inf, math.inf]
+    hi = [-math.inf, -math.inf, -math.inf]
+    has_printed = False
+    for k, _, _, pts in leaves:
+        if kind[k][1] != 'normal_part':
+            continue
+        if isinstance(pts, np.ndarray):
+            if not len(pts):
+                continue
+            has_printed = True
+            c_lo = pts.min(axis=0)
+            c_hi = pts.max(axis=0)
+            for a in range(3):
+                lo[a] = min(lo[a], float(c_lo[a]))
+                hi[a] = max(hi[a], float(c_hi[a]))
+        else:
+            for pt in pts:
+                has_printed = True
+                for a in range(3):
+                    lo[a] = min(lo[a], pt[a])
+                    hi[a] = max(hi[a], pt[a])
+    if not has_printed:
         raise RuntimeError('3MF contains no printable volume')
-    bounds = [(min(p[a] for p in printed), max(p[a] for p in printed)) for a in range(3)]
+    bounds = [(lo[a], hi[a]) for a in range(3)]
     center = [float(v) / 2 for v in (bed or (220.0, 220.0))[:2]]
     delta = [center[a] - sum(bounds[a]) / 2 for a in (0, 1)] + [-bounds[2][0]]
     tag = lambda name: '{' + CORE + '}' + name
@@ -1133,6 +1205,9 @@ def export_volume_plate(source, target, scale=1.0, rotation=None, bed=None):
             recorded.append((mesh_id, pts, faces))
         else:
             fallback = True
+            if isinstance(mesh, _TableMesh):
+                mesh = mesh.load_et()
+                pts = [tuple(float(v) for v in row) for row in pts.tolist()] if isinstance(pts, np.ndarray) else pts
             new_mesh = copy.deepcopy(mesh)
             for node in new_mesh.iter():
                 node.tag = tag(node.tag.split('}')[-1])
@@ -1209,6 +1284,16 @@ _UNSAFE_ATTR = re.compile('[&<>"\r\n\t]')
 _DROPPED_TRIANGLE_ATTRS = frozenset(('paint_color', 'pid', 'p1', 'p2', 'p3'))
 
 
+class _TableMesh:
+    """Shared MeshTable leaf proxy for direct 3MF volume-plate writing (#1779)."""
+
+    def __init__(self, *, tail, table, mirrored, load_et):
+        self.tail = tail
+        self.table = table
+        self.mirrored = mirrored
+        self.load_et = load_et
+
+
 def _plain_mesh_xml(mesh, pts, delta):
     """The text ElementTree writes between ``<mesh>`` and ``</mesh>`` for a leaf, or None (#1940).
 
@@ -1221,6 +1306,21 @@ def _plain_mesh_xml(mesh, pts, delta):
     escaping, an empty body) returns None and the caller keeps the
     ElementTree path.
     """
+    if isinstance(mesh, _TableMesh):
+        layout = mesh.table.xml_layout
+        if not mesh.table.plain_xml or layout is None:
+            return None
+        mesh_text, verts_text, verts_tail, v_mid, v_last, tris_text, tris_tail, t_mid, t_last = layout
+        import numpy as np
+        shifted = np.asarray(pts, dtype=np.float64).reshape((-1, 3)) + np.asarray(delta, dtype=np.float64)
+        if not len(shifted) or not len(mesh.table.triangles):
+            return None
+        faces = mesh.table.triangles[:, [0, 2, 1]] if mesh.mirrored else mesh.table.triangles
+        v_body = v_mid.join(f'<vertex x="{x!r}" y="{y!r}" z="{z!r}" />' for x, y, z in shifted.tolist()) + v_last
+        t_body = t_mid.join(f'<triangle v1="{a}" v2="{b}" v3="{c}" />' for a, b, c in faces.tolist()) + t_last
+        text = f'{mesh_text}<vertices>{verts_text}{v_body}</vertices>{verts_tail}<triangles>{tris_text}{t_body}</triangles>{tris_tail}'
+        return text, faces
+
     def local(node):
         return node.tag.split('}')[-1]
 

@@ -2184,7 +2184,9 @@ def slice_job(job_path, brim_override=None, copies=None, scale=None, recipe_sha2
         if reused is not None:
             return reused
         _drop_reused_marker(job_path)
-        with material_accept.accepting(_accepted_slice_abrasive(job_path)):
+        from ..core import painted_geometry
+        from ..core.source_colors import inventory_scope
+        with painted_geometry.decode_scope(), inventory_scope(), material_accept.accepting(_accepted_slice_abrasive(job_path)):
             return _slice_job(job_path, brim_override=brim_override, copies=copies, scale=scale,
                               recipe_sha256=recipe_sha256)
     finally:
