@@ -672,15 +672,24 @@ def _unit_oversize_reply(text, rows):
 
 
 def _fit_state(state, job):
-    """The printer state the bed fit probes read: ``state`` naming the job's printer model.
+    """The printer state the bed fit probes read: ``state`` naming the job's printer and its build volume.
 
     The probes run in a worker process whose settings are the default printer's,
     so without the model they would apply the default printer's bed exclusion
-    area to another printer's job (#1195). A job with no printer id belongs to
-    the default printer and gets ``state`` unchanged. An id the roster does not
-    know raises (settings.by_id), so the probe fails by name instead of guessing.
+    area to another printer's job (#1195), and without the build volume they
+    fall back to the default printer's bed (``state.get('bed_mm', BED)``): a
+    Snapmaker U1 job was fit-checked on the AD5X's 220 mm bed. A job with no
+    printer id, or the default printer's id, gets the state's own geometry. An
+    id the roster does not know raises (settings.by_id), so the probe fails by
+    name instead of guessing.
     """
     printer_id = job.get('printer_id')
     if not printer_id:
         return state
-    return {**state, 'printer_model': settings.by_id(printer_id)['model']}
+    fit = {**state, 'printer_model': settings.by_id(printer_id)['model']}
+    if printer_id != settings.default_printer_id():
+        volume = settings.view_for(printer_id)['printer']
+        fit['bed_mm'] = [float(v) for v in volume['bed_mm'][:2]]
+        if volume.get('max_print_height_mm') is not None:
+            fit['max_print_height_mm'] = float(volume['max_print_height_mm'])
+    return fit

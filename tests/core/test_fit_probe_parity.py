@@ -159,12 +159,28 @@ def test_intake_fit_state_names_the_job_printer_model(monkeypatch):
         return roster[printer_id]
 
     monkeypatch.setattr(pi.settings, 'by_id', by_id)
+    monkeypatch.setattr(pi.settings, 'default_printer_id', lambda data=None: 'first')
+    monkeypatch.setattr(pi.settings, 'view_for', lambda printer_id, data=None: {
+        'printer': {'bed_mm': [270, 270], 'max_print_height_mm': 270}})
     state = {'bed_mm': [220, 220]}
-    assert intake_fit_flow._fit_state(state, {'printer_id': 'second'}) == {'bed_mm': [220, 220], 'printer_model': 'other-fixture'}
+    # A second printer's job is probed on that printer's own build volume,
+    # never the default printer's bed (a U1 job was fit on the AD5X bed).
+    assert intake_fit_flow._fit_state(state, {'printer_id': 'second'}) == {
+        'bed_mm': [270.0, 270.0], 'max_print_height_mm': 270.0, 'printer_model': 'other-fixture'}
     assert state == {'bed_mm': [220, 220]}  # the job's stored hardware record is untouched
     assert intake_fit_flow._fit_state(state, {}) is state  # no id: the default printer
     with pytest.raises(pi.settings.SettingsError, match='gone'):
         intake_fit_flow._fit_state(state, {'printer_id': 'gone'})
+
+
+def test_intake_fit_state_keeps_the_default_printers_own_geometry(monkeypatch):
+    from print_handy.core import prepared_intake as pi
+    from print_handy.intake import fit_flow as intake_fit_flow
+    monkeypatch.setattr(pi.settings, 'by_id', lambda printer_id, data=None: {'id': printer_id, 'model': 'ad5x'})
+    monkeypatch.setattr(pi.settings, 'default_printer_id', lambda data=None: 'first')
+    monkeypatch.setattr(pi.settings, 'view_for', lambda *a, **k: pytest.fail('the default printer needs no view'))
+    state = {'bed_mm': [220, 220]}
+    assert intake_fit_flow._fit_state(state, {'printer_id': 'first'}) == {'bed_mm': [220, 220], 'printer_model': 'ad5x'}
 
 
 def test_split_planner_reads_the_job_printers_exclusions(monkeypatch):

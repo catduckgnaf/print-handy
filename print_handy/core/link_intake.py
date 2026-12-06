@@ -184,6 +184,12 @@ def typed_reply(source, text):
     except ValueError as exc:
         _secret_taken = False
         return str(exc)
+    if value is None:
+        # Typed parsers return None for text they do not recognize ("what
+        # size is that?"): it is not an answer. Leave the prompt open and let
+        # the message fall through to ordinary chat handling; resolving with
+        # "None" made ask() return None and the caller index rows with it.
+        return None
     # The gateway answer is a string ask() re-parses with this same parser, so
     # it must round-trip — str(value) does not always (a file selection parses
     # to a list of indices, whose str form "[1, 2]" the parser rejects, so the
@@ -370,7 +376,7 @@ async def ask(adapter, source, session_key, question, choices, timeout=None, all
                     # a URL plus a duration question) into the first typed prompt. A reply
                     # the parser rejects keeps the prompt open with the hint below.
                     parsed = _parse_typed(parser, answer)
-                    if parsed is not _NOT_PARSED:
+                    if parsed is not _NOT_PARSED and parsed is not None:
                         return parsed
             if attempt == 0:
                 question += '\nPick a button or type split / 100% / shrink / cancel.'

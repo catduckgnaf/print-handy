@@ -252,3 +252,65 @@ def test_a_secret_saved_as_its_prompt_closes_is_still_consumed():
             await settle(task)
 
     run(flow())
+
+
+def test_a_question_the_fit_parser_does_not_recognize_leaves_the_fit_prompt_open():
+    # The fit parser returns None for text that is not a fit choice. Typing a
+    # question at the fit prompt ("what is the size, that doesn't seem
+    # correct") resolved the prompt with "None", ask() returned None and the
+    # intake crashed on picked[None] (PH_INTAKE_PROGRAMMING). Unrecognized
+    # text must fall through to chat and leave the buttons answerable.
+    from print_handy.intake.fit_flow import _fit_choice_reply
+    rows = [{"kind": "split", "scale": 1.0, "label": "100% · split 3 plates"},
+            {"kind": "cancel", "label": "Cancel"}]
+
+    async def flow():
+        adapter = Adapter()
+        asker = runtime.make_source(A, CHAT)
+        before = len(adapter.asked)
+        task = asyncio.create_task(link_intake.ask(
+            adapter, asker, "model-link:fit", "Choose a fit option",
+            [row["label"] for row in rows], 5,
+            parser=lambda text: _fit_choice_reply(text, rows), live_key=runtime.session_key(asker)))
+        for _ in range(200):
+            if len(adapter.asked) > before:
+                break
+            await asyncio.sleep(0)
+        cid = adapter.asked[-1]["clarify_id"]
+        try:
+            assert link_intake.typed_reply(asker, "what is the size , that doesn't seem correct") is None
+            assert prompts.is_open(cid), "unrecognized text answered the fit prompt"
+            assert link_intake.typed_reply(asker, "split") == ""
+            return await asyncio.wait_for(task, 2)
+        finally:
+            await settle(task)
+
+    assert run(flow()) == 0
+
+
+def test_ask_never_returns_none_for_a_reply_the_parser_does_not_recognize():
+    # Backstop in ask() itself: an answer string that reaches the prompt by
+    # another route and parses to None re-asks instead of returning None.
+    async def flow():
+        adapter = Adapter()
+        asker = runtime.make_source(A, CHAT)
+        task = asyncio.create_task(link_intake.ask(
+            adapter, asker, "model-link:none", "How many copies?", CHOICES, 5,
+            parser=lambda text: None, live_key=runtime.session_key(asker)))
+        for _ in range(200):
+            if adapter.asked:
+                break
+            await asyncio.sleep(0)
+        try:
+            assert prompts.resolve_gateway_clarify(adapter.asked[-1]["clarify_id"], "what size is that?")
+            for _ in range(200):  # the answer wait runs off the loop: allow real time
+                if len(adapter.asked) > 1:
+                    break
+                await asyncio.sleep(0.01)
+            assert len(adapter.asked) == 2, "the unparsed reply did not re-ask"
+            assert prompts.resolve_gateway_clarify(adapter.asked[-1]["clarify_id"], CHOICES[1])
+            return await asyncio.wait_for(task, 2)
+        finally:
+            await settle(task)
+
+    assert run(flow()) == 1

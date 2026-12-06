@@ -2374,7 +2374,8 @@ async def _fetch_parts(adapter, source, key, metadata, timeout, job, parts, fold
             f'Is that size in millimeters, or in inches (which would print at {as_inch} mm)? '
             'One answer covers all the STL files.'), unit_q['choices'], timeout)
     target = folder / 'source' / f"{job.get('slug') or 'model'}-parts.3mf"
-    bed = list(state.get('bed_mm') or BED)[:2] + ([state['max_print_height_mm']] if state.get('max_print_height_mm') else [])
+    volume = _fit_state(state, job)
+    bed = list(volume.get('bed_mm') or BED)[:2] + ([volume['max_print_height_mm']] if volume.get('max_print_height_mm') else [])
     jobs_store.front_mark('combine_begin')
     combined = await _with_stop(adapter, source, key, metadata,
                                 f'Putting the {len(paths)} files together as one project.',
@@ -3267,8 +3268,8 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
             receipt.update(unit_decision=decision)
             receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
             if units == 'inch':
-                bed = state.get('bed_mm') or BED
-                height = state.get('max_print_height_mm')
+                bed = fit_state.get('bed_mm') or BED
+                height = fit_state.get('max_print_height_mm')
                 if (unit_q['inch_mm'][0] > float(bed[0]) or unit_q['inch_mm'][1] > float(bed[1])
                         or (height is not None and unit_q['inch_mm'][2] > float(height))):
                     # Too big as inches is a choice, not a cancel (#839): name
@@ -3683,7 +3684,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
             scale = fit.get('scale')
             if scale is None:
                 picked = [{'kind': 'cancel', 'label': 'Cancel'}]
-                prompt = (f"{title} does not fit the {_printer_name()} bed with its prime tower at 50% or larger, "
+                prompt = (f"{title} does not fit the {_printer_name(latest)} bed with its prime tower at 50% or larger, "
                           'even split into its plates.' + _painted_no_fit_detail(fit, state))
             else:
                 plates = fit['plates']
@@ -3794,7 +3795,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 options.pop('rearrange_100', None)
                 options = await fit_status.run('checking each color plate',
                                                _heavy(jobs_slice.per_part_fit_options, path, latest['color_decisions'], options,
-                                                      int((state.get('bed_mm') or BED)[0])))
+                                                      int((fit_state.get('bed_mm') or BED)[0])))
             if options.get('parts'):
                 # Prefer the per-part fit evaluation (#76): a part blocks only
                 # when it fits no plate alone at any checked yaw or exceeds the
@@ -3803,7 +3804,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 failing = [part for part in options['parts'] if part.get('fits_full_size') is False]
                 if not failing and not any('fits_full_size' in part for part in options['parts']):
                     failing = [part for part in options['parts']
-                               if max(part['extent_mm'][:2]) > min(state.get('bed_mm') or BED)]
+                               if max(part['extent_mm'][:2]) > min(fit_state.get('bed_mm') or BED)]
                 if failing:
                     options['part_name'] = failing[0]['name']
                     options['extent_mm'] = failing[0]['extent_mm']
@@ -3824,7 +3825,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                     raise LookupError('a 100% one-plate fit exists, or there is nothing to split')
                 split_plan = await fit_status.run('trying a split onto separate plates at 100%',
                                                   _heavy(split_fit.split_plan_100, path,
-                                                         int((state.get('bed_mm') or BED)[0]),
+                                                         int((fit_state.get('bed_mm') or BED)[0]),
                                                          brim_policy=options.get('brim_policy'), state=fit_state),
                                                   voice=_voice('split', source, iid))
             except Exception:
@@ -3836,9 +3837,9 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                     raise LookupError('a split plan or a 100% one-plate fit already answers this')
                 full_size_split = await fit_status.run('trying a split onto separate plates at 100%',
                                                        _heavy(plate_merge.full_size_split_possible, path, manifest,
-                                                              int((state.get('bed_mm') or BED)[0]),
+                                                              int((fit_state.get('bed_mm') or BED)[0]),
                                                               brim_policy=options.get('brim_policy'),
-                                                              state=state),
+                                                              state=fit_state),
                                                        voice=_voice('split', source, iid))
             except Exception:
                 full_size_split = False
@@ -3923,11 +3924,11 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                         labels.append(label)
                     distribution.append(f"{', '.join(labels)} on plate {index}")
                 if options.get('rearrange_100'):
-                    lead = (f"{title} does not fit the {_printer_name()} bed as the author laid it out. "
+                    lead = (f"{title} does not fit the {_printer_name(latest)} bed as the author laid it out. "
                             'Rearranged, it fits one plate at full size. '
                             f"It also works full size as {len(split_plan['plates'])} plates: ")
                 else:
-                    lead = (f"{title} does not fit the {_printer_name()} bed full size as one plate, even rearranged. "
+                    lead = (f"{title} does not fit the {_printer_name(latest)} bed full size as one plate, even rearranged. "
                             f"Full size works as {len(split_plan['plates'])} plates: ")
                 tipped = sum(1 for keys in split_plan['plates'] for part_key in keys
                              if object_by_key.get(part_key, '') in reorientation_by_object)
@@ -3950,7 +3951,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 try:
                     await _send_render_preview(adapter, source, path,
                         row.get('scale', 1.0), row.get('rotation'),
-                        tuple(state.get('bed_mm') or BED))
+                        tuple(fit_state.get('bed_mm') or BED))
                 except Exception as exc:
                     await adapter.send(chat_id=source.chat_id,
                         content='I could not make a preview image, so no image was sent. The model itself is unchanged — you can still choose a size.', metadata=metadata)
