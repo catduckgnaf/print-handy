@@ -341,6 +341,10 @@ def test_phase6_approval_exact_plates_artifact_stage_and_quantity_scope(phase6_e
         "Extra copies only work for jobs that print on one plate in one color" in msg
         for msg in adapter_mc.sent
     )
+    assert receipt_mc["slice_approval"]["stage"] == "slice"
+    assert receipt_mc["slice_approval"]["selected_plates"] == job_mc["selected_plates"] == ["1"]
+    assert receipt_mc["slice_approval"]["recipe_sha256"] == job_mc["artifact_binding"]["recipe_sha256"]
+    assert "bed_clear_approval" not in receipt_mc
     assert receipt_mc["status"] == "SLICED_NOT_STARTED"
 
     # 1-plate, 1-color job supports 2 copies and drives "Slice and print now" through approval -> print_next.start.
@@ -358,10 +362,19 @@ def test_phase6_approval_exact_plates_artifact_stage_and_quantity_scope(phase6_e
     assert jobs_slice.copies_supported(job) is True
     assert receipt["slice_approval"]["intake_id"] == job["intake_id"]
     assert receipt["slice_approval"]["source_sha256"] == job["artifact_binding"]["source_sha256"]
+    assert receipt["slice_approval"]["stage"] == "slice"
+    assert receipt["slice_approval"]["selected_plates"] == ["1"]
+    assert receipt["slice_approval"]["recipe_sha256"] == job["artifact_binding"]["recipe_sha256"]
     assert receipt["status"] == "START_REFUSED"
+    assert receipt["bed_clear_approval"]["stage"] == "start"
+    assert receipt["bed_clear_approval"]["part_id"] == "plate1"
+    assert receipt["bed_clear_approval"]["selected_plates"] == ["1"]
     assert receipt["bed_clear_approval"]["gcode_sha256"] == job["artifact_binding"]["gcode_sha256"]
     assert len(phase6_env.starts) == 1
-    assert phase6_env.starts[0]["gcode_sha256"] == job["artifact_binding"]["gcode_sha256"]
+    assert phase6_env.starts[0]["stage"] == "start"
+    assert phase6_env.starts[0]["part_id"] == receipt["bed_clear_approval"]["part_id"] == "plate1"
+    assert phase6_env.starts[0]["selected_plates"] == receipt["bed_clear_approval"]["selected_plates"] == ["1"]
+    assert phase6_env.starts[0]["gcode_sha256"] == receipt["bed_clear_approval"]["gcode_sha256"] == job["artifact_binding"]["gcode_sha256"]
 
     gcode = Path(job["gcode"])
     assert gcode.is_file()

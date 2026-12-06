@@ -101,3 +101,44 @@ def test_export_color_geometry_object_subset_rejects_missing_or_unknown_choices(
     }
     with pytest.raises(RuntimeError, match="incomplete part/source-filament decisions"):
         color_geometry.export_color_geometry(src, None, unknown_key, object_ids={"1", "3"})
+
+
+
+def test_slice_model_accepts_selected_plate_decisions_with_object_ids(tmp_path, monkeypatch):
+    """orca_adapter.slice_model validates plate-1 decisions without demanding plate-2 keys."""
+    import io
+    import urllib.request
+    from pathlib import Path
+    from tests.pipeline.test_slice_route_1279 import _fake_orca
+
+    src = tmp_path / "two_plate_two_color.3mf"
+    _build_two_plate_fixture(src)
+    st = _base_state()
+    manifest = source_colors.inventory(src)
+    plate1_only = {
+        "schema": "part_slots_v1",
+        "mode": "per_part",
+        "source_sha256": manifest["source_sha256"],
+        "choices": {
+            "part:1:2": {"slot": 1, "color": "white", "material": "PLA", "spoolman_id": 10},
+            "part:3:4": {"slot": 3, "color": "black", "material": "PLA", "spoolman_id": 13},
+        },
+    }
+    captured = {}
+    spool_payload = json.dumps({"archived": False, "filament": {"material": "PLA"}}).encode()
+    monkeypatch.setattr(orca_adapter.subprocess, "run", _fake_orca(captured))
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: io.BytesIO(spool_payload))
+    out, provenance, _configs = orca_adapter.slice_model(
+        src, tmp_path / "out_p1", st, color_decisions=plate1_only, object_ids={"1", "3"},
+    )
+    assert Path(out).exists()
+    assert sorted(r["part_key"] for r in provenance["geometry"]["parts"]) == ["1:2", "3:4"]
+
+    incomplete = {
+        **plate1_only,
+        "choices": {"part:1:2": plate1_only["choices"]["part:1:2"]},
+    }
+    with pytest.raises(ValueError, match="every part and source filament requires an explicit selection"):
+        orca_adapter.slice_model(
+            src, tmp_path / "out_bad", st, color_decisions=incomplete, object_ids={"1", "3"},
+        )

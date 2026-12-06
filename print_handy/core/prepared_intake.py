@@ -2826,7 +2826,7 @@ async def _print_gcode_file_intake(event, adapter, root, path, timeout=None, pri
                'uploaded': False, 'started': False, 'chat_id': source.chat_id,
                'thread_id': source.thread_id, 'owner': getattr(source, 'user_id', None),
                'gcodes': [str(gcode)], 'gcode_sha256': {str(gcode): gsha}, 'yolo': True,
-               'bed_clear_approval': {'gcode': str(gcode), 'gcode_sha256': gsha, 'via': 'yolo',
+               'bed_clear_approval': {'stage': 'start', 'gcode': str(gcode), 'gcode_sha256': gsha, 'via': 'yolo',
                                       'granted_at': time.strftime('%Y-%m-%dT%H:%M:%S%z')},
                'retry_target': target}
     receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
@@ -2848,6 +2848,26 @@ async def _print_gcode_file_intake(event, adapter, root, path, timeout=None, pri
         content = plain_start_failure(tail)
     await adapter.send(chat_id=source.chat_id, metadata=metadata, content=content)
     return {'action': 'skip', 'reason': f'yolo G-code {outcome.status.lower()}'}
+
+
+def _approval_plates(job, manifest=None):
+    """Canonical list of plate IDs covered by a slice/start approval, or None if unavailable."""
+    selected = (job or {}).get('selected_plates')
+    if selected:
+        return [str(p) for p in selected]
+    prov = ((job or {}).get('provenance') or {}).get('selected_plates')
+    if prov:
+        return [str(p) for p in prov]
+    plates = [
+        str(p['id']) for p in ((manifest or {}).get('plates') or [])
+        if isinstance(p, dict) and p.get('id') is not None
+    ]
+    if plates:
+        return plates
+    usage = (manifest or {}).get('plate_usage') or {}
+    if usage:
+        return [str(pid) for pid in sorted(usage, key=str)]
+    return None
 
 
 async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, printer_id=None,
@@ -4773,8 +4793,10 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
             raise ValueError('source/job changed before slice approval; no handoff')
         logger.info('slice approved')
         receipt.update(status='SLICE_APPROVED', slice_attempt=1,
-                       slice_approval={'intake_id': iid, 'source_sha256': decisions['source_sha256'],
+                       slice_approval={'stage': 'slice', 'intake_id': iid,
+                                       'source_sha256': decisions['source_sha256'],
                                        'decisions_sha256': jobs_store.decisions_digest(validated), 'attempt': 1,
+                                       'selected_plates': _approval_plates(latest, manifest),
                                        'recipe_version': RECIPE_VERSION, 'recipe_sha256': recipe_sha})
         receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
         jobs_store._timing(jp, 'intake_slice_requested')
@@ -5215,8 +5237,10 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 raise ValueError('saved job changed before the accepted re-slice; no slice started')
             attempt = int(receipt.get('slice_attempt') or 1) + 1
             receipt.update(status='SLICE_APPROVED', slice_attempt=attempt,
-                           slice_approval={'intake_id': iid, 'source_sha256': decisions['source_sha256'],
+                           slice_approval={'stage': 'slice', 'intake_id': iid,
+                                           'source_sha256': decisions['source_sha256'],
                                            'decisions_sha256': jobs_store.decisions_digest(validated), 'attempt': attempt,
+                                           'selected_plates': _approval_plates(latest, manifest),
                                            'recipe_version': RECIPE_VERSION, 'recipe_sha256': recipe_sha})
             receipt.pop('slice_error', None)
             receipt.pop('failure', None)
@@ -5361,8 +5385,10 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 raise ValueError('saved job changed before retry; no slice started')
             attempt = int(receipt.get('slice_attempt') or 1) + 1
             receipt.update(status='SLICE_APPROVED', slice_attempt=attempt,
-                           slice_approval={'intake_id': iid, 'source_sha256': decisions['source_sha256'],
+                           slice_approval={'stage': 'slice', 'intake_id': iid,
+                                           'source_sha256': decisions['source_sha256'],
                                            'decisions_sha256': jobs_store.decisions_digest(validated), 'attempt': attempt,
+                                           'selected_plates': _approval_plates(latest, manifest),
                                            'recipe_version': RECIPE_VERSION, 'recipe_sha256': recipe_sha})
             receipt.pop('slice_error', None)
             receipt.pop('failure', None)  # the first attempt's classification does not describe this one
@@ -5416,10 +5442,12 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                             if await _ai_fix_attempt(problem) is not None:
                                 attempt = int(receipt.get('slice_attempt') or 1) + 1
                                 receipt.update(status='SLICE_APPROVED', slice_attempt=attempt,
-                                               slice_approval={'intake_id': iid,
+                                               slice_approval={'stage': 'slice',
+                                                               'intake_id': iid,
                                                                'source_sha256': decisions['source_sha256'],
                                                                'decisions_sha256': jobs_store.decisions_digest(validated),
                                                                'attempt': attempt,
+                                                               'selected_plates': _approval_plates(latest, manifest),
                                                                'recipe_version': RECIPE_VERSION,
                                                                'recipe_sha256': recipe_sha})
                                 receipt.pop('slice_error', None)
@@ -5985,7 +6013,12 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
             slot_lines = f'Heads-up on the filament positions: {exc}'
         estimate_text = (f"~{jobs_store.human_dur(actual_estimate)} printing, ~{jobs_store.human_dur(actual_estimate + 300)} total "
                          "including ~5 min warmup" if actual_estimate is not None else 'estimate unknown')
-        target = {'plan_id': plan_id, 'part_id': parts[picked_plate]['id'] if split else 'plate1', 'copy': 1,
+        approved_plates = (
+            [str(parts[picked_plate]['plate'])] if split and parts[picked_plate].get('plate') is not None
+            else (_approval_plates(exact_job, manifest) or [str(parts[picked_plate]['id']) if split else '1'])
+        )
+        target = {'stage': 'start', 'plan_id': plan_id, 'part_id': parts[picked_plate]['id'] if split else 'plate1',
+                  'selected_plates': approved_plates, 'copy': 1,
                   'gcode': str(first), 'gcode_sha256': gcode_artifact.file_sha256(first), 'reprint': False,
                   'job_json': str(jp)}
         accepted = _preaccepted_shortage(choice, shown_shortages, jp)
@@ -6033,7 +6066,9 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
             jobs_store.write_job(folder, accepted)
         # One click recorded: bed clear, bound to the exact JOB.json and G-code. print-now still runs every gate
         # (verify-gcode, live readiness, single-use approval, duplicate-start claim).
-        receipt['bed_clear_approval'] = {'job_json': str(jp), 'gcode': str(first), 'gcode_sha256': target['gcode_sha256'],
+        receipt['bed_clear_approval'] = {'stage': 'start', 'part_id': target['part_id'],
+                                         'selected_plates': approved_plates,
+                                         'job_json': str(jp), 'gcode': str(first), 'gcode_sha256': target['gcode_sha256'],
                                          'granted_at': time.strftime('%Y-%m-%dT%H:%M:%S%z'), 'via': 'button'}
         receipt['status'] = 'START_REQUESTED'
         receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')

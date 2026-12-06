@@ -1580,6 +1580,41 @@ def apply_supports_decision(process, supports, painted, first_layer=False):
 
 @painted_geometry.decode_scoped
 @source_colors.inventory_scope()
+def _validate_slice_decisions(manifest, color_decisions, state, resolve, *, object_ids=None):
+    """Validate slice color decisions, scoping to selected plates/objects when ``object_ids`` is given."""
+    from .color_geometry import _narrow_manifest_for_objects
+    from .source_colors import canonical_prompts, prompts, validate_decisions
+
+    if object_ids is not None and isinstance(color_decisions, dict) and color_decisions.get('mode') == 'per_part':
+        want = {str(o) for o in object_ids}
+        schema = color_decisions.get('schema')
+        if schema in (None, 'part_slots_v1'):
+            planner = canonical_prompts if schema == 'part_slots_v1' else prompts
+            added = set(((color_decisions.get('fallback') or {}).get('added_keys')) or [])
+            choice_keys = set((color_decisions.get('choices') or {}).keys())
+            full_keys = {row['key'] for row in planner(manifest)}
+            plates = manifest.get('plates') or []
+            matched_plates = [
+                str(pl['id']) for pl in plates
+                if pl.get('id') is not None and pl.get('object_ids')
+                and {str(o) for o in pl['object_ids']} <= want
+            ]
+            matched_objs = {
+                str(o) for pl in plates
+                if str(pl.get('id')) in set(matched_plates)
+                for o in (pl.get('object_ids') or [])
+            }
+            if matched_plates and matched_objs == want:
+                plate_keys = {row['key'] for row in planner(manifest, selected_plate_ids=matched_plates)}
+                if choice_keys == plate_keys | added and choice_keys != full_keys | added:
+                    return validate_decisions(manifest, color_decisions, state, resolve, selected_plate_ids=matched_plates)
+            narrowed = _narrow_manifest_for_objects(manifest, want)
+            sub_keys = {row['key'] for row in planner(narrowed)}
+            if choice_keys == sub_keys | added and choice_keys != full_keys | added:
+                return validate_decisions(narrowed, color_decisions, state, resolve)
+    return validate_decisions(manifest, color_decisions, state, resolve)
+
+
 def slice_model(source, folder, state, brim=None, first_layer=False, color_decisions=None, preserve_layout=False, filament_slot=None, item_shifts=None, fit_by_object=None, copies=None, scale=None, rotation=None, supports=None, object_ids=None, adapter=None, brim_policy=None, edits=None, towerless=False):
     _slice_started = time.monotonic()
     _slicer_runs = []  # elapsed seconds of each slicer subprocess, for the provenance timing split (#952)
@@ -1654,13 +1689,17 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
     project = author_settings.read_project(source)
     author = {}
     geometry = {'policy': 'original STL unchanged', 'source_sha256': digest(source)}
-    from .source_colors import inventory, validate_decisions
+    from .source_colors import inventory
     from ..jobs.filament import resolve_filament_selection
     _inventory_started = time.monotonic()
     manifest = inventory(source) if color_decisions else None
     _inventory_s = time.monotonic() - _inventory_started
-    color_decisions = (validate_decisions(manifest, color_decisions, state, resolve_filament_selection)
-                       if color_decisions else None)
+    color_decisions = (
+        _validate_slice_decisions(
+            manifest, color_decisions, state, resolve_filament_selection, object_ids=object_ids,
+        )
+        if color_decisions else None
+    )
     mapping = None
     mapped_profile = False
     purge_mode = None

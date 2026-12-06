@@ -298,9 +298,47 @@ def _tool_mapping(source, manifest, choices, painted, identity_tools):
     return mapping, slots, paint_table, base_state
 
 
-def _validate_subset_choices(choices, manifest, full_parts, planner, object_ids):
+def _narrow_manifest_for_objects(manifest, object_ids):
+    """Narrow a manifest to ``object_ids``, including plate_usage and layer_changes."""
+    want = {str(o) for o in object_ids}
+    full_parts = manifest['parts']
+    selected_parts = [p for p in full_parts if str(p['object_id']) in want]
+    if not selected_parts:
+        raise RuntimeError('object subset selects no source parts')
+    selected_keys = {p['key'] for p in selected_parts}
+    selected_plates = {str(p['plate']) for p in selected_parts if p.get('plate') is not None}
+    narrowed = dict(manifest, parts=selected_parts)
+    if manifest.get('plate_usage'):
+        narrowed_usage = {}
+        for pid, entry in manifest['plate_usage'].items():
+            entry_keys = set(entry.get('part_keys') or [])
+            if not ((entry_keys & selected_keys) or str(pid) in selected_plates):
+                continue
+            if entry_keys and not (entry_keys <= selected_keys):
+                kept_keys = sorted(entry_keys & selected_keys)
+                kept_filaments = sorted({
+                    p['source_extruder'] for p in selected_parts
+                    if p['key'] in entry_keys and p.get('source_extruder') is not None
+                })
+                narrowed_usage[pid] = {
+                    **entry,
+                    'part_keys': kept_keys,
+                    'source_filaments': kept_filaments,
+                }
+            else:
+                narrowed_usage[pid] = entry
+        narrowed['plate_usage'] = narrowed_usage
+    if manifest.get('layer_changes') and selected_plates:
+        narrowed['layer_changes'] = [
+            r for r in manifest['layer_changes']
+            if r.get('plate') is None or str(r.get('plate')) in selected_plates
+        ]
+    return narrowed
+
+
+def _validate_subset_choices(choices, manifest, full_manifest, planner, object_ids):
     """Ensure selected objects have decisions without demanding keys for unselected plates."""
-    full_expected = {row['key'] for row in planner(dict(manifest, parts=full_parts))}
+    full_expected = {row['key'] for row in planner(full_manifest)}
     if object_ids is not None:
         selected_expected = {row['key'] for row in planner(manifest)}
         valid_choices = selected_expected <= set(choices) <= full_expected
@@ -319,13 +357,12 @@ def selection_tool_map(source, decisions, object_ids=None):
     source and the inventory are the caller's shared ones, so recovering a
     map an export's tower refusal hid costs no second parse (#1697).
     """
-    manifest = inventory(source)
-    full_parts = manifest['parts']
+    full_manifest = inventory(source)
     if object_ids is not None:
         object_ids = {str(o) for o in object_ids}
-        manifest = dict(manifest, parts=[p for p in full_parts if str(p['object_id']) in object_ids])
-        if not manifest['parts']:
-            raise RuntimeError('object subset selects no source parts')
+        manifest = _narrow_manifest_for_objects(full_manifest, object_ids)
+    else:
+        manifest = full_manifest
     if decisions.get('source_sha256') != manifest['source_sha256'] or decisions.get('mode') != 'per_part':
         raise RuntimeError('multicolor geometry requires exact-source per_part decisions')
     with zipfile.ZipFile(source) as _archive:
@@ -345,7 +382,7 @@ def selection_tool_map(source, decisions, object_ids=None):
     if schema not in (None, 'part_slots_v1'):
         raise RuntimeError('unknown color decision schema')
     planner = source_colors.canonical_prompts if schema == 'part_slots_v1' else source_colors.prompts
-    _validate_subset_choices(choices, manifest, full_parts, planner, object_ids)
+    _validate_subset_choices(choices, manifest, full_manifest, planner, object_ids)
     mapping, _slots, _paint_table, _base_state = _tool_mapping(source, manifest, choices, painted, False)
     return mapping
 
@@ -401,13 +438,13 @@ def export_color_geometry(source, target, decisions, item_shifts=None, object_id
     measure = target is None
     if ranges_carried and not measure:
         raise RuntimeError('only a measure-only export may leave height ranges to its caller')
-    manifest = inventory(source)
-    full_parts = manifest['parts']
+    full_manifest = inventory(source)
+    full_parts = full_manifest['parts']
     if object_ids is not None:
         object_ids = {str(o) for o in object_ids}
-        manifest = dict(manifest, parts=[p for p in full_parts if str(p['object_id']) in object_ids])
-        if not manifest['parts']:
-            raise RuntimeError('object subset selects no source parts')
+        manifest = _narrow_manifest_for_objects(full_manifest, object_ids)
+    else:
+        manifest = full_manifest
     scale = float(scale) if scale is not None else 1.0
     if not scale > 0:
         raise RuntimeError('painted export scale must be greater than 0')
@@ -436,7 +473,7 @@ def export_color_geometry(source, target, decisions, item_shifts=None, object_id
     if schema not in (None, 'part_slots_v1'):
         raise RuntimeError('unknown color decision schema')
     planner = source_colors.canonical_prompts if schema == 'part_slots_v1' else source_colors.prompts
-    _validate_subset_choices(choices, manifest, full_parts, planner, object_ids)
+    _validate_subset_choices(choices, manifest, full_manifest, planner, object_ids)
     # Parts and their source palette rows are distinct UI decisions, but a part
     # cannot silently disagree with the palette assignment it refers to.
     mapping, slots, paint_table, base_state = _tool_mapping(source, manifest, choices, painted,
