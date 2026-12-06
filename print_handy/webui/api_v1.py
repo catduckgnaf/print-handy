@@ -36,6 +36,12 @@ def publish(topic: str) -> int:
         return current
 
 
+def current_seq() -> int:
+    """The newest event seq. A page passes it as ``since`` so only later events count."""
+    with _lock:
+        return _seq
+
+
 def reset_for_tests() -> None:
     global _seq
     with _lock:
@@ -44,7 +50,10 @@ def reset_for_tests() -> None:
 
 
 def _since(header, query):
-    raw = query if query not in (None, "") else header
+    """The event cursor. ``Last-Event-ID`` wins: a browser sends it on each
+    reconnect, newer than the ``since`` the page was first rendered with,
+    so frames already delivered are not sent again."""
+    raw = header if header not in (None, "") else query
     if raw in (None, ""):
         return None
     try:

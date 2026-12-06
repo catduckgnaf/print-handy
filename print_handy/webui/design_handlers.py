@@ -312,13 +312,16 @@ def design_route(handler, rest):
                 from ..core import design as design_core
                 session = design_core.load_session(
                     designs_module.designs_root(data), segments[0])
-            except Exception:
+            except Exception:  # an unreadable session is refused below, never shown
+                log.warning("design preview refused: session %s unreadable",
+                            segments[0], exc_info=True)
                 session = None
             scope = ""
             if handler._web_chat_enabled():
                 try:
                     scope = handler._chat_view(issue=False).scope
-                except Exception:
+                except Exception:  # no chat scope sees only non-web design previews
+                    log.warning("design preview: web chat scope unavailable", exc_info=True)
                     scope = ""
             if not designs_module.turn_preview_allowed(session, scope):
                 handler._json(404, {"ok": False, "reason": "no such design file"})

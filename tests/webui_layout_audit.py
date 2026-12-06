@@ -34,6 +34,9 @@ NON_PAGE_PATTERNS = {
     "/sliced/*": "plate attachment (the page is /sliced)",
     "/settings-report/*": "JSON download", "/editable-export/*": "binary/config download",
     "/slice-result/*": "JSON API", "/u1-feasibility/*": "JSON API",
+    "/api/v1/*": "versioned JSON API", "/api/v1/events": "server-sent event stream",
+    "/chat/live": "chat transcript HTML fragment for the in-place poll",
+    "/data/restock.csv": "CSV download",
     "*": "catch-all not-found response",
 }
 

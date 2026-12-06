@@ -312,10 +312,13 @@ class SlicingWriteTests(unittest.TestCase):
 
     def test_the_slicing_group_names_its_file_only_settings(self):
         note = GROUP_FILE_ONLY_NOTES["slicing"]
-        for name in ("[material_temps]", "[material_tuning]", "[nozzle_temp_offsets]",
-                     "[cold_pull]", "flush_multiplier", "[zmod] plugins"):
+        # #1764: page help names the tables in plain words, without the
+        # settings-file [section] brackets.
+        for name in ("material_temps", "material_tuning", "nozzle_temp_offsets",
+                     "cold_pull", "flush_multiplier", "zmod plugins"):
             with self.subTest(name=name):
                 self.assertIn(name, note)
+        self.assertNotIn("[", note)
         self.assertIsNone(field_by_id("purge.flush_multiplier"))
         self.assertIsNone(field_by_id("zmod.plugins"))
 

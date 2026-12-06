@@ -523,8 +523,8 @@ def _prune_backups(target):
     for old in backups[:-BACKUP_KEEP]:
         try:
             old.unlink()
-        except OSError:
-            pass
+        except OSError as exc:  # an old backup that cannot go stays; the save still counts
+            log.warning("could not remove old settings backup %s: %s", old.name, exc)
 
 
 # ------------------------------------------------------- the printer's name

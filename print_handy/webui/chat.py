@@ -44,7 +44,7 @@ POLL_SCRIPT = (
     "if(!s.pending){return;}"
     "wait=Math.min(wait*1.5," + str(POLL_SLOW_MS) + ");setTimeout(tick,wait);})"
     ".catch(function(){setTimeout(tick," + str(POLL_SLOW_MS) + ");});}"
-    "try{var es=new EventSource('/api/v1/events?since='+seq);"
+    "try{var es=new EventSource('/api/v1/events?since=__EVSEQ__');"
     "es.addEventListener('chat',function(){tick();});"
     "es.addEventListener('resync',function(){pull();});}catch(e){}"
     "setTimeout(tick,wait);})();</script>")
@@ -54,7 +54,9 @@ def poll_script(seq, state_path="/chat/state"):
     """The in-place transcript poll. ``state_path`` is kept for callers
     that still pass it; the chat fragment is always ``/chat/live``."""
     del state_path
-    return POLL_SCRIPT.replace("__SEQ__", str(int(seq)))
+    from .api_v1 import current_seq
+    return (POLL_SCRIPT.replace("__SEQ__", str(int(seq)))
+            .replace("__EVSEQ__", str(int(current_seq()))))
 
 
 def _open_prompts(service):

@@ -124,11 +124,11 @@ def restock_post(handler, form):
     if not material or action not in {"ordered", "clear", "pin"}:
         handler._redirect("/data")
         return
+    from ..core.filament_forecast import group_key
     data = handler.server.settings_data
     current = {}
     for row in data_module.load_restock_orders(data):
-        if (str(row.get("material") or "").upper(), str(row.get("color") or "")) == (
-                material.upper(), color):
+        if group_key(row.get("material"), row.get("color")) == group_key(material, color):
             current = row
             break
     now = datetime.now(timezone.utc).isoformat()

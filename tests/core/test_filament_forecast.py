@@ -137,3 +137,39 @@ def test_copy_and_csv_match_the_rows():
     assert stock["rows"][0]["price_source"] in text
     assert table.splitlines()[1].startswith("PLA,Black,")
     assert "partial" in table or "complete" in table
+
+
+def test_record_color_case_and_spacing_do_not_split_a_group():
+    records = [_record(1, 300, color="black "), _record(2, 300, color="BLACK")]
+    rows = ff.forecast(records, [_spool(600, color="Black")], now=NOW, low_days=14)
+    assert len(rows) == 1
+    assert rows[0]["color"] == "Black"
+    assert rows[0]["used_30_g"] == 600
+    assert rows[0]["days_left"] == 30.0
+
+
+def test_a_record_that_names_its_spool_counts_under_that_spool():
+    record = dict(_record(1, 300, color="Jet"), spoolman_spool_id=1)
+    rows = ff.forecast([record], [_spool(600, color="Black")], now=NOW, low_days=14)
+    assert [(row["material"], row["color"]) for row in rows] == [("PLA", "Black")]
+    assert rows[0]["used_30_g"] == 300
+
+
+def test_an_order_matches_its_row_whatever_the_color_case():
+    rows = ff.forecast([_record(1, 900)], [_spool(100)], now=NOW, low_days=14)
+    stock = ff.restock(rows, now=NOW, workspace=WorkspaceCost(), orders=[{
+        "material": "pla", "color": "black", "ordered_at": (NOW - timedelta(days=1)).isoformat()}])
+    assert len(stock["rows"]) == 1
+    assert stock["rows"][0]["ordered"] is True and stock["rows"][0]["low"] is False
+
+
+def test_csv_never_hands_a_spreadsheet_a_formula():
+    payload = {"rows": [{"material": "=HYPERLINK(\"http://x\")", "color": "+1", "on_hand_g": 5.0,
+                         "suggest_g": 10.0, "price_per_kg": None, "price_source": "@sum",
+                         "line_total": None, "purchase_url": ""}],
+               "total": None, "total_label": "partial"}
+    import csv
+    import io
+    row = list(csv.reader(io.StringIO(ff.csv_text(payload))))[1]
+    assert row[0].startswith("'=HYPERLINK")
+    assert row[1] == "'+1" and row[5] == "'@sum"

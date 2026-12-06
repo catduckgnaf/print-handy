@@ -121,8 +121,11 @@ def test_running_low_renders_the_same_numbers_and_an_empty_state():
 def test_workflow_and_designs_poll_follows_events_and_still_reloads():
     from print_handy.webui.page_poll import reload_poll_script
 
-    script = reload_poll_script(3, "/workflow/state")
-    assert "EventSource('/api/v1/events?since='+seq)" in script
+    script = reload_poll_script(3, "/workflow/state", event_seq=41)
+    # The stream has its own seq: the page subscribes from the stream's
+    # seq at render time, not the transcript seq (see the reload-loop
+    # regression test below).
+    assert "EventSource('/api/v1/events?since=41')" in script
     assert "location.reload" in script
     assert "fetch('/workflow/state'" in script
 
@@ -240,3 +243,41 @@ def test_new_chat_switches_conversation(tmp_path):
         assert any("webui_chat_conv=" in value for value in cookies)
     finally:
         srv.shutdown()
+
+
+def _subscribed_since(script):
+    import re
+    match = re.search(r"EventSource\('/api/v1/events\?since=(\d+)'\)", script)
+    assert match, "the page must subscribe from a fixed event seq"
+    return match.group(1)
+
+
+def test_a_poll_page_does_not_replay_events_from_before_it_was_rendered():
+    """A pending workflow page reloaded on every load: it subscribed with the
+    transcript seq, so earlier stream events replayed as a fresh 'chat'."""
+    from print_handy.webui import api_v1, chat
+    from print_handy.webui.page_poll import reload_poll_script
+
+    api_v1.reset_for_tests()
+    for _ in range(5):
+        api_v1.publish("chat")
+    for script in (reload_poll_script(1, "/workflow/state"), chat.poll_script(1)):
+        body = api_v1.frames(since=_subscribed_since(script))
+        assert "event: chat" not in body and "event: resync" not in body
+    api_v1.publish("chat")
+    later = api_v1.frames(since=_subscribed_since(reload_poll_script(1, "/workflow/state")))
+    assert "event: chat" not in later  # rendered after the sixth event
+    assert "event: chat" in api_v1.frames(since="5")
+    api_v1.reset_for_tests()
+
+
+def test_a_reconnect_resumes_from_last_event_id_not_the_first_since():
+    from print_handy.webui import api_v1
+
+    api_v1.reset_for_tests()
+    for _ in range(3):
+        api_v1.publish("chat")
+    resumed = api_v1.frames(since="0", header_since="3")
+    assert "event: chat" not in resumed
+    assert resumed.endswith(": heartbeat\n\n")
+    api_v1.reset_for_tests()

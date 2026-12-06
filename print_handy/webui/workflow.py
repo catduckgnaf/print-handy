@@ -39,7 +39,6 @@ import re
 from pathlib import Path
 
 from .. import settings
-from . import chat as chat_module
 from . import page_poll
 from . import shell, sliced, transcript
 

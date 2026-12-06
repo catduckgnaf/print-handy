@@ -16,12 +16,21 @@ RELOAD_SCRIPT = (
     "wait=Math.min(wait*1.5," + str(POLL_SLOW_MS) + ");setTimeout(tick,wait);})"
     ".catch(function(){setTimeout(tick," + str(POLL_SLOW_MS) + ");});}"
     "function reload(){location.reload();}"
-    "try{var es=new EventSource('/api/v1/events?since='+seq);"
+    "try{var es=new EventSource('/api/v1/events?since=__EVSEQ__');"
     "es.addEventListener('chat',reload);es.addEventListener('update',reload);"
     "es.addEventListener('resync',reload);}catch(e){}"
     "setTimeout(tick,wait);})();</script>")
 
 
-def reload_poll_script(seq, state_path):
-    """Reload the page when ``state_path`` reports a new seq or a finished turn."""
-    return RELOAD_SCRIPT.replace("__STATE__", state_path).replace("__SEQ__", str(int(seq)))
+def reload_poll_script(seq, state_path, event_seq=None):
+    """Reload the page when ``state_path`` reports a new seq or a finished turn.
+
+    ``seq`` is the transcript's seq. The event stream has its own counter,
+    so it starts from ``event_seq`` (the stream's seq when the page was
+    built): only an event after this page was rendered reloads it.
+    """
+    if event_seq is None:
+        from .api_v1 import current_seq
+        event_seq = current_seq()
+    return (RELOAD_SCRIPT.replace("__STATE__", state_path)
+            .replace("__SEQ__", str(int(seq))).replace("__EVSEQ__", str(int(event_seq))))

@@ -354,12 +354,13 @@ def load_restock_orders(data):
 def save_restock_order(data, order):
     """Insert or replace one material/color order and return the list."""
     import json
+    from ..core.filament_forecast import group_key
     path = _orders_path(data)
     if path is None:
         return []
+    key = group_key(order.get("material"), order.get("color"))
     orders = [row for row in load_restock_orders(data)
-              if (str(row.get("material")).upper(), str(row.get("color")))
-              != (str(order.get("material")).upper(), str(order.get("color")))]
+              if group_key(row.get("material"), row.get("color")) != key]
     orders.append(order)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"orders": orders}, indent=1) + "\n", encoding="utf-8")
@@ -380,7 +381,8 @@ def _forecast_block(data, records):
         from ..core import spoolman_client
         spools = spoolman_client.list_spools(
             base_url=base, timeout=SPOOLMAN_TIMEOUT_S, allow_archived=True)
-    except Exception:
+    except Exception as exc:  # an unreachable Spoolman is a state, never a broken page
+        logger.warning("filament forecast skipped, Spoolman unreachable: %s", exc)
         off = dict(empty)
         off["state"] = "unreachable"
         return off

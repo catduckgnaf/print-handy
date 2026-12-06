@@ -54,9 +54,19 @@ def _filament(spool):
 
 
 def _key(material, color):
+    """(MATERIAL, color) for grouping. Color case and spacing do not split a group."""
     material = str(material or "").strip().upper() or "UNKNOWN"
-    color = str(color or "").strip() or "unknown"
+    color = " ".join(str(color or "").split()).casefold() or "unknown"
     return material, color
+
+
+def group_key(material, color):
+    """The (material, color) key a forecast row and a restock order share."""
+    return _key(material, color)
+
+
+def _shown_color(color):
+    return " ".join(str(color or "").split()) or "unknown"
 
 
 def spool_key(spool):
@@ -84,8 +94,13 @@ def purchase_link(spool):
     return match.group(1).rstrip(".,)")
 
 
-def _record_lines(record):
-    """(material, color, grams) for one print. A breakdown wins over the total."""
+def _record_lines(record, spool_keys=None):
+    """(material, color, grams) for one print. A breakdown wins over the total.
+
+    A one-filament print that names its Spoolman spool is counted under
+    that spool's material and color, so a record's own color spelling
+    cannot split it from the spool it drew from.
+    """
     status = str(record.get("status") or "").strip().lower()
     if status not in _USE_STATUSES:
         return []
@@ -108,11 +123,12 @@ def _record_lines(record):
     grams = _num(record.get("filament_used_g"))
     if grams is None or grams < 0:
         return []
-    material, color = _key(record.get("filament_material"), record.get("filament_color"))
+    known = (spool_keys or {}).get(str(record.get("spoolman_spool_id") or ""))
+    material, color = known or _key(record.get("filament_material"), record.get("filament_color"))
     return [(started, material, color, grams)]
 
 
-def _use(records, now):
+def _use(records, now, spool_keys=None):
     """Grams used in the last 30 and 90 days, per material and color."""
     used = {}
     start_30 = now - timedelta(days=30)
@@ -120,7 +136,7 @@ def _use(records, now):
     for record in records or []:
         if not isinstance(record, dict):
             continue
-        for started, material, color, grams in _record_lines(record):
+        for started, material, color, grams in _record_lines(record, spool_keys):
             if started > now or started < start_90:
                 continue
             bucket = used.setdefault((material, color), {"g30": 0.0, "g90": 0.0})
@@ -142,12 +158,18 @@ def forecast(records, spools, *, now, low_days=LOW_DAYS_DEFAULT):
     now = now.astimezone(timezone.utc)
     low_days = int(low_days)
     groups = {}
+    spool_keys = {}
+    for spool in spools or []:
+        if isinstance(spool, dict) and spool.get("id") is not None:
+            spool_keys[str(spool["id"])] = spool_key(spool)
     for spool in spools or []:
         if not isinstance(spool, dict) or spool.get("archived"):
             continue
         key = spool_key(spool)
+        filament = _filament(spool)
         row = groups.setdefault(key, {
-            "material": key[0], "color": key[1],
+            "material": key[0],
+            "color": _shown_color(filament.get("name") or filament.get("color_hex")),
             "on_hand_g": 0.0, "known_spools": 0, "unknown_spools": 0,
             "sealed_g": 0.0, "sealed_spools": 0, "open_g": 0.0,
             "spools": [],
@@ -165,9 +187,9 @@ def forecast(records, spools, *, now, low_days=LOW_DAYS_DEFAULT):
             row["sealed_spools"] += 1
         else:
             row["open_g"] += weight
-    for key, bucket in _use(records, now).items():
+    for key, bucket in _use(records, now, spool_keys).items():
         groups.setdefault(key, {
-            "material": key[0], "color": key[1],
+            "material": key[0], "color": _record_color(records, key),
             "on_hand_g": 0.0, "known_spools": 0, "unknown_spools": 0,
             "sealed_g": 0.0, "sealed_spools": 0, "open_g": 0.0,
             "spools": [],
@@ -222,6 +244,33 @@ def forecast(records, spools, *, now, low_days=LOW_DAYS_DEFAULT):
             "_spools": row["spools"],
         })
     return rows
+
+
+def _record_color(records, key):
+    """How the records spell a color that no spool names, for display."""
+    for record in records or []:
+        if not isinstance(record, dict):
+            continue
+        for row in record.get("filaments") or [record]:
+            if not isinstance(row, dict):
+                continue
+            color = (record.get("filament_color") if row is record
+                     else row.get("color") or row.get("filament_color"))
+            material = (record.get("filament_material") if row is record
+                        else row.get("material") or row.get("filament_material"))
+            if _key(material, color) == key:
+                return _shown_color(color)
+    return key[1]
+
+
+_CSV_FORMULA = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_cell(value):
+    """A spreadsheet never runs a cell as a formula (names come from Spoolman)."""
+    if isinstance(value, str) and value.startswith(_CSV_FORMULA):
+        return "'" + value
+    return value
 
 
 def _priced(spools, workspace):
@@ -340,7 +389,8 @@ def restock(rows, *, now, days_on_hand=DAYS_ON_HAND_DEFAULT, workspace=None, ord
             continue
         partial = True
         out.append({
-            "material": key[0], "color": key[1], "on_hand_g": None, "sealed_g": 0,
+            "material": key[0], "color": _shown_color(order.get("color")),
+            "on_hand_g": None, "sealed_g": 0,
             "suggest_g": None, "suggest_reason": "pinned, with no spool or history yet",
             "days_left": None, "low": False,
             "ordered": order_active(order, now), "pinned": True,
@@ -382,12 +432,12 @@ def csv_text(restock_payload):
     writer.writerow(["material", "color", "on_hand_g", "suggest_g", "price_per_kg",
                      "price_source", "line_total", "purchase_url", "ordered", "pinned"])
     for row in restock_payload.get("rows") or []:
-        writer.writerow([
+        writer.writerow([_csv_cell(cell) for cell in (
             row.get("material"), row.get("color"), row.get("on_hand_g"),
             row.get("suggest_g"), row.get("price_per_kg"), row.get("price_source"),
             row.get("line_total"), row.get("purchase_url") or "",
             "yes" if row.get("ordered") else "", "yes" if row.get("pinned") else "",
-        ])
+        )])
     total = restock_payload.get("total")
     writer.writerow(["total", restock_payload.get("total_label") or "", "", "", "", "",
                      "" if total is None else total, "", "", ""])

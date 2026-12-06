@@ -407,8 +407,8 @@ class WebChatService:
         try:
             from ..webui.api_v1 import publish
             publish("chat")
-        except Exception:
-            pass
+        except Exception:  # a stream hiccup never loses the saved message
+            logger.warning("web chat could not publish a chat event", exc_info=True)
         if scope and design_thread_of(scope):
             self._threads.record(scope, row)
 

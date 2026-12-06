@@ -464,7 +464,8 @@ def render_config_page(field_values, *, data, form_token, errors=None,
     parts.insert(0, '<div class="config-layout">')
     parts.insert(1, '<label class="field" for="field-search">Search settings '
                  '<input id="field-search" type="search" autocomplete="off"></label>'
-                 '<nav class="pills config-tabs" aria-label="Settings sections">'
+                 '<nav class="pills config-tabs" data-horizontal-scroll="1" '
+                 'aria-label="Settings sections">'
                  + "".join(
                      f'<a href="/config?section={quote(name, safe="")}" '
                      f'data-section="{_esc(name)}"'
