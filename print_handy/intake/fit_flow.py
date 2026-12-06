@@ -690,6 +690,13 @@ def _fit_state(state, job):
     if printer_id != settings.default_printer_id():
         volume = settings.view_for(printer_id)['printer']
         fit['bed_mm'] = [float(v) for v in volume['bed_mm'][:2]]
-        if volume.get('max_print_height_mm') is not None:
-            fit['max_print_height_mm'] = float(volume['max_print_height_mm'])
+        # Settings validation requires a positive height for every printer
+        # (settings._positive), so the view always has one. Read it
+        # unconditionally: a missing or empty height fails by name here
+        # instead of letting the probe fall back to the default printer's
+        # height (copied state or MAX_HEIGHT_MM).
+        height = volume.get('max_print_height_mm')
+        if height is None:
+            raise settings.SettingsError(f'printer {printer_id!r} has no max_print_height_mm')
+        fit['max_print_height_mm'] = float(height)
     return fit

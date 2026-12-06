@@ -173,6 +173,32 @@ def test_intake_fit_state_names_the_job_printer_model(monkeypatch):
         intake_fit_flow._fit_state(state, {'printer_id': 'gone'})
 
 
+def test_intake_fit_state_never_inherits_the_default_height(monkeypatch):
+    # A second printer with no height must not be fit-checked against the
+    # default printer's height (left in the copied state, or the probes'
+    # MAX_HEIGHT_MM fallback). Validation requires a height, so a missing
+    # one is a configuration error named here, not a silent default.
+    from print_handy.core import prepared_intake as pi
+    from print_handy.intake import fit_flow as intake_fit_flow
+    monkeypatch.setattr(pi.settings, 'by_id', lambda printer_id, data=None: {'id': printer_id, 'model': 'other-fixture'})
+    monkeypatch.setattr(pi.settings, 'default_printer_id', lambda data=None: 'first')
+    monkeypatch.setattr(pi.settings, 'view_for', lambda printer_id, data=None: {
+        'printer': {'bed_mm': [270, 270], 'max_print_height_mm': None}})
+    state = {'bed_mm': [220, 220], 'max_print_height_mm': 220}
+    with pytest.raises(pi.settings.SettingsError, match='second.*max_print_height_mm'):
+        intake_fit_flow._fit_state(state, {'printer_id': 'second'})
+    assert state['max_print_height_mm'] == 220  # the stored state is untouched
+
+
+def test_every_printer_view_carries_its_own_height():
+    # The guarantee the fit probes rely on: every registered model's
+    # defaults name a positive build height.
+    from print_handy import printers
+    for key, model in printers.MODELS.items():
+        height = model.defaults().get('printer', {}).get('max_print_height_mm')
+        assert height is not None and float(height) > 0, key
+
+
 def test_intake_fit_state_keeps_the_default_printers_own_geometry(monkeypatch):
     from print_handy.core import prepared_intake as pi
     from print_handy.intake import fit_flow as intake_fit_flow
