@@ -236,6 +236,19 @@ button.secondary, .button.secondary {
   background: var(--color-surface); color: var(--color-ink); border-color: var(--color-line);
 }
 button.accent, .button.accent { background: var(--color-accent); color: var(--color-accent-ink); }
+button.danger, .button.danger {
+  background: var(--color-bad-bg); color: var(--color-bad); border-color: var(--color-bad);
+}
+.control { box-sizing: border-box; }
+details.disclosure {
+  border: 1px solid var(--color-line); border-radius: var(--radius-card);
+  padding: var(--space-3) var(--space-4); margin: var(--space-3) 0;
+  background: var(--color-surface);
+}
+details.disclosure > summary {
+  cursor: pointer; font-weight: 600; list-style-position: inside;
+}
+details.disclosure[open] > summary { margin-bottom: var(--space-3); }
 button:disabled { opacity: 0.55; cursor: default; }
 .error { color: var(--color-bad); }
 .chat-log { list-style: none; margin: 1rem 0; padding: 0; display: grid; gap: 0.75rem; }
@@ -449,6 +462,7 @@ img { max-width: 100%; }
     box-sizing: border-box;
   }
   .slot-link, summary { min-height: 2.75rem; box-sizing: border-box; }
+  details.disclosure > summary { min-height: 2.75rem; display: flex; align-items: center; }
   .printer-layout { display: grid; grid-template-columns: minmax(0, 1fr); }
   .printer-settings-col p { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
   .printer-settings-col p .button { display: inline-flex; margin: 0; }
@@ -853,6 +867,57 @@ def render_kv_table(rows, *, table_class="", caption="", scroll=False, wrap_clas
     )
 
 
+
+def render_button(label, *, kind="primary", type="submit", href=None, attrs=""):
+    """Shared button or action-link hierarchy: primary, secondary, accent, or danger."""
+    classes = []
+    if href is not None:
+        classes.append("button")
+    if kind in ("secondary", "accent", "danger"):
+        classes.append(kind)
+    merged = _merge_attr_class(attrs, " ".join(classes))
+    if href is not None:
+        return (
+            f'<a href="{_esc(href)}"{merged} data-component="button">'
+            f"{_esc(label)}</a>"
+        )
+    return (
+        f'<button type="{_esc(type)}"{merged} data-component="button">'
+        f"{_esc(label)}</button>"
+    )
+
+
+def render_field(label_html, control_html, *, help_text="", error_text="", extra_html="",
+                 label_for=None, field_id=None, attrs=""):
+    """Shared field wrapper with label, control, error/extra notes, and help text."""
+    merged = _merge_attr_class(attrs, "field")
+    id_attr = f' id="{_esc(field_id)}"' if field_id else ""
+    for_attr = f' for="{_esc(label_for)}"' if label_for else ""
+    parts = [
+        f'<div{merged}{id_attr} data-component="field">',
+        f"<label{for_attr}>{label_html}</label> " if label_for else f"<label>{label_html}</label> ",
+        control_html,
+    ]
+    if error_text:
+        parts.append(f'<p class="error">{_esc(error_text)}</p>')
+    if extra_html:
+        parts.append(extra_html)
+    if help_text:
+        parts.append(f'<p class="help">{_esc(help_text)}</p>')
+    parts.append("</div>")
+    return "".join(parts)
+
+
+def render_disclosure(summary, body_html, *, open=False, attrs=""):
+    """Shared styled disclosure component (`<details class="disclosure">`)."""
+    merged = _merge_attr_class(attrs, "disclosure")
+    open_attr = " open" if open else ""
+    return (
+        f'<details{merged} data-component="disclosure"{open_attr}>'
+        f"<summary>{_esc(summary)}</summary>"
+        f'<div class="disclosure-body">{body_html}</div></details>'
+    )
+
 def page(title, body, *, path="", theme=DEFAULT_THEME, chrome=True, heading=None,
          eyebrow="", banner="", nav=None, head_extra=""):
     """One full HTML document in the shared shell.
@@ -914,5 +979,6 @@ def page(title, body, *, path="", theme=DEFAULT_THEME, chrome=True, heading=None
 __all__ = [
     "CSS", "DEFAULT_THEME", "ICON_HEAD_TAGS", "NAV", "NAV_GROUPS", "PWA_HEAD_TAGS",
     "PWA_SCRIPT", "SUBMIT_SCRIPT",
-    "page", "render_kv_table", "render_table",
+    "page", "render_button", "render_disclosure", "render_field",
+    "render_kv_table", "render_table",
 ]

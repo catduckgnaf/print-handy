@@ -215,23 +215,27 @@ def _field_row(field_value, *, data, errors, submitted, reveal=None):
             return _hidden_inputs(field, _current(field, field_value, submitted))
     disabled = field_value.overridden
     badge = PROVENANCE_LABELS.get(field_value.provenance, field_value.provenance)
-    parts = [f'<div class="field" id="row-{_esc(field.id)}">',
-             f'<label for="f-{_esc(field.id)}">{_esc(field.label)} '
-             f'<span class="badge{" warn" if disabled else ""}">'
-             f'{"Locked: " if disabled else ""}{_esc(badge)}</span></label> ',
-             _control(field, _current(field, field_value, submitted),
-                      data=data, disabled=disabled)]
-    error = (errors or {}).get(field.id)
-    if error:
-        parts.append(f'<p class="error">{_esc(error)}</p>')
-    if disabled:
-        parts.append('<p class="note">Overridden by the environment '
-                     f'(PRINT_HANDY__{field.section.upper()}__{field.key.upper()}): change or unset that variable instead — this field '
-                     'is not written to the settings file.</p>')
-    if field.help:
-        parts.append(f'<p class="help">{_esc(field.help)}</p>')
-    parts.append('</div>')
-    return "".join(parts)
+    label_html = (
+        f'{_esc(field.label)} '
+        f'<span class="badge{" warn" if disabled else ""}">'
+        f'{"Locked: " if disabled else ""}{_esc(badge)}</span>'
+    )
+    extra_html = (
+        '<p class="note">Overridden by the environment '
+        f'(PRINT_HANDY__{field.section.upper()}__{field.key.upper()}): change or unset that variable instead — this field '
+        'is not written to the settings file.</p>'
+        if disabled else ""
+    )
+    return shell.render_field(
+        label_html,
+        _control(field, _current(field, field_value, submitted),
+                 data=data, disabled=disabled),
+        help_text=field.help or "",
+        error_text=(errors or {}).get(field.id) or "",
+        extra_html=extra_html,
+        label_for=f"f-{field.id}",
+        field_id=f"row-{field.id}",
+    )
 
 
 def _page(title, body, *, theme=shell.DEFAULT_THEME, path="", chrome=True):
@@ -498,23 +502,31 @@ def render_config_page(field_values, *, data, form_token, errors=None,
             # sanitized before it is served — no tokens, keys or
             # passwords. A plain download link, not a form field: it
             # changes no setting.
-            parts.append(
-                '<h3>Diagnostics</h3><p>Download a sanitized diagnostic '
+            parts.append(shell.render_disclosure(
+                "Diagnostics",
+                '<p>Download a sanitized diagnostic '
                 'file to attach to an issue: versions, a redacted '
                 'summary of these settings, the doctor output and a '
                 'bounded log tail. Tokens, keys, passwords, addresses '
                 'and local paths are removed before the file is '
-                'built.</p>'
-                '<p><a class="button" href="/diagnostics/download" '
-                'download>Download diagnostics</a></p>')
+                'built.</p><p>'
+                + shell.render_button(
+                    "Download diagnostics",
+                    kind="secondary",
+                    href="/diagnostics/download",
+                    attrs="download",
+                )
+                + "</p>",
+                open=True,
+            ))
         note = GROUP_FILE_ONLY_NOTES.get(name)
         if note:
             parts.append(f'<p class="file-only-note">{_esc(note)}</p>')
         parts.append("</section>")
     # Without scripts the page cannot autosave, so it keeps the reviewed
     # whole-form save: preview, then confirm.
-    parts.append('<noscript><p><button type="submit">Review and save changes</button>'
-                 '</p></noscript></form>')
+    parts.append('<noscript><p>' + shell.render_button('Review and save changes', kind='accent')
+                 + '</p></noscript></form>')
     # Restart setup lives under Printers only (#1718): the block is
     # rendered once, hidden unless the Printers section is the selected
     # one, and the config script above unhides it only for that section.
@@ -526,7 +538,7 @@ def render_config_page(field_values, *, data, form_token, errors=None,
         '<input type="hidden" name="action" value="restart">'
         '<p>Run the guided setup again from the first step. Nothing is reset: '
         'every step starts from the current settings.</p>'
-        '<button type="submit">Restart setup</button></form></div>')
+        + shell.render_button('Restart setup', kind='secondary') + '</form></div>')
     parts.append(_CONFIG_SCRIPT)
     return _page("configuration", "".join(parts), theme=theme, path="/config")
 
@@ -598,7 +610,7 @@ def render_preview_page(entries, submitted, *, form_token, theme=shell.DEFAULT_T
             f'<label><input type="checkbox" name="{REBIND_FIELD}" '
             f'value="{_esc(move.setting)}"> {_esc(move.confirmation)}</label></p>'
             for move in rebinds),
-        '<p><button type="submit">Save changes</button> '
+        '<p>' + shell.render_button('Save changes', kind='accent') + ' '
         '<a href="/config">Back to the form</a></p></form>',
     ]), theme=theme, path="/config")
 

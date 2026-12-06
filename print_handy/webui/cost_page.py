@@ -178,18 +178,22 @@ def render_cost_page(data, *, theme=shell.DEFAULT_THEME, form=None, result=None,
     advanced_rows = []
     for key, label, kind in FIELDS:
         rows = advanced_rows if key in ADVANCED else basic_rows
-        advanced = " data-advanced" if key in ADVANCED else ""
+        fid = f"cost-{key}"
         if kind == "select":
-            control = (f'<select name="{key}">'
+            control = (f'<select class="control" id="{fid}" name="{key}">'
                        f'<option value="fdm"{" selected" if values[key] != "resin" else ""}>Filament (FDM)</option>'
                        f'<option value="resin"{" selected" if values[key] == "resin" else ""}>Resin (MSLA)</option>'
                        "</select>")
         else:
-            control = (f'<input name="{key}" inputmode="decimal" '
+            control = (f'<input class="control" id="{fid}" name="{key}" inputmode="decimal" '
                        f'value="{_esc(values[key])}">')
-        note = notes.get(key)
-        hint = f'<br><span class="help">{_esc(note)}</span>' if note else ""
-        rows.append(f'<p{advanced}><label>{_esc(label)}<br>{control}</label>{hint}</p>')
+        rows.append(shell.render_field(
+            _esc(label),
+            control,
+            help_text=notes.get(key) or "",
+            label_for=fid,
+            attrs="data-advanced" if key in ADVANCED else "",
+        ))
     presets = "".join(
         f"<li>{_esc(entry['label'])}: {entry['watts']:g} W average "
         f"({_esc(entry['basis'])})</li>"
@@ -207,15 +211,17 @@ def render_cost_page(data, *, theme=shell.DEFAULT_THEME, form=None, result=None,
         "zero. Cost is information only and never blocks a print.</p>"
         f'<form method="post" action="/cost" enctype="multipart/form-data">'
         f'<input type="hidden" name="_csrf" value="{_esc(form_token)}">'
-        '<p><label>Auto-fill from a file<br>'
-        '<input type="file" name="file" accept=".gcode,.gco,.3mf,.txt"></label></p>'
-        '<p><button type="submit">Read file</button></p></form>'
-        f'<form method="post" action="/cost"><input type="hidden" name="_csrf" value="{_esc(form_token)}">'
+        + shell.render_field(
+            "Auto-fill from a file",
+            '<input class="control" id="cost-file" type="file" name="file" accept=".gcode,.gco,.3mf,.txt">',
+            label_for="cost-file",
+        )
+        + '<p>' + shell.render_button("Read file", kind="secondary") + '</p></form>'
+        + f'<form method="post" action="/cost"><input type="hidden" name="_csrf" value="{_esc(form_token)}">'
         + '<p>Defaults are filled in and named under each field; change any of them to price this job differently.</p>'
         + "".join(basic_rows)
-        + f'<details{" open" if advanced_error else ""}><summary>Advanced</summary>'
-        + "".join(advanced_rows) + '</details>'
-        + '<button type="submit" class="accent">Calculate cost</button>'
+        + shell.render_disclosure("Advanced", "".join(advanced_rows), open=advanced_error)
+        + shell.render_button("Calculate cost", kind="accent")
         + '</form>')
     if result is not None:
         cur = _esc(result.currency_code)
