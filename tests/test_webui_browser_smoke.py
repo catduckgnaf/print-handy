@@ -515,7 +515,7 @@ class WebUIBrowserSmokeTests(unittest.TestCase):
 
         self.login()
         printer = settings.default_printer_id(self.httpd.settings_data)
-        self.seed.fake_spoolman.spools[0]["remaining_weight"] = 865.722
+        self.seed.fake_spoolman.spools[20]["remaining_weight"] = 865.722
         route = f"/spools/{printer}"
         for width, height in ((375, 812), (390, 844), (430, 932), (768, 1024)):
             with self.subTest(width=width, height=height):
