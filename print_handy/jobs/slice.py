@@ -853,13 +853,31 @@ def slice_multi_plate(job, job_path, src, manifest, decisions, st, brim_override
                 plain="The requested plate was not found in this 3MF model.",
                 next_step="Prepare the model again and pick an authored plate from the model.",
             )
-        plates = selected
         keep_objects = {str(o) for plate in selected for o in plate['object_ids']}
+        unselected_objects = {
+            str(o) for plate in plates if str(plate['id']) not in wanted for o in plate['object_ids']
+        }
+        shared_objects = sorted(keep_objects & unselected_objects, key=str)
+        if shared_objects:
+            raise SliceRefusal(
+                f"selected plate(s) {','.join(sorted(wanted))} share object(s) {','.join(shared_objects)} with unselected plates; no slicing attempted",
+                plain="That plate shares a model object with another plate in this 3MF, so it cannot be sliced by plate selection alone.",
+                next_step="Slice the full model or separate those plates in your slicer before uploading.",
+            )
+        plates = selected
         manifest = {
             **manifest,
-            'parts': [part for part in manifest['parts'] if str(part['object_id']) in keep_objects],
+            'parts': [
+                part for part in manifest['parts']
+                if (str(part['plate']) in wanted if part.get('plate') is not None
+                    else str(part['object_id']) in keep_objects)
+            ],
             **({'plate_usage': {k: v for k, v in manifest['plate_usage'].items() if str(k) in wanted}}
                if manifest.get('plate_usage') else {}),
+            **({'layer_changes': [
+                row for row in manifest['layer_changes']
+                if row.get('plate') is None or str(row.get('plate')) in wanted
+            ]} if manifest.get('layer_changes') else {}),
         }
     view = _per_part_view(manifest, decisions)
     slots = _part_slots(view, manifest)

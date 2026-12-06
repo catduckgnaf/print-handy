@@ -388,6 +388,29 @@ def _setup_slice_multi_plate_unknown_selected_plate(tmp_path, monkeypatch):
     return lambda: jobs_slice.slice_multi_plate(job, jp, src, manifest, decisions, st, None)
 
 
+def _setup_slice_multi_plate_shared_object_across_plates(tmp_path, monkeypatch):
+    src = tmp_path / "two_slot.3mf"
+    _write_two_slot_3mf(src)
+    st = _base_state()
+    manifest = source_colors.inventory(src)
+    all_oids = sorted({int(p["object_id"]) for p in manifest["parts"]})
+    monkeypatch.setattr(
+        jobs_slice,
+        "plate_manifest",
+        lambda *_a, **_k: {
+            "plates": [
+                {"id": 1, "name": "Plate 1", "status": "planned", "object_ids": all_oids},
+                {"id": 2, "name": "Plate 2", "status": "planned", "object_ids": [all_oids[0]]},
+            ]
+        },
+    )
+    jp = _single_color_job(tmp_path, src, st)
+    job = json.loads(jp.read_text(encoding="utf-8"))
+    job["selected_plates"] = ["1"]
+    decisions = {"schema": "part_slots_v1", "mode": "per_part", "source_sha256": manifest["source_sha256"], "choices": {}}
+    return lambda: jobs_slice.slice_multi_plate(job, jp, src, manifest, decisions, st, None)
+
+
 def _setup_multiplate_multi_tool_implicit_split(tmp_path, monkeypatch):
     cfg = settings.load(local=False, environ={"PRINT_HANDY__PRINTER__MODEL": "flashforge.creator5"})
     monkeypatch.setattr(settings, "current", lambda: cfg)
@@ -707,6 +730,8 @@ SITE_CASES = [
      None, None, "needs color or part choices", False, _setup_slice_multi_plate_requires_choices, False),
     ("slice_multi_plate", "SliceRefusal", "selected plate(s) {} not found in 3MF; no slicing attempted",
      None, None, "requested plate was not found", False, _setup_slice_multi_plate_unknown_selected_plate, False),
+    ("slice_multi_plate", "SliceRefusal", 'selected plate(s) {} share object(s) {} with unselected plates; ',
+     None, None, "shares a model object", False, _setup_slice_multi_plate_shared_object_across_plates, False),
     ("_slice_fitted_assembly", "SliceFailure", "source, decisions or slice recipe changed during slicing; artifa",
      "recipe", None, "saved job or printer settings changed", False, _setup_fitted_assembly_recipe_changed, False),
     ("_slice_painted_plates", "SliceFailure", "source, decisions or slice recipe changed during slicing; artifa",
