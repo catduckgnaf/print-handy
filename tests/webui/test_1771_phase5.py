@@ -102,6 +102,62 @@ def test_unavailable_printer_is_one_row_without_a_ring_or_dash_tiles():
     assert 'href="/printers"' in html
 
 
+_HEALTHY_SNAP = {
+    "version": "0", "host": "h", "ok": True,
+    "printer": {"name": "AD5X", "model": "flashforge.ad5x", "connection": "moonraker"},
+    "bot": {"platform": "discord", "mode": "standalone", "reason": "ok", "heartbeat": {}},
+    "listener": {"required": False, "ok": True, "reason": ""},
+    "spoolman": {"bundled": False, "url": "", "ok": None, "detail": ""},
+    "services": {}, "doctor": [{"label": "settings", "status": "ok", "detail": "fine"}],
+    "components": {"ready": True},
+}
+
+
+def _health_tiles(live_state):
+    def status_for(printer_id):
+        return 200, {"ok": True, "id": printer_id, "name": "Garage", "model": "flashforge.ad5x",
+                     "status": {"state": live_state, "filename": "", "progress": None,
+                                "hotend_c": None, "bed_c": None,
+                                "detail": "no Moonraker URL is configured"}}
+
+    def spools_for(printer_id):
+        return 200, {"ok": True, "id": printer_id, "slots": [], "shelf": [],
+                     "spools": [], "conflicts": []}
+
+    with tempfile.TemporaryDirectory() as tmp:
+        local = Path(tmp) / "local.yaml"
+        local.write_text(f"paths:\n  state_home: {tmp}/hermes\n  records_vault: {tmp}/vault\n")
+        data = settings.load(local=local, environ={})
+        dash = dashboard.build_dashboard(data, status_for=status_for, spools_for=spools_for,
+                                         history=dashboard.TempHistory())
+        page = server.render_status_html(_HEALTHY_SNAP, dashboard=dash)
+    return page.split('<div class="dash-health">', 1)[1].split("</div></div>", 1)[0]
+
+
+def test_health_row_never_says_checks_passed_beside_an_unavailable_printer():
+    """Review on #2025: every printer unavailable, snapshot ok, no doctor failure."""
+    tiles = _health_tiles("unavailable")
+    assert "Printer unavailable" in tiles
+    assert "Checks passed" not in tiles
+
+
+def test_health_row_says_checks_passed_when_the_printer_answers():
+    tiles = _health_tiles("idle")
+    assert "Checks passed" in tiles
+    assert "Printer unavailable" not in tiles
+
+
+def test_unreadable_roster_is_logged_and_not_reported_as_missing(monkeypatch, caplog):
+    def broken(_data):
+        raise ValueError("roster exploded")
+
+    monkeypatch.setattr(status.settings, "printers", broken)
+    with caplog.at_level("WARNING", logger=status.log.name):
+        state = status.printer_address_state({})
+    assert state == {"configured": True, "fix": "/printers#add"}
+    assert "roster exploded" in caplog.text
+
+
 def test_desktop_status_card_is_two_columns():
     desktop = shell.CSS.split("@media (min-width: 64rem)", 1)[1]
     rule = desktop.split(".dash-top", 1)[1].split("}", 1)[0]

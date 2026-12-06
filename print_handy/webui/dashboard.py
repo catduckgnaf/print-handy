@@ -970,7 +970,9 @@ def _health_row(dash, snap):
         tiles.append((f"{fails} checks failing", "#status-advanced"))
     elif not snap.get("ok", True):
         tiles.append(("Needs attention", "#status-advanced"))
-    else:
+    elif not tiles:
+        # "Checks passed" beside an unavailable or not-ready printer tile
+        # would contradict it; the printer tile already says what to fix.
         tiles.append(("Checks passed", "#status-advanced"))
     return ('<div class="dash-health">' + "".join(
         f'<div class="stat"><a href="{_esc(href)}">{_esc(label)}</a></div>'

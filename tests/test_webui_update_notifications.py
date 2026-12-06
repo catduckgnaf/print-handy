@@ -214,7 +214,9 @@ def test_checked_page_names_the_controls_gate_when_off(monkeypatch, tmp_path):
     page, _observed = _page(monkeypatch, tmp_path, controls=False)
     assert "Updates available" in page
     assert "/firmware/update?printer=" not in page
-    assert "controls_enabled" in page
+    # #1770: the gate is named in plain words, not as settings-file syntax.
+    assert "turn on Web UI printer controls in Settings" in page
+    assert "controls_enabled" not in page and "[webui]" not in page
 
 
 # ------------------------------------------------------------------ handlers

@@ -257,7 +257,8 @@ def printer_address_state(data):
     try:
         entries = settings.printers(data)
         default_id = settings.default_printer_id(data)
-    except Exception:
+    except Exception as exc:  # an unreadable roster is not reported as missing
+        log.warning("printer address check skipped, roster unreadable: %s", exc, exc_info=True)
         return {"configured": True, "fix": fix}
     entry = next((row for row in entries if row.get("id") == default_id), None)
     if entry is None and entries:
