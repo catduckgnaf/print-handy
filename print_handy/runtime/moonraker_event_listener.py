@@ -3890,19 +3890,25 @@ def _maintenance_history_totals():
 async def maintenance_reminder_tick(listener):
     """Post due maintenance only when an explicit idle state is known."""
     from . import maintenance
+    from .. import listeners as _listeners
+    # This listener's own printer: each printer keeps its maintenance record
+    # under printers/<id>/ (#334). Without the id every listener read and
+    # wrote the default printer's record, comparing a second printer's hours
+    # against the default printer's maintenance history.
+    owner = {'printer_id': pid} if (pid := _listeners.instance_printer_id()) else {}
     try:
         st = await asyncio.to_thread(print_control.status)
         if st.get('state') != 'standby':
             return
         hours = await asyncio.to_thread(_maintenance_history_totals)
-        state = maintenance.load()
+        state = maintenance.load(**owner)
         message = maintenance.reminder_text(state, hours, idle=True)
         if message:
             signature = message.partition('(')[0]
             if state.get('last_reminder') != signature:
                 if await asyncio.to_thread(post, message):
                     state['last_reminder'] = signature
-                    maintenance.save(state)
+                    maintenance.save(state, **owner)
     except Exception as exc:
         warn(f"maintenance reminder check failed: {exc!r}")
 

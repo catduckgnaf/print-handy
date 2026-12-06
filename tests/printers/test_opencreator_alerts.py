@@ -92,5 +92,5 @@ def test_backup_display_in_readiness_and_job_details(monkeypatch, capsys):
     state = {'moonraker_url': 'http://example.invalid'}
     gates._verify_readiness_adapter(fake, state)
     assert 'runout_lane=laneB' in capsys.readouterr().out
-    monkeypatch.setattr(print_now, '_maintenance_detail_line', lambda: '')
+    monkeypatch.setattr(print_now, '_maintenance_detail_line', lambda *a: '')
     assert 'runout_lane=laneB' in print_now.job_details({}, hardware=state)

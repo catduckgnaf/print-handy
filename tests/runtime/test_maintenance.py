@@ -83,3 +83,61 @@ def test_listener_history_totals_are_hours_not_seconds(monkeypatch):
     state = {"runs": [{"kind": "full", "hours_total": 2.0,
                        "at": datetime.now(timezone.utc).isoformat()}]}
     assert maintenance.reminder_text(state, mel._maintenance_history_totals(), idle=True) is None
+
+
+def test_listener_reminder_reads_and_writes_its_own_printers_record(monkeypatch):
+    # Each listener posts maintenance reminders for its own printer. Before,
+    # maintenance_reminder_tick called load()/save() with no printer, so a
+    # second printer's listener read and wrote the default printer's record.
+    import asyncio
+    from print_handy import listeners
+    from print_handy.runtime import moonraker_event_listener as mel
+
+    calls = []
+    monkeypatch.setattr(listeners, "instance_printer_id", lambda: "snapmaker-u1")
+    monkeypatch.setattr(mel.print_control, "status", lambda: {"state": "standby"})
+    monkeypatch.setattr(mel, "_maintenance_history_totals", lambda: 500.0)
+    monkeypatch.setattr(mel, "post", lambda message: True)
+    monkeypatch.setattr(maintenance, "load", lambda *a, **k: calls.append(("load", k)) or {"runs": []})
+    monkeypatch.setattr(maintenance, "save", lambda state, *a, **k: calls.append(("save", k)))
+    monkeypatch.setattr(maintenance, "reminder_text", lambda state, hours, idle: "Maintenance due (500 h)")
+    asyncio.run(mel.maintenance_reminder_tick(None))
+    assert calls == [("load", {"printer_id": "snapmaker-u1"}), ("save", {"printer_id": "snapmaker-u1"})]
+
+
+def test_listener_reminder_without_a_roster_id_keeps_the_default_record(monkeypatch):
+    import asyncio
+    from print_handy import listeners
+    from print_handy.runtime import moonraker_event_listener as mel
+
+    calls = []
+    monkeypatch.setattr(listeners, "instance_printer_id", lambda: None)
+    monkeypatch.setattr(mel.print_control, "status", lambda: {"state": "standby"})
+    monkeypatch.setattr(mel, "_maintenance_history_totals", lambda: 1.0)
+    monkeypatch.setattr(maintenance, "load", lambda *a, **k: calls.append(k) or {"runs": []})
+    monkeypatch.setattr(maintenance, "reminder_text", lambda state, hours, idle: None)
+    asyncio.run(mel.maintenance_reminder_tick(None))
+    assert calls == [{}]
+
+
+def test_start_post_maintenance_line_reads_the_printing_printers_record(monkeypatch):
+    from print_handy.launch import print_now
+
+    seen = []
+
+    class Maintenance:
+        @staticmethod
+        def load(**kwargs):
+            seen.append(kwargs)
+            return {"runs": []}
+
+    class Control:
+        @staticmethod
+        def _call(path):
+            return {"print_hours": 1.0}
+
+    monkeypatch.setattr(print_now._external, "load",
+                        lambda name: Maintenance if name == "maintenance" else Control)
+    print_now._maintenance_detail_line("snapmaker-u1")
+    print_now._maintenance_detail_line()
+    assert seen == [{"printer_id": "snapmaker-u1"}, {}]

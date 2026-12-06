@@ -790,11 +790,12 @@ def _assign_print_number(job_path, artifact=None):
         return None
 
 
-def _maintenance_detail_line():
+def _maintenance_detail_line(printer_id=None):
+    """The start post's maintenance line, from the printing printer's own record (#334)."""
     try:
         maintenance = _external.load("maintenance")
         _call = _external.load("print_control")._call
-        runs = maintenance.load().get("runs", [])
+        runs = maintenance.load(**({"printer_id": printer_id} if printer_id else {})).get("runs", [])
         hours = None
         try:
             data = _call("status")
@@ -813,7 +814,7 @@ def _maintenance_detail_line():
 
 
 def job_details(out, *, hardware=None, selection=None, settings=None, record_path=None, z_notice=None, live=None,
-                screen_z=None, mesh=None, printer=None, nozzle_mm=None, calibration=True):
+                screen_z=None, mesh=None, printer=None, nozzle_mm=None, calibration=True, printer_id=None):
     """Compact public summary; accounting, telemetry and paths stay in structured records."""
     def u(v): return v if v not in (None, "") else "unknown"
     args = (settings or {}).get("args") or {}
@@ -837,7 +838,7 @@ def job_details(out, *, hardware=None, selection=None, settings=None, record_pat
         *([f"- Temperature material: {u((hardware or {}).get('spool', {}).get('material'))}; source: {u((hardware or {}).get('temperature_resolution', {}).get('source'))}"] if hardware else []),
         *([f"- Calibration: Z offset {z}; {mesh_line(mesh)}"] if calibration else []),
         *([(hardware or {})["opencreator_backup_lanes"]] if (hardware or {}).get("opencreator_backup_lanes") else []),
-        _maintenance_detail_line(),
+        _maintenance_detail_line(printer_id),
     ])
 
 
@@ -3713,7 +3714,8 @@ def _print_now_locked(target, wait_s=25, accept_default_z_offset=False, reprint=
     out["details"]=job_details(out, hardware=st, selection=selection, settings=settings,
                                record_path=record_path, z_notice=z_notice, live=live,
                                screen_z=screen_z, mesh=mesh, printer=st.get("printer") or (None if adapter.multi_slot else adapter.label),
-                               nozzle_mm=(st.get("nozzle") or {}).get("diameter_mm"), calibration=adapter.has_native_screen)
+                               nozzle_mm=(st.get("nozzle") or {}).get("diameter_mm"), calibration=adapter.has_native_screen,
+                               printer_id=_recorded_printer_id(job))
     print("PRINT STARTED " + json.dumps(out))
     print(out["details"])
     clock_note = launch_state.clock_warning(launch_state.printer_clock_skew(st.get("moonraker_url")))
