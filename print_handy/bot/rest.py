@@ -163,7 +163,12 @@ def discord_chunks(text, limit=LIMIT):
     first. Local your way.") under the error. ``[code](<url>)`` keeps the
     masked link and suppresses its preview; other platforms never see it.
     """
-    return chunks(_DOCS_LINK.sub(r"](<\1>)", str(text or "")), limit)
+    return chunks(quiet_docs_links(text), limit)
+
+
+def quiet_docs_links(text):
+    """``text`` with masked links to the Print Handy docs site in Discord's no-preview form."""
+    return _DOCS_LINK.sub(r"](<\1>)", str(text or ""))
 
 
 def chunks(text, limit=LIMIT):

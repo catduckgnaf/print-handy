@@ -157,7 +157,7 @@ class StandaloneAdapter(BasePlatformAdapter):
         try:
             channel = await self._channel(chat_id, metadata)
             await channel.get_partial_message(int(message_id)).edit(
-                content=str(content)[:rest.LIMIT])
+                content=rest.quiet_docs_links(content)[:rest.LIMIT])
         except Exception as exc:
             logger.info("Discord edit failed: %r", exc)
             return SendResult(False, error=str(exc))
@@ -265,7 +265,7 @@ class StandaloneAdapter(BasePlatformAdapter):
         message = (row or {}).get("message")
         if message is None:
             return False
-        text = str(question)[:rest.LIMIT]
+        text = rest.quiet_docs_links(question)[:rest.LIMIT]
         try:
             await message.edit(content=text)
         except Exception as exc:

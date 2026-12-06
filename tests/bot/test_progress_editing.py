@@ -125,6 +125,45 @@ def test_discord_edit_message_edits_the_partial_message():
     assert channel.message.edits == [{"content": "Still slicing (30 s)."}]
 
 
+def test_discord_edits_quiet_the_diagnostics_reference_link():
+    # An edited Discord message (progress update or standing prompt) that
+    # gains a failure Reference link must not unfurl the docs preview card.
+    from print_handy import diagnostics
+
+    class FakeMessage:
+        def __init__(self):
+            self.edits = []
+
+        async def edit(self, **kwargs):
+            self.edits.append(kwargs)
+
+    class FakeChannel:
+        id = 123
+        message = FakeMessage()
+
+        def get_partial_message(self, message_id):
+            return self.message
+
+    class FakeClient:
+        def get_channel(self, chat_id):
+            return channel
+
+    channel = FakeChannel()
+    adapter = DiscordAdapter(FakeClient(), [USER])
+    url = diagnostics.docs_url_for("PH_INTAKE_PROGRAMMING")
+    text = "Stopped.\n" + diagnostics.reference_line("PH_INTAKE_PROGRAMMING")
+    quiet = f"Stopped.\nReference: [PH_INTAKE_PROGRAMMING](<{url}>)"
+
+    assert run(adapter.edit_message(chat_id="123", message_id="456", content=text)).success
+    assert channel.message.edits[-1] == {"content": quiet}
+
+    prompt = FakeMessage()
+    adapter._prompts["cid"] = {"message": prompt, "question": "Stop?"}
+    assert run(adapter.edit_prompt("cid", text)) is True
+    assert prompt.edits == [{"content": quiet}]
+    assert adapter._prompts["cid"]["question"] == quiet
+
+
 def test_fit_status_edits_its_one_message_on_a_production_adapter():
     """The intake-level point of P2-236: with edit_message on the adapter,
     the second progress phase updates the first message instead of posting
