@@ -470,6 +470,35 @@ def test_chunked_parser_raises_the_geometry_ceiling(tmp_path, monkeypatch):
         mesh_fast._parse_canonical_member(raw)
 
 
+@pytest.mark.parametrize('ceiling', ['_MAX_TRIANGLES', '_MAX_VERTICES'])
+def test_chunked_multi_mesh_ceiling_refuses_before_allocating(monkeypatch, ceiling):
+    """A later mesh that pushes the member total over a ceiling is refused before any array exists.
+
+    Object 1 alone fits; object 2 takes the cumulative count past the patched
+    ceiling. The chunked parser must raise the buffer parser's ``ValueError``
+    without allocating object 1's vertex or triangle arrays first.
+    """
+    raw = _multi_mesh_xml()  # object 1: 3 vertices, 1 triangle; object 2: 3 vertices, 2 triangles
+    monkeypatch.setattr(mesh_fast, ceiling, 4 if ceiling == '_MAX_VERTICES' else 2)
+    with pytest.raises(ValueError) as buffered:
+        mesh_fast._parse_canonical_buffer(raw)
+
+    monkeypatch.setattr(mesh_fast, '_CANONICAL_BUFFER_MAX_BYTES', 0)
+    monkeypatch.setattr(mesh_fast, '_CANONICAL_CHUNK_BYTES', 11)
+    allocated = []
+    real_empty = mesh_fast.np.empty
+
+    def spy_empty(shape, *args, **kwargs):
+        allocated.append(shape)
+        return real_empty(shape, *args, **kwargs)
+
+    monkeypatch.setattr(mesh_fast.np, 'empty', spy_empty)
+    with pytest.raises(ValueError) as chunked:
+        mesh_fast._parse_member(raw)
+    assert str(chunked.value) == str(buffered.value)
+    assert allocated == []
+
+
 def test_nonseekable_stream_stays_on_expat():
     class _Once:
         def __init__(self, payload):

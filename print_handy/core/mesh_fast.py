@@ -583,8 +583,10 @@ def _bind_chunked_meshes(skeleton: bytes, meshes: list):
     if ordered is None or len(ordered[0]) != len(meshes):
         return None
     mesh_order, element_total = ordered
+    # Validate every mesh and the member-wide ceilings before allocating any
+    # array, so an oversized later mesh is refused with nothing allocated.
     vertex_total = face_total = 0
-    specs = []
+    checked = []
     for oid, acc in zip(mesh_order, meshes, strict=True):
         if acc.n_verts < 1 or acc.n_tris < 1:
             return None
@@ -600,9 +602,11 @@ def _bind_chunked_meshes(skeleton: bytes, meshes: list):
         layout = _layout_of(acc)
         if acc.v_uniform and acc.t_uniform and layout is None:
             return None
-        vertices = np.empty((acc.n_verts, 3), dtype=np.float64)
-        triangles = np.empty((acc.n_tris, 3), dtype=np.int32)
-        specs.append((oid, vertices, triangles, layout))
+        checked.append((oid, acc.n_verts, acc.n_tris, layout))
+    specs = [
+        (oid, np.empty((n_verts, 3), dtype=np.float64), np.empty((n_tris, 3), dtype=np.int32), layout)
+        for oid, n_verts, n_tris, layout in checked
+    ]
     structure = ET.tostring(root, encoding='utf-8', xml_declaration=True)
     return structure, specs
 
