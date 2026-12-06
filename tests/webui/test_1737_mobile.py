@@ -38,9 +38,9 @@ def test_firmware_intro_is_a_short_list_with_commands_in_help():
     assert "/print-firmware" not in intro and "[firmware]" not in intro
     # Commands live in the help block, each on its own definition line.
     help_block = html.split('<details class="firmware-help">')[1].split("</details>")[0]
-    for token in ("/print-firmware update", "/print-firmware channel",
-                  "[firmware] update_alerts", "[firmware] update_channel"):
+    for token in ("/print-firmware update", "/print-firmware channel"):
         assert f"<code>{token}</code>" in help_block
+    assert "[firmware]" not in html and "[[" not in html
 
 
 def test_firmware_and_sources_tables_scroll_instead_of_stacking_letters():

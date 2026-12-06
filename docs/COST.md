@@ -57,7 +57,8 @@ full breakdown is on the Web UI cost page.
 The chat Ready card shows no cost by default. Set `cost.ready_card_estimate`
 to `true` to add one line such as "Estimated cost: about USD 0.31 in
 filament and power", priced from the sliced file and its assigned spools
-(the larger variant when both support choices are shown). It is
+(the larger variant when both support choices are shown). The same switch
+adds the estimated cost line on the convert result. It is
 information only: it adds no button, asks nothing, and a problem working
 it out only leaves the line off. `/print-cost`, the Web UI calculator and
 stored cost are not affected by the setting.

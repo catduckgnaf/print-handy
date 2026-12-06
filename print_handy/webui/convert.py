@@ -277,6 +277,11 @@ def _plate_row(folder: Path, primary):
 
 
 def _cost_text(data, printer_id, grams, seconds):
+    # Cost stays off on this screen unless the operator opted in. The same
+    # switch covers the chat Ready card; /print-cost and the calculator are
+    # unaffected because the operator asked for a price there.
+    if (data.get("cost") or {}).get("ready_card_estimate") is not True:
+        return None
     if grams is None or not seconds:
         return None
     try:

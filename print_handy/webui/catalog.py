@@ -663,7 +663,8 @@ CATALOG = (
            validator="settings cost check", minimum=0),
     _field("cost", "ready_card_estimate", "Show estimated cost on the Ready card", "toggle",
            "Turn this on to add an Estimated cost line to the chat Ready card once a job "
-           "is sliced. Off by default. The /print-cost command, the Web UI calculator "
+           "is sliced, and to the convert result. Off by default, including every other "
+           "message and screen. The /print-cost command, the Web UI calculator "
            "and the stored cost are not affected.",
            validator="settings cost check"),
     # Event notifications (#622): print events out of chat, over MQTT

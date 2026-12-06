@@ -235,6 +235,42 @@ def doctor_checks(data):
     return rows
 
 
+_ADDRESS_KEYS = {
+    "moonraker": "moonraker_url",
+    "octoprint": "octoprint_url",
+    "bambulab_lan": "lan_host",
+    "prusalink": "link_host",
+    "elegoo_sdcp": "host",
+    "flashforge_stock": "host",
+}
+
+
+def printer_address_state(data):
+    """Whether the default printer has the address its model needs.
+
+    Missing is a Status headline, not a doctor failure: the snapshot's
+    ``ok`` flag stays the health verdict ``/api/status`` already
+    publishes. A model with no address field (or a roster that cannot
+    be read) is not reported as missing.
+    """
+    fix = "/printers#add"
+    try:
+        entries = settings.printers(data)
+        default_id = settings.default_printer_id(data)
+    except Exception:
+        return {"configured": True, "fix": fix}
+    entry = next((row for row in entries if row.get("id") == default_id), None)
+    if entry is None and entries:
+        entry = entries[0]
+    if not entry:
+        return {"configured": False, "fix": fix}
+    model = printers.MODELS.get(entry.get("model") or "")
+    key = _ADDRESS_KEYS.get(model.vendor.connection) if model is not None else None
+    if not key:
+        return {"configured": True, "fix": fix}
+    return {"configured": bool(str(entry.get(key) or "").strip()), "fix": fix}
+
+
 def snapshot(data=None, *, environ=None, heartbeat=READ_HEARTBEAT, probe=None, checks=None):
     """The full status snapshot as a JSON-safe dict.
 
@@ -284,6 +320,7 @@ def snapshot(data=None, *, environ=None, heartbeat=READ_HEARTBEAT, probe=None, c
         "doctor": rows,
         "slice_failures": _slice_failures_section(data),
         "ok": ok,
+        "printer_address": printer_address_state(data),
         "instance_id": _instance_id(data),
         "controls_enabled": _controls_enabled(data),
         "components": components(data, {"spoolman": spoolman}, environ=environ),

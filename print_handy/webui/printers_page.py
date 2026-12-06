@@ -145,7 +145,7 @@ def add(form, roster, *, environ=None):
 
 
 def render(roster, *, form_token, notice=None, error=None, theme=shell.DEFAULT_THEME,
-           screen_for=None, screen_touch=False, show_restore=False):
+           screen_for=None, screen_touch=False, show_restore=False, live_by_id=None):
     """The Printers page: one card per printer, settings on the left
     and the printer screen itself on the right (#1720).
 
@@ -159,6 +159,7 @@ def render(roster, *, form_token, notice=None, error=None, theme=shell.DEFAULT_T
     Moonraker printer's column carries the still — discovery decides
     on the real page, through the handler."""
     esc = _esc
+    live_by_id = live_by_id or {}
     parts = []
     if notice:
         parts.append('<p class="notice">' + esc(notice).replace("\n", "<br>") + "</p>")
@@ -173,16 +174,45 @@ def render(roster, *, form_token, notice=None, error=None, theme=shell.DEFAULT_T
         # Moonraker, so only Moonraker printers carry the screen; the
         # full view itself explains when no screen is published.
         moonraker = model is not None and model.vendor.connection == "moonraker"
-        # The screen is already embedded on this card; avoid a redundant
-        # action competing with settings and spool links on narrow screens.
         screen_link = ""
+        name = entry.get("name") or entry["id"]
+        model_words = model.label if model is not None else ""
+        # A label that only restates the name (or starts with it, as
+        # "Flashforge AD5X (ZMod)" does) is not a second caption.
+        repeats_name = bool(model_words) and (
+            model_words == name or model_words.startswith(name)
+            or name.startswith(model_words))
+        model_line = (f'<p class="muted">{esc(model_words)}</p>'
+                      if model_words and not repeats_name else "")
+        live = live_by_id.get(entry["id"]) or live_by_id.get(str(entry["id"])) or {}
+        status_line = ""
+        if live:
+            state = str(live.get("state") or "unavailable")
+            words = {"printing": "Printing", "paused": "Paused", "idle": "Idle",
+                     "standby": "Idle", "ready": "Ready", "operational": "Ready",
+                     "complete": "Print complete", "error": "Print error",
+                     "unavailable": "Unavailable"}.get(state, state.capitalize())
+            status_line = f'<p class="job-line">{esc(words)}</p>'
+            filename = live.get("filename") or ""
+            last_job = live.get("last_job") or ""
+            active = state in ("printing", "paused", "error")
+            if filename and active:
+                status_line += f'<p class="muted">Current job: {esc(filename)}</p>'
+            elif last_job or (filename and not active):
+                status_line += f'<p class="muted">Last job: {esc(last_job or filename)}</p>'
+            elif state == "unavailable" and live.get("detail"):
+                status_line += f'<p class="muted">{esc(live["detail"])}</p>'
         settings_col = (
             '<div class="printer-settings-col">'
-            f'<h3>{esc(entry.get("name") or entry["id"])}{default}</h3>'
-            f'<p class="mono">{esc(entry["id"])} · {esc(entry.get("model") or "")}</p>'
+            f'<h3>{esc(name)}{default}</h3>'
+            f'{model_line}{status_line}'
             f'<p><a class="button" href="/printer-settings?printer={pid}">Printer settings</a> '
             f'<a class="button" href="/spools/{pid}">Open spools</a>'
-            f'{screen_link}</p></div>')
+            f'{screen_link}</p>'
+            + shell.render_disclosure(
+                "Advanced",
+                f'<p class="mono">{esc(entry["id"])} · {esc(entry.get("model") or "")}</p>')
+            + '</div>')
         if not moonraker:
             cards.append(f'<div class="card printer-card">{settings_col}</div>')
             continue
@@ -231,15 +261,16 @@ def render(roster, *, form_token, notice=None, error=None, theme=shell.DEFAULT_T
         cards.append(
             '<div class="card printer-card"><div class="printer-layout">'
             f'{settings_col}{screen_col}</div></div>')
-    parts.append("<h2>Printers</h2>" + ("".join(cards) or "<p>No printers configured.</p>"))
+    parts.append("".join(cards) or "<p>No printers configured.</p>")
     options = "".join(
-        f'<option value="{esc(key)}">{esc(model.label)}</option>'
+        f'<option value="{esc(key)}" data-connection="{esc(model.vendor.connection)}">'
+        f'{esc(model.label)}</option>'
         for key, model in sorted(printers.MODELS.items(), key=lambda kv: kv[1].label))
     parts.append(
         '<h2 id="add">Add a printer</h2>'
         '<p>Adds a printer to the settings file (a backup of the current file is kept). '
         'Existing printers are not changed. Secrets are never typed here.</p>'
-        '<form method="post" action="/printers">'
+        '<form class="printer-add" method="post" action="/printers">'
         f'<input type="hidden" name="{CSRF_FIELD}" value="{esc(form_token)}">'
         '<div class="field"><label for="p-name">Name</label>'
         '<input id="p-name" name="name" required placeholder="e.g. Garage printer"></div>'
@@ -250,8 +281,8 @@ def render(roster, *, form_token, notice=None, error=None, theme=shell.DEFAULT_T
         '<input id="p-address" name="address" placeholder="IP address or URL">'
         '<p class="help">Moonraker or OctoPrint printers take a URL; the others take an IP address.'
         ' Leave it empty to add the printer without a connection.</p></div>'
-        '<div class="field"><label for="p-serial">Serial number (Bambu only)</label>'
-        '<input id="p-serial" name="serial"></div>'
+        '<div class="field bambu-only"><label for="p-serial">Serial number</label>'
+        '<input id="p-serial" name="serial" autocomplete="off"></div>'
         '<fieldset class="field"><legend>Channel</legend>'
         '<label><input type="radio" name="routing" value="shared" required> '
         'One shared channel</label> '

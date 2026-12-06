@@ -264,7 +264,7 @@ def test_the_spools_route_without_spoolman_shows_the_setup_page():
         finally:
             httpd.shutdown()
             httpd.server_close()
-    assert code == 503
+    assert code == 200
     assert "Set up Spoolman to manage spools" in page
     assert 'href="/config?section=spools"' in page
     assert api_code == 503 and "Spoolman is not set up yet" in api

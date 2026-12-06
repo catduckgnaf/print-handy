@@ -974,41 +974,56 @@ def _cost_section(costs, backfill=None):
             + _backfill_line(backfill))
 
 
-def _filter_form(path, payload, *, year=None):
-    """The user / printer filter form for the Data and Wrapped pages
-    (#1647): two selects built from the history's own starters and
-    printers, so an option always matches the records it counts."""
+def _filter_form(path, payload, *, year=None, period=False):
+    """The period / starter / printer bar for the Data and Wrapped pages.
+
+    Changing a select applies immediately and the GET form is the URL,
+    so the address shows the same filter the numbers use. Without
+    JavaScript the Apply button inside ``<noscript>`` submits the same
+    form. ``period`` adds the year links (the Data page's one period
+    control); Wrapped keeps its own year picker and passes false.
+    """
     options = payload.get("filter_options") or {}
     filters = payload.get("filters") or {}
     starters = options.get("starters") or []
     printers = options.get("printers") or []
-    if not starters and not printers and not options.get("unattributed_prints"):
-        return ""
     user = filters.get("user") or ""
     printer = filters.get("printer") or ""
-    user_options = ['<option value="">Everyone</option>']
-    for row in starters:
-        selected = ' selected' if user == row["key"] else ""
-        user_options.append(
-            f'<option value="{_esc(row["key"])}"{selected}>{_esc(row["label"])} '
-            f'({row["prints"]})</option>')
-    if options.get("unattributed_prints"):
-        selected = ' selected' if user == print_stats.UNATTRIBUTED else ""
-        user_options.append(
-            f'<option value="unattributed"{selected}>Unattributed '
-            f'({options["unattributed_prints"]})</option>')
-    printer_options = ['<option value="">All printers</option>']
-    for row in printers:
-        selected = ' selected' if printer == row["name"] else ""
-        printer_options.append(
-            f'<option value="{_esc(row["name"])}"{selected}>{_esc(row["name"])} '
-            f'({row["prints"]})</option>')
-    year_input = (f'<input type="hidden" name="year" value="{int(year)}">'
-                  if year is not None else "")
-    return (f'<form method="get" action="{_esc(path)}">{year_input}'
-            f'<label>Started by <select name="user">{"".join(user_options)}</select></label> '
-            f'<label>Printer <select name="printer">{"".join(printer_options)}</select></label> '
-            '<button type="submit">Filter</button></form>')
+    period_nav = ""
+    if period:
+        period_nav = data_page.year_switcher(
+            payload, path=path,
+            extra={"user": user, "printer": printer})
+    has_selects = bool(starters or printers or options.get("unattributed_prints"))
+    if not has_selects and not period_nav:
+        return ""
+    selects = ""
+    if has_selects:
+        user_options = ['<option value="">Everyone</option>']
+        for row in starters:
+            selected = ' selected' if user == row["key"] else ""
+            user_options.append(
+                f'<option value="{_esc(row["key"])}"{selected}>{_esc(row["label"])} '
+                f'({row["prints"]})</option>')
+        if options.get("unattributed_prints"):
+            selected = ' selected' if user == print_stats.UNATTRIBUTED else ""
+            user_options.append(
+                f'<option value="unattributed"{selected}>Unattributed '
+                f'({options["unattributed_prints"]})</option>')
+        printer_options = ['<option value="">All printers</option>']
+        for row in printers:
+            selected = ' selected' if printer == row["name"] else ""
+            printer_options.append(
+                f'<option value="{_esc(row["name"])}"{selected}>{_esc(row["name"])} '
+                f'({row["prints"]})</option>')
+        year_input = (f'<input type="hidden" name="year" value="{int(year)}">'
+                      if year is not None else "")
+        selects = (f'<form method="get" action="{_esc(path)}" '
+                   f'onchange="this.requestSubmit()">{year_input}'
+                   f'<label>Started by <select name="user">{"".join(user_options)}</select></label> '
+                   f'<label>Printer <select name="printer">{"".join(printer_options)}</select></label> '
+                   '<noscript><button type="submit">Apply</button></noscript></form>')
+    return f'<div class="data-filter-bar">{period_nav}{selects}</div>'
 
 
 def _selection_banner(payload):
@@ -1033,7 +1048,7 @@ def render_data_page(data, payload, *, theme=shell.DEFAULT_THEME):
     banner = _selection_banner(payload)
     if banner:
         lead.append(banner)
-    form = _filter_form("/data", payload, year=stats.get("year"))
+    form = _filter_form("/data", payload, year=stats.get("year"), period=True)
     if form:
         lead.append(form)
     lead.append(data_page.render_sections(stats))

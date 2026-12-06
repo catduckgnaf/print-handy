@@ -97,7 +97,7 @@ def test_idle_dashboard_renders_the_sample_screen():
     for needle in ("Garage AD5X", "Ready for the next print", ">0%<",
                    'src="/api/printers/flashforge-ad5x/camera/snapshot"',
                    "Matte White", "870 g", "87%", "Natural", "Shelf",
-                   "Doctor failures", "Print error", "0.test",
+                   "Checks passed", "0.test",
                    "Recent prints", "Lantern", "4h 18m", "62 g",
                    '<polyline class="nozzle"'):
         assert needle in page, needle
@@ -127,8 +127,9 @@ def test_offline_printer_card_says_unavailable_and_the_page_still_renders():
         page = server.render_status_html(SNAP, dashboard=dash)
     assert "Printer unavailable" in page
     assert "no Moonraker URL is configured" in page
-    assert "Unknown" in page  # the health row's print error state
-    assert "All good" in page  # the snapshot sections render as before
+    assert "All good" in page  # the snapshot is ok; the card names the printer
+    assert 'class="ring-wrap"' not in page
+    assert 'class="temp-box"' not in page
 
 
 def test_a_broken_section_never_breaks_the_dashboard():
@@ -146,7 +147,6 @@ def test_a_broken_section_never_breaks_the_dashboard():
         page = server.render_status_html(SNAP, dashboard=dash)
     assert "Printer unavailable" in page and dashboard.UNREACHABLE_TEXT in page
     assert "read exploded" not in page and "RuntimeError" not in page  # log detail only
-    assert "Filament unavailable" in page
 
 
 def test_multi_printer_roster_gets_one_card_per_printer():

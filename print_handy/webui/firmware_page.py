@@ -200,8 +200,7 @@ def _update_actions(printer_id, entry, status, *, controls, cfg):
                      "printer's own update screen.</p>")
     elif not controls:
         parts.append("<p>To update from this page, turn on Web UI printer "
-                     "controls (<code>[webui] controls_enabled = true</code>). "
-                     "Until then, updates apply from chat with "
+                     "controls in Settings. Until then, updates apply from chat with "
                      "<code>/print-firmware update</code>, behind a "
                      "confirmation.</p>")
     return "".join(parts)
@@ -241,8 +240,7 @@ def _channel_actions(printer_id, entry, status, *, controls, cfg):
                      "printer's own Moonraker config.</p>")
     elif not controls:
         parts.append("<p>To switch a channel from this page, turn on Web UI "
-                     "printer controls (<code>[webui] controls_enabled = "
-                     "true</code>). Until then, channels switch from chat "
+                     "printer controls in Settings. Until then, channels switch from chat "
                      "with <code>/print-firmware channel</code>, behind a "
                      "confirmation.</p>")
     return "".join(parts)
@@ -273,8 +271,10 @@ def _printer_section(row, feed, *, checked, transport_for, controls=False,
                 observe(printer_id, name, status, entry)
             parts.append(_update_actions(printer_id, entry, status,
                                          controls=controls, cfg=cfg))
-            parts.append(_channel_actions(printer_id, entry, status,
-                                          controls=controls, cfg=cfg))
+            channel_html = _channel_actions(printer_id, entry, status,
+                                            controls=controls, cfg=cfg)
+            if channel_html:
+                parts.append(shell.render_disclosure("Advanced", channel_html))
     elif entry is not None and entry.connection == "moonraker":
         parts.append(f'<p><a href="/firmware?printer={quote(printer_id, safe="")}">'
                      "Check installed versions</a> reads this printer's update "
@@ -334,10 +334,9 @@ def render_firmware_page(data, *, theme=shell.DEFAULT_THEME, nav=None, checked=N
         "<dl>"
         "<dt>Update from chat</dt><dd><code>/print-firmware update</code></dd>"
         "<dt>Switch a Moonraker update channel from chat</dt>"
-        "<dd><code>/print-firmware channel</code> (shows the exact one-line "
-        "config change before it asks)</dd>"
-        "<dt>Chat alerts</dt><dd><code>[firmware] update_alerts</code></dd>"
-        "<dt>Release track</dt><dd><code>[firmware] update_channel</code></dd>"
+        "<dd><code>/print-firmware channel</code> (asks before it changes anything)</dd>"
+        "<dt>Chat alerts</dt><dd>Firmware alerts, in Settings</dd>"
+        "<dt>Release track</dt><dd>The release track, in Settings</dd>"
         "</dl>"
         "<p>From this page, updates and channel switches need Web UI printer "
         "controls turned on.</p></details>"]
@@ -353,15 +352,17 @@ def render_firmware_page(data, *, theme=shell.DEFAULT_THEME, nav=None, checked=N
                                       observe=observe,
                                       channel=channel))
     if current is not None and current.firmware:
-        parts.append("<h2>Every firmware Print Handy follows</h2>")
+        catalog = ["<h2>Every firmware Print Handy follows</h2>"]
         if current.generated_at:
-            parts.append(f"<p class=\"muted\">Feed last changed "
-                         f"{_esc(current.generated_at[:10])}.</p>")
-        parts.append(_grouped_tables(current.firmware, "h3", channel=channel))
-        parts.append("<p class=\"muted\">\"Audited against\" is the upstream version "
-                     "Print Handy's code for that firmware was last checked with. A "
-                     "newer release is one it has not been checked with yet, not one "
-                     "it is known to break on.</p>")
+            catalog.append(f"<p class=\"muted\">Feed last changed "
+                           f"{_esc(current.generated_at[:10])}.</p>")
+        catalog.append(_grouped_tables(current.firmware, "h3", channel=channel))
+        catalog.append("<p class=\"muted\">\"Audited against\" is the upstream version "
+                       "Print Handy's code for that firmware was last checked with. A "
+                       "newer release is one it has not been checked with yet, not one "
+                       "it is known to break on.</p>")
+        parts.append(shell.render_disclosure(
+            "All firmware Print Handy follows", "".join(catalog)))
     return shell.page("Firmware", "".join(parts), path="/firmware", theme=theme, nav=nav)
 
 

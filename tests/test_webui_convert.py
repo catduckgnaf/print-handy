@@ -171,7 +171,7 @@ class ConvertRouteTests(unittest.TestCase):
         self.assertIsNone(self.calls[0]["edits"])
         self.assertIn("1h 2m", result)
         self.assertIn("12.5 g", result)
-        self.assertIn("Estimated cost", result)
+        self.assertNotIn("Estimated cost", result)
         self.assertIn("Plates", result)
         self.assertIn('alt="Preview of plate 1"', result)
         self.assertNotIn("Start workflow", result)

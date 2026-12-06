@@ -82,12 +82,11 @@ class DebugWebUITests(unittest.TestCase):
         self.assertNotIn('"ok": false', body)
         self.assertIsNone(debug_mode.status(self.data))
 
-    def test_status_page_carries_the_submit_script_and_turn_off_confirm(self):
+    def test_status_page_debug_toggle_matches_the_current_state(self):
         _code, body = self.request("GET", "/")
         self.assertIn("<script>", body)  # the shell's shared submit script
-        self.assertIn("data-confirm", body)  # on the debug Turn off button
-
-    def test_on_then_off_through_the_form(self):
+        self.assertIn(">Turn on</button>", body)
+        self.assertNotIn('value="off"', body)
         token = self.form_token()
         code, _ = self.post_debug({"_csrf": token, "action": "on", "minutes": "15"})
         self.assertEqual(code, 303)
@@ -95,8 +94,8 @@ class DebugWebUITests(unittest.TestCase):
         self.assertIsNotNone(state)
         self.assertEqual(state["minutes"], 15)
         code, body = self.request("GET", "/")
-        self.assertEqual(code, 200)
-        self.assertIn("Debug log mode", body)
+        self.assertIn("data-confirm", body)
+        self.assertIn(">Turn off</button>", body)
         self.assertIn("ON", body)
         code, _ = self.post_debug({"_csrf": token, "action": "off"})
         self.assertEqual(code, 303)

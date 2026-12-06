@@ -711,7 +711,8 @@ def _temp_chart(card):
               f'<span class="key bed"></span>{_esc(pair("Bed", live.get("bed_c"), live.get("bed_target_c")))}</p>')
     if len(samples) < 2:
         return ('<div class="dash-panel"><h3>Temperature</h3>' + legend
-                + '<p class="muted">Temperature history collects while the '
+                + '<p class="muted">Solid: current; dashed: target. '
+                "Temperature history collects while the "
                 "Web UI runs and starts empty each time it restarts; "
                 "check back in a few minutes.</p></div>")
     span = samples[-1][0] - samples[0][0]
@@ -874,7 +875,28 @@ def _screen_panel(card):
         'Open the full printer screen view</a>.</p></div>')
 
 
+def _unavailable_card(card):
+    """One row and a way to fix it. No ring and no empty temperature tiles.
+
+    A Spoolman miss stays on the row as plain words; the temperature
+    tiles and progress ring do not.
+    """
+    detail = card.get("detail") or UNREACHABLE_TEXT
+    note = (f'<p>{_esc(card["spools_note"])}</p>'
+            if card.get("spools_note") else "")
+    return (
+        '<section class="card dash-card dash-unavailable">'
+        f'<h2>{_esc(card["name"])}</h2>'
+        '<p class="job-line">Printer unavailable</p>'
+        f'<p>{_esc(detail)}</p>'
+        f'{note}'
+        '<p><a class="button" href="/printers">Check this printer</a></p>'
+        '</section>')
+
+
 def _card(card):
+    if card.get("state") == "unavailable":
+        return _unavailable_card(card)
     live = card["live"]
     printer_id = quote(str(card["id"]), safe="")
     badge = _STATE_BADGES.get(card["state"], "")
@@ -927,31 +949,32 @@ def _card(card):
     if card.get("screen"):
         parts.append(_screen_panel(card))
     parts.append(f'<div class="dash-panel">{_filament(card)}</div>')
-    parts.append(_temp_chart(card))
-    parts.append(_hardware_panels(card))
+    more = _temp_chart(card) + _hardware_panels(card)
+    parts.append(shell.render_disclosure("More about this printer", more))
     parts.append("</section>")
     return "".join(parts)
 
 
 def _health_row(dash, snap):
+    """Actionable tiles: each one is a link, not a bare statistic."""
     components = snap.get("components") or {}
     ready = components.get("ready", snap.get("ok"))
     fails = sum(1 for row in snap.get("doctor") or [] if row.get("status") == "fail")
     states = [card["state"] for card in dash["cards"]]
-    if "error" in states:
-        print_error = "Error"
-    elif states and all(state == "unavailable" for state in states):
-        print_error = "Unknown"
+    tiles = []
+    if states and all(state == "unavailable" for state in states):
+        tiles.append(("Printer unavailable", "/printers"))
+    elif not ready:
+        tiles.append(("Not ready", "/printers"))
+    if fails:
+        tiles.append((f"{fails} checks failing", "#status-advanced"))
+    elif not snap.get("ok", True):
+        tiles.append(("Needs attention", "#status-advanced"))
     else:
-        print_error = "OK"
-    stats = [("Ready", "On" if ready else "Not ready"),
-             ("Doctor failures", str(fails)),
-             ("Print error", print_error),
-             ("Version", str(snap.get("version") or ""))]
+        tiles.append(("Checks passed", "#status-advanced"))
     return ('<div class="dash-health">' + "".join(
-        f'<div class="stat"><div class="muted">{_esc(label)}</div>'
-        f'<div class="v">{_esc(value)}</div></div>' for label, value in stats)
-        + "</div>")
+        f'<div class="stat"><a href="{_esc(href)}">{_esc(label)}</a></div>'
+        for label, href in tiles) + "</div>")
 
 
 def _recent(dash, now):

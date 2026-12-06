@@ -176,26 +176,28 @@ def render_status_html(snap, form_token="", *, theme=shell.DEFAULT_THEME,
         (esc(row["label"]), esc(row["status"]), (esc(row["detail"]), 'class="wrap-anywhere"'))
         for row in snap["doctor"]
     ]
-    # Debug log mode control (#478): the same form-token guard as the
-    # config POSTs. Without a form token (programmatic renders) the
-    # doctor table's debug mode row above is the whole surface.
+    # Debug log mode (#478): one control that matches the current state,
+    # inside Advanced with the doctor and the model-failure list.
     debug_section = ""
     if form_token:
         debug_row = next((row for row in snap["doctor"] if row["label"] == "debug mode"), None)
-        state = esc(debug_row["detail"]) if debug_row else "off"
+        detail = debug_row["detail"] if debug_row else "off"
+        on = str(detail).startswith("ON")
+        if on:
+            control = ('<button name="action" value="off" type="submit" '
+                       'data-confirm="Turn off debug mode? This ends the debug session.">'
+                       'Turn off</button>')
+        else:
+            control = ('<label>Minutes <input name="minutes" size="4" placeholder="30"></label> '
+                       '<button name="action" value="on" type="submit">Turn on</button>')
         debug_section = (
             "<h2>Debug log mode</h2>"
-            f"<p>State: {state}. Logging only — printing is unaffected. "
+            f"<p>State: {esc(detail)}. Logging only — printing is unaffected. "
             "Turning it off ends the session; the sanitized export is "
-            "delivered by the bot (`/print-handy debug off`) or the CLI "
-            "(`python3 -m print_handy.debug_mode off`).</p>"
+            "delivered by the bot or the command line.</p>"
             '<form method="post" action="/debug">'
             f'<input type="hidden" name="{pages.CSRF_FIELD}" value="{esc(form_token)}">'
-            '<label>Minutes <input name="minutes" size="4" placeholder="30"></label> '
-            '<button name="action" value="on" type="submit">Turn on</button> '
-            '<button name="action" value="off" type="submit" '
-            'data-confirm="Turn off debug mode? This ends the debug session.">Turn off</button>'
-            "</form>")
+            f"{control}</form>")
     failures = snap.get("slice_failures") or []
     failures_table = ""
     if failures:
@@ -219,11 +221,23 @@ def render_status_html(snap, form_token="", *, theme=shell.DEFAULT_THEME,
         pills.append(f'<span class="badge warn">{warns} warning{"s" if warns != 1 else ""}</span>')
     if not pills:
         pills.append('<span class="badge ok">all checks ok</span>')
-    headline = "All good" if snap["ok"] else "Attention needed"
+    address = snap.get("printer_address") or {}
+    fix = ""
+    if not snap["ok"]:
+        headline = "Attention needed"
+        fix = '<p><a href="#status-advanced">See what needs attention</a></p>'
+    elif address.get("configured") is False:
+        headline = "No printer address"
+        href = esc(address.get("fix") or "/printers#add")
+        fix = (f'<p><a href="{href}">Add the printer address</a> '
+               "so Print Handy can reach this printer.</p>")
+    else:
+        headline = "All good"
     overall = ('<section class="card"><div class="overall-head">'
                f"<h2>{headline}</h2><span>{' '.join(pills)}</span></div>"
                f'<p class="muted">{esc(snap["printer"]["name"])} · '
                f'{esc(snap["printer"]["connection"])}</p>'
+               f"{fix}"
                f'{_job_block(job) if job else ""}</section>')
     banner = ""
     if walkthrough_pending:
@@ -268,17 +282,19 @@ def render_status_html(snap, form_token="", *, theme=shell.DEFAULT_THEME,
             + overall
             + (dashboard_module.render_dashboard(dashboard, snap, form_token=form_token) if dashboard else "")
             + roster_table
-            + failures_table
-            # The connection readout and doctor table are system detail,
-            # folded at the bottom so the dashboard reads as status (#1515).
-            # A failing or warning check opens the fold.
-            + f'<details class="card sys-details"{" open" if (fails or warns or not dashboard) else ""}>'
-            + "<summary>System details</summary>"
+            # Doctor, model failures, the connection readout and debug
+            # log mode are one Advanced disclosure (#1765). A failing or
+            # warning check opens it. Without the dashboard the fold
+            # stays open so the page is not an empty card.
+            + f'<details class="card sys-details" id="status-advanced"'
+            f'{" open" if (fails or warns or not dashboard) else ""}>'
+            + "<summary>Advanced</summary>"
             + shell.render_kv_table(main_rows)
             + (f"<h2>Services</h2>{shell.render_kv_table(service_rows)}" if service_rows else "")
             + f"<h2>Doctor checks</h2>{shell.render_table(('Check', 'Status', 'Detail'), doctor_rows, scroll=False)}"
-            + "</details>"
-            + debug_section)
+            + failures_table
+            + debug_section
+            + "</details>")
     return shell.page("status", body, path="/", theme=theme, banner=banner, nav=nav)
 
 def healthz_route(handler):

@@ -167,12 +167,32 @@ def printers_page(handler, notice=None, error=None, code=200):
             return False
         return bool(available)
 
+    roster = settings.printers(handler._walkthrough_data())
+    live_by_id = {}
+    status_for = getattr(handler.server, "printer_status_func", None)
+    if status_for is not None:
+        for entry in roster:
+            try:
+                _code, body = status_for(entry["id"])
+            except Exception as exc:
+                log.warning("printer status read failed for %s: %s", entry.get("id"), exc)
+                live_by_id[entry["id"]] = {
+                    "state": "unavailable", "detail": "Could not read this printer."}
+                continue
+            st = (body or {}).get("status") or {}
+            live_by_id[entry["id"]] = {
+                "state": st.get("state") or "unavailable",
+                "filename": st.get("filename") or "",
+                "detail": st.get("detail") or "",
+            }
+
     handler._send(code, printers_page_module.render(
-        settings.printers(handler._walkthrough_data()), form_token=handler._form_token(),
+        roster, form_token=handler._form_token(),
         notice=notice or done or None, error=error, theme=handler._theme(),
         screen_for=screen_for,
         screen_touch=controls_module.controls_enabled(data),
-        show_restore=_activation_pending(handler)),
+        show_restore=_activation_pending(handler),
+        live_by_id=live_by_id),
         "text/html; charset=utf-8")
 
 def printers_post(handler, form):
@@ -318,6 +338,13 @@ def spools_page(handler, printer_id):
         return
     code, view = handler.server.spools_view_func(printer_id)
     if code != 200:
+        if code == 503:
+            # Not configured is a setup card, not an error response (#1766).
+            # The JSON route keeps 503.
+            handler._send(200, spools_module.render_spools_error(
+                printer_id, code, view.get("reason", ""), theme=handler._theme()),
+                "text/html; charset=utf-8")
+            return
         handler._spools_error_page(printer_id, code, view.get("reason", ""))
         return
     query = parse_qs(urlparse(handler.path).query)

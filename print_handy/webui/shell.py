@@ -277,6 +277,9 @@ button:disabled { opacity: 0.55; cursor: default; }
 .save-state[data-kind="ok"] { color: var(--color-ok); }
 .save-state[data-kind="error"] { color: var(--color-bad); }
 .help, .note { color: var(--color-muted); font-size: 0.875rem; }
+.field > .help { margin: 0.25rem 0 0; }
+form.printer-add .bambu-only { display: none; }
+form.printer-add:has(option[data-connection="bambulab_lan"]:checked) .bambu-only { display: block; }
 .notice, .banner {
   background: var(--color-surface); border: 1px solid var(--color-line);
   border-radius: var(--radius-card); padding: 0.75rem 1rem; margin: 1rem 0;
@@ -499,6 +502,11 @@ img { max-width: 100%; }
   .chrome-right { flex-basis: 100%; }
   nav.pills a { padding: 0.4rem 0.6rem; }
   nav.subnav a { padding: 0.5rem 0.6rem; }
+  .cost-submit {
+    position: sticky; bottom: 0; z-index: 3;
+    margin: 0 -0.25rem; padding: 0.75rem 0.25rem;
+    background: var(--color-bg);
+  }
 }
 @media (min-width: 40.001rem) and (max-width: 63.999rem) {
   .wrap { padding: 0 var(--space-5); }
@@ -506,6 +514,7 @@ img { max-width: 100%; }
 @media (min-width: 64rem) {
   .wrap.wide { max-width: var(--content-wide); }
   .two-col { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: start; }
+  .dash-top { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr); align-items: start; }
 }
 /* Pasta Wrapped: the Wrapped page is a scrolling story of
    full-screen sections. Every rule is scoped to .wrapped (or, for
@@ -890,10 +899,21 @@ def render_button(label, *, kind="primary", type="submit", href=None, attrs=""):
 
 def render_field(label_html, control_html, *, help_text="", error_text="", extra_html="",
                  label_for=None, field_id=None, attrs=""):
-    """Shared field wrapper with label, control, error/extra notes, and help text."""
+    """Shared field wrapper with label, control, error/extra notes, and help text.
+
+    Help text is the field's own note: it sits inside the field and,
+    when the control has ``label_for`` as its id, ``aria-describedby``
+    points at that note.
+    """
     merged = _merge_attr_class(attrs, "field")
     id_attr = f' id="{_esc(field_id)}"' if field_id else ""
     for_attr = f' for="{_esc(label_for)}"' if label_for else ""
+    help_id = f"{label_for}-help" if help_text and label_for else ""
+    if help_id and f'id="{label_for}"' in control_html:
+        control_html = control_html.replace(
+            f'id="{label_for}"',
+            f'id="{label_for}" aria-describedby="{help_id}"',
+            1)
     parts = [
         f'<div{merged}{id_attr} data-component="field">',
         f"<label{for_attr}>{label_html}</label> " if label_for else f"<label>{label_html}</label> ",
@@ -904,7 +924,8 @@ def render_field(label_html, control_html, *, help_text="", error_text="", extra
     if extra_html:
         parts.append(extra_html)
     if help_text:
-        parts.append(f'<p class="help">{_esc(help_text)}</p>')
+        help_id_attr = f' id="{_esc(help_id)}"' if help_id else ""
+        parts.append(f'<p class="help"{help_id_attr}>{_esc(help_text)}</p>')
     parts.append("</div>")
     return "".join(parts)
 

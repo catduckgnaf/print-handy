@@ -31,7 +31,8 @@ def test_shell_exports_and_renders_component_hierarchy():
     assert 'id="row-lh"' in field
     assert '<label for="f-lh">Layer height</label>' in field
     assert '<p class="error">Must be positive.</p>' in field
-    assert '<p class="help">Default: 0.2 mm.</p>' in field
+    assert 'id="f-lh-help"' in field and "Default: 0.2 mm." in field
+    assert 'aria-describedby="f-lh-help"' in field
 
     disc = shell.render_disclosure("Advanced", "<p>Hidden body</p>")
     disc_open = shell.render_disclosure("Diagnostics", "<p>Body</p>", open=True)

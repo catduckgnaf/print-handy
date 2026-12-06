@@ -44,9 +44,10 @@ def test_estop_is_the_strong_red_button():
 
 def test_system_details_fold_closed_when_all_is_well_and_open_on_a_warning():
     page = render()
-    assert '<details class="card sys-details">' in page and "<summary>System details</summary>" in page
+    assert '<details class="card sys-details" id="status-advanced">' in page
+    assert "<summary>Advanced</summary>" in page
     warn = dict(SNAP, doctor=[{"label": "settings", "status": "warn", "detail": "check"}])
-    assert '<details class="card sys-details" open>' in render(snap=warn)
+    assert 'id="status-advanced" open>' in render(snap=warn)
 
 
 def test_material_defaults_sit_behind_a_fold():

@@ -221,8 +221,15 @@ def render_cost_page(data, *, theme=shell.DEFAULT_THEME, form=None, result=None,
         + '<p>Defaults are filled in and named under each field; change any of them to price this job differently.</p>'
         + "".join(basic_rows)
         + shell.render_disclosure("Advanced", "".join(advanced_rows), open=advanced_error)
+        + shell.render_disclosure(
+            "Wattage presets",
+            f"<ul>{presets}</ul>"
+            "<p>The Flashforge AD5X preset is labeled an estimate: no "
+            "reliable measured average for the AD5X was found; it uses "
+            "the Adventurer 5M platform figure.</p>")
+        + '<div class="cost-submit">'
         + shell.render_button("Calculate cost", kind="accent")
-        + '</form>')
+        + '</div></form>')
     if result is not None:
         cur = _esc(result.currency_code)
         breakdown_rows = [
@@ -240,20 +247,19 @@ def render_cost_page(data, *, theme=shell.DEFAULT_THEME, form=None, result=None,
             for rate, price in sorted((result.selling.get("tiers") or {}).items(),
                                       key=lambda item: float(item[0])))
         detail = result.totals_detail
+        sources = ", ".join(result.provenance.get("price_sources") or []) or "not recorded"
         body.append(
-            "<h2>Breakdown</h2>"
+            '<section class="card cost-result" id="cost-result">'
+            "<h2>Result</h2>"
             + shell.render_table(("Line", "Amount"), breakdown_rows)
             + f"<p>Cost per gram: {cur} {detail.get('cost_per_gram') if detail.get('cost_per_gram') is not None else 'not available'}; "
             f"cost per print hour: {cur} {detail.get('cost_per_print_hour') if detail.get('cost_per_print_hour') is not None else 'not available'}.</p>"
-            f"<h2>Selling prices ({_esc(str(result.selling.get('mode_label')))})</h2><ul>{tiers}</ul>"
-            f"<p>Priced from: {_esc(', '.join(result.provenance.get('price_sources') or []))}; "
-            f"amounts from {_esc(str(result.provenance.get('grams_source')))}; "
+            f"<h3>Selling prices ({_esc(str(result.selling.get('mode_label')))})</h3><ul>{tiers}</ul>"
+            f"<p>Price source: {_esc(sources)}. "
+            f"Amounts from {_esc(str(result.provenance.get('grams_source')))}; "
             f"profile {_esc(str(result.provenance.get('printer_profile')))}; "
-            f"machine rate over {_esc(str(result.provenance.get('lifetime_hours')))} lifetime hours.</p>")
-    body.append(f"<h2>Shipped wattage presets</h2><ul>{presets}</ul>"
-                "<p>The Flashforge AD5X preset is labeled an estimate: no "
-                "reliable measured average for the AD5X was found; it uses "
-                "the Adventurer 5M platform figure.</p>")
+            f"machine rate over {_esc(str(result.provenance.get('lifetime_hours')))} lifetime hours.</p>"
+            "</section>")
     if history:
         body.append(history)
     return shell.page("Print cost", "".join(body), path="/cost", theme=theme,
