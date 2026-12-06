@@ -282,17 +282,15 @@ def _feed_mesh_bytes(buf: bytearray, raw: bytes, normalizer: _NewlineNorm) -> bo
     if rel == -1:
         buf += normalizer.feed(raw)
         return True
-    close_in_raw = rel - overlap
-    if close_in_raw < 0:
-        tag_end = rel + len(_MESH_CLOSE) - overlap
-        buf += raw[:tag_end]
-        buf += raw[tag_end:]
-        normalizer.pending_cr = False
-        return False
-    buf += normalizer.feed(raw[:close_in_raw])
+    # Body bytes are the part of ``raw`` before the close tag. When the tag
+    # began in ``buf`` there are none here: every body byte, and any CR the
+    # normalizer held, came in an earlier chunk that ended inside the tag.
+    # One path for both cases: normalize the body with the pending state,
+    # then append the close tag and what follows it unchanged.
+    body_end = max(rel - overlap, 0)
+    buf += normalizer.feed(raw[:body_end])
     buf += normalizer.finish()
-    buf += raw[close_in_raw:]
-    normalizer.pending_cr = False
+    buf += raw[body_end:]
     return False
 
 

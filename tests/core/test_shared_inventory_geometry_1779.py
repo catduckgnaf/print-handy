@@ -1,4 +1,5 @@
 """Shared per-source mesh parse between inventory and volume-plate geometry (#1779)."""
+import itertools
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -371,6 +372,68 @@ def test_chunked_multi_mesh_crlf_and_uneven_gaps_match_expat_and_elementtree(mon
     for oid in ('1', '2'):
         assert [tuple(point) for point in fast[0][oid].vertices.tolist()] == et[oid][0]
         assert [tuple(map(int, face)) for face in fast[0][oid].triangles.tolist()] == et[oid][1]
+
+
+class _CutStream:
+    """Seekable member stream that returns ``payload`` split at exact offsets."""
+
+    def __init__(self, payload, cuts):
+        self._payload = payload
+        self._cuts = cuts
+        self.seek(0)
+
+    def seekable(self):
+        return True
+
+    def seek(self, _pos, _whence=0):
+        bounds = [0, *self._cuts, len(self._payload)]
+        self._pieces = [self._payload[a:b] for a, b in itertools.pairwise(bounds)]
+        return 0
+
+    def read(self, _n=-1):
+        return self._pieces.pop(0) if self._pieces else b''
+
+
+def _mesh_close_variants():
+    crlf = _multi_mesh_xml(crlf=True, spaced=True)
+    return {
+        'crlf': crlf,
+        'cr': crlf.replace(b'\r\n', b'\r'),
+        # CRs right against both sides of ``</mesh>``, plus a CR CR LF run.
+        'mixed': crlf.replace(b'\r\n   </mesh>\r\n', b'\r\r\n\r</mesh>\r'),
+    }
+
+
+@pytest.mark.parametrize('variant', ['crlf', 'cr', 'mixed'])
+def test_mesh_close_cut_keeps_buffer_layout(variant):
+    """A cut anywhere in or around ``</mesh>`` keeps the buffer parser's newline layout.
+
+    Review of #2024 asked whether a ``</mesh>`` that starts in one chunk and
+    ends in the next skips newline normalization of the mesh body. Every single
+    cut, and every pair of cuts within a few bytes of each ``</mesh>``, must
+    give the same layout, structure and geometry as the whole-buffer parser.
+    Driven through ``_parse_member`` with a seekable stream, the ZIP-member entry.
+    """
+    raw = _mesh_close_variants()[variant]
+    assert raw.count(b'</mesh>') == 2 and b'\r' in raw
+
+    def snapshot(parsed):
+        tables, structure = parsed
+        return structure, {oid: (t.xml_layout, t.vertices.tolist(), t.triangles.tolist())
+                           for oid, t in tables.items()}
+
+    buffered = mesh_fast._parse_canonical_buffer(raw)
+    assert buffered is not None
+    want = snapshot(buffered)
+    closes = [i for i in range(len(raw)) if raw.startswith(b'</mesh>', i)]
+    near = sorted({p for c in closes for p in range(c - 3, c + 10)})
+    cut_sets = [[i] for i in range(1, len(raw))]
+    cut_sets += [[a, b] for i, a in enumerate(near) for b in near[i + 1:]]
+    for cuts in cut_sets:
+        parsed = mesh_fast._parse_member(_CutStream(raw, cuts))
+        assert parsed is not None, cuts
+        assert all(t.plain_xml for t in parsed[0].values()), cuts
+        assert snapshot(parsed) == want, cuts
 
 
 def test_chunked_export_matches_elementtree_bytes(tmp_path, monkeypatch):
