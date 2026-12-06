@@ -281,3 +281,75 @@ def test_a_reconnect_resumes_from_last_event_id_not_the_first_since():
     assert "event: chat" not in resumed
     assert resumed.endswith(": heartbeat\n\n")
     api_v1.reset_for_tests()
+
+
+def _two_saved_conversations(tmp_path):
+    """Conversation A saved with seqs 1-2, B with 3-5, then the process ends."""
+    from print_handy import settings
+    from print_handy.bot.web import WebChatService
+
+    local = tmp_path / "local.yaml"
+    local.write_text(
+        f"paths:\n  state_home: {tmp_path}/hermes\nwebui:\n  enabled: true\n  chat_enabled: false\n")
+    data = settings.load(local=local, environ={})
+    a, b = "s" + "ab" * 16, "s" + "cd" * 16
+    first = WebChatService(data)
+    try:
+        for index in range(2):
+            first._append({"kind": "operator", "content": f"a{index}"}, a)
+        for index in range(3):
+            first._append({"kind": "operator", "content": f"b{index}"}, b)
+        assert [row["seq"] for row in first.entries(scope=a)] == [1, 2]
+        assert [row["seq"] for row in first.entries(scope=b)] == [3, 4, 5]
+    finally:
+        first.close()
+    return data, a, b
+
+
+def _append_after_restart(data, a, b):
+    from print_handy.bot.web import WebChatService
+
+    second = WebChatService(data)
+    try:
+        second._append({"kind": "operator", "content": "after restart"}, a)
+        a_rows = second.entries(scope=a)
+        b_rows = second.entries(scope=b)
+        new = [row for row in a_rows if row.get("content") == "after restart"][0]
+        assert new["seq"] > 5
+        seqs = [row["seq"] for row in a_rows + b_rows]
+        assert len(seqs) == len(set(seqs))
+        # The since cursor still returns only later rows, oldest first.
+        assert [row["content"] for row in second.entries(since=2, scope=a)] == ["after restart"]
+        assert [row["seq"] for row in a_rows] == sorted(row["seq"] for row in a_rows)
+    finally:
+        second.close()
+
+
+def test_a_restart_never_reuses_a_seq_another_saved_conversation_holds(tmp_path):
+    """Review on #2025: loading A first after a restart handed out seq 3, which B held."""
+    data, a, b = _two_saved_conversations(tmp_path)
+    _append_after_restart(data, a, b)
+
+
+def test_a_lost_seq_mark_is_rebuilt_from_every_saved_conversation(tmp_path):
+    data, a, b = _two_saved_conversations(tmp_path)
+    marks = list((tmp_path / "hermes").rglob("seq.json"))
+    assert marks, "the seq mark is saved beside the transcripts"
+    for mark in marks:
+        mark.unlink()
+    _append_after_restart(data, a, b)
+
+
+def test_an_event_cursor_from_before_a_restart_gets_a_resync():
+    """The event counter restarts with the process; an old Last-Event-ID is ahead of it."""
+    from print_handy.webui import api_v1
+
+    api_v1.reset_for_tests()
+    api_v1.publish("chat")
+    api_v1.publish("chat")
+    body = api_v1.frames(since=None, header_since="50")
+    assert "event: resync" in body and "id: 2\n" in body
+    assert "event: chat" not in body
+    current = api_v1.frames(since=None, header_since="2")
+    assert "event: resync" not in current and "event: chat" not in current
+    api_v1.reset_for_tests()

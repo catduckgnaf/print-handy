@@ -337,6 +337,7 @@ class WebChatService:
         self._transcripts = {}      # scope -> outbox dicts, oldest first
         self._shared = []           # entries every scope sees
         self._seq = 0
+        self._seq_restored = False  # the saved high-water mark is read once
         self._sent_at = []          # submit timestamps for the rate limit
         self._inflight = {}         # scope -> process() turns not yet finished
         self._threads = DesignThreads(cfg)
@@ -393,7 +394,7 @@ class WebChatService:
                 if entries is None:
                     entries = self._read_scope_locked(scope)
                 self._transcripts[scope] = entries
-            self._seq += 1
+            self._seq = self._next_seq_locked()
             row = {"seq": self._seq, **entry}
             if not scope:
                 self._shared.append(row)
@@ -427,6 +428,71 @@ class WebChatService:
         if not re.fullmatch(r"s[0-9a-f]{32}(?:c[0-9a-f]{8}|d[0-9a-f]{0,16})?", scope):
             return None
         return self._chat_dir() / (scope + ".json")
+
+    SEQ_MARK = "seq.json"
+
+    def _next_seq_locked(self):
+        """The next transcript seq, never one a saved conversation already holds.
+
+        Every scope shares one seq, and a page's ``since`` cursor depends on
+        it only ever growing. A restart starts from the saved high-water
+        mark, so loading conversation A first cannot hand out a seq that
+        saved conversation B already used. The mark is written before the
+        row that uses the seq, so it is never behind a saved transcript.
+        Caller holds ``_lock``.
+        """
+        if not self._seq_restored:
+            self._seq = max(self._seq, self._saved_high_water_locked())
+            self._seq_restored = True
+        seq = self._seq + 1
+        path = self._chat_dir() / self.SEQ_MARK
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.write_text(json.dumps({"seq": seq}), encoding="utf-8")
+            tmp.replace(path)
+        except OSError:
+            logger.warning("could not save the web chat seq mark %s", path, exc_info=True)
+        return seq
+
+    def _saved_high_water_locked(self):
+        """The highest seq any saved transcript may hold.
+
+        The mark file answers in one read. Without a readable mark (it was
+        removed, or never written), each saved transcript is read once for
+        its last row (rows are kept oldest first, at most OUTBOX_LIMIT per
+        file); the next seq then writes the mark again.
+        """
+        folder = self._chat_dir()
+        mark = folder / self.SEQ_MARK
+        if mark.is_file():
+            try:
+                value = json.loads(mark.read_text(encoding="utf-8")).get("seq")
+            except (OSError, ValueError, AttributeError) as exc:
+                logger.warning("web chat seq mark %s unreadable, rescanning: %s", mark, exc)
+                value = None
+            if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                return value
+        high = 0
+        if folder.is_dir():
+            for path in folder.glob("s*.json"):
+                if path.name != self.SEQ_MARK:
+                    high = max(high, self._last_seq_of(path))
+        return high
+
+    @staticmethod
+    def _last_seq_of(path):
+        try:
+            rows = json.loads(path.read_text(encoding="utf-8")).get("entries")
+        except (OSError, ValueError, AttributeError) as exc:
+            logger.warning("web chat transcript %s unreadable for its seq: %s", path, exc)
+            return 0
+        for row in reversed(rows if isinstance(rows, list) else []):
+            try:
+                return int(row["seq"])
+            except (TypeError, ValueError, KeyError):
+                continue
+        return 0
 
     def _read_scope_locked(self, scope):
         """Entries already saved for ``scope``. Caller holds ``_lock``."""

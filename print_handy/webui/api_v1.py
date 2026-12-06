@@ -7,7 +7,8 @@ cost page are not wrapped. There is no v1 write route.
 ``GET /api/v1/events`` is Server-Sent Events. A frame is a topic and a
 seq, never a secret and never a message body. The client refetches a
 read route when a frame arrives. A ``since`` or ``Last-Event-ID``
-behind the buffer gets one ``resync`` frame. Every response includes
+behind the buffer, or ahead of this process's counter (the server
+restarted, and the counter with it), gets one ``resync`` frame. Every response includes
 a heartbeat comment so a reconnecting client is not left in silence.
 """
 from __future__ import annotations
@@ -69,7 +70,13 @@ def frames(*, since, header_since=None) -> str:
         current = _seq
         events = list(_events)
     lines = []
-    if cursor is not None and events and cursor < events[0][0] - 1:
+    if cursor is not None and cursor > current:
+        # A cursor ahead of this process: the counter restarted with the
+        # server, so the client's Last-Event-ID is from the old process.
+        # A resync moves it to the current seq instead of hiding every new
+        # event until the new counter passes the old one.
+        lines.append(_frame(current, "resync"))
+    elif cursor is not None and events and cursor < events[0][0] - 1:
         lines.append(_frame(current, "resync"))
     else:
         for seq, topic in events:
