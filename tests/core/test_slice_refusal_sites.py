@@ -289,6 +289,16 @@ def _setup_non_geometry(tmp_path, monkeypatch):
     return lambda: jobs_slice._slice_job(jp)
 
 
+def _setup_unsupported_saved_split(tmp_path, monkeypatch):
+    from tests.pipeline.test_generic_runtime import slice_job_rig
+
+    jp, _ = slice_job_rig(monkeypatch, tmp_path, "snapmaker.u1")
+    saved = json.loads(jp.read_text())
+    saved["full_size_split_plan"] = {"plates": [["build:0"], ["build:1"]]}
+    jp.write_text(json.dumps(saved))
+    return lambda: jobs_slice._slice_job(jp)
+
+
 def _setup_wrong_recipe(tmp_path, monkeypatch):
     src = tmp_path / "model.3mf"
     src.write_bytes((CASES / "single-part" / "model.3mf").read_bytes())
@@ -744,6 +754,8 @@ SITE_CASES = [
      None, None, "spool material for slot 2 is not set", False, _setup_per_plate_slot_unverified, True),
     ("_slice_per_plate", "SliceFailure", "source, decisions or slice recipe changed during slicing; artifa",
      "recipe", None, "saved job or printer settings changed", False, _setup_per_plate_recipe_changed, False),
+    ("_slice_job", "SliceRefusal", "{} does not support the saved full-size split plan; no slicing a",
+     None, None, "split", False, _setup_unsupported_saved_split, False),
     ("_slice_job", "SliceRefusal", "only STL/3MF can be sliced; selected source is not geometry",
      None, None, "not a model Print Handy can slice", False, _setup_non_geometry, False),
     ("_slice_job", "SliceFailure", "slice request is for another slice recipe; the job changed after",
