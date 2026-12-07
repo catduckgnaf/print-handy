@@ -3430,3 +3430,76 @@ def test_split_offer_keeps_the_approval_notes_compact():
             'needs supports; too big lying as designed).') in text
     assert 'Plate 2: Base 150×150 mm (placed clear of the bed exclusion).' in text
     assert text.startswith('Stand does not fit the AD5X 220×220 mm bed full size as one plate')
+
+
+@pytest.mark.parametrize('mode', ['per_part', 'single_color'])
+def test_u1_fit_offer_only_includes_sliceable_full_size_split(env, monkeypatch, mode):
+    """Real intake must not offer a generic split that U1 slicing will refuse."""
+    from print_handy.core import orca_adapter
+    from .test_generic_runtime import use_model
+    from .test_plate_merge import _source
+
+    from print_handy import printers, settings
+    adapter_u1 = use_model(monkeypatch, 'snapmaker.u1')
+    u1_view = settings.load(local=False, environ={'PRINT_HANDY__PRINTER__MODEL': 'snapmaker.u1'})
+    u1_entry = {'id': 'test-u1', 'model': 'snapmaker.u1', 'name': 'Snapmaker U1',
+                'bed_mm': [270, 270], 'max_print_height_mm': 270}
+    monkeypatch.setattr(settings, 'by_id', lambda printer_id: u1_entry)
+    monkeypatch.setattr(settings, 'view_for', lambda printer_id: u1_view)
+    assert adapter_u1.key == 'snapmaker.u1'
+    assert jobs_store._job_adapter({'printer_id': 'test-u1'}).key == 'snapmaker.u1'
+    path = env.tmp / 'u1-two-large-parts.3mf'
+    _source(path, {'1': (150, 150, 10), '2': (150, 150, 10)}, [['1', '2']])
+    monkeypatch.setattr(jobs_sources, 'printables_download', lambda job, chosen, dest: _copy(path, dest))
+    monkeypatch.setattr(orca_adapter, 'orca_plate_capacity',
+                        lambda path, st, scale=1.0, copy_limit=16, **kw: 0 if scale == 1.0 else 1)
+    monkeypatch.setattr(orca_adapter, 'fit_options',
+                        lambda path, st: {'scales': [0.5], 'rotations': []})
+
+    seen_modes = []
+    original_filter = jobs_slice.per_part_fit_options
+
+    def capture_per_part(path, decisions, options, bed):
+        seen_modes.append(decisions['mode'])
+        return original_filter(path, decisions, options, bed)
+
+    monkeypatch.setattr(jobs_slice, 'per_part_fit_options', capture_per_part)
+
+    class DiscordAdapter(Adapter):
+        name = 'discord'
+
+        async def send_clarify(self, **kw):
+            self.questions.append(kw)
+            choices = kw['choices']
+            if 'does not fit the' in kw['question']:
+                answer = (next((c for c in choices if 'split' in c.lower()), choices[-1])
+                          if mode == 'single_color' else choices[-1])
+            elif 'One color for everything' in choices:
+                answer = ('Choose every part individually' if mode == 'per_part'
+                          else 'One color for everything')
+            elif any('cancel' in c.lower() for c in choices) and any('slice' in c.lower() for c in choices):
+                answer = next(c for c in choices if 'cancel' in c.lower())
+            else:
+                answer = choices[0]
+            import tools.clarify_gateway as cm
+            cm.resolve_gateway_clarify(kw['clarify_id'], answer)
+            return S(success=True)
+
+    event = S(source=S(chat_id='c1', thread_id=None, user_id='u'),
+              message_id='u1-fit-' + mode, text='https://www.printables.com/model/1-ghost')
+    adapter = DiscordAdapter([])
+    result = asyncio.run(prepared_intake.prepare_link(
+        event, adapter, dict(state(), bed_mm=[270, 270], max_print_height_mm=270), env.root,
+        timeout=1, printer_id='test-u1'))
+    assert seen_modes == (['per_part'] if mode == 'per_part' else [])
+    fit = next(q for q in adapter.questions if 'does not fit the' in q['question'])
+    split = [c for c in fit['choices'] if 'split' in c.lower()]
+    if mode == 'single_color':
+        assert split == ['100% · split 2 plates']
+        job_data = json.loads(next(env.root.parent.glob('archive/*/JOB.json')).read_text())
+        assert job_data['color_decisions']['mode'] == 'single_color'
+        assert job_data['full_size_split_plan']['plates'] == [['1:1'], ['2:1']]
+    else:
+        assert split == []
+        assert result['reason'] == 'cancelled oversized model'
+    assert env.starts == []

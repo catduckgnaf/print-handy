@@ -3874,13 +3874,19 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 if measured:
                     options['extent_mm'] = measured
             full_size_split = False
+            # Match the U1 slicer's color/height-change gate before advertising
+            # either split path. Its later geometry and tool checks still apply.
+            split_adapter = jobs_store._job_adapter(latest)
+            split_unsupported = (split_adapter.key == 'snapmaker.u1' and not
+                                 jobs_slice._u1_split_color_supported(
+                                     split_adapter, manifest, latest.get('color_decisions')))
             # A full-size single-plate answer (a plain rotation, or every part
             # rearranged onto one plate) ends the search: no split checks.
             rotate_100 = (any(float(r.get('scale') or 0) >= 0.995 and not r.get('supports')
                               for r in options.get('rotations') or [])
                           or bool(options.get('rearrange_100')))
             try:
-                if rotate_100 or single_body:
+                if rotate_100 or single_body or split_unsupported:
                     raise LookupError('a 100% one-plate fit exists, or there is nothing to split')
                 split_plan = await fit_status.run('trying a split onto separate plates at 100%',
                                                   _heavy(split_fit.split_plan_100, path,
@@ -3890,7 +3896,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
             except Exception:
                 split_plan = None
             try:
-                if rotate_100 or split_plan or single_body:
+                if rotate_100 or split_plan or single_body or split_unsupported:
                     # A concrete split plan supersedes the generic "parts can be
                     # separated" offer, so that check is only needed without one.
                     raise LookupError('a split plan or a 100% one-plate fit already answers this')

@@ -2200,6 +2200,13 @@ def _slice_abrasive_warnings(state, job, decisions, selection=None):
     return warnings
 
 
+def _u1_split_color_supported(adapter, manifest, decisions):
+    """Whether U1 split slicing supports this source and recorded color mode."""
+    return bool(adapter.key == 'snapmaker.u1' and adapter.multi_tool
+                and not manifest.get('layer_changes')
+                and isinstance(decisions, dict) and decisions.get('mode') == 'single_color')
+
+
 def slice_job(job_path, brim_override=None, copies=None, scale=None, recipe_sha256=None):
     """Slice one job; an accepted abrasive warning lets the pre-slice guard warn instead of refusing (#1336)."""
     from .. import logs
@@ -2596,9 +2603,7 @@ def _slice_job(job_path, brim_override=None, copies=None, scale=None, recipe_sha
         and not manifest.get('painted') and manifest.get('layer_changes')
         and len({part['source_extruder'] for part in manifest['parts']}) <= 1
         and isinstance(recorded, dict) and recorded.get('mode') == 'single_color')
-    u1_single_color_split = bool(adapter.key == 'snapmaker.u1' and multi_tool
-                                 and not manifest.get('layer_changes')
-                                 and isinstance(recorded, dict) and recorded.get('mode') == 'single_color')
+    u1_single_color_split = _u1_split_color_supported(adapter, manifest, recorded)
     if generic and job.get('full_size_split_plan') and not u1_single_color_split:
         step = ('Choose fewer parts so they fit on one plate, or choose a printer that supports this split.')
         raise SliceRefusal(
