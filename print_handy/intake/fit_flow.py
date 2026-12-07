@@ -572,8 +572,6 @@ def fit_question(title, options, rows=None):
         lines.append(f"Rotated: {alt['label'].split(',')[0]} fits at "
                      f"{'full size' if alt['scale'] >= 1 else _pct(alt['scale'])} ({size} mm)"
                      + (f"; {'; '.join(warn)}" if warn else '') + '.')
-    if options.get('full_size_split'):
-        lines.append('Full-size option: separate already-independent parts onto the original plates (100%).')
     policy = options.get('brim_policy')
     if policy and float(policy.get('width_mm') or 0) > 0 and any(row['kind'] == 'scale' for row in rows):
         lines.append('Tight-fit brim policy: ' + policy.get('label', 'Outer-only brim') + '.')

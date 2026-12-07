@@ -70,6 +70,11 @@ def test_hint_lists_only_offered_actions():
     text = intake_fit_flow.fit_question('Desk organizer', DESK)
     assert text.endswith('Pick a fit option, or type shrink / cancel.')
     assert 'split' not in text.splitlines()[-1] and '100%' not in text.splitlines()[-1]
+    split_question = intake_fit_flow.fit_question(
+        'Desk organizer', {**DESK, 'full_size_split': True})
+    assert 'Full-size option: separate already-independent parts' not in split_question
+    assert split_question.endswith(
+        'Pick a fit option, or type split / 100% / shrink / cancel.')
 
 
 def test_question_shows_measured_size_and_hides_a_brim_that_is_not_in_play():
