@@ -3407,8 +3407,8 @@ def test_split_offer_names_each_part_size_once_and_the_bed_size():
                                     '7': [28.0, 22.0]}}
     text = prepared_intake.split_offer_text('Coffee Clip', 'Snapmaker U1', [270, 270, 270], plan, manifest)
     assert text == ('Coffee Clip does not fit the Snapmaker U1 270×270 mm bed full size as one plate, '
-                    'even rearranged. Full size works as 2 plates. '
-                    'Plate 1: Clip-200 242×71 mm, Clip-180 220×71 mm, Clip-160 200×71 mm. '
+                    'even rearranged. Full size works as 2 plates.\n'
+                    'Plate 1: Clip-200 242×71 mm, Clip-180 220×71 mm, Clip-160 200×71 mm.\n'
                     'Plate 2: Clip-140 179×71 mm, Clip-120 158×70 mm, Lid_rev5 103×51 mm, '
                     'Lock_rev2 28×22 mm.')
     assert 'rearranged on its shared plate' not in text and 'turned' not in text

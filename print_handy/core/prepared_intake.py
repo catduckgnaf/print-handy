@@ -2525,7 +2525,7 @@ def split_offer_text(title, printer_name, bed_mm, split_plan, manifest, rearrang
     else:
         lead = (f'{title} does not fit the {printer_name} {bed} bed full size as one plate, even rearranged. '
                 f'Full size works as {count} plates.')
-    return ' '.join([lead] + plates)
+    return '\n'.join([lead] + plates)
 
 
 def designer_pose_text(split_plan, rows, parts_count=None):
