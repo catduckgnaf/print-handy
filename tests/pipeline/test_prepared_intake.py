@@ -1759,7 +1759,8 @@ def test_capacity_zero_full_size_split_saves_separate_mode_before_slice(env, mon
     result = asyncio.run(prepared_intake.prepare_link(event, adapter, state(), env.root, timeout=1))
     scale_prompt = next(q for q in adapter.questions if 'does not fit the' in q['question'])
     assert scale_prompt['choices'][0] == '100% · split 2 plates'
-    assert 'Part 1 on plate 1' in scale_prompt['question'] and 'Part 2 on plate 2' in scale_prompt['question']
+    assert 'Plate 1: Part 1 150×150 mm.' in scale_prompt['question']
+    assert 'Plate 2: Part 2 150×150 mm.' in scale_prompt['question']
     job_data = json.loads(next(env.root.parent.glob('archive/*/JOB.json')).read_text())
     assert job_data['scale'] == 1.0
     assert job_data['plate_mode'] == 'separate'
@@ -1809,8 +1810,9 @@ def test_capacity_zero_full_size_split_names_the_reorientation_and_its_supports(
     scale_prompt = next(q for q in adapter.questions if 'does not fit the' in q['question'])
     assert scale_prompt['choices'][0] == '100% · split 2 plates'
     # #1380: the label ends with why the part was tipped.
-    assert 'Part 1 (reoriented: Rotate 90° on Y, needs supports; too ' in scale_prompt['question']
-    assert 'Part 2 on plate 2' in scale_prompt['question']
+    assert 'mm (reoriented: Rotate 90° on Y, needs supports; too ' in scale_prompt['question']
+    assert 'Plate 1: Part 1 ' in scale_prompt['question']
+    assert 'Plate 2: Part 2 ' in scale_prompt['question']
     job_data = json.loads(next(env.root.parent.glob('archive/*/JOB.json')).read_text())
     assert job_data['full_size_split_plan']['plates'] == [['1:1'], ['2:1']]
     record = job_data['full_size_split_plan']['reorientation_by_object']['1']
@@ -1856,9 +1858,10 @@ def test_capacity_zero_full_size_split_names_a_diagonal_reorientation_turn(env, 
     result = asyncio.run(prepared_intake.prepare_link(event, adapter, state(), env.root, timeout=1))
     scale_prompt = next(q for q in adapter.questions if 'does not fit the' in q['question'])
     assert scale_prompt['choices'][0] == '100% · split 2 plates'
-    assert ('Part 1 (reoriented: Rotate 90° on Y, turned 45° on the bed; too big for the bed lying as designed'
+    assert ('mm (reoriented: Rotate 90° on Y, turned 45° on the bed; too big for the bed lying as designed'
             in scale_prompt['question'])
-    assert 'Part 2 on plate 2' in scale_prompt['question']
+    assert 'Plate 1: Part 1 ' in scale_prompt['question']
+    assert 'Plate 2: Part 2 ' in scale_prompt['question']
     job_data = json.loads(next(env.root.parent.glob('archive/*/JOB.json')).read_text())
     record = job_data['full_size_split_plan']['reorientation_by_object']['1']
     assert record['yaw_deg'] == 45.0 and record['supports'] is False
@@ -3386,3 +3389,44 @@ def test_stop_progress_reserves_before_quiet_work_starts(tmp_path, monkeypatch):
 
     assert asyncio.run(run()) == (True, 'confirmed')
     assert watchers == []
+
+
+def test_split_offer_names_each_part_size_once_and_the_bed_size():
+    # The offer the clip set got was a wall of text: every part repeated
+    # "(rearranged on its shared plate by its actual mesh shape)". Now each
+    # part is named once with its planned size, and the lead gives the bed.
+    manifest = {'parts': [{'key': f'{i}:1', 'object_id': i, 'name': name}
+                          for i, name in enumerate(['Clip-200', 'Clip-180', 'Clip-160', 'Clip-140',
+                                                    'Clip-120', 'Lid_rev5', 'Lock_rev2'], 1)]}
+    plan = {'plates': [['1:1', '2:1', '3:1'], ['4:1', '5:1', '6:1', '7:1']],
+            'yaw_by_object': {str(i): 49.5 for i in range(1, 7)},
+            'shifts_by_plate': [{'1': [1, 2, 0], '2': [3, 4, 0], '3': [5, 6, 0]},
+                                {'4': [1, 2, 0], '5': [3, 4, 0], '6': [5, 6, 0], '7': [7, 8, 0]}],
+            'footprint_by_object': {'1': [242.2, 71.0], '2': [220.0, 71.0], '3': [200.0, 71.0],
+                                    '4': [179.0, 71.0], '5': [158.0, 70.0], '6': [103.0, 51.0],
+                                    '7': [28.0, 22.0]}}
+    text = prepared_intake.split_offer_text('Coffee Clip', 'Snapmaker U1', [270, 270, 270], plan, manifest)
+    assert text == ('Coffee Clip does not fit the Snapmaker U1 270×270 mm bed full size as one plate, '
+                    'even rearranged. Full size works as 2 plates. '
+                    'Plate 1: Clip-200 242×71 mm, Clip-180 220×71 mm, Clip-160 200×71 mm. '
+                    'Plate 2: Clip-140 179×71 mm, Clip-120 158×70 mm, Lid_rev5 103×51 mm, '
+                    'Lock_rev2 28×22 mm.')
+    assert 'rearranged on its shared plate' not in text and 'turned' not in text
+    # The corpus answers this question by these words; they stay.
+    assert 'does not fit the' in text and 'full size as one plate' in text
+
+
+def test_split_offer_keeps_the_approval_notes_compact():
+    manifest = {'parts': [{'key': '1:1', 'object_id': 1, 'name': 'Stand'},
+                          {'key': '2:1', 'object_id': 2, 'name': 'Base'}]}
+    plan = {'plates': [['1:1'], ['2:1']],
+            'placement_by_object': {'2': [18.0, 8.0]},
+            'reorientation_by_object': {'1': {'axis': '-X', 'yaw_deg': 45.0, 'supports': True,
+                                              'brim_recommended': False}},
+            'turn_reason_by_object': {'1': 'too big lying as designed'},
+            'footprint_by_object': {'1': [183.8, 183.8], '2': [150.0, 150.0]}}
+    text = prepared_intake.split_offer_text('Stand', 'AD5X', [220, 220], plan, manifest)
+    assert ('Plate 1: Stand 184×184 mm (reoriented: Rotate 90° on Y, turned 45° on the bed, '
+            'needs supports; too big lying as designed).') in text
+    assert 'Plate 2: Base 150×150 mm (placed clear of the bed exclusion).' in text
+    assert text.startswith('Stand does not fit the AD5X 220×220 mm bed full size as one plate')

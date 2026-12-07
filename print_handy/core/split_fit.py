@@ -170,6 +170,27 @@ end at a 45-degree bed turn its envelope is 183.8 x 183.8 mm, inside the
 degrees, its proof pinned in tests. Slicing validates a reorientation
 record's yaw as any finite angle in [0, 90] whose composed matrix
 matches the record exactly (see ``model_job._slice_full_size_split``).
+
+Lay-flat turns. A part that fits as authored keeps its authored yaw in the
+packing above, so a long thin part the author placed on a diagonal is
+packed by its diagonal footprint, which can be several times its real
+area (a set of long thin clips laid diagonally took three plates where two
+hold them lying straight). After that plan is formed, each authored group
+of at most :data:`LAY_FLAT_MAX_OBJECTS` objects is planned once more,
+first fit largest first, with each part tried at its lay-flat turn
+(:func:`lay_flat_yaw`: the turn that lays its minimum-area rectangle square
+to the bed) and then in the orientation the first plan gives it. Shared
+plates are proved by the same ``pack_polygon`` check over the rotated
+hulls as every shared turned plate, a plate left with one part is planned
+exactly as before, and the second plan replaces the first only when it
+needs fewer plates. It is not tried on an exclusion bed or for a group
+with a reoriented part. The recorded turn is the exact lay-flat angle
+(rounded to 0.001 degrees), not a sweep angle; the exporter's turn range
+is (0, 90] degrees, so the partner turn 90 degrees further is not tried
+here.
+
+Every plan also records ``footprint_by_object``, each object's XY size as
+planned on its plate, for the offer text.
 """
 import math
 import zipfile
@@ -361,6 +382,42 @@ def mesh_yaw_candidates(hull_xy, usable_x, usable_y):
         candidates.append((round(ratio, 9), float(degrees), envelope))
     candidates.sort(key=lambda row: (row[0], row[1]))
     return candidates
+
+
+def lay_flat_yaw(hull_xy):
+    """The bed turn that lays a footprint's minimum-area rectangle square to the bed.
+
+    Returns (degrees, (w, d)) with degrees in [0, 90), or None for a hull
+    with fewer than three points. A long thin part the author placed on a
+    diagonal packs by its bounding rectangle at its authored yaw, which can
+    be several times its real area; turned by this angle it lies straight,
+    its envelope the hull's minimum-area rectangle (rotating calipers: the
+    minimum-area rectangle has one side on a hull edge, so every hull edge
+    direction is checked). Turning by this angle plus 90 degrees gives the
+    same rectangle on its other side. The angle is rounded to 0.001 degrees
+    and the envelope is measured at the rounded angle, so a recorded turn
+    is exactly the one whose envelope was measured.
+    """
+    points = [(float(x), float(y)) for x, y in hull_xy]
+    if len(points) < 3:
+        return None
+    best = None
+    for (ax, ay), (bx, by) in zip(points, points[1:] + points[:1]):
+        if ax == bx and ay == by:
+            continue
+        degrees = round((-math.degrees(math.atan2(by - ay, bx - ax))) % 90.0, 3)
+        if degrees >= 90.0:
+            degrees = 0.0
+        turned = _rotate_hull_xy(points, degrees)
+        xs = [p[0] for p in turned]
+        ys = [p[1] for p in turned]
+        envelope = (max(xs) - min(xs), max(ys) - min(ys))
+        key = (round(envelope[0] * envelope[1], 6), degrees)
+        if best is None or key < best[0]:
+            best = (key, degrees + 0.0, envelope)
+    if best is None:
+        return None
+    return best[1], best[2]
 
 
 def _rank_reorientation_candidates(candidates):
@@ -827,6 +884,7 @@ def split_plan_100(source, bed=None, height=None, exclusions=None, brim_policy=N
         exclusions_eff = [tuple(float(v) for v in rect) for rect in exclusions]
     result = []
     shifts_by_plate = []
+    footprint_by_object = {}
     with zipfile.ZipFile(source) as archive:
         for plate_id in sorted(groups, key=str):
             objects = groups[plate_id]
@@ -1095,9 +1153,28 @@ def split_plan_100(source, bed=None, height=None, exclusions=None, brim_policy=N
                     bins.append({'objects': {oid: extents[oid]}, 'kind': 'reorientation',
                                  'corners': None, 'yaws': {}})
                     settled_reorientation.add(oid)
+            # Lay-flat alternative: the bins above keep every part that fits
+            # as authored at its authored yaw, so a long thin part the author
+            # placed on a diagonal packs by its diagonal footprint. Here the
+            # group is planned again with each such part tried first at its
+            # lay-flat turn (see :func:`lay_flat_yaw`), and the result is
+            # taken only when it needs fewer plates.
+            usable_side = bed - 2 * (plate_merge.EDGE_MARGIN_MM + feature)
+            flat = _lay_flat_bins(objects, extents, fit_hulls, yaw_by_object,
+                                  reorientation_by_object, exclusions_eff, yawed_corners,
+                                  usable_side * usable_side)
+            if flat is not None and len(flat) < len(bins):
+                bins = flat
+                for current in bins:
+                    if current['kind'] == 'polygon':
+                        yaw_by_object.update(current['yaws'])
             for current in bins:
                 bin_objects = current['objects']
                 result.append([key for oid in bin_objects for key in objects[oid]])
+                for oid in bin_objects:
+                    footprint_by_object[oid] = _planned_footprint(
+                        oid, current, boxes, fit_hulls, reoriented_bounds,
+                        reorientation_by_object, yaw_by_object)
                 if current['kind'] == 'polygon' and len(bin_objects) > 1:
                     corners = current['corners']
                     shifts = {}
@@ -1153,11 +1230,125 @@ def split_plan_100(source, bed=None, height=None, exclusions=None, brim_policy=N
         plan['placement_by_object'] = placement_by_object
     if any(shifts_by_plate):
         plan['shifts_by_plate'] = shifts_by_plate
+    if footprint_by_object:
+        plan['footprint_by_object'] = footprint_by_object
     if reorientation_by_object and not exclusions_eff:
         alternative = designer_pose_plan(plan, report, by_object)
         if alternative:
             plan['designer_pose'] = alternative
     return plan
+
+
+# Lay-flat planning cost bound: at most this many objects in one authored
+# group are re-planned (each placement is one bounded pack_polygon search
+# per open plate and per orientation, so the work grows with the square of
+# the group size). Larger groups keep the authored-yaw plan.
+LAY_FLAT_MAX_OBJECTS = 16
+
+
+def _lay_flat_bins(objects, extents, fit_hulls, yaw_by_object, reorientation_by_object,
+                   exclusions, yawed_corners, usable_area):
+    """First-fit plates with diagonal parts turned to lie straight, or None.
+
+    Every object of the group is tried, largest lay-flat area first, into
+    each open plate at its lay-flat turn first and then in the orientation
+    the authored plan uses (authored, or its recorded fitting turn), and
+    opens a new plate only when no proved shared placement exists. A shared
+    plate is proved by ``yawed_corners``: the same ``pack_polygon`` proof,
+    clearances, bed-edge margin and once-only brim budget as every shared
+    turned plate. A plate left with one object is planned exactly as the
+    authored plan plans a solo part (authored, or its recorded turn), so
+    nothing new is claimed for it. A plate is not tried when the hull
+    areas of its members and the new part already exceed ``usable_area``
+    (the usable bed area): no placement can exist, so the search is skipped.
+
+    None when the attempt does not apply: an exclusion bed (a solo part
+    there needs a proved avoiding placement, which this pass does not
+    re-prove), a reoriented member, a member without a single hull, no
+    diagonal member at all, or a group over :data:`LAY_FLAT_MAX_OBJECTS`.
+    """
+    if exclusions or len(objects) < 2 or len(objects) > LAY_FLAT_MAX_OBJECTS:
+        return None
+    if any(oid in reorientation_by_object or oid not in fit_hulls for oid in objects):
+        return None
+    from .plate_merge import _polygon_area
+    flat, area = {}, {}
+    hull_area = {oid: _polygon_area([tuple(p) for p in fit_hulls[oid]]) for oid in objects}
+    for oid in objects:
+        laid = lay_flat_yaw(fit_hulls[oid])
+        xs = [p[0] for p in fit_hulls[oid]]
+        ys = [p[1] for p in fit_hulls[oid]]
+        area[oid] = (max(xs) - min(xs)) * (max(ys) - min(ys))
+        if laid is None:
+            continue
+        degrees, envelope = laid
+        area[oid] = envelope[0] * envelope[1]
+        # A turn under 0.01 degrees is the authored yaw; the exporter's
+        # turns are (0, 90] degrees, so the partner turn (degrees + 90) is
+        # not a candidate here.
+        if 0.01 <= degrees < 90.0:
+            flat[oid] = degrees
+    if not flat:
+        return None
+
+    def orientations(oid):
+        own = yaw_by_object.get(oid)
+        choices = [flat.get(oid), own] if oid in flat else [own]
+        return list(dict.fromkeys(choices))
+
+    bins = []
+    for oid in sorted(objects, key=lambda key: (-area[key], str(key))):
+        placed = False
+        for current in bins:
+            members = list(current['objects']) + [oid]
+            if sum(hull_area[member] for member in members) > usable_area:
+                continue
+            for degrees in orientations(oid):
+                trial = dict(current['yaws'])
+                if degrees is not None:
+                    trial[oid] = degrees
+                corners = yawed_corners(members, trial)
+                if corners is not None:
+                    current['objects'][oid] = extents[oid]
+                    current['kind'] = 'polygon'
+                    current['corners'] = corners
+                    current['yaws'] = trial
+                    placed = True
+                    break
+            if placed:
+                break
+        if not placed:
+            first = orientations(oid)[0]
+            bins.append({'objects': {oid: extents[oid]}, 'kind': None, 'corners': None,
+                         'yaws': {} if first is None else {oid: first}})
+    for current in bins:
+        if len(current['objects']) == 1:
+            (oid,) = current['objects']
+            current['kind'] = 'yaw' if oid in yaw_by_object else 'rect'
+            current['corners'] = None
+            current['yaws'] = {}
+    return bins
+
+
+def _planned_footprint(oid, current, boxes, fit_hulls, reoriented_bounds,
+                       reorientation_by_object, yaw_by_object):
+    """The object's XY size [w, d] in mm as planned on its plate, for the offer text."""
+    if oid in reorientation_by_object:
+        bounds = reoriented_bounds.get(oid)
+        if bounds:
+            return [round(bounds[0][1] - bounds[0][0], 1), round(bounds[1][1] - bounds[1][0], 1)]
+        dims = reorientation_by_object[oid].get('dims_mm') or []
+        return [round(float(v), 1) for v in dims[:2]] or None
+    degrees = current.get('yaws', {}).get(oid)
+    if degrees is None and current['kind'] == 'yaw':
+        degrees = yaw_by_object.get(oid)
+    if degrees and oid in fit_hulls:
+        turned = _rotate_hull_xy(fit_hulls[oid], degrees)
+        xs = [p[0] for p in turned]
+        ys = [p[1] for p in turned]
+        return [round(max(xs) - min(xs), 1), round(max(ys) - min(ys), 1)]
+    box = boxes[oid]
+    return [round(box[0][1] - box[0][0], 1), round(box[1][1] - box[1][0], 1)]
 
 
 def designer_pose_plan(plan, report, keys_by_object):

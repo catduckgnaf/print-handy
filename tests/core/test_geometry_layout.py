@@ -347,3 +347,57 @@ def test_stl_conversion_refusal_names_the_span_and_the_bed(tmp_path):
         geometry_layout.convert_stl_to_geometry_3mf(src, tmp_path / "out.3mf", center_bed=(220, 220))
     assert str(caught.value) == ("Assembly spans 300.0 x 100.0 mm; bed is 220 x 220 mm. "
                                  "No scaling performed.")
+
+
+def _diagonal_hook_triangles(length, width, arm=8, degrees=40.0, h=12):
+    """A U-shaped clip hook laid on a diagonal, as a closed prism."""
+    import math
+    outline = [(0, 0), (length, 0), (length, arm), (arm, arm), (arm, width - arm),
+               (length, width - arm), (length, width), (0, width)]
+    c, s = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+    outline = [(x * c - y * s, x * s + y * c) for x, y in outline]
+    bottom = [(x, y, 0.0) for x, y in outline]
+    top = [(x, y, float(h)) for x, y in outline]
+    tris = []
+    for i in range(1, len(outline) - 1):
+        tris += [[bottom[0], bottom[i], bottom[i + 1]], [top[0], top[i + 1], top[i]]]
+    for i in range(len(outline)):
+        j = (i + 1) % len(outline)
+        tris += [[bottom[i], bottom[j], top[j]], [bottom[i], top[j], top[i]]]
+    return tris
+
+
+_HOOKS = [(242, 71), (220, 71), (200, 71), (179, 71), (158, 70)]
+
+
+def test_pack_parts_lays_diagonal_hooks_straight_to_share_one_plate():
+    # Three long hooks laid diagonally: at 0 or 90 degrees each one's
+    # bounding rectangle is about 230 x 210 mm, so no two share a 270 mm bed.
+    # At their own lay-flat turn they are 71 mm wide and stack on one plate.
+    parts = [{'id': f'hook{length}', 'triangles': _diagonal_hook_triangles(length, width)}
+             for length, width in _HOOKS[:3]]
+    placed, _nodes = geometry_layout.pack_parts(parts, bed=(270, 270, 250), margin=1.0, gap=2.0)
+    assert len(placed) == 3
+    for item in placed:
+        assert abs(item['angle']) > 1e-6
+        x, y = item['xy']
+        w, d = float(item['extents'][0]), float(item['extents'][1])
+        assert min(w, d) < 72
+        assert x >= 1.0 - 1e-7 and y >= 1.0 - 1e-7
+        assert x + w <= 269.0 + 1e-7 and y + d <= 269.0 + 1e-7
+    for i, a in enumerate(placed):
+        for b in placed[i + 1:]:
+            assert not geometry_layout.rectangle_overlap(
+                (a['xy'][0], a['xy'][1], float(a['extents'][0]), float(a['extents'][1])),
+                (b['xy'][0], b['xy'][1], float(b['extents'][0]), float(b['extents'][1])), 2.0)
+
+
+def test_pack_parts_still_refuses_the_whole_hook_set_on_one_plate():
+    # The five hooks, a lid and a lock do not fit one 270 mm plate however
+    # they turn: one plate stays refused.
+    parts = [{'id': f'hook{length}', 'triangles': _diagonal_hook_triangles(length, width)}
+             for length, width in _HOOKS]
+    parts.append({'id': 'lid', 'triangles': _box_triangles(89, 84, 20)})
+    parts.append({'id': 'lock', 'triangles': _box_triangles(28, 22, 10)})
+    with pytest.raises(RuntimeError, match='No 100%-scale arrangement'):
+        geometry_layout.pack_parts(parts, bed=(270, 270, 250), margin=1.0, gap=2.0)

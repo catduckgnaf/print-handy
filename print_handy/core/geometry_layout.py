@@ -593,17 +593,66 @@ def pack_parts(
     angles=None,
     max_nodes: int = DEFAULT_MAX_SEARCH_NODES,
 ):
-    """Conservative non-overlapping axis-aligned bounding-rectangle packer at 100% scale."""
+    """Conservative non-overlapping axis-aligned bounding-rectangle packer at 100% scale.
+
+    With the default angles, several parts are first searched at 0 and 90
+    degrees only (the historical search, so every layout it found is found
+    again). When that finds none, the search runs once more with each
+    part's own lay-flat turns added (``split_fit.lay_flat_yaw`` and that
+    turn plus 90 degrees): a long thin part the author placed on a diagonal
+    is otherwise judged by a bounding rectangle several times its real
+    area. Each search has its own ``max_nodes`` budget, so the cost is
+    bounded at twice the old search. Every placement is still checked
+    against the margins, the gap and the bed height exactly as before.
+    """
     bed = tuple(float(v) for v in bed)
     margin = float(margin)
     gap = float(gap)
     if margin * 2.0 >= min(bed[:2]):
         raise ValueError('Margin leaves no printable XY area')
+    if angles is None and len(parts) > 1:
+        try:
+            return _pack_parts_at(parts, bed, margin, gap, lambda p: [0.0, 90.0], max_nodes)
+        except RuntimeError as first:
+            extra = {id(p): _lay_flat_angles(p['triangles']) for p in parts}
+            if not any(extra.values()):
+                raise
+            try:
+                return _pack_parts_at(parts, bed, margin, gap,
+                                      lambda p: [0.0, 90.0] + extra[id(p)], max_nodes)
+            except RuntimeError:
+                raise first from None
     if angles is None:
         angles = [float(a) for a in range(0, 91, 5)] if len(parts) == 1 else [0.0, 90.0]
     else:
         angles = [float(a) for a in angles]
+    return _pack_parts_at(parts, bed, margin, gap, lambda p: angles, max_nodes)
 
+
+def _lay_flat_angles(triangles):
+    """A part's lay-flat turn and that turn plus 90 degrees, or [] when it already lies square."""
+    from .split_fit import lay_flat_yaw
+    laid = lay_flat_yaw(_xy_hull(triangles))
+    if laid is None or laid[0] < 0.01:
+        return []
+    return [laid[0], round(laid[0] + 90.0, 3)]
+
+
+def _xy_hull(triangles):
+    """Convex hull of a mesh's vertices in the bed plane."""
+    import numpy as np
+    points = compact_points(triangles)
+    if points is not None:
+        xy = points.reshape((-1, 3))[:, :2]
+    elif isinstance(triangles, IndexedTriangles):
+        xy = triangles.vertices[np.unique(triangles.faces)][:, :2]
+    else:
+        return _hull([(float(pt[0]), float(pt[1])) for tri in triangles for pt in tri])
+    xy = np.unique(np.asarray(xy, dtype=np.float64), axis=0)
+    return _hull([(float(x), float(y)) for x, y in xy])
+
+
+def _pack_parts_at(parts, bed, margin, gap, angles_for, max_nodes):
     part_extents = []
     for p in parts:
         _, _, ext = _bounds_from_triangles(p['triangles'])
@@ -615,7 +664,8 @@ def pack_parts(
     usable_h = bed[1] - 2.0 * margin
     for p in sorted_parts:
         variants = []
-        for angle in angles:
+        for angle in angles_for(p):
+            angle = float(angle)
             norm_tris, ext, rot_meta = rotate_triangles_z(p['triangles'], angle)
             w, h, z = (float(v) for v in ext)
             if z > bed[2] + 1e-7:

@@ -1,7 +1,10 @@
 """Unit tests for offline full-size split planning."""
+import math
 import sys
 import zipfile
 from pathlib import Path
+
+import pytest
 
 from print_handy.core import split_fit  # noqa: E402
 from print_handy.core import plate_merge  # noqa: E402
@@ -1929,3 +1932,76 @@ def test_slicing_a_shared_reorientation_without_supports_keeps_the_plate_default
     shared = next(row for row in saved['derived_plates']
                   if set(row['part_keys']) == {'1:1', '2:1', '3:1'})
     assert set(shared['reorientation_by_object']) == {'1', '2'}
+
+
+# --- Lay-flat turns: long thin parts placed on a diagonal -------------------
+# Five U-shaped clip hooks the author laid on a 40-degree diagonal, plus a lid
+# and a small lock, the shape of a real 7-part clip set on a 270 mm bed (268 mm
+# usable). Each hook fits the bed as authored, so it used to be packed only
+# at that diagonal yaw, by a footprint far larger than the hook: three plates.
+# Lying straight, three hooks stack on one plate and the rest on another.
+_HOOKS = [(242, 71), (220, 71), (200, 71), (179, 71), (158, 70)]
+
+
+def _diagonal_hook(length, width, arm=8, degrees=40.0, h=12):
+    outline = [(0, 0), (length, 0), (length, arm), (arm, arm), (arm, width - arm),
+               (length, width - arm), (length, width), (0, width)]
+    c, s = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+    outline = [(x * c - y * s, x * s + y * c) for x, y in outline]
+    low_x, low_y = min(p[0] for p in outline), min(p[1] for p in outline)
+    outline = [(x - low_x, y - low_y) for x, y in outline]
+    return [(x, y, 0) for x, y in outline] + [(x, y, h) for x, y in outline]
+
+
+def _clip_set_source(path):
+    meshes = {str(i): _diagonal_hook(length, width) for i, (length, width) in enumerate(_HOOKS, 1)}
+    meshes['6'] = _rect_points(89, 84, 20)
+    meshes['7'] = _rect_points(28, 22, 10)
+    _mesh_source(path, meshes, [list(meshes)])
+    return meshes
+
+
+def test_split_plan_lays_diagonal_thin_hooks_straight_onto_two_plates(tmp_path):
+    from print_handy.core import color_geometry
+    source = tmp_path / 'clip-set.3mf'
+    _clip_set_source(source)
+    plan = split_fit.split_plan_100(source, 270)
+    assert plan is not None
+    assert len(plan['plates']) == 2
+    assert sorted(key for plate in plan['plates'] for key in plate) == [f'{i}:1' for i in range(1, 8)]
+    # Every hook lies straight: its recorded turn is a legal exporter turn and
+    # its planned footprint is the hook itself, not its diagonal envelope.
+    for oid, (length, width) in zip('12345', _HOOKS, strict=True):
+        assert 0 < plan['yaw_by_object'][oid] <= 90
+        assert sorted(plan['footprint_by_object'][oid]) == pytest.approx(sorted((length, width)), abs=0.2)
+    # The proof: on every shared plate the rotated hulls, moved by the
+    # recorded shifts, keep the spacing between them and the edge margin.
+    with zipfile.ZipFile(source) as archive:
+        hulls = {oid: color_geometry._world_hull_xy(archive, {oid})[0][0] for oid in '1234567'}
+    for shifts in plan['shifts_by_plate']:
+        assert shifts
+        placed = {}
+        for oid, (dx, dy, _dz) in shifts.items():
+            hull = hulls[oid]
+            if oid in plan['yaw_by_object']:
+                hull = split_fit._rotate_hull_xy(hull, plan['yaw_by_object'][oid])
+            placed[oid] = [(x + dx, y + dy) for x, y in hull]
+        # Shifts are recorded to 0.001 mm, so the check allows that rounding.
+        for poly in placed.values():
+            assert all(plate_merge.EDGE_MARGIN_MM - 1e-3 <= v <= 270 - plate_merge.EDGE_MARGIN_MM + 1e-3
+                       for point in poly for v in point)
+        members = sorted(placed)
+        for i, a in enumerate(members):
+            for b in members[i + 1:]:
+                assert plate_merge.hull_distance(placed[a], placed[b]) >= plate_merge.SPACING_MM - 2e-3
+
+
+def test_lay_flat_yaw_finds_the_minimum_area_turn_of_a_diagonal_bar():
+    bar = [(0, 0), (200, 0), (200, 30), (0, 30)]
+    c, s = math.cos(math.radians(35)), math.sin(math.radians(35))
+    diagonal = [(x * c - y * s, x * s + y * c) for x, y in bar]
+    degrees, envelope = split_fit.lay_flat_yaw(diagonal)
+    assert degrees == pytest.approx(55.0, abs=1e-3)
+    assert sorted(envelope) == pytest.approx([30.0, 200.0], abs=1e-3)
+    assert split_fit.lay_flat_yaw(bar)[0] == 0.0
+    assert split_fit.lay_flat_yaw([(0, 0), (1, 1)]) is None

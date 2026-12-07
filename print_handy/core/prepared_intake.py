@@ -2469,6 +2469,65 @@ async def _post_large_source_notice(adapter, source, metadata, paths):
     return text
 
 
+def split_offer_text(title, printer_name, bed_mm, split_plan, manifest, rearranged=False):
+    """The full-size split offer: the bed it misses, then each plate's parts with their sizes.
+
+    Each part is named once with its footprint as planned ("Clip-200
+    242×71 mm"), so the reader sees why the plates are grouped the way they
+    are. Only notes that change what the operator approves stay on a part:
+    a placement clear of a bed exclusion and a reorientation onto another
+    face (its supports and why it was tipped, #221 R1 and #1380). A turn on
+    the bed or a shared-plate rearrangement is not repeated per part.
+    """
+    from print_handy.core.orca_adapter import UP_AXES
+    names_by_key = {part['key']: part['name'] for part in manifest.get('parts', [])}
+    object_by_key = {part['key']: str(part['object_id']) for part in manifest.get('parts', [])}
+    placement_by_object = split_plan.get('placement_by_object') or {}
+    reorientation_by_object = split_plan.get('reorientation_by_object') or {}
+    turn_reasons = split_plan.get('turn_reason_by_object') or {}
+    footprints = split_plan.get('footprint_by_object') or {}
+    plates = []
+    for index, part_keys in enumerate(split_plan['plates'], 1):
+        labels = []
+        for part_key in part_keys:
+            oid = object_by_key.get(part_key, '')
+            label = names_by_key.get(part_key, part_key)
+            size = footprints.get(oid)
+            if size:
+                label += f' {float(size[0]):.0f}×{float(size[1]):.0f} mm'
+            notes = []
+            if placement_by_object.get(oid):
+                notes.append('placed clear of the bed exclusion')
+            reorientation = reorientation_by_object.get(oid)
+            if reorientation:
+                # The offer names the reorientation and its measured supports
+                # decision: choosing the split is the approval for those
+                # supports (#221 R1).
+                note = f"reoriented: {UP_AXES[reorientation['axis']][0]}"
+                if reorientation.get('yaw_deg'):
+                    note += f", turned {float(reorientation['yaw_deg']):g}° on the bed"
+                if reorientation.get('supports'):
+                    note += ', needs supports'
+                if reorientation.get('brim_recommended'):
+                    note += ', brim recommended'
+                if turn_reasons.get(oid):
+                    note += f'; {turn_reasons[oid]}'
+                notes.append(note)
+            if notes:
+                label += f" ({'; '.join(notes)})"
+            labels.append(label)
+        plates.append(f"Plate {index}: {', '.join(labels)}.")
+    bed = f'{float(bed_mm[0]):g}×{float(bed_mm[1] if len(bed_mm) > 1 else bed_mm[0]):g} mm'
+    count = len(split_plan['plates'])
+    if rearranged:
+        lead = (f'{title} does not fit the {printer_name} {bed} bed as the author laid it out. '
+                f'Rearranged, it fits one plate at full size. It also works full size as {count} plates.')
+    else:
+        lead = (f'{title} does not fit the {printer_name} {bed} bed full size as one plate, even rearranged. '
+                f'Full size works as {count} plates.')
+    return ' '.join([lead] + plates)
+
+
 def designer_pose_text(split_plan, rows, parts_count=None):
     """The plain trade-off when a full-size split tips parts onto another face (#1380), or ''.
 
@@ -3880,59 +3939,13 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 return {'action': 'skip', 'reason': 'cancelled oversized model'}
             split_plan = options.get('split_plan')
             if split_plan:
-                distribution = []
-                names_by_key = {part['key']: part['name'] for part in manifest.get('parts', [])}
                 object_by_key = {part['key']: str(part['object_id']) for part in manifest.get('parts', [])}
-                yaw_by_object = split_plan.get('yaw_by_object') or {}
-                placement_by_object = split_plan.get('placement_by_object') or {}
-                shifts_by_plate = split_plan.get('shifts_by_plate') or []
                 reorientation_by_object = split_plan.get('reorientation_by_object') or {}
-                turn_reasons = split_plan.get('turn_reason_by_object') or {}
-                from print_handy.core.orca_adapter import UP_AXES as _UP_AXES
-                for index, part_keys in enumerate(split_plan['plates'], 1):
-                    plate_shifts = (shifts_by_plate[index - 1]
-                                    if index - 1 < len(shifts_by_plate) else None) or {}
-                    labels = []
-                    for part_key in part_keys:
-                        label = names_by_key.get(part_key, part_key)
-                        yaw = yaw_by_object.get(object_by_key.get(part_key, ''))
-                        if yaw:
-                            label += f' (turned {float(yaw):g}° on the bed)'
-                        placement = placement_by_object.get(object_by_key.get(part_key, ''))
-                        if placement:
-                            label += (f' (placed at {float(placement[0]):g}, {float(placement[1]):g} mm '
-                                      'to avoid the bed exclusion)')
-                        if object_by_key.get(part_key, '') in plate_shifts:
-                            label += ' (rearranged on its shared plate by its actual mesh shape)'
-                        reorientation = reorientation_by_object.get(object_by_key.get(part_key, ''))
-                        if reorientation:
-                            # The offer names the reorientation and its
-                            # measured supports decision: choosing the split
-                            # is the approval for those supports (#221 R1).
-                            face = _UP_AXES[reorientation['axis']][0]
-                            label += f' (reoriented: {face}'
-                            if reorientation.get('yaw_deg'):
-                                label += f", turned {float(reorientation['yaw_deg']):g}° on the bed"
-                            if reorientation.get('supports'):
-                                label += ', needs supports'
-                            if reorientation.get('brim_recommended'):
-                                label += ', brim recommended'
-                            why = turn_reasons.get(object_by_key.get(part_key, ''))
-                            if why:
-                                label += f'; {why}'
-                            label += ')'
-                        labels.append(label)
-                    distribution.append(f"{', '.join(labels)} on plate {index}")
-                if options.get('rearrange_100'):
-                    lead = (f"{title} does not fit the {_printer_name(latest)} bed as the author laid it out. "
-                            'Rearranged, it fits one plate at full size. '
-                            f"It also works full size as {len(split_plan['plates'])} plates: ")
-                else:
-                    lead = (f"{title} does not fit the {_printer_name(latest)} bed full size as one plate, even rearranged. "
-                            f"Full size works as {len(split_plan['plates'])} plates: ")
+                prompt_plates = split_offer_text(title, _printer_name(latest), fit_state.get('bed_mm') or BED,
+                                                 split_plan, manifest, bool(options.get('rearrange_100')))
                 tipped = sum(1 for keys in split_plan['plates'] for part_key in keys
                              if object_by_key.get(part_key, '') in reorientation_by_object)
-                prompt = (lead + '; '.join(distribution) + '.'
+                prompt = (prompt_plates
                           + designer_pose_text(split_plan, picked, parts_count=tipped) +
                           ' Choose a fit option, or type ' + fit_hint(picked)[len(FIT_HINT_PREFIX):])
             else:

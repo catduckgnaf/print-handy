@@ -37,6 +37,8 @@ Optional flags:
 - `--split-stl-components`: split disconnected STL triangle shells into separate selectable parts before packing.
 - `--allow-rotations DEG ...`: candidate Z rotations in degrees.
 
+Without `--allow-rotations`, several parts are searched at 0° and 90° first; when that finds no layout, the search runs once more with each part's own lay-flat turn (the turn that lays its minimum-area footprint rectangle square to the bed) and that turn plus 90° added, so a long thin part placed on a diagonal is packed by its real size. Each search has its own node budget.
+
 ## Scale, unit, and 3MF metadata rules
 
 - **No silent shrinking:** `additional_scale_factor` is always `1.0`. If a single rigid body cannot fit the usable bed at 100% scale across the allowed Z rotations, `arrange_and_export` raises `RuntimeError` instead of scaling the part down.
