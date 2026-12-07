@@ -98,6 +98,28 @@ def test_progress_quip_keys_are_stable_per_intake_and_stage(env, monkeypatch):
     assert {'model_audit', 'color_detection', 'plate_capacity', 'slice'} <= {stage for stage, _key in keys}
 
 
+def test_retry_keeps_stop_instruction_without_repeating_slice_quip(env, monkeypatch):
+    from print_handy.jobs import slice as jobs_slice
+
+    seed(monkeypatch)
+    texts, _ = record_progress(monkeypatch)
+    real_slice = jobs_slice.slice_job
+    attempts = []
+
+    def fail_once(*args, **kwargs):
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise RuntimeError('synthetic slice failure')
+        return real_slice(*args, **kwargs)
+
+    setattr_bound(monkeypatch, jobs_slice, 'slice_job', fail_once)
+    run_flow(env, [2, 0, 0, 0, 0], mid='retry-quip')
+    assert len(attempts) == 2
+    progress = [text for text in texts if text and '[slice quip]' in text]
+    assert len(progress) == 1, progress
+    assert 'Retrying the slice. Press Stop to cancel.' in texts
+
+
 # FitStatus phases: bed_fit, plate_arrangement and split share this seam.
 
 class _Editing:
@@ -164,7 +186,7 @@ def test_each_fit_phase_call_site_names_its_stage():
 
 
 def test_slice_and_support_progress_call_sites_name_their_stage():
-    """Every Slicing/Retrying/Waiting prompt is voiced as slice, every with-supports one as supports."""
+    """First slice progress can be voiced; retry progress stays factual."""
     tree = ast.parse(inspect.getsource(prepared_intake))
     seen = {}
     for node in ast.walk(tree):
@@ -172,7 +194,7 @@ def test_slice_and_support_progress_call_sites_name_their_stage():
             text, stage = node.args[0], node.args[1]
             if isinstance(text, ast.Constant) and isinstance(stage, ast.Constant):
                 seen.setdefault(stage.value, set()).add(text.value)
-    assert seen['slice'] == {'Slicing. Press Stop to cancel.', 'Retrying the slice. Press Stop to cancel.',
+    assert seen['slice'] == {'Slicing. Press Stop to cancel.',
                              'Waiting for the background slice to finish. Press Stop to cancel.'}
     assert seen['supports'] == {'Slicing with supports. Press Stop to cancel.',
                                 'Re-slicing with supports. Press Stop to cancel.'}

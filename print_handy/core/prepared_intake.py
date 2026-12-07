@@ -5409,16 +5409,17 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
             receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
             # A prior "slice and print" choice applies only to the failed output.
             # The retry is slice-only; starting the new artifact requires a fresh button.
+            # Keep this prompt factual instead of replaying the first slice's quip.
             choice = 1
             while True:
                 try:
                     if chosen_quantity and chosen_quantity > 1:
                         out = await _with_stop(adapter, source, key, metadata,
-                                               _voiced("Retrying the slice. Press Stop to cancel.", 'slice', source, iid),
+                                               "Retrying the slice. Press Stop to cancel.",
                                                _heavy(jobs_slice.slice_job, str(jp), copies=chosen_quantity, recipe_sha256=recipe_sha))
                     else:
                         out = await _with_stop(adapter, source, key, metadata,
-                                               _voiced("Retrying the slice. Press Stop to cancel.", 'slice', source, iid),
+                                               "Retrying the slice. Press Stop to cancel.",
                                                _heavy(jobs_slice.slice_job, str(jp), recipe_sha256=recipe_sha))
                     break
                 except Exception as retry_error:
