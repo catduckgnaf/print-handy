@@ -311,6 +311,52 @@ class ConvertRouteTests(unittest.TestCase):
         self.assertEqual(start.call_args.kwargs["locked_printer_id"], "spare")
         self.assertEqual(target.sha, file_sha256(target.gcode))
 
+    def test_real_handler_lock_and_transport_outcomes(self):
+        """Selected printer and exact plate reach the real lock before transport."""
+        from types import SimpleNamespace
+        from print_handy.core import control_lock
+
+        cookie, csrf, _ = self.session()
+        real_lock = launch._print_now_control_lock
+        for phase, started, expected, outcome in (
+            (start_truth.PHASE_PREPARING, True, "preparing to print", "preparing"),
+            (start_truth.PHASE_UNRESOLVED, False, "could not confirm a start", "unconfirmed"),
+            (start_truth.PHASE_EXECUTING, True, "print was started", "started"),
+        ):
+            with self.subTest(phase=phase):
+                code, headers, _ = self._post_file(cookie, csrf, "clip.stl", b"solid clip\n", printer="spare")
+                location, page = self._result(cookie, code, headers)
+                token = re.search(r'name="_csrf" value="([^"]+)"', page).group(1)
+                conversion_id = location.split("id=", 1)[1]
+                plate = convert.convert_root(self.data) / conversion_id / "sliced" / "plate_1.gcode"
+                seen = []
+
+                def lock_spy(target):
+                    seen.append((target.printer_id, target.gcode, target.sha))
+                    return real_lock(target)
+
+                def transport(adapter, state, gcode, job, job_path, wait_s, reprint):
+                    self.assertTrue(control_lock.control_lock("spare").locked())
+                    self.assertEqual(job["printer_id"], "spare")
+                    self.assertEqual(gcode, plate)
+                    return {"started": started, "phase": phase}
+
+                with mock.patch.object(settings, "_override", self.data), \
+                     mock.patch.object(convert, "send_to_printer", wraps=self.real_send), \
+                     mock.patch.object(launch, "_print_now_control_lock", side_effect=lock_spy), \
+                     mock.patch.object(launch.printers, "get", return_value=SimpleNamespace(transport="flashforge_stock")), \
+                     mock.patch.object(launch.printer_state, "load", return_value={}), \
+                     mock.patch.object(launch, "_print_flashforge_stock", side_effect=transport) as dispatched, \
+                     mock.patch.object(launch, "_record_intake_receipt_started"):
+                    code, _, page = self._send(cookie, token, conversion_id, confirm="yes", bed_clear="yes")
+                self.assertEqual(code, 303)
+                self.assertEqual(seen, [("spare", plate, file_sha256(plate))])
+                dispatched.assert_called_once()
+                self.assertIn(expected, page)
+                self.assertEqual(convert.load_record(self.data, conversion_id)["send"]["outcome"], outcome)
+                if outcome != "started":
+                    self.assertNotIn("print was started", page)
+
     def test_changed_output_is_not_sent(self):
         cookie, csrf, _page = self.session()
         status, headers, _ = self._post_file(cookie, csrf, "clip.stl", b"solid clip\n")
