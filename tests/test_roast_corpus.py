@@ -201,6 +201,37 @@ def test_status_banks_never_use_success_words():
             assert not success.search(text), (key, text)
 
 
+# Completed-print banks added to the generic pool. A phrase here describes a
+# file that never opened, a job that never started, or plastic that ran out.
+# Status banks may say those things. These banks may not, because a finished
+# print can draw them. The older generic line about a spool that "died for
+# novelty" stays out of this list: that print finished.
+_COMPLETED_POOL_BANKS = ("phase1", "irc_voice", "feed_voice")
+_COMPLETED_OUTCOME_PHRASES = (
+    "ran out", "run out", "spool died", "roll quit", "spool quit",
+    "unreadable", "won't open", "would not open", "would open", "failed to open",
+    "never became plastic", "out of filament", "plastic ran out", "filament ghost",
+    "empty spool", "air printed", "bare nozzle", "no plastic", "unfinished",
+    "corrupt", "non-manifold", "broken normal", "missing texture",
+    "version mismatch", "password prompt", "before a single wall",
+    "before it began", "before the hotend", "nozzle cold", "left the spool",
+    "double click", "never printed", "did not print", "didn't print",
+    "missing cap", "lost its roof", "strand snapped", "finished hungry",
+    "spool abandoned", "empty filament", "plastic vanished", "short on top",
+    "bald spot", "hollow crown", "uncapped", "doomed", "starved",
+    "repair attempt", "preheated evening",
+)
+
+
+def test_completed_pool_banks_do_not_describe_a_failed_outcome():
+    corpus = roast.load_corpus()
+    for bank in _COMPLETED_POOL_BANKS:
+        for _id, text in corpus["banks"][bank]:
+            low = text.casefold()
+            for phrase in _COMPLETED_OUTCOME_PHRASES:
+                assert phrase not in low, (bank, _id, phrase, text)
+
+
 def test_bank_files_store_stable_ids_and_families():
     """#1017 batch 2: entries in the files are {id, family, text} objects.
 

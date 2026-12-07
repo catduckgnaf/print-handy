@@ -201,7 +201,7 @@
     {
       "id": "feed-voice-040",
       "family": "feed-voice-040",
-      "text": "Corrupt geometry inside {title} ended the night before a single wall printed."
+      "text": "Finished {title} cooled on the plate and became shelf scenery immediately."
     },
     {
       "id": "feed-voice-041",
@@ -251,7 +251,7 @@
     {
       "id": "feed-voice-050",
       "family": "feed-voice-050",
-      "text": "An unreadable archive called {title} wasted the whole preheated evening."
+      "text": "The whole evening produced {title} and still produced no audience."
     },
     {
       "id": "feed-voice-051",
@@ -306,7 +306,7 @@
     {
       "id": "feed-voice-061",
       "family": "feed-voice-061",
-      "text": "Broken normals inside {title} kept the nozzle cold all afternoon."
+      "text": "Completed {title} sat warm on the desk and nobody reached once."
     },
     {
       "id": "feed-voice-062",
@@ -326,7 +326,7 @@
     {
       "id": "feed-voice-065",
       "family": "feed-voice-065",
-      "text": "Non-manifold edges in {title} laughed at every repair attempt tonight."
+      "text": "Tonight {title} is a paperweight wearing expensive ambitions."
     },
     {
       "id": "feed-voice-066",
@@ -371,7 +371,7 @@
     {
       "id": "feed-voice-074",
       "family": "feed-voice-074",
-      "text": "Missing textures stopped {title} cold before the hotend even warmed."
+      "text": "{title} came out clean and the group chat stayed quiet about it."
     },
     {
       "id": "feed-voice-075",
@@ -421,7 +421,7 @@
     {
       "id": "feed-voice-084",
       "family": "feed-voice-084",
-      "text": "Unsupported overhangs doomed {title} before anyone could pretend to play."
+      "text": "Nobody played with finished {title}, so it counts as desk decor now."
     },
     {
       "id": "feed-voice-085",
@@ -476,7 +476,7 @@
     {
       "id": "feed-voice-095",
       "family": "feed-voice-095",
-      "text": "Corrupted headers stopped {title} while the bed stayed smugly warm."
+      "text": "{title} cooled completely while the bed looked smug about the waste."
     },
     {
       "id": "feed-voice-096",
@@ -566,7 +566,7 @@
     {
       "id": "feed-voice-113",
       "family": "feed-voice-113",
-      "text": "Bold claims that {title} would open were optimistic and wrong."
+      "text": "{title} started no new hobby and still managed to end the evening."
     },
     {
       "id": "feed-voice-114",
@@ -591,7 +591,7 @@
     {
       "id": "feed-voice-118",
       "family": "feed-voice-118",
-      "text": "Stubborn archives named {title} refused every friendly double click."
+      "text": "{title} turned down every invitation to be remotely useful today."
     },
     {
       "id": "feed-voice-119",
@@ -616,7 +616,7 @@
     {
       "id": "feed-voice-123",
       "family": "feed-voice-123",
-      "text": "Version mismatches kept {title} closed while plastic sat sealed nearby."
+      "text": "Curiosity hardened into {title}, and the shelf accepted the blame."
     },
     {
       "id": "feed-voice-124",
@@ -666,7 +666,7 @@
     {
       "id": "feed-voice-133",
       "family": "feed-voice-133",
-      "text": "Password prompts on {title} ended the print party before it began."
+      "text": "Everyone went home with {title} done and zero volunteers to play."
     },
     {
       "id": "feed-voice-134",
@@ -691,7 +691,7 @@
     {
       "id": "feed-voice-138",
       "family": "feed-voice-138",
-      "text": "Zipped files called {title} never became plastic, only pure frustration."
+      "text": "{title} left its little bag behind and became ordinary household clutter."
     },
     {
       "id": "feed-voice-139",
@@ -836,7 +836,7 @@
     {
       "id": "feed-voice-167",
       "family": "feed-voice-167",
-      "text": "Wet {material} ruined the mood before {title} even left the spool."
+      "text": "Even dry {material} could not make {title} worth the mood it caused."
     },
     {
       "id": "feed-voice-168",
@@ -1256,127 +1256,127 @@
     {
       "id": "feed-voice-251",
       "family": "feed-voice-251",
-      "text": "The spool died on the final pass and {title} looks unfinished."
+      "text": "{title} took the last good light and none of the interest."
     },
     {
       "id": "feed-voice-252",
       "family": "feed-voice-252",
-      "text": "Last layer arrived and the plastic vanished before {title} could close."
+      "text": "The closing layer on {title} looks better than the plan deserved."
     },
     {
       "id": "feed-voice-253",
       "family": "feed-voice-253",
-      "text": "Almost done, then the roll quit on {title} at the crown."
+      "text": "{title} declared itself done and every bit of attention wandered off."
     },
     {
       "id": "feed-voice-254",
       "family": "feed-voice-254",
-      "text": "I checked the remaining length and {title} still got stranded."
+      "text": "I measured the evening in layers and {title} still looks optional."
     },
     {
       "id": "feed-voice-255",
       "family": "feed-voice-255",
-      "text": "Empty spool energy hit when {grams} left {title} short on top."
+      "text": "{grams} grams later, {title} is a toy carrying no invitation."
     },
     {
       "id": "feed-voice-256",
       "family": "feed-voice-256",
-      "text": "Ninety nine percent completed until filament ghosted {title} completely."
+      "text": "Fully done {title} carries the confidence of a gift left untouched."
     },
     {
       "id": "feed-voice-257",
       "family": "feed-voice-257",
-      "text": "The roll ended mid crowning and {title} shows a bald spot."
+      "text": "{title} wears every layer and still cannot hold a conversation."
     },
     {
       "id": "feed-voice-258",
       "family": "feed-voice-258",
-      "text": "So close to glory, then {title} met an empty filament path."
+      "text": "Whatever glory was available arrived as {title}, a very low bar."
     },
     {
       "id": "feed-voice-259",
       "family": "feed-voice-259",
-      "text": "I trusted the estimator and {title} paid for that optimism."
+      "text": "I trusted the little preview and {title} still looks like a maybe."
     },
     {
       "id": "feed-voice-260",
       "family": "feed-voice-260",
-      "text": "Final layers started strong before the spool abandoned {title} rudely."
+      "text": "The closing layers of {title} landed and the room offered no applause."
     },
     {
       "id": "feed-voice-261",
       "family": "feed-voice-261",
-      "text": "One skim coat remained when plastic ran out on {title}."
+      "text": "Any pride attached to {title} is thinner than its outer walls."
     },
     {
       "id": "feed-voice-262",
       "family": "feed-voice-262",
-      "text": "The machine kept moving while air printed over {title} sadly."
+      "text": "The machine went quiet and {title} politely kept that silence going."
     },
     {
       "id": "feed-voice-263",
       "family": "feed-voice-263",
-      "text": "Spool weight lied to me and {title} wears a missing cap."
+      "text": "Nothing about the scale was flattering and {title} is still quite small."
     },
     {
       "id": "feed-voice-264",
       "family": "feed-voice-264",
-      "text": "I heard the click of emptiness as {title} lost its roof."
+      "text": "The fans wound down as {title} claimed the only clear spot left."
     },
     {
       "id": "feed-voice-265",
       "family": "feed-voice-265",
-      "text": "Top layers were a rumor once filament ended beneath {title}."
+      "text": "The top of {title} is real, and so is the lack of purpose."
     },
     {
       "id": "feed-voice-266",
       "family": "feed-voice-266",
-      "text": "Ran out with a single skin left and {title} looks shy."
+      "text": "A coat of pride later, {title} still will not be played with."
     },
     {
       "id": "feed-voice-267",
       "family": "feed-voice-267",
-      "text": "The last strand snapped and {title} never received its hat."
+      "text": "{title} received a little crown of layers and no thank-you note."
     },
     {
       "id": "feed-voice-268",
       "family": "feed-voice-268",
-      "text": "Estimator said plenty remained, yet {title} finished hungry and open."
+      "text": "The estimate was honest and {title} is still more clutter than joy."
     },
     {
       "id": "feed-voice-269",
       "family": "feed-voice-269",
-      "text": "The last of the roll went into {title}, and the finish was complete if not graceful."
+      "text": "A whole evening of effort sits inside {title}, graceful or not."
     },
     {
       "id": "feed-voice-270",
       "family": "feed-voice-270",
-      "text": "I stared at bare nozzle moves while {title} waited for plastic."
+      "text": "I watched the closing moves and {title} needed absolutely no audience."
     },
     {
       "id": "feed-voice-271",
       "family": "feed-voice-271",
-      "text": "Filament math was fan fiction and {title} has a hollow crown."
+      "text": "The filament arithmetic was honest and {title} is still pretty silly."
     },
     {
       "id": "feed-voice-272",
       "family": "feed-voice-272",
-      "text": "Nearly perfect until the tail ended short of finishing {title}."
+      "text": "Fully done and barely loved, {title} already lives on the shelf."
     },
     {
       "id": "feed-voice-273",
       "family": "feed-voice-273",
-      "text": "That final perimeter starved and {title} shows the evidence proudly."
+      "text": "The closing perimeter settled and {title} shows off anyway."
     },
     {
       "id": "feed-voice-274",
       "family": "feed-voice-274",
-      "text": "Out of filament at the summit, so {title} stays uncapped."
+      "text": "Standing at the top of a done job, {title} is only a small trophy."
     },
     {
       "id": "feed-voice-275",
       "family": "feed-voice-275",
-      "text": "The dance continued with no plastic and {title} noticed immediately."
+      "text": "Motion ended, plastic stayed put, and {title} noticed nobody cared."
     },
     {
       "id": "feed-voice-276",
