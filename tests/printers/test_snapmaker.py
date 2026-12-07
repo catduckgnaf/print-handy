@@ -82,6 +82,26 @@ def test_u1_templates_carry_the_fields_the_slicing_pipeline_reads():
     assert filament["filament_colour"] == ["#FFFFFF"]
 
 
+def test_u1_profile_matches_effective_orca_settings():
+    import json
+
+    from print_handy.core.slice_guard import post_slice
+
+    templates = adapter_for("snapmaker.u1").templates_dir()
+    machine = json.loads((templates / "machine.json").read_text())
+    filament = json.loads((templates / "filament.json").read_text())
+    gcode = ("; print_settings_id = 0.20mm Standard @Snapmaker U1\n"
+             "; printer_settings_id = Snapmaker U1 0.4 nozzle\n"
+             "G1 X10 Y10 Z0.2\n")
+    result = post_slice(gcode, templates=templates, bed=(270, 270), filament_slots=4)
+    assert not any("Foreign effective setting" in problem for problem in result.blocked)
+    assert machine["z_hop_types"] == ["Normal Lift"] * 4
+    assert filament["filament_z_hop_types"] == ["Normal Lift"]
+    unsafe = post_slice(gcode + "; z_hop_types = Slope Lift\n",
+                        templates=templates, bed=(270, 270), filament_slots=4)
+    assert any("only Normal Lift" in problem for problem in unsafe.blocked)
+
+
 def test_u1_slice_model_preparation_completes_without_a_spool_color(tmp_path):
     # An actual slice_model preparation for the U1, with the slicer faked:
     # before P1-119 this raised KeyError('brim_type') before Orca ever ran,

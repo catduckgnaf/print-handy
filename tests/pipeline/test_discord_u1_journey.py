@@ -10,7 +10,7 @@ from print_handy.jobs import slice as jobs_slice, sources as jobs_sources
 from tests.bound_names import setattr_bound
 from tests.pipeline.test_generic_runtime import use_model
 from tests.pipeline.test_plate_merge import STATE, _source
-from tests.pipeline.test_prepared_intake import Adapter, _copy, env, state  # noqa: F401
+from tests.pipeline.test_prepared_intake import Adapter, _copy, env as env, state as state
 
 REAL_SLICE = jobs_slice.slice_job
 

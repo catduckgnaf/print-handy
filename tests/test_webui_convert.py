@@ -331,11 +331,12 @@ class ConvertRouteTests(unittest.TestCase):
                 plate = convert.convert_root(self.data) / conversion_id / "sliced" / "plate_1.gcode"
                 seen = []
 
-                def lock_spy(target):
+                def lock_spy(target, *, seen=seen):
                     seen.append((target.printer_id, target.gcode, target.sha))
                     return real_lock(target)
 
-                def transport(adapter, state, gcode, job, job_path, wait_s, reprint):
+                def transport(adapter, state, gcode, job, job_path, wait_s, reprint,
+                              *, plate=plate, started=started, phase=phase):
                     self.assertTrue(control_lock.control_lock("spare").locked())
                     self.assertEqual(job["printer_id"], "spare")
                     self.assertEqual(gcode, plate)

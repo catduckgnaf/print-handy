@@ -1,6 +1,7 @@
 {
   "type": "machine",
   "name": "Snapmaker U1 0.4 nozzle",
+  "printer_settings_id": "Snapmaker U1 0.4 nozzle",
   "from": "system",
   "instantiation": "true",
   "gcode_flavor": "klipper",
@@ -8,6 +9,7 @@
   "printable_area": ["0x0", "270x0", "270x270", "0x270"],
   "printable_height": "270",
   "nozzle_diameter": ["0.4", "0.4", "0.4", "0.4"],
+  "z_hop_types": ["Normal Lift", "Normal Lift", "Normal Lift", "Normal Lift"],
   "machine_start_gcode": "PRINT_START BED=[bed_temperature_initial_layer_single] HOTEND=[nozzle_temperature_initial_layer]",
   "machine_end_gcode": "PRINT_END"
 }
