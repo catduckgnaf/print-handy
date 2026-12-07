@@ -2558,7 +2558,10 @@ def _slice_job(job_path, brim_override=None, copies=None, scale=None, recipe_sha
         and not manifest.get('painted') and manifest.get('layer_changes')
         and len({part['source_extruder'] for part in manifest['parts']}) <= 1
         and isinstance(recorded, dict) and recorded.get('mode') == 'single_color')
-    if generic and job.get('full_size_split_plan'):
+    # Height-color single-color stays exempt below. A saved full-size split is
+    # outside that exemption: layered_single is false whenever the plan is set,
+    # matching the guard this refusal replaces.
+    if generic and job.get('full_size_split_plan') and not layered_single:
         step = ('Choose fewer parts so they fit on one plate, or choose a printer that supports this split.')
         raise SliceRefusal(
             f'{adapter.label} does not support the saved full-size split plan; no slicing attempted',

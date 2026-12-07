@@ -369,6 +369,70 @@ def test_u1_saved_full_size_split_is_explained_without_retry(monkeypatch, tmp_pa
     assert "one plate" in explanation.next_step
 
 
+def test_saved_split_stays_refused_for_a_height_color_source(monkeypatch, tmp_path):
+    """A height-color source does not reopen a saved full-size split.
+
+    layered_single is false when the plan is set, which is the same exclusion
+    the previous capability guard used. The refusal stays the non-retryable
+    split explanation, not the multicolor retry.
+    """
+    from print_handy.core import slice_failure, source_colors, worker_errors
+
+    job, _ = slice_job_rig(monkeypatch, tmp_path, "snapmaker.u1")
+    saved = json.loads(job.read_text())
+    saved["full_size_split_plan"] = {"plates": [["build:0"], ["build:1"]]}
+    saved["color_decisions"] = {"mode": "single_color"}
+    job.write_text(json.dumps(saved))
+    manifest = {
+        "requires_choices": False, "source_sha256": "abc", "painted": False,
+        "layer_changes": [{"top_z": 1.0, "source_extruder": 1}],
+        "parts": [{"source_extruder": 1}],
+    }
+    with mock.patch.object(source_colors, "inventory", return_value=manifest), \
+         mock.patch.object(orca_adapter, "slice_model") as sliced:
+        with pytest.raises(RuntimeError) as exc:
+            jobs_slice.slice_job(job)
+        sliced.assert_not_called()
+    remote = worker_errors.decode(json.loads(json.dumps(worker_errors.encode(exc.value))))
+    explanation = slice_failure.explain(remote)
+    assert not explanation.retryable
+    assert "split" in explanation.plain
+    assert "single extruder" not in str(remote)
+
+
+def test_generic_height_color_single_color_still_slices(monkeypatch, tmp_path):
+    """The height-color exemption still reaches the slicer when no split plan is saved."""
+    from print_handy.core import source_colors
+
+    job, out = slice_job_rig(monkeypatch, tmp_path, "klipper.generic")
+    src = Path(json.loads(job.read_text())["downloaded_file"])
+    preview = source_colors.inventory(src)
+    saved = json.loads(job.read_text())
+    saved["color_decisions"] = {
+        "mode": "single_color", "source_sha256": preview["source_sha256"],
+        "height_colors": "one_color",
+        "selection": {"slot": 1, "color": "Black PLA", "material": "PLA", "spoolman_id": 7},
+    }
+    job.write_text(json.dumps(saved))
+    state = dict(STATE, bed_mm=[220, 220], max_print_height_mm=250, filament_slots={
+        "1": {"spoolman_id": 7, "material": "PLA", "color": "Black PLA", "physical_color_verified": True},
+    })
+    monkeypatch.setattr(printer_state, "load", lambda *_a, **_k: dict(state))
+    real = source_colors.inventory
+
+    def inventory(path, *args, **kwargs):
+        manifest = real(path, *args, **kwargs)
+        manifest["layer_changes"] = [{"top_z": 1.0, "source_extruder": 1}]
+        manifest["painted"] = False
+        return manifest
+
+    with mock.patch.object(source_colors, "inventory", inventory), \
+         mock.patch.object(orca_adapter, "slice_model", return_value=(out, {}, [])) as sliced, \
+         patch_bound(gcode_verify, "verify_gcode"):
+        assert jobs_slice.slice_job(job) == out
+    sliced.assert_called_once()
+
+
 def test_orca_adapter_skips_zmod_md5_for_generic(monkeypatch):
     adapter = use_model(monkeypatch, "klipper.generic")
     assert adapter.has_native_screen is False
