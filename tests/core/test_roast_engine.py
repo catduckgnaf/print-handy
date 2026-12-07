@@ -164,6 +164,7 @@ def test_a_template_needing_an_unknown_fact_is_never_drawn():
     corpus = roast.load_corpus()
     lines = {roast.roast(ctx("Widget"), rng=random.Random(seed)) for seed in range(300)}
     texts = {t for _id, t in corpus["banks"]["generic"] + corpus["banks"].get("dark_humor", [])
+             + corpus["banks"].get("phase1", []) + corpus["banks"].get("irc_voice", []) + corpus["banks"].get("feed_voice", [])
              + corpus["banks"]["one_liners"]}
     assert lines <= _renders_and_framed(texts, ctx("Widget"), "generic")
 
@@ -194,6 +195,7 @@ def _eligible(c):
     corpus = roast.load_corpus()
     entries = (corpus["banks"]["generic"]
                + corpus["banks"].get("dark_humor", [])
+               + corpus["banks"].get("phase1", []) + corpus["banks"].get("irc_voice", []) + corpus["banks"].get("feed_voice", [])
                + corpus["banks"]["one_liners"])
     return {line for _id, t in entries
             if (line := roast.render(t, c)) and roast.contract_problem(line, corpus["blocklist"]) is None}
@@ -392,6 +394,7 @@ def test_framed_draws_still_count_as_the_base_entry(tmp_path):
     # no-repeat rule (history holds entry ids) is untouched by framing.
     corpus = roast.load_corpus()
     texts = {t for _id, t in corpus["banks"]["generic"] + corpus["banks"].get("dark_humor", [])
+             + corpus["banks"].get("phase1", []) + corpus["banks"].get("irc_voice", []) + corpus["banks"].get("feed_voice", [])
              + corpus["banks"]["one_liners"]}
     allowed = _renders_and_framed(texts, ctx("Widget"), "generic")
     lines = {roast.roast(ctx("Widget"), rng=random.Random(seed)) for seed in range(300)}

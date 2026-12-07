@@ -89,6 +89,9 @@ Roast lines live in `print_handy/data/roasts/`, one JSON file per bank:
 - `color_roasts.json`, `material_roasts.json`, `milestone.json`, `reprint_failed.json`, `history_callbacks.json` — keyed banks for color families, material families (the most specific family wins: a carbon-fiber or wood-filled PLA draws from `carbon` or `wood`, not `pla`), print-number milestones (`first` is print #1, `milestone` is a round print number), prints that follow earlier failures, and callbacks to earlier prints.
 - `fragments.json` — openers, comparisons, verdicts and compliments the engine can frame a drawn line with. `dictionary.json` defines 3D printing terms (and the title keyword some of them route to). `blocklist.json` lists words no roast may contain.
 - `dark_humor.json` — an optional bank of edgier generic lines.
+- `phase1.json` — extra completed-print lines drawn with the generic pool.
+- `irc_voice.json` — original completed-print lines in a deadpan quote-log voice, drawn with the generic pool.
+- `feed_voice.json` — original completed-print lines in a short social-post voice, drawn with the generic pool.
 
 A new entry is an object with three fields:
 

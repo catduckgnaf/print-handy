@@ -29,7 +29,8 @@ MIN_BANK_SIZES = {
     "generic": 220, "one_liners": 120, "long_print": 55, "overnight": 45,
     "short_print": 45, "heavy_filament": 45, "repeat_print": 55,
     "failed": 80, "cancelled": 60, "spaghetti": 95, "dark_humor": 100,
-    "marathon": 25, "light_filament": 25, "multi_copy": 25
+    "marathon": 25, "light_filament": 25, "multi_copy": 25,
+    "phase1": 300, "irc_voice": 200, "feed_voice": 300
 }
 
 

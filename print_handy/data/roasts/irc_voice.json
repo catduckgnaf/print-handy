@@ -1,0 +1,1007 @@
+{
+  "_about": "Original completed-print lines in a deadpan quote-log voice. Not copied from any quote database.",
+  "_phase": "quote-voice expansion",
+  "_license": "Original to Print Handy; AGPL-3.0-only with the project.",
+  "entries": [
+    {
+      "id": "irc-voice-001",
+      "family": "irc-voice-001",
+      "text": "The channel asked for a tool and the bot returned {title}."
+    },
+    {
+      "id": "irc-voice-002",
+      "family": "irc-voice-002",
+      "text": "Status complete is a bold caption for whatever {title} is."
+    },
+    {
+      "id": "irc-voice-003",
+      "family": "irc-voice-003",
+      "text": "Someone typed make it useful and the printer heard {title}."
+    },
+    {
+      "id": "irc-voice-004",
+      "family": "irc-voice-004",
+      "text": "The log file ends at {title} and refuses further questions."
+    },
+    {
+      "id": "irc-voice-005",
+      "family": "irc-voice-005",
+      "text": "A user said it should just work, which produced {title}."
+    },
+    {
+      "id": "irc-voice-006",
+      "family": "irc-voice-006",
+      "text": "The help command for {title} prints the same line again."
+    },
+    {
+      "id": "irc-voice-007",
+      "family": "irc-voice-007",
+      "text": "Ping the printer and the reply is still {title}."
+    },
+    {
+      "id": "irc-voice-008",
+      "family": "irc-voice-008",
+      "text": "Error code none, object named {title}, confusion unchanged."
+    },
+    {
+      "id": "irc-voice-009",
+      "family": "irc-voice-009",
+      "text": "The macro expanded correctly and the result was {title}."
+    },
+    {
+      "id": "irc-voice-010",
+      "family": "irc-voice-010",
+      "text": "A one line request became a three dimensional {title}."
+    },
+    {
+      "id": "irc-voice-011",
+      "family": "irc-voice-011",
+      "text": "The bot confirmed {title} with the enthusiasm of a checksum."
+    },
+    {
+      "id": "irc-voice-012",
+      "family": "irc-voice-012",
+      "text": "Readme said see figure one, and figure one is {title}."
+    },
+    {
+      "id": "irc-voice-013",
+      "family": "irc-voice-013",
+      "text": "The ticket closed itself once {title} existed on the bed."
+    },
+    {
+      "id": "irc-voice-014",
+      "family": "irc-voice-014",
+      "text": "A regex matched the filename and missed the point of {title}."
+    },
+    {
+      "id": "irc-voice-015",
+      "family": "irc-voice-015",
+      "text": "Uptime is fine, filament is fine, {title} is the incident."
+    },
+    {
+      "id": "irc-voice-016",
+      "family": "irc-voice-016",
+      "text": "The printer acknowledged {title} in the tone of a read receipt."
+    },
+    {
+      "id": "irc-voice-017",
+      "family": "irc-voice-017",
+      "text": "Someone asked units and received {title} instead of millimeters."
+    },
+    {
+      "id": "irc-voice-018",
+      "family": "irc-voice-018",
+      "text": "The diff between plan and outcome is mostly {title}."
+    },
+    {
+      "id": "irc-voice-019",
+      "family": "irc-voice-019",
+      "text": "A dry run would have been wiser than a wet {title}."
+    },
+    {
+      "id": "irc-voice-020",
+      "family": "irc-voice-020",
+      "text": "The shell returned zero and {title} returned to the shelf."
+    },
+    {
+      "id": "irc-voice-021",
+      "family": "irc-voice-021",
+      "text": "Config loaded, mesh loaded, judgment not loaded, {title} printed."
+    },
+    {
+      "id": "irc-voice-022",
+      "family": "irc-voice-022",
+      "text": "The comment in the file says temporary, unlike {title}."
+    },
+    {
+      "id": "irc-voice-023",
+      "family": "irc-voice-023",
+      "text": "A user expected a bracket and the log shows {title}."
+    },
+    {
+      "id": "irc-voice-024",
+      "family": "irc-voice-024",
+      "text": "The printer treated the prompt as literal and made {title}."
+    },
+    {
+      "id": "irc-voice-025",
+      "family": "irc-voice-025",
+      "text": "Rollback is unavailable because {title} already left the nozzle."
+    },
+    {
+      "id": "irc-voice-026",
+      "family": "irc-voice-026",
+      "text": "The changelog lists {title} under miscellaneous and means it."
+    },
+    {
+      "id": "irc-voice-027",
+      "family": "irc-voice-027",
+      "text": "A quiet channel got one message, and that message is {title}."
+    },
+    {
+      "id": "irc-voice-028",
+      "family": "irc-voice-028",
+      "text": "The script had no else branch, so {title} is the else."
+    },
+    {
+      "id": "irc-voice-029",
+      "family": "irc-voice-029",
+      "text": "Permissions were correct and taste was out of scope for {title}."
+    },
+    {
+      "id": "irc-voice-030",
+      "family": "irc-voice-030",
+      "text": "The printer cached {title} and will offer it again tomorrow."
+    },
+    {
+      "id": "irc-voice-031",
+      "family": "irc-voice-031",
+      "text": "A manual override was available and nobody used it on {title}."
+    },
+    {
+      "id": "irc-voice-032",
+      "family": "irc-voice-032",
+      "text": "The hostname is fine and the object is {title}."
+    },
+    {
+      "id": "irc-voice-033",
+      "family": "irc-voice-033",
+      "text": "Stdout said done while {title} said nothing useful at all."
+    },
+    {
+      "id": "irc-voice-034",
+      "family": "irc-voice-034",
+      "text": "The alias for productivity currently points at {title}."
+    },
+    {
+      "id": "irc-voice-035",
+      "family": "irc-voice-035",
+      "text": "A cron job would have been less surprising than {title}."
+    },
+    {
+      "id": "irc-voice-036",
+      "family": "irc-voice-036",
+      "text": "The printer parsed the request and executed {title} faithfully."
+    },
+    {
+      "id": "irc-voice-037",
+      "family": "irc-voice-037",
+      "text": "Edge cases were handled, and {title} was not considered one."
+    },
+    {
+      "id": "irc-voice-038",
+      "family": "irc-voice-038",
+      "text": "The session transcript ends when {title} hits the bed."
+    },
+    {
+      "id": "irc-voice-039",
+      "family": "irc-voice-039",
+      "text": "A user whispered it is small, and {title} took the plate."
+    },
+    {
+      "id": "irc-voice-040",
+      "family": "irc-voice-040",
+      "text": "The checksum of the idea and the checksum of {title} differ."
+    },
+    {
+      "id": "irc-voice-041",
+      "family": "irc-voice-041",
+      "text": "Verbose mode would only describe {title} with more words."
+    },
+    {
+      "id": "irc-voice-042",
+      "family": "irc-voice-042",
+      "text": "The default profile was accepted, which is how {title} happened."
+    },
+    {
+      "id": "irc-voice-043",
+      "family": "irc-voice-043",
+      "text": "A feature flag named common sense was off during {title}."
+    },
+    {
+      "id": "irc-voice-044",
+      "family": "irc-voice-044",
+      "text": "The printer does not do sarcasm, so {title} is sincere."
+    },
+    {
+      "id": "irc-voice-045",
+      "family": "irc-voice-045",
+      "text": "Memory usage was low and the ambition of {title} matched it."
+    },
+    {
+      "id": "irc-voice-046",
+      "family": "irc-voice-046",
+      "text": "The queue advanced by one and the room gained {title}."
+    },
+    {
+      "id": "irc-voice-047",
+      "family": "irc-voice-047",
+      "text": "A helpdesk would tag {title} as working as configured."
+    },
+    {
+      "id": "irc-voice-048",
+      "family": "irc-voice-048",
+      "text": "The prompt was empty and {title} filled it anyway."
+    },
+    {
+      "id": "irc-voice-049",
+      "family": "irc-voice-049",
+      "text": "Syntax valid, semantics questionable, object name {title}."
+    },
+    {
+      "id": "irc-voice-050",
+      "family": "irc-voice-050",
+      "text": "The printer finished {title} before the joke finished loading."
+    },
+    {
+      "id": "irc-voice-051",
+      "family": "irc-voice-051",
+      "text": "A moderator would pin {title} and immediately regret the attention."
+    },
+    {
+      "id": "irc-voice-052",
+      "family": "irc-voice-052",
+      "text": "The printer joined the channel, dropped {title}, and left."
+    },
+    {
+      "id": "irc-voice-053",
+      "family": "irc-voice-053",
+      "text": "Rate limits do not apply to how fast {title} occupies space."
+    },
+    {
+      "id": "irc-voice-054",
+      "family": "irc-voice-054",
+      "text": "A quoted reply would just repeat {title} with extra symbols."
+    },
+    {
+      "id": "irc-voice-055",
+      "family": "irc-voice-055",
+      "text": "The topic of the channel changed to {title} without a vote."
+    },
+    {
+      "id": "irc-voice-056",
+      "family": "irc-voice-056",
+      "text": "Idle timers reset every time someone looks at {title}."
+    },
+    {
+      "id": "irc-voice-057",
+      "family": "irc-voice-057",
+      "text": "The printer has operator status and used it on {title}."
+    },
+    {
+      "id": "irc-voice-058",
+      "family": "irc-voice-058",
+      "text": "A kick reason for this job would simply read {title}."
+    },
+    {
+      "id": "irc-voice-059",
+      "family": "irc-voice-059",
+      "text": "Highlighting the filename still does not explain {title}."
+    },
+    {
+      "id": "irc-voice-060",
+      "family": "irc-voice-060",
+      "text": "The away message and the object agree on {title}."
+    },
+    {
+      "id": "irc-voice-061",
+      "family": "irc-voice-061",
+      "text": "A bridge bot forwarded {title} into the physical room."
+    },
+    {
+      "id": "irc-voice-062",
+      "family": "irc-voice-062",
+      "text": "The command history is short and ends in {title}."
+    },
+    {
+      "id": "irc-voice-063",
+      "family": "irc-voice-063",
+      "text": "Autocorrect was off, so {title} is exactly what was requested."
+    },
+    {
+      "id": "irc-voice-064",
+      "family": "irc-voice-064",
+      "text": "The printer counted the layers and not the reasons for {title}."
+    },
+    {
+      "id": "irc-voice-065",
+      "family": "irc-voice-065",
+      "text": "A user mode for restraint was never implemented before {title}."
+    },
+    {
+      "id": "irc-voice-066",
+      "family": "irc-voice-066",
+      "text": "The scrollback is long and the conclusion is {title}."
+    },
+    {
+      "id": "irc-voice-067",
+      "family": "irc-voice-067",
+      "text": "Flood control let {title} through because it arrived slowly."
+    },
+    {
+      "id": "irc-voice-068",
+      "family": "irc-voice-068",
+      "text": "The printer signed the message {title} with a hotend."
+    },
+    {
+      "id": "irc-voice-069",
+      "family": "irc-voice-069",
+      "text": "A private query about purpose received the public object {title}."
+    },
+    {
+      "id": "irc-voice-070",
+      "family": "irc-voice-070",
+      "text": "Nicknames change and {title} does not."
+    },
+    {
+      "id": "irc-voice-071",
+      "family": "irc-voice-071",
+      "text": "The server noticed nothing while {title} took a permanent nick."
+    },
+    {
+      "id": "irc-voice-072",
+      "family": "irc-voice-072",
+      "text": "A ban on impulse clicks would have prevented {title}."
+    },
+    {
+      "id": "irc-voice-073",
+      "family": "irc-voice-073",
+      "text": "The printer speaks only gcode and today it said {title}."
+    },
+    {
+      "id": "irc-voice-074",
+      "family": "irc-voice-074",
+      "text": "Line numbers in the file lead, eventually, to {title}."
+    },
+    {
+      "id": "irc-voice-075",
+      "family": "irc-voice-075",
+      "text": "A whois on the job returns {title} and a warm bed."
+    },
+    {
+      "id": "irc-voice-076",
+      "family": "irc-voice-076",
+      "text": "The printer did not throttle curiosity, only filament, for {title}."
+    },
+    {
+      "id": "irc-voice-077",
+      "family": "irc-voice-077",
+      "text": "A netsplit would have been a cleaner ending than {title}."
+    },
+    {
+      "id": "irc-voice-078",
+      "family": "irc-voice-078",
+      "text": "The message of the day is now shaped like {title}."
+    },
+    {
+      "id": "irc-voice-079",
+      "family": "irc-voice-079",
+      "text": "Operator notices do not cover taste, so {title} shipped."
+    },
+    {
+      "id": "irc-voice-080",
+      "family": "irc-voice-080",
+      "text": "A client reconnect will not unprint {title}."
+    },
+    {
+      "id": "irc-voice-081",
+      "family": "irc-voice-081",
+      "text": "The printer echoed the request until it became {title}."
+    },
+    {
+      "id": "irc-voice-082",
+      "family": "irc-voice-082",
+      "text": "Tab completion suggested {title} and someone pressed enter."
+    },
+    {
+      "id": "irc-voice-083",
+      "family": "irc-voice-083",
+      "text": "A channel mode for silence still would not hide {title}."
+    },
+    {
+      "id": "irc-voice-084",
+      "family": "irc-voice-084",
+      "text": "The printer logged {title} at info level, which feels high."
+    },
+    {
+      "id": "irc-voice-085",
+      "family": "irc-voice-085",
+      "text": "A user hostmask changed and {title} stayed on the desk."
+    },
+    {
+      "id": "irc-voice-086",
+      "family": "irc-voice-086",
+      "text": "The invite to the shelf has already been accepted by {title}."
+    },
+    {
+      "id": "irc-voice-087",
+      "family": "irc-voice-087",
+      "text": "A quiet quit would have been kinder than finishing {title}."
+    },
+    {
+      "id": "irc-voice-088",
+      "family": "irc-voice-088",
+      "text": "The printer has no back button after {title}."
+    },
+    {
+      "id": "irc-voice-089",
+      "family": "irc-voice-089",
+      "text": "A part command was available and the part is {title}."
+    },
+    {
+      "id": "irc-voice-090",
+      "family": "irc-voice-090",
+      "text": "The buffer cleared and {title} remained, which is rude."
+    },
+    {
+      "id": "irc-voice-091",
+      "family": "irc-voice-091",
+      "text": "A voiced user could have objected and {title} still printed."
+    },
+    {
+      "id": "irc-voice-092",
+      "family": "irc-voice-092",
+      "text": "The printer treated maybe later as a start command for {title}."
+    },
+    {
+      "id": "irc-voice-093",
+      "family": "irc-voice-093",
+      "text": "A highlight of the word useful does not match {title}."
+    },
+    {
+      "id": "irc-voice-094",
+      "family": "irc-voice-094",
+      "text": "The session idle time began the moment {title} cooled."
+    },
+    {
+      "id": "irc-voice-095",
+      "family": "irc-voice-095",
+      "text": "A services notice would classify {title} as unregistered purpose."
+    },
+    {
+      "id": "irc-voice-096",
+      "family": "irc-voice-096",
+      "text": "The printer dropped {title} with the timing of a bad punchline."
+    },
+    {
+      "id": "irc-voice-097",
+      "family": "irc-voice-097",
+      "text": "A mode change cannot demote {title} back into a file."
+    },
+    {
+      "id": "irc-voice-098",
+      "family": "irc-voice-098",
+      "text": "The command prefix was a click and the command was {title}."
+    },
+    {
+      "id": "irc-voice-099",
+      "family": "irc-voice-099",
+      "text": "A log rotation will archive the text and not {title}."
+    },
+    {
+      "id": "irc-voice-100",
+      "family": "irc-voice-100",
+      "text": "The printer confirmed receipt of a bad idea named {title}."
+    },
+    {
+      "id": "irc-voice-101",
+      "family": "irc-voice-101",
+      "text": "Admin rights were not required to manufacture {title}."
+    },
+    {
+      "id": "irc-voice-102",
+      "family": "irc-voice-102",
+      "text": "Bandwidth was wasted on a preview of {title}."
+    },
+    {
+      "id": "irc-voice-103",
+      "family": "irc-voice-103",
+      "text": "Cache hits do not make {title} a better object."
+    },
+    {
+      "id": "irc-voice-104",
+      "family": "irc-voice-104",
+      "text": "Debug symbols would not clarify the purpose of {title}."
+    },
+    {
+      "id": "irc-voice-105",
+      "family": "irc-voice-105",
+      "text": "Encryption cannot hide {title} once it is on the desk."
+    },
+    {
+      "id": "irc-voice-106",
+      "family": "irc-voice-106",
+      "text": "Failover never triggered because {title} counted as success."
+    },
+    {
+      "id": "irc-voice-107",
+      "family": "irc-voice-107",
+      "text": "Git blame points at a click that produced {title}."
+    },
+    {
+      "id": "irc-voice-108",
+      "family": "irc-voice-108",
+      "text": "Hash collisions are rarer than a second copy of {title}."
+    },
+    {
+      "id": "irc-voice-109",
+      "family": "irc-voice-109",
+      "text": "Inode counts rose by one file and one {title}."
+    },
+    {
+      "id": "irc-voice-110",
+      "family": "irc-voice-110",
+      "text": "Jitter on the network was calmer than the story of {title}."
+    },
+    {
+      "id": "irc-voice-111",
+      "family": "irc-voice-111",
+      "text": "Kernel logs stayed quiet while {title} took the shelf."
+    },
+    {
+      "id": "irc-voice-112",
+      "family": "irc-voice-112",
+      "text": "Latency was low and the regret around {title} was not."
+    },
+    {
+      "id": "irc-voice-113",
+      "family": "irc-voice-113",
+      "text": "Mount points do not include a directory for {title}."
+    },
+    {
+      "id": "irc-voice-114",
+      "family": "irc-voice-114",
+      "text": "Null routes would have been a kinder path than {title}."
+    },
+    {
+      "id": "irc-voice-115",
+      "family": "irc-voice-115",
+      "text": "Opcodes executed cleanly and still emitted {title}."
+    },
+    {
+      "id": "irc-voice-116",
+      "family": "irc-voice-116",
+      "text": "Packet loss cannot explain how {title} arrived whole."
+    },
+    {
+      "id": "irc-voice-117",
+      "family": "irc-voice-117",
+      "text": "Queue depth was one, and that one was {title}."
+    },
+    {
+      "id": "irc-voice-118",
+      "family": "irc-voice-118",
+      "text": "Root cause is a download that became {title}."
+    },
+    {
+      "id": "irc-voice-119",
+      "family": "irc-voice-119",
+      "text": "Swap usage stayed flat while ambition printed {title}."
+    },
+    {
+      "id": "irc-voice-120",
+      "family": "irc-voice-120",
+      "text": "Timestamps agree that {title} finished and the excuse did not."
+    },
+    {
+      "id": "irc-voice-121",
+      "family": "irc-voice-121",
+      "text": "Userland called it a tool and the bed produced {title}."
+    },
+    {
+      "id": "irc-voice-122",
+      "family": "irc-voice-122",
+      "text": "Virtual memory held the idea longer than {title} deserved."
+    },
+    {
+      "id": "irc-voice-123",
+      "family": "irc-voice-123",
+      "text": "Watchdogs did not bark because {title} never crashed."
+    },
+    {
+      "id": "irc-voice-124",
+      "family": "irc-voice-124",
+      "text": "Xforwarding would not move {title} out of the room."
+    },
+    {
+      "id": "irc-voice-125",
+      "family": "irc-voice-125",
+      "text": "Yields from this job are measured in one {title}."
+    },
+    {
+      "id": "irc-voice-126",
+      "family": "irc-voice-126",
+      "text": "Zombie processes linger less stubbornly than {title}."
+    },
+    {
+      "id": "irc-voice-127",
+      "family": "irc-voice-127",
+      "text": "Argv contained a filename and stdout contained {title}."
+    },
+    {
+      "id": "irc-voice-128",
+      "family": "irc-voice-128",
+      "text": "Broken pipes are cleaner endings than a finished {title}."
+    },
+    {
+      "id": "irc-voice-129",
+      "family": "irc-voice-129",
+      "text": "Core dumps explain crashes better than {title} explains itself."
+    },
+    {
+      "id": "irc-voice-130",
+      "family": "irc-voice-130",
+      "text": "Daemon mode let {title} finish with nobody watching."
+    },
+    {
+      "id": "irc-voice-131",
+      "family": "irc-voice-131",
+      "text": "Environment variables did not include a reason for {title}."
+    },
+    {
+      "id": "irc-voice-132",
+      "family": "irc-voice-132",
+      "text": "File descriptors closed and {title} stayed open on the plate."
+    },
+    {
+      "id": "irc-voice-133",
+      "family": "irc-voice-133",
+      "text": "Group permissions cannot restrict who has to see {title}."
+    },
+    {
+      "id": "irc-voice-134",
+      "family": "irc-voice-134",
+      "text": "Hard links multiply files, not the sense of {title}."
+    },
+    {
+      "id": "irc-voice-135",
+      "family": "irc-voice-135",
+      "text": "Init scripts never listed {title} as a service."
+    },
+    {
+      "id": "irc-voice-136",
+      "family": "irc-voice-136",
+      "text": "Job control could not background the existence of {title}."
+    },
+    {
+      "id": "irc-voice-137",
+      "family": "irc-voice-137",
+      "text": "Keepalive packets outlast interest in {title}."
+    },
+    {
+      "id": "irc-voice-138",
+      "family": "irc-voice-138",
+      "text": "Load averages ignored the weight of {title} on the shelf."
+    },
+    {
+      "id": "irc-voice-139",
+      "family": "irc-voice-139",
+      "text": "Man pages do not document the use of {title}."
+    },
+    {
+      "id": "irc-voice-140",
+      "family": "irc-voice-140",
+      "text": "Nice values cannot deprioritize a finished {title}."
+    },
+    {
+      "id": "irc-voice-141",
+      "family": "irc-voice-141",
+      "text": "Open ports are fewer than the open questions about {title}."
+    },
+    {
+      "id": "irc-voice-142",
+      "family": "irc-voice-142",
+      "text": "Process tables forget faster than shelves forget {title}."
+    },
+    {
+      "id": "irc-voice-143",
+      "family": "irc-voice-143",
+      "text": "Quotas on disk should have applied to {title}."
+    },
+    {
+      "id": "irc-voice-144",
+      "family": "irc-voice-144",
+      "text": "Runlevels changed and {title} did not."
+    },
+    {
+      "id": "irc-voice-145",
+      "family": "irc-voice-145",
+      "text": "Signals were handled and {title} was not a signal."
+    },
+    {
+      "id": "irc-voice-146",
+      "family": "irc-voice-146",
+      "text": "Tmp files vanished and {title} did not."
+    },
+    {
+      "id": "irc-voice-147",
+      "family": "irc-voice-147",
+      "text": "Umask could not hide the shape of {title}."
+    },
+    {
+      "id": "irc-voice-148",
+      "family": "irc-voice-148",
+      "text": "Version strings are shorter than the story of {title}."
+    },
+    {
+      "id": "irc-voice-149",
+      "family": "irc-voice-149",
+      "text": "Work queues emptied into a single object called {title}."
+    },
+    {
+      "id": "irc-voice-150",
+      "family": "irc-voice-150",
+      "text": "Exit codes stayed polite about the arrival of {title}."
+    },
+    {
+      "id": "irc-voice-151",
+      "family": "irc-voice-151",
+      "text": "A backspace cannot unprint {title}."
+    },
+    {
+      "id": "irc-voice-152",
+      "family": "irc-voice-152",
+      "text": "Clipboard history still holds the link that became {title}."
+    },
+    {
+      "id": "irc-voice-153",
+      "family": "irc-voice-153",
+      "text": "Desktop icons multiply slower than excuses for {title}."
+    },
+    {
+      "id": "irc-voice-154",
+      "family": "irc-voice-154",
+      "text": "Emoji reactions would not improve {title}."
+    },
+    {
+      "id": "irc-voice-155",
+      "family": "irc-voice-155",
+      "text": "Font previews are clearer than the point of {title}."
+    },
+    {
+      "id": "irc-voice-156",
+      "family": "irc-voice-156",
+      "text": "Grid snapping aligned the model and not the idea of {title}."
+    },
+    {
+      "id": "irc-voice-157",
+      "family": "irc-voice-157",
+      "text": "Hotkeys started the job that ended as {title}."
+    },
+    {
+      "id": "irc-voice-158",
+      "family": "irc-voice-158",
+      "text": "Input methods accepted a click and emitted {title}."
+    },
+    {
+      "id": "irc-voice-159",
+      "family": "irc-voice-159",
+      "text": "Joystick macros have caused less chaos than {title}."
+    },
+    {
+      "id": "irc-voice-160",
+      "family": "irc-voice-160",
+      "text": "Keyboard repeat would only have ordered {title} twice."
+    },
+    {
+      "id": "irc-voice-161",
+      "family": "irc-voice-161",
+      "text": "Locale settings cannot translate {title} into a purpose."
+    },
+    {
+      "id": "irc-voice-162",
+      "family": "irc-voice-162",
+      "text": "Mouse acceleration rushed the click that started {title}."
+    },
+    {
+      "id": "irc-voice-163",
+      "family": "irc-voice-163",
+      "text": "Numlock was on and judgment was not, hence {title}."
+    },
+    {
+      "id": "irc-voice-164",
+      "family": "irc-voice-164",
+      "text": "Onscreen hints never mentioned the aftermath of {title}."
+    },
+    {
+      "id": "irc-voice-165",
+      "family": "irc-voice-165",
+      "text": "Paste buffers contained a URL and now the room contains {title}."
+    },
+    {
+      "id": "irc-voice-166",
+      "family": "irc-voice-166",
+      "text": "Quick settings do not include a slot labeled undo {title}."
+    },
+    {
+      "id": "irc-voice-167",
+      "family": "irc-voice-167",
+      "text": "Resize handles cannot shrink the fact of {title}."
+    },
+    {
+      "id": "irc-voice-168",
+      "family": "irc-voice-168",
+      "text": "Screen savers hid the preview and not the finished {title}."
+    },
+    {
+      "id": "irc-voice-169",
+      "family": "irc-voice-169",
+      "text": "Taskbars show the slicer and not the regret called {title}."
+    },
+    {
+      "id": "irc-voice-170",
+      "family": "irc-voice-170",
+      "text": "Undo stacks ended before the plastic called {title} began."
+    },
+    {
+      "id": "irc-voice-171",
+      "family": "irc-voice-171",
+      "text": "Volume sliders cannot quiet the presence of {title}."
+    },
+    {
+      "id": "irc-voice-172",
+      "family": "irc-voice-172",
+      "text": "Window focus was on the model and the result is {title}."
+    },
+    {
+      "id": "irc-voice-173",
+      "family": "irc-voice-173",
+      "text": "Zoom levels made {title} look smaller than it feels."
+    },
+    {
+      "id": "irc-voice-174",
+      "family": "irc-voice-174",
+      "text": "Accessibility modes still cannot explain {title}."
+    },
+    {
+      "id": "irc-voice-175",
+      "family": "irc-voice-175",
+      "text": "Battery indicators outlast the novelty of {title}."
+    },
+    {
+      "id": "irc-voice-176",
+      "family": "irc-voice-176",
+      "text": "Cursor trails are tidier than the story of {title}."
+    },
+    {
+      "id": "irc-voice-177",
+      "family": "irc-voice-177",
+      "text": "Dark mode cannot dim the existence of {title}."
+    },
+    {
+      "id": "irc-voice-178",
+      "family": "irc-voice-178",
+      "text": "Energy saver slept and the printer did not, producing {title}."
+    },
+    {
+      "id": "irc-voice-179",
+      "family": "irc-voice-179",
+      "text": "Full screen hid every warning except the object {title}."
+    },
+    {
+      "id": "irc-voice-180",
+      "family": "irc-voice-180",
+      "text": "Gesture control waved {title} into being."
+    },
+    {
+      "id": "irc-voice-181",
+      "family": "irc-voice-181",
+      "text": "Haptic clicks confirmed a decision named {title}."
+    },
+    {
+      "id": "irc-voice-182",
+      "family": "irc-voice-182",
+      "text": "Indicator lights blinked done over {title}."
+    },
+    {
+      "id": "irc-voice-183",
+      "family": "irc-voice-183",
+      "text": "Joystick drift is less off course than {title}."
+    },
+    {
+      "id": "irc-voice-184",
+      "family": "irc-voice-184",
+      "text": "Keyboard shortcuts skipped the step called reconsider {title}."
+    },
+    {
+      "id": "irc-voice-185",
+      "family": "irc-voice-185",
+      "text": "Lock screens cannot lock {title} back into the file."
+    },
+    {
+      "id": "irc-voice-186",
+      "family": "irc-voice-186",
+      "text": "Notification badges should have read think twice about {title}."
+    },
+    {
+      "id": "irc-voice-187",
+      "family": "irc-voice-187",
+      "text": "Orientation lock failed to lock in a reason for {title}."
+    },
+    {
+      "id": "irc-voice-188",
+      "family": "irc-voice-188",
+      "text": "Pixel density is higher than the need for {title}."
+    },
+    {
+      "id": "irc-voice-189",
+      "family": "irc-voice-189",
+      "text": "Refresh rates exceeded the refresh value of {title}."
+    },
+    {
+      "id": "irc-voice-190",
+      "family": "irc-voice-190",
+      "text": "Status bars reached one hundred over a part called {title}."
+    },
+    {
+      "id": "irc-voice-191",
+      "family": "irc-voice-191",
+      "text": "Touch targets were large and the idea of {title} was not."
+    },
+    {
+      "id": "irc-voice-192",
+      "family": "irc-voice-192",
+      "text": "Update prompts were less disruptive than {title}."
+    },
+    {
+      "id": "irc-voice-193",
+      "family": "irc-voice-193",
+      "text": "Voice control would have misheard the request as {title}."
+    },
+    {
+      "id": "irc-voice-194",
+      "family": "irc-voice-194",
+      "text": "Wallpaper hides less than a shelf hides {title}."
+    },
+    {
+      "id": "irc-voice-195",
+      "family": "irc-voice-195",
+      "text": "Widget panels are more useful than the widget called {title}."
+    },
+    {
+      "id": "irc-voice-196",
+      "family": "irc-voice-196",
+      "text": "Yearly archives will still contain a photo of {title}."
+    },
+    {
+      "id": "irc-voice-197",
+      "family": "irc-voice-197",
+      "text": "Zero inbox was the goal and {title} was the detour."
+    },
+    {
+      "id": "irc-voice-198",
+      "family": "irc-voice-198",
+      "text": "A tooltip that said are you sure never appeared before {title}."
+    },
+    {
+      "id": "irc-voice-199",
+      "family": "irc-voice-199",
+      "text": "Binary choices were yes and print, so {title} happened."
+    },
+    {
+      "id": "irc-voice-200",
+      "family": "irc-voice-200",
+      "text": "Checksums passed on a file that became {title}."
+    }
+  ]
+}

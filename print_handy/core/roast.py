@@ -91,7 +91,7 @@ NEAR_DUPLICATE_RATIO = 0.88
 # Context banks in precedence order, each with the fact it is about.
 CONTEXT_BANKS = ("marathon", "overnight", "long_print", "heavy_filament", "light_filament",
                  "repeat_print", "multi_copy", "short_print")
-TEMPLATE_BANKS = ("generic", "dark_humor") + CONTEXT_BANKS + tuple(STATUS_BANKS.values())
+TEMPLATE_BANKS = ("generic", "dark_humor", "phase1", "irc_voice", "feed_voice") + CONTEXT_BANKS + tuple(STATUS_BANKS.values())
 
 MAX_WORDS = 20
 MAX_CHARS = 200
@@ -969,6 +969,9 @@ def candidate_pools(ctx: Mapping[str, Any], status: str = "completed",
 
     generic_pool = (corpus["banks"]["generic"]
                     + corpus["banks"].get("dark_humor", [])
+                    + corpus["banks"].get("phase1", [])
+                    + corpus["banks"].get("irc_voice", [])
+                    + corpus["banks"].get("feed_voice", [])
                     + [(eid, text) for eid, text in active_custom
                        if eid not in custom_keywords]
                     + corpus["banks"]["one_liners"])

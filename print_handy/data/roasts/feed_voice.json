@@ -1,0 +1,1507 @@
+{
+  "_about": "Original completed-print lines in a short social-post voice. Not copied from any social network.",
+  "_phase": "feed-voice expansion",
+  "_license": "Original to Print Handy; AGPL-3.0-only with the project.",
+  "entries": [
+    {
+      "id": "feed-voice-001",
+      "family": "feed-voice-001",
+      "text": "Printing {title} burned through more filament than the actual present cost."
+    },
+    {
+      "id": "feed-voice-002",
+      "family": "feed-voice-002",
+      "text": "My {printer} looked thrilled while {title} sat unused on the shelf."
+    },
+    {
+      "id": "feed-voice-003",
+      "family": "feed-voice-003",
+      "text": "Nobody will play with {title} after {grams} grams of careful fussing."
+    },
+    {
+      "id": "feed-voice-004",
+      "family": "feed-voice-004",
+      "text": "The slicer rejected {title} again and the {printer} just sat there judging."
+    },
+    {
+      "id": "feed-voice-005",
+      "family": "feed-voice-005",
+      "text": "Choosing {material} for {title} felt wiser than admitting the design was pointless."
+    },
+    {
+      "id": "feed-voice-006",
+      "family": "feed-voice-006",
+      "text": "A full spool became {title} and the house gained one more dust magnet."
+    },
+    {
+      "id": "feed-voice-007",
+      "family": "feed-voice-007",
+      "text": "Opening the file for {title} failed right after the bed finished heating."
+    },
+    {
+      "id": "feed-voice-008",
+      "family": "feed-voice-008",
+      "text": "Kids ignored {title} because the moving {printer} was the real entertainment."
+    },
+    {
+      "id": "feed-voice-009",
+      "family": "feed-voice-009",
+      "text": "Spending {grams} grams on {title} bought a toy that never left the desk."
+    },
+    {
+      "id": "feed-voice-010",
+      "family": "feed-voice-010",
+      "text": "Filament prices made {title} the most expensive paperweight in the room."
+    },
+    {
+      "id": "feed-voice-011",
+      "family": "feed-voice-011",
+      "text": "Tonight the {printer} performed while {title} waited to be forgotten."
+    },
+    {
+      "id": "feed-voice-012",
+      "family": "feed-voice-012",
+      "text": "Downloaded files named {title} would not open no matter the retries."
+    },
+    {
+      "id": "feed-voice-013",
+      "family": "feed-voice-013",
+      "text": "One entire roll disappeared into {title} and playtime never started."
+    },
+    {
+      "id": "feed-voice-014",
+      "family": "feed-voice-014",
+      "text": "Watching layers stack on {title} beat actually handing the toy over."
+    },
+    {
+      "id": "feed-voice-015",
+      "family": "feed-voice-015",
+      "text": "Your {printer} deserves applause and {title} deserves the junk drawer."
+    },
+    {
+      "id": "feed-voice-016",
+      "family": "feed-voice-016",
+      "text": "Buying fancy {material} for {title} did not make the finished ball exciting."
+    },
+    {
+      "id": "feed-voice-017",
+      "family": "feed-voice-017",
+      "text": "After {grams} grams, {title} still looks like something a catalog would reject."
+    },
+    {
+      "id": "feed-voice-018",
+      "family": "feed-voice-018",
+      "text": "Calibration took longer than anyone will ever enjoy {title}."
+    },
+    {
+      "id": "feed-voice-019",
+      "family": "feed-voice-019",
+      "text": "Half a spool later, {title} remains a toy nobody requested."
+    },
+    {
+      "id": "feed-voice-020",
+      "family": "feed-voice-020",
+      "text": "Somehow the {printer} stole the show and {title} stole the budget."
+    },
+    {
+      "id": "feed-voice-021",
+      "family": "feed-voice-021",
+      "text": "Support material outweighed the fun of keeping {title} around."
+    },
+    {
+      "id": "feed-voice-022",
+      "family": "feed-voice-022",
+      "text": "Loading {material} felt productive until {title} emerged as pure clutter."
+    },
+    {
+      "id": "feed-voice-023",
+      "family": "feed-voice-023",
+      "text": "Three failed attempts later, {title} still would not slice cleanly."
+    },
+    {
+      "id": "feed-voice-024",
+      "family": "feed-voice-024",
+      "text": "Guests watched the {printer} and barely glanced at finished {title}."
+    },
+    {
+      "id": "feed-voice-025",
+      "family": "feed-voice-025",
+      "text": "Entire evening gone, and {title} is just another shelf ornament."
+    },
+    {
+      "id": "feed-voice-026",
+      "family": "feed-voice-026",
+      "text": "Retail would have been cheaper than printing {title} in premium {material}."
+    },
+    {
+      "id": "feed-voice-027",
+      "family": "feed-voice-027",
+      "text": "Mesh errors called {title} crashed the slicer before the first layer."
+    },
+    {
+      "id": "feed-voice-028",
+      "family": "feed-voice-028",
+      "text": "Pouring {grams} grams into {title} produced a ball with zero replay value."
+    },
+    {
+      "id": "feed-voice-029",
+      "family": "feed-voice-029",
+      "text": "Bed leveling was thrilling compared with actually receiving {title}."
+    },
+    {
+      "id": "feed-voice-030",
+      "family": "feed-voice-030",
+      "text": "Whoever queued {title} clearly loved the process more than the result."
+    },
+    {
+      "id": "feed-voice-031",
+      "family": "feed-voice-031",
+      "text": "Fresh {material} went straight into {title} and straight onto a closet shelf."
+    },
+    {
+      "id": "feed-voice-032",
+      "family": "feed-voice-032",
+      "text": "Hours of fan noise later, {title} still has no willing player."
+    },
+    {
+      "id": "feed-voice-033",
+      "family": "feed-voice-033",
+      "text": "Even the {printer} seemed bored once {title} finally popped off the plate."
+    },
+    {
+      "id": "feed-voice-034",
+      "family": "feed-voice-034",
+      "text": "Downloading {title} worked, but opening the file absolutely did not."
+    },
+    {
+      "id": "feed-voice-035",
+      "family": "feed-voice-035",
+      "text": "Lonely balls named {title} ate an entire spool without apology."
+    },
+    {
+      "id": "feed-voice-036",
+      "family": "feed-voice-036",
+      "text": "Gift wrap would have cost less than the filament inside {title}."
+    },
+    {
+      "id": "feed-voice-037",
+      "family": "feed-voice-037",
+      "text": "People clapped for the {printer} and politely ignored completed {title}."
+    },
+    {
+      "id": "feed-voice-038",
+      "family": "feed-voice-038",
+      "text": "Using {grams} grams to birth {title} was a hobby decision, not a gift plan."
+    },
+    {
+      "id": "feed-voice-039",
+      "family": "feed-voice-039",
+      "text": "Layer lines on {title} got more attention than any child ever will."
+    },
+    {
+      "id": "feed-voice-040",
+      "family": "feed-voice-040",
+      "text": "Corrupt geometry inside {title} ended the night before a single wall printed."
+    },
+    {
+      "id": "feed-voice-041",
+      "family": "feed-voice-041",
+      "text": "Switching to {material} did not rescue {title} from being shelf debris."
+    },
+    {
+      "id": "feed-voice-042",
+      "family": "feed-voice-042",
+      "text": "Saturday vanished into {title} and Sunday found the toy untouched."
+    },
+    {
+      "id": "feed-voice-043",
+      "family": "feed-voice-043",
+      "text": "Bragging about the {printer} outlasted any interest in holding {title}."
+    },
+    {
+      "id": "feed-voice-044",
+      "family": "feed-voice-044",
+      "text": "Cute files labeled {title} opened as an error and nothing else."
+    },
+    {
+      "id": "feed-voice-045",
+      "family": "feed-voice-045",
+      "text": "Nearly {grams} grams later, {title} is a sphere with commitment issues."
+    },
+    {
+      "id": "feed-voice-046",
+      "family": "feed-voice-046",
+      "text": "Prime {material} deserved a better fate than becoming unused {title}."
+    },
+    {
+      "id": "feed-voice-047",
+      "family": "feed-voice-047",
+      "text": "First layer photos of {title} outperformed the object in every group chat."
+    },
+    {
+      "id": "feed-voice-048",
+      "family": "feed-voice-048",
+      "text": "Heaters hummed for hours so {title} could disappoint everyone quietly."
+    },
+    {
+      "id": "feed-voice-049",
+      "family": "feed-voice-049",
+      "text": "Queuing {title} on the {printer} was the highlight, not the handoff."
+    },
+    {
+      "id": "feed-voice-050",
+      "family": "feed-voice-050",
+      "text": "An unreadable archive called {title} wasted the whole preheated evening."
+    },
+    {
+      "id": "feed-voice-051",
+      "family": "feed-voice-051",
+      "text": "Burning through {grams} grams for {title} made a ball that rolls into oblivion."
+    },
+    {
+      "id": "feed-voice-052",
+      "family": "feed-voice-052",
+      "text": "Glossy {material} could not disguise how forgettable finished {title} feels."
+    },
+    {
+      "id": "feed-voice-053",
+      "family": "feed-voice-053",
+      "text": "Neighbors heard the {printer} and never asked to see {title}."
+    },
+    {
+      "id": "feed-voice-054",
+      "family": "feed-voice-054",
+      "text": "Budget died so {title} could exist as a decorative maybe."
+    },
+    {
+      "id": "feed-voice-055",
+      "family": "feed-voice-055",
+      "text": "Slicer errors named after {title} ended play before plastic even moved."
+    },
+    {
+      "id": "feed-voice-056",
+      "family": "feed-voice-056",
+      "text": "Another spool sacrificed itself for {title} and received no thank you."
+    },
+    {
+      "id": "feed-voice-057",
+      "family": "feed-voice-057",
+      "text": "Timelapse views of {title} crushed any desire to actually play."
+    },
+    {
+      "id": "feed-voice-058",
+      "family": "feed-voice-058",
+      "text": "Fancy {material} plus {title} equals a very costly unused knickknack."
+    },
+    {
+      "id": "feed-voice-059",
+      "family": "feed-voice-059",
+      "text": "Midnight prints of {title} impressed the {printer} owner and nobody else."
+    },
+    {
+      "id": "feed-voice-060",
+      "family": "feed-voice-060",
+      "text": "Exactly {grams} grams bought {title}, which is a generous word for clutter."
+    },
+    {
+      "id": "feed-voice-061",
+      "family": "feed-voice-061",
+      "text": "Broken normals inside {title} kept the nozzle cold all afternoon."
+    },
+    {
+      "id": "feed-voice-062",
+      "family": "feed-voice-062",
+      "text": "Picking speed over sense gave us {title} and an empty roll."
+    },
+    {
+      "id": "feed-voice-063",
+      "family": "feed-voice-063",
+      "text": "Children preferred staring at the {printer} over touching completed {title}."
+    },
+    {
+      "id": "feed-voice-064",
+      "family": "feed-voice-064",
+      "text": "Shipping a store ball would undercut the true cost of {title}."
+    },
+    {
+      "id": "feed-voice-065",
+      "family": "feed-voice-065",
+      "text": "Non-manifold edges in {title} laughed at every repair attempt tonight."
+    },
+    {
+      "id": "feed-voice-066",
+      "family": "feed-voice-066",
+      "text": "Premium {material} now lives as {title}, a trophy for questionable priorities."
+    },
+    {
+      "id": "feed-voice-067",
+      "family": "feed-voice-067",
+      "text": "Roughly {grams} grams became {title} and then became background noise."
+    },
+    {
+      "id": "feed-voice-068",
+      "family": "feed-voice-068",
+      "text": "Party guests filmed the {printer} and left {title} on the table."
+    },
+    {
+      "id": "feed-voice-069",
+      "family": "feed-voice-069",
+      "text": "Unzipping {title} produced folders, warnings, and exactly zero printable joy."
+    },
+    {
+      "id": "feed-voice-070",
+      "family": "feed-voice-070",
+      "text": "Whole-roll commitment to {title} feels brave if you ignore the waste."
+    },
+    {
+      "id": "feed-voice-071",
+      "family": "feed-voice-071",
+      "text": "Matte {material} made {title} look serious, which the toy did not deserve."
+    },
+    {
+      "id": "feed-voice-072",
+      "family": "feed-voice-072",
+      "text": "Progress bars loved {title} more than any future owner ever will."
+    },
+    {
+      "id": "feed-voice-073",
+      "family": "feed-voice-073",
+      "text": "Loud {printer} theatrics upstaged the quiet arrival of {title}."
+    },
+    {
+      "id": "feed-voice-074",
+      "family": "feed-voice-074",
+      "text": "Missing textures stopped {title} cold before the hotend even warmed."
+    },
+    {
+      "id": "feed-voice-075",
+      "family": "feed-voice-075",
+      "text": "About {grams} grams of optimism hardened into neglected {title}."
+    },
+    {
+      "id": "feed-voice-076",
+      "family": "feed-voice-076",
+      "text": "Bargain {material} still felt pricey once {title} proved permanently unplayed."
+    },
+    {
+      "id": "feed-voice-077",
+      "family": "feed-voice-077",
+      "text": "Relatives asked about the {printer} and forgot {title} was the gift."
+    },
+    {
+      "id": "feed-voice-078",
+      "family": "feed-voice-078",
+      "text": "Spool after spool, {title} remains a ball with no audience."
+    },
+    {
+      "id": "feed-voice-079",
+      "family": "feed-voice-079",
+      "text": "Import failed on {title} and the evening ended in menus."
+    },
+    {
+      "id": "feed-voice-080",
+      "family": "feed-voice-080",
+      "text": "Color changes for {title} cost extra {material} and zero extra fun."
+    },
+    {
+      "id": "feed-voice-081",
+      "family": "feed-voice-081",
+      "text": "Weighing close to {grams} grams leaves {title} as commitment without a player."
+    },
+    {
+      "id": "feed-voice-082",
+      "family": "feed-voice-082",
+      "text": "Startup sounds from the {printer} beat the reveal of {title}."
+    },
+    {
+      "id": "feed-voice-083",
+      "family": "feed-voice-083",
+      "text": "Hollow claims aside, {title} consumed a spool and returned silence."
+    },
+    {
+      "id": "feed-voice-084",
+      "family": "feed-voice-084",
+      "text": "Unsupported overhangs doomed {title} before anyone could pretend to play."
+    },
+    {
+      "id": "feed-voice-085",
+      "family": "feed-voice-085",
+      "text": "Silk {material} shimmered on {title} and still could not find a user."
+    },
+    {
+      "id": "feed-voice-086",
+      "family": "feed-voice-086",
+      "text": "Firmware updates felt more exciting than handing over {title}."
+    },
+    {
+      "id": "feed-voice-087",
+      "family": "feed-voice-087",
+      "text": "Scale checks on {title} revealed a {grams} gram monument to spare time."
+    },
+    {
+      "id": "feed-voice-088",
+      "family": "feed-voice-088",
+      "text": "Stringing everywhere made {title} look busier than the {printer} ever was."
+    },
+    {
+      "id": "feed-voice-089",
+      "family": "feed-voice-089",
+      "text": "Receipts from the filament shop embarrass the owner of {title}."
+    },
+    {
+      "id": "feed-voice-090",
+      "family": "feed-voice-090",
+      "text": "Locked downloads titled {title} kept every motor perfectly idle."
+    },
+    {
+      "id": "feed-voice-091",
+      "family": "feed-voice-091",
+      "text": "Infill percentage for {title} was a personality test nobody passed."
+    },
+    {
+      "id": "feed-voice-092",
+      "family": "feed-voice-092",
+      "text": "Glow {material} inside {title} shines at night and still goes unplayed."
+    },
+    {
+      "id": "feed-voice-093",
+      "family": "feed-voice-093",
+      "text": "Visitors tracked the {printer} progress and skipped the finished {title}."
+    },
+    {
+      "id": "feed-voice-094",
+      "family": "feed-voice-094",
+      "text": "Almost a kilogram later, {title} is still just a round excuse."
+    },
+    {
+      "id": "feed-voice-095",
+      "family": "feed-voice-095",
+      "text": "Corrupted headers stopped {title} while the bed stayed smugly warm."
+    },
+    {
+      "id": "feed-voice-096",
+      "family": "feed-voice-096",
+      "text": "Flexible {material} bent around {title} and still found no willing hands."
+    },
+    {
+      "id": "feed-voice-097",
+      "family": "feed-voice-097",
+      "text": "Live view of the {printer} outdrew every photo of {title}."
+    },
+    {
+      "id": "feed-voice-098",
+      "family": "feed-voice-098",
+      "text": "Sacrificing {grams} grams so {title} can gather dust feels oddly loyal."
+    },
+    {
+      "id": "feed-voice-099",
+      "family": "feed-voice-099",
+      "text": "Rafts and brims saved {title} from the bed, not from boredom."
+    },
+    {
+      "id": "feed-voice-100",
+      "family": "feed-voice-100",
+      "text": "Store shelves sell cheaper joy than the spool behind {title}."
+    },
+    {
+      "id": "feed-voice-101",
+      "family": "feed-voice-101",
+      "text": "Orientation debates over {title} lasted longer than the toy will."
+    },
+    {
+      "id": "feed-voice-102",
+      "family": "feed-voice-102",
+      "text": "Transparent {material} revealed how empty the purpose of {title} really is."
+    },
+    {
+      "id": "feed-voice-103",
+      "family": "feed-voice-103",
+      "text": "Camera angles on the {printer} mattered more than gifting {title}."
+    },
+    {
+      "id": "feed-voice-104",
+      "family": "feed-voice-104",
+      "text": "File size of {title} promised drama and delivered a failed import."
+    },
+    {
+      "id": "feed-voice-105",
+      "family": "feed-voice-105",
+      "text": "Dropping nearly {grams} grams onto {title} created sport without a single athlete."
+    },
+    {
+      "id": "feed-voice-106",
+      "family": "feed-voice-106",
+      "text": "Wood-fill {material} gave {title} grain and still no reason to exist."
+    },
+    {
+      "id": "feed-voice-107",
+      "family": "feed-voice-107",
+      "text": "Status lights on the {printer} held attention longer than {title}."
+    },
+    {
+      "id": "feed-voice-108",
+      "family": "feed-voice-108",
+      "text": "Preview renders of {title} were the only part anyone enjoyed."
+    },
+    {
+      "id": "feed-voice-109",
+      "family": "feed-voice-109",
+      "text": "Full cartridges vanished so {title} could be a round maybe."
+    },
+    {
+      "id": "feed-voice-110",
+      "family": "feed-voice-110",
+      "text": "Temperature towers taught more than {title} will ever teach anyone."
+    },
+    {
+      "id": "feed-voice-111",
+      "family": "feed-voice-111",
+      "text": "Marble {material} tried to class up {title} and the clutter won."
+    },
+    {
+      "id": "feed-voice-112",
+      "family": "feed-voice-112",
+      "text": "Group chats cheered the {printer} and muted talk about {title}."
+    },
+    {
+      "id": "feed-voice-113",
+      "family": "feed-voice-113",
+      "text": "Bold claims that {title} would open were optimistic and wrong."
+    },
+    {
+      "id": "feed-voice-114",
+      "family": "feed-voice-114",
+      "text": "Measured at {grams} grams, {title} becomes a very heavy way to do nothing."
+    },
+    {
+      "id": "feed-voice-115",
+      "family": "feed-voice-115",
+      "text": "Carbon-look {material} could not make {title} feel like a real present."
+    },
+    {
+      "id": "feed-voice-116",
+      "family": "feed-voice-116",
+      "text": "Homing routines on the {printer} got more cheers than {title}."
+    },
+    {
+      "id": "feed-voice-117",
+      "family": "feed-voice-117",
+      "text": "Wall count debates around {title} replaced any plan to play outside."
+    },
+    {
+      "id": "feed-voice-118",
+      "family": "feed-voice-118",
+      "text": "Stubborn archives named {title} refused every friendly double click."
+    },
+    {
+      "id": "feed-voice-119",
+      "family": "feed-voice-119",
+      "text": "Investing {grams} grams in {title} purchased boredom with excellent layer lines."
+    },
+    {
+      "id": "feed-voice-120",
+      "family": "feed-voice-120",
+      "text": "Recycled {material} still counted as money once {title} hit the shelf."
+    },
+    {
+      "id": "feed-voice-121",
+      "family": "feed-voice-121",
+      "text": "Beep codes from the {printer} supplied the actual entertainment, not {title}."
+    },
+    {
+      "id": "feed-voice-122",
+      "family": "feed-voice-122",
+      "text": "Seam placement on {title} received more care than the recipient ever will."
+    },
+    {
+      "id": "feed-voice-123",
+      "family": "feed-voice-123",
+      "text": "Version mismatches kept {title} closed while plastic sat sealed nearby."
+    },
+    {
+      "id": "feed-voice-124",
+      "family": "feed-voice-124",
+      "text": "Totaling {grams} grams, {title} proves hobbies can outspend common sense easily."
+    },
+    {
+      "id": "feed-voice-125",
+      "family": "feed-voice-125",
+      "text": "Dual-color {material} dressed up {title} without finding it a single fan."
+    },
+    {
+      "id": "feed-voice-126",
+      "family": "feed-voice-126",
+      "text": "Nozzle cameras made the {printer} famous and left {title} anonymous."
+    },
+    {
+      "id": "feed-voice-127",
+      "family": "feed-voice-127",
+      "text": "Brim removal outlasted every minute anyone spent enjoying {title}."
+    },
+    {
+      "id": "feed-voice-128",
+      "family": "feed-voice-128",
+      "text": "Empty folders inside {title} became the sole successful output tonight."
+    },
+    {
+      "id": "feed-voice-129",
+      "family": "feed-voice-129",
+      "text": "Committing {grams} grams to {title} is how a spool becomes folklore."
+    },
+    {
+      "id": "feed-voice-130",
+      "family": "feed-voice-130",
+      "text": "Metallic {material} promised luxury and {title} delivered a shiny paperweight."
+    },
+    {
+      "id": "feed-voice-131",
+      "family": "feed-voice-131",
+      "text": "Auto-leveling the {printer} drew a crowd that {title} never could."
+    },
+    {
+      "id": "feed-voice-132",
+      "family": "feed-voice-132",
+      "text": "Cooling fans sang louder than any cheer {title} will get."
+    },
+    {
+      "id": "feed-voice-133",
+      "family": "feed-voice-133",
+      "text": "Password prompts on {title} ended the print party before it began."
+    },
+    {
+      "id": "feed-voice-134",
+      "family": "feed-voice-134",
+      "text": "Somewhere near {grams} grams, {title} stopped being a toy and started being rent."
+    },
+    {
+      "id": "feed-voice-135",
+      "family": "feed-voice-135",
+      "text": "Rainbow {material} could not distract from how unplayed {title} remains."
+    },
+    {
+      "id": "feed-voice-136",
+      "family": "feed-voice-136",
+      "text": "Pause buttons on the {printer} created more drama than {title}."
+    },
+    {
+      "id": "feed-voice-137",
+      "family": "feed-voice-137",
+      "text": "Elephant foot on {title} got studied harder than the rules of any game."
+    },
+    {
+      "id": "feed-voice-138",
+      "family": "feed-voice-138",
+      "text": "Zipped files called {title} never became plastic, only pure frustration."
+    },
+    {
+      "id": "feed-voice-139",
+      "family": "feed-voice-139",
+      "text": "Feeding {grams} grams toward {title} funded a sphere with stage fright."
+    },
+    {
+      "id": "feed-voice-140",
+      "family": "feed-voice-140",
+      "text": "Flat black {material} made {title} sleek and still completely unwanted."
+    },
+    {
+      "id": "feed-voice-141",
+      "family": "feed-voice-141",
+      "text": "Runout alarms during {title} were more exciting than the planned handoff."
+    },
+    {
+      "id": "feed-voice-142",
+      "family": "feed-voice-142",
+      "text": "Thumbnail images of {title} lied, then the file refused to load."
+    },
+    {
+      "id": "feed-voice-143",
+      "family": "feed-voice-143",
+      "text": "Clocking {grams} grams, {title} is what happens when curiosity outruns judgment."
+    },
+    {
+      "id": "feed-voice-144",
+      "family": "feed-voice-144",
+      "text": "Clear {material} let everyone see that {title} had nothing going on."
+    },
+    {
+      "id": "feed-voice-145",
+      "family": "feed-voice-145",
+      "text": "Vibration videos of the {printer} traveled farther than {title} ever will."
+    },
+    {
+      "id": "feed-voice-146",
+      "family": "feed-voice-146",
+      "text": "Adhesion tests for {title} turned into the only game anybody played."
+    },
+    {
+      "id": "feed-voice-147",
+      "family": "feed-voice-147",
+      "text": "Mystery links named {title} opened help docs instead of geometry."
+    },
+    {
+      "id": "feed-voice-148",
+      "family": "feed-voice-148",
+      "text": "Pushing {grams} grams at {title} yielded a ball allergic to attention."
+    },
+    {
+      "id": "feed-voice-149",
+      "family": "feed-voice-149",
+      "text": "Sparkle {material} tried saving {title} and the sparkle lost badly."
+    },
+    {
+      "id": "feed-voice-150",
+      "family": "feed-voice-150",
+      "text": "Completion chimes made the {printer} the real gift instead of {title}."
+    },
+    {
+      "id": "feed-voice-151",
+      "family": "feed-voice-151",
+      "text": "Left {title} drying overnight and still printed a fuzzy apology."
+    },
+    {
+      "id": "feed-voice-152",
+      "family": "feed-voice-152",
+      "text": "Apparently {title} needed a spa day before failing in public."
+    },
+    {
+      "id": "feed-voice-153",
+      "family": "feed-voice-153",
+      "text": "Humidity won again after I dried {title} for eight hours."
+    },
+    {
+      "id": "feed-voice-154",
+      "family": "feed-voice-154",
+      "text": "The dryer hummed all night while {title} absorbed more room air."
+    },
+    {
+      "id": "feed-voice-155",
+      "family": "feed-voice-155",
+      "text": "Baking {title} at low heat felt like culinary regret tonight."
+    },
+    {
+      "id": "feed-voice-156",
+      "family": "feed-voice-156",
+      "text": "My silica gel worked harder than {title} ever planned to."
+    },
+    {
+      "id": "feed-voice-157",
+      "family": "feed-voice-157",
+      "text": "Twelve hours of drying {grams} later {title} still popped like cereal."
+    },
+    {
+      "id": "feed-voice-158",
+      "family": "feed-voice-158",
+      "text": "I treated {title} like fine wine and got soggy pasta."
+    },
+    {
+      "id": "feed-voice-159",
+      "family": "feed-voice-159",
+      "text": "Desiccant beads judged me while {title} refused to stay dry."
+    },
+    {
+      "id": "feed-voice-160",
+      "family": "feed-voice-160",
+      "text": "Filament went into the dryer and {title} came out dramatic."
+    },
+    {
+      "id": "feed-voice-161",
+      "family": "feed-voice-161",
+      "text": "Warm air circulated for hours yet {title} stayed emotionally damp."
+    },
+    {
+      "id": "feed-voice-162",
+      "family": "feed-voice-162",
+      "text": "Tonight I dried {material} so {title} might behave for once."
+    },
+    {
+      "id": "feed-voice-163",
+      "family": "feed-voice-163",
+      "text": "The food dehydrator now hosts {title} between actual snack shifts."
+    },
+    {
+      "id": "feed-voice-164",
+      "family": "feed-voice-164",
+      "text": "Moisture returned faster than my patience after drying {title} carefully."
+    },
+    {
+      "id": "feed-voice-165",
+      "family": "feed-voice-165",
+      "text": "Six hours later {title} was dry and my evening was gone."
+    },
+    {
+      "id": "feed-voice-166",
+      "family": "feed-voice-166",
+      "text": "I own a dryer solely because {material} inside {title} fears air."
+    },
+    {
+      "id": "feed-voice-167",
+      "family": "feed-voice-167",
+      "text": "Wet {material} ruined the mood before {title} even left the spool."
+    },
+    {
+      "id": "feed-voice-168",
+      "family": "feed-voice-168",
+      "text": "Drying cycles became my personality once {title} started crackling loudly."
+    },
+    {
+      "id": "feed-voice-169",
+      "family": "feed-voice-169",
+      "text": "Airtight boxes failed {title} so the dryer got another shift."
+    },
+    {
+      "id": "feed-voice-170",
+      "family": "feed-voice-170",
+      "text": "Please respect the process while {title} dehydrates into false hope."
+    },
+    {
+      "id": "feed-voice-171",
+      "family": "feed-voice-171",
+      "text": "Low heat for hours turned {title} into a patience test."
+    },
+    {
+      "id": "feed-voice-172",
+      "family": "feed-voice-172",
+      "text": "Every pop from {title} sounded like a tiny confession."
+    },
+    {
+      "id": "feed-voice-173",
+      "family": "feed-voice-173",
+      "text": "I scheduled drying around dinner because {title} cannot wait."
+    },
+    {
+      "id": "feed-voice-174",
+      "family": "feed-voice-174",
+      "text": "Someone asked why the oven held {title} at low temp."
+    },
+    {
+      "id": "feed-voice-175",
+      "family": "feed-voice-175",
+      "text": "Dry storage was a suggestion and {title} took it personally."
+    },
+    {
+      "id": "feed-voice-176",
+      "family": "feed-voice-176",
+      "text": "That benchy named {title} was a test and then a lifestyle."
+    },
+    {
+      "id": "feed-voice-177",
+      "family": "feed-voice-177",
+      "text": "Supposed to be a test, {title} now anchors the whole shelf."
+    },
+    {
+      "id": "feed-voice-178",
+      "family": "feed-voice-178",
+      "text": "Started as calibration and {title} became the house mascot somehow."
+    },
+    {
+      "id": "feed-voice-179",
+      "family": "feed-voice-179",
+      "text": "One little boat called {title} sailed straight into permanent residency."
+    },
+    {
+      "id": "feed-voice-180",
+      "family": "feed-voice-180",
+      "text": "Calibration ended hours ago but {title} still rules the desk."
+    },
+    {
+      "id": "feed-voice-181",
+      "family": "feed-voice-181",
+      "text": "I printed a test boat on {printer} and {title} refused to leave."
+    },
+    {
+      "id": "feed-voice-182",
+      "family": "feed-voice-182",
+      "text": "Benchy season never closed once {title} earned a name tag."
+    },
+    {
+      "id": "feed-voice-183",
+      "family": "feed-voice-183",
+      "text": "What began as QA is now {title} staring from the shelf."
+    },
+    {
+      "id": "feed-voice-184",
+      "family": "feed-voice-184",
+      "text": "The test print stayed and {title} collects dust with pride."
+    },
+    {
+      "id": "feed-voice-185",
+      "family": "feed-voice-185",
+      "text": "Nobody asked {title} to move in after a simple calibration."
+    },
+    {
+      "id": "feed-voice-186",
+      "family": "feed-voice-186",
+      "text": "A quick boat check produced {title} and a lifelong roommate."
+    },
+    {
+      "id": "feed-voice-187",
+      "family": "feed-voice-187",
+      "text": "Supposed to verify flow, yet {title} verified my lack of boundaries."
+    },
+    {
+      "id": "feed-voice-188",
+      "family": "feed-voice-188",
+      "text": "Friends think {title} is decor and I stopped correcting them."
+    },
+    {
+      "id": "feed-voice-189",
+      "family": "feed-voice-189",
+      "text": "That tiny hull called {title} outlasted three actual projects already."
+    },
+    {
+      "id": "feed-voice-190",
+      "family": "feed-voice-190",
+      "text": "I ran one benchmark and {title} applied for wall space."
+    },
+    {
+      "id": "feed-voice-191",
+      "family": "feed-voice-191",
+      "text": "Calibration complete, said nobody, while {title} claimed the windowsill forever."
+    },
+    {
+      "id": "feed-voice-192",
+      "family": "feed-voice-192",
+      "text": "The boat was diagnostic and {title} became emotional support plastic."
+    },
+    {
+      "id": "feed-voice-193",
+      "family": "feed-voice-193",
+      "text": "Just a flow test until {title} got introduced to guests."
+    },
+    {
+      "id": "feed-voice-194",
+      "family": "feed-voice-194",
+      "text": "My benchmark boat named {title} has better attendance than I do."
+    },
+    {
+      "id": "feed-voice-195",
+      "family": "feed-voice-195",
+      "text": "Printed to check corners and {title} checked into the living room."
+    },
+    {
+      "id": "feed-voice-196",
+      "family": "feed-voice-196",
+      "text": "One calibration hull later, {title} is the centerpiece nobody ordered."
+    },
+    {
+      "id": "feed-voice-197",
+      "family": "feed-voice-197",
+      "text": "We needed dimensions confirmed and {title} needed a forever home."
+    },
+    {
+      "id": "feed-voice-198",
+      "family": "feed-voice-198",
+      "text": "Test boats should leave, yet {title} pays no rent here."
+    },
+    {
+      "id": "feed-voice-199",
+      "family": "feed-voice-199",
+      "text": "After tuning retraction, {title} decided the shelf was its harbor."
+    },
+    {
+      "id": "feed-voice-200",
+      "family": "feed-voice-200",
+      "text": "A supposed prototype called {title} now greets everyone at eye level."
+    },
+    {
+      "id": "feed-voice-201",
+      "family": "feed-voice-201",
+      "text": "Removing supports from {title} took longer than {printer} needed."
+    },
+    {
+      "id": "feed-voice-202",
+      "family": "feed-voice-202",
+      "text": "Support removal on {title} became an evening of tiny violence."
+    },
+    {
+      "id": "feed-voice-203",
+      "family": "feed-voice-203",
+      "text": "I spent more time freeing {title} than watching it print."
+    },
+    {
+      "id": "feed-voice-204",
+      "family": "feed-voice-204",
+      "text": "Those supports clung to {title} like they paid rent."
+    },
+    {
+      "id": "feed-voice-205",
+      "family": "feed-voice-205",
+      "text": "Pliers entered the chat once {title} finished its easy part."
+    },
+    {
+      "id": "feed-voice-206",
+      "family": "feed-voice-206",
+      "text": "The print finished at noon and {title} left at midnight."
+    },
+    {
+      "id": "feed-voice-207",
+      "family": "feed-voice-207",
+      "text": "Snipping supports off {title} felt like defusing a plastic bomb."
+    },
+    {
+      "id": "feed-voice-208",
+      "family": "feed-voice-208",
+      "text": "Cleanup lasted longer than printing when {title} hid under scaffolding."
+    },
+    {
+      "id": "feed-voice-209",
+      "family": "feed-voice-209",
+      "text": "My hands hurt more than {printer} after liberating {title} tonight."
+    },
+    {
+      "id": "feed-voice-210",
+      "family": "feed-voice-210",
+      "text": "Support material negotiated hard before releasing {title} from captivity."
+    },
+    {
+      "id": "feed-voice-211",
+      "family": "feed-voice-211",
+      "text": "I budgeted twenty minutes and {title} demanded two hours of picking."
+    },
+    {
+      "id": "feed-voice-212",
+      "family": "feed-voice-212",
+      "text": "Every nib on {title} required a personal farewell with flush cutters."
+    },
+    {
+      "id": "feed-voice-213",
+      "family": "feed-voice-213",
+      "text": "The scaffolding outweighed the model once {title} was finally free."
+    },
+    {
+      "id": "feed-voice-214",
+      "family": "feed-voice-214",
+      "text": "Post processing {title} stole the afternoon I promised to myself."
+    },
+    {
+      "id": "feed-voice-215",
+      "family": "feed-voice-215",
+      "text": "Clippers, patience, and regret defined freeing {title} from its cage."
+    },
+    {
+      "id": "feed-voice-216",
+      "family": "feed-voice-216",
+      "text": "Printing felt quick until supports made {title} a weekend project."
+    },
+    {
+      "id": "feed-voice-217",
+      "family": "feed-voice-217",
+      "text": "I fought scaffolding longer than {title} spent forming on the bed."
+    },
+    {
+      "id": "feed-voice-218",
+      "family": "feed-voice-218",
+      "text": "Those tree supports grew roots into {title} and my schedule."
+    },
+    {
+      "id": "feed-voice-219",
+      "family": "feed-voice-219",
+      "text": "Removal time doubled print time before {title} looked remotely finished."
+    },
+    {
+      "id": "feed-voice-220",
+      "family": "feed-voice-220",
+      "text": "Tiny plastic bridges on {title} required surgery with craft scissors."
+    },
+    {
+      "id": "feed-voice-221",
+      "family": "feed-voice-221",
+      "text": "I celebrated too early and then {title} still wore armor."
+    },
+    {
+      "id": "feed-voice-222",
+      "family": "feed-voice-222",
+      "text": "Support scars remain on {title} as proof of a long battle."
+    },
+    {
+      "id": "feed-voice-223",
+      "family": "feed-voice-223",
+      "text": "Flush cutters worked overtime liberating {title} from generous scaffolding."
+    },
+    {
+      "id": "feed-voice-224",
+      "family": "feed-voice-224",
+      "text": "The model was done yet {title} remained a hostage situation."
+    },
+    {
+      "id": "feed-voice-225",
+      "family": "feed-voice-225",
+      "text": "Peeling supports off {title} consumed more coffee than the slice did."
+    },
+    {
+      "id": "feed-voice-226",
+      "family": "feed-voice-226",
+      "text": "Forty hours later {title} turned out to be a tiny clip."
+    },
+    {
+      "id": "feed-voice-227",
+      "family": "feed-voice-227",
+      "text": "I queued a two day job and {title} was merely a clip."
+    },
+    {
+      "id": "feed-voice-228",
+      "family": "feed-voice-228",
+      "text": "Two full days produced {title}, which is just a humble clip."
+    },
+    {
+      "id": "feed-voice-229",
+      "family": "feed-voice-229",
+      "text": "The time lapse looks epic and {title} clips a bag shut."
+    },
+    {
+      "id": "feed-voice-230",
+      "family": "feed-voice-230",
+      "text": "Forty hours of whirring birthed {title}, a clip with dramatic confidence."
+    },
+    {
+      "id": "feed-voice-231",
+      "family": "feed-voice-231",
+      "text": "My weekend vanished so {title} could hold two pieces together."
+    },
+    {
+      "id": "feed-voice-232",
+      "family": "feed-voice-232",
+      "text": "A clip named {title} demanded forty hours and zero apologies."
+    },
+    {
+      "id": "feed-voice-233",
+      "family": "feed-voice-233",
+      "text": "Power stayed on for days because {title} is a plastic clip."
+    },
+    {
+      "id": "feed-voice-234",
+      "family": "feed-voice-234",
+      "text": "I babysat {printer} forty straight hours just to hold {title}."
+    },
+    {
+      "id": "feed-voice-235",
+      "family": "feed-voice-235",
+      "text": "The progress bar crawled so {title} might pinch a cable later."
+    },
+    {
+      "id": "feed-voice-236",
+      "family": "feed-voice-236",
+      "text": "Neighbors heard fans for two days and met {title}, one small clip."
+    },
+    {
+      "id": "feed-voice-237",
+      "family": "feed-voice-237",
+      "text": "Electricity bill flinched when {title} emerged as a basic clip."
+    },
+    {
+      "id": "feed-voice-238",
+      "family": "feed-voice-238",
+      "text": "I cleared my calendar for {title} and it clips a strap."
+    },
+    {
+      "id": "feed-voice-239",
+      "family": "feed-voice-239",
+      "text": "Forty patient hours delivered {title}, useful only if you own bags."
+    },
+    {
+      "id": "feed-voice-240",
+      "family": "feed-voice-240",
+      "text": "Day two ended with {title} somehow still just a clip."
+    },
+    {
+      "id": "feed-voice-241",
+      "family": "feed-voice-241",
+      "text": "All that runtime burned {grams} before {title} could clip bags."
+    },
+    {
+      "id": "feed-voice-242",
+      "family": "feed-voice-242",
+      "text": "I watched layers stack until {title} could grip one thin cord."
+    },
+    {
+      "id": "feed-voice-243",
+      "family": "feed-voice-243",
+      "text": "Sleeping near the machine yielded {title}, a clip of questionable necessity."
+    },
+    {
+      "id": "feed-voice-244",
+      "family": "feed-voice-244",
+      "text": "Two sunsets passed before {title} finished being a little clip."
+    },
+    {
+      "id": "feed-voice-245",
+      "family": "feed-voice-245",
+      "text": "The queue said forty hours and {title} said I am a clip."
+    },
+    {
+      "id": "feed-voice-246",
+      "family": "feed-voice-246",
+      "text": "Commitment issues vanished while waiting on {title}, an overqualified bag clip."
+    },
+    {
+      "id": "feed-voice-247",
+      "family": "feed-voice-247",
+      "text": "I burned a weekend so {title} might secure a hoodie cord."
+    },
+    {
+      "id": "feed-voice-248",
+      "family": "feed-voice-248",
+      "text": "Hours accumulated proudly while {title} merely clips things shut."
+    },
+    {
+      "id": "feed-voice-249",
+      "family": "feed-voice-249",
+      "text": "{printer} fans sang for days before {title} clipped anything at all."
+    },
+    {
+      "id": "feed-voice-250",
+      "family": "feed-voice-250",
+      "text": "A marathon job concluded with {title} pinching fabric like a hero."
+    },
+    {
+      "id": "feed-voice-251",
+      "family": "feed-voice-251",
+      "text": "The spool died on the final pass and {title} looks unfinished."
+    },
+    {
+      "id": "feed-voice-252",
+      "family": "feed-voice-252",
+      "text": "Last layer arrived and the plastic vanished before {title} could close."
+    },
+    {
+      "id": "feed-voice-253",
+      "family": "feed-voice-253",
+      "text": "Almost done, then the roll quit on {title} at the crown."
+    },
+    {
+      "id": "feed-voice-254",
+      "family": "feed-voice-254",
+      "text": "I checked the remaining length and {title} still got stranded."
+    },
+    {
+      "id": "feed-voice-255",
+      "family": "feed-voice-255",
+      "text": "Empty spool energy hit when {grams} left {title} short on top."
+    },
+    {
+      "id": "feed-voice-256",
+      "family": "feed-voice-256",
+      "text": "Ninety nine percent completed until filament ghosted {title} completely."
+    },
+    {
+      "id": "feed-voice-257",
+      "family": "feed-voice-257",
+      "text": "The roll ended mid crowning and {title} shows a bald spot."
+    },
+    {
+      "id": "feed-voice-258",
+      "family": "feed-voice-258",
+      "text": "So close to glory, then {title} met an empty filament path."
+    },
+    {
+      "id": "feed-voice-259",
+      "family": "feed-voice-259",
+      "text": "I trusted the estimator and {title} paid for that optimism."
+    },
+    {
+      "id": "feed-voice-260",
+      "family": "feed-voice-260",
+      "text": "Final layers started strong before the spool abandoned {title} rudely."
+    },
+    {
+      "id": "feed-voice-261",
+      "family": "feed-voice-261",
+      "text": "One skim coat remained when plastic ran out on {title}."
+    },
+    {
+      "id": "feed-voice-262",
+      "family": "feed-voice-262",
+      "text": "The machine kept moving while air printed over {title} sadly."
+    },
+    {
+      "id": "feed-voice-263",
+      "family": "feed-voice-263",
+      "text": "Spool weight lied to me and {title} wears a missing cap."
+    },
+    {
+      "id": "feed-voice-264",
+      "family": "feed-voice-264",
+      "text": "I heard the click of emptiness as {title} lost its roof."
+    },
+    {
+      "id": "feed-voice-265",
+      "family": "feed-voice-265",
+      "text": "Top layers were a rumor once filament ended beneath {title}."
+    },
+    {
+      "id": "feed-voice-266",
+      "family": "feed-voice-266",
+      "text": "Ran out with a single skin left and {title} looks shy."
+    },
+    {
+      "id": "feed-voice-267",
+      "family": "feed-voice-267",
+      "text": "The last strand snapped and {title} never received its hat."
+    },
+    {
+      "id": "feed-voice-268",
+      "family": "feed-voice-268",
+      "text": "Estimator said plenty remained, yet {title} finished hungry and open."
+    },
+    {
+      "id": "feed-voice-269",
+      "family": "feed-voice-269",
+      "text": "A graceful finish failed when the roll betrayed {title} late."
+    },
+    {
+      "id": "feed-voice-270",
+      "family": "feed-voice-270",
+      "text": "I stared at bare nozzle moves while {title} waited for plastic."
+    },
+    {
+      "id": "feed-voice-271",
+      "family": "feed-voice-271",
+      "text": "Filament math was fan fiction and {title} has a hollow crown."
+    },
+    {
+      "id": "feed-voice-272",
+      "family": "feed-voice-272",
+      "text": "Nearly perfect until the tail ended short of finishing {title}."
+    },
+    {
+      "id": "feed-voice-273",
+      "family": "feed-voice-273",
+      "text": "That final perimeter starved and {title} shows the evidence proudly."
+    },
+    {
+      "id": "feed-voice-274",
+      "family": "feed-voice-274",
+      "text": "Out of filament at the summit, so {title} stays uncapped."
+    },
+    {
+      "id": "feed-voice-275",
+      "family": "feed-voice-275",
+      "text": "The dance continued with no plastic and {title} noticed immediately."
+    },
+    {
+      "id": "feed-voice-276",
+      "family": "feed-voice-276",
+      "text": "Group chat now features {title}, a plastic frog with no context."
+    },
+    {
+      "id": "feed-voice-277",
+      "family": "feed-voice-277",
+      "text": "Someone posted {title} and the frog photo ended rational discussion."
+    },
+    {
+      "id": "feed-voice-278",
+      "family": "feed-voice-278",
+      "text": "The chat went silent after {title} appeared as a plastic frog."
+    },
+    {
+      "id": "feed-voice-279",
+      "family": "feed-voice-279",
+      "text": "Nobody requested amphibians, yet {title} hopped into the group thread."
+    },
+    {
+      "id": "feed-voice-280",
+      "family": "feed-voice-280",
+      "text": "Our thread is unwell because {title} arrived as a green frog."
+    },
+    {
+      "id": "feed-voice-281",
+      "family": "feed-voice-281",
+      "text": "I dropped one photo of {title} and chaos croaked back instantly."
+    },
+    {
+      "id": "feed-voice-282",
+      "family": "feed-voice-282",
+      "text": "Replies piled up once {title} entered chat as a frog."
+    },
+    {
+      "id": "feed-voice-283",
+      "family": "feed-voice-283",
+      "text": "Group morale shifted when {title} showed up unbearably frog shaped."
+    },
+    {
+      "id": "feed-voice-284",
+      "family": "feed-voice-284",
+      "text": "They asked for updates and received {title}, a solemn plastic frog."
+    },
+    {
+      "id": "feed-voice-285",
+      "family": "feed-voice-285",
+      "text": "A frog picture named {title} derailed the entire planning thread."
+    },
+    {
+      "id": "feed-voice-286",
+      "family": "feed-voice-286",
+      "text": "Chat reactions multiplied after {title} posed under bad kitchen light."
+    },
+    {
+      "id": "feed-voice-287",
+      "family": "feed-voice-287",
+      "text": "I meant to share progress and sent {title} the frog instead."
+    },
+    {
+      "id": "feed-voice-288",
+      "family": "feed-voice-288",
+      "text": "Everyone replied with frogs once {title} set the tone publicly."
+    },
+    {
+      "id": "feed-voice-289",
+      "family": "feed-voice-289",
+      "text": "The thread lost focus because {title} looked judgmental and amphibious."
+    },
+    {
+      "id": "feed-voice-290",
+      "family": "feed-voice-290",
+      "text": "Plastic frog diplomacy began when {title} hit the group album."
+    },
+    {
+      "id": "feed-voice-291",
+      "family": "feed-voice-291",
+      "text": "Messages devolved quickly after {title} croaked through a phone camera."
+    },
+    {
+      "id": "feed-voice-292",
+      "family": "feed-voice-292",
+      "text": "Coworkers now associate me with {title}, one unblinking printed frog."
+    },
+    {
+      "id": "feed-voice-293",
+      "family": "feed-voice-293",
+      "text": "I uploaded {title} for scale and unlocked a frog cult."
+    },
+    {
+      "id": "feed-voice-294",
+      "family": "feed-voice-294",
+      "text": "Serious feedback died the moment {title} appeared mid sentence croaking."
+    },
+    {
+      "id": "feed-voice-295",
+      "family": "feed-voice-295",
+      "text": "Notification chaos followed the arrival of {title} in frog form."
+    },
+    {
+      "id": "feed-voice-296",
+      "family": "feed-voice-296",
+      "text": "Our group chat frog era started with {title} on the counter."
+    },
+    {
+      "id": "feed-voice-297",
+      "family": "feed-voice-297",
+      "text": "People keep reacting to {title} like it paid their rent."
+    },
+    {
+      "id": "feed-voice-298",
+      "family": "feed-voice-298",
+      "text": "Screenshot energy peaked when {title} joined the scroll as a frog."
+    },
+    {
+      "id": "feed-voice-299",
+      "family": "feed-voice-299",
+      "text": "I cannot explain why {title} outperforms actual news as a frog."
+    },
+    {
+      "id": "feed-voice-300",
+      "family": "feed-voice-300",
+      "text": "Tone of the channel changed after {title} arrived looking extremely frog."
+    }
+  ]
+}
