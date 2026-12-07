@@ -4,13 +4,14 @@ The stable slicer CI job runs this file with its checksummed OrcaSlicer 2.5.3
 Flatpak pin and PRINT_HANDY_REAL_SLICER=1. Locally it skips unless explicitly
 opted in; the test is offline and never contacts or operates a printer.
 """
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 
 import pytest
 
-from print_handy.core import model_job, source_colors, split_fit
+from print_handy.core import model_job, orca_adapter, source_colors, split_fit
 from print_handy.gcode.verify import _gcode_tools
 from print_handy.jobs import filament as jobs_filament
 from print_handy.jobs import slice as jobs_slice
@@ -19,6 +20,32 @@ from tests.pipeline.test_generic_runtime import use_model
 
 REAL = os.environ.get("PRINT_HANDY_REAL_SLICER") == "1"
 pytestmark = pytest.mark.skipif(not REAL, reason="set PRINT_HANDY_REAL_SLICER=1 to slice with pinned Orca")
+
+
+@contextmanager
+def _show_slicer_logs_on_failure(monkeypatch):
+    """Expose this synthetic test's retained logs, not other tests' state, on failure."""
+    retained = []
+    keep = orca_adapter._keep_failure_logs
+
+    def record(folder):
+        result = keep(folder)
+        retained.append(result)
+        return result
+
+    monkeypatch.setattr(orca_adapter, "_keep_failure_logs", record)
+    try:
+        yield
+    except Exception:
+        for folder in retained:
+            for name in ("orca.log", "bambu.log", "00000.log", "result.json"):
+                path = folder / name
+                try:
+                    text = path.read_text(errors="replace")
+                except OSError:
+                    continue
+                print(f"\n--- synthetic U1 {name} (last 24000 chars) ---\n{text[-24000:]}")
+        raise
 
 
 def test_approved_seven_part_u1_split_slices_and_verifies_with_real_orca(tmp_path, monkeypatch):
@@ -52,7 +79,8 @@ def test_approved_seven_part_u1_split_slices_and_verifies_with_real_orca(tmp_pat
     monkeypatch.setattr(model_job.printer_state, "load", lambda *a, **k: state)
     monkeypatch.setattr(jobs_slice, "_recipe_changed", lambda *a, **k: False)
 
-    outputs = jobs_slice.slice_job(job_path)
+    with _show_slicer_logs_on_failure(monkeypatch):
+        outputs = jobs_slice.slice_job(job_path)
     saved = json.loads(job_path.read_text())
     assert len(outputs) == 2 and all(Path(path).is_file() for path in outputs)
     assert len(saved["derived_plates"]) == 2
