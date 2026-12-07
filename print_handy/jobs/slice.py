@@ -2597,6 +2597,7 @@ def _slice_job(job_path, brim_override=None, copies=None, scale=None, recipe_sha
         and len({part['source_extruder'] for part in manifest['parts']}) <= 1
         and isinstance(recorded, dict) and recorded.get('mode') == 'single_color')
     u1_single_color_split = bool(adapter.key == 'snapmaker.u1' and multi_tool
+                                 and not manifest.get('layer_changes')
                                  and isinstance(recorded, dict) and recorded.get('mode') == 'single_color')
     if generic and job.get('full_size_split_plan') and not u1_single_color_split:
         step = ('Choose fewer parts so they fit on one plate, or choose a printer that supports this split.')
