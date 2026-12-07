@@ -17,9 +17,15 @@ STATE = Path(__file__).parent / 'fixtures' / 'printer_hardware.json'
 
 
 def _box(w, d, h):
-    pts = [(0, 0, 0), (w, 0, 0), (0, d, 0), (0, 0, h)]
-    body = ''.join(f'<vertex x="{x}" y="{y}" z="{z}"/>' for x, y, z in pts)
-    return f'<model unit="millimeter"><resources><object id="1"><mesh><vertices>{body}</vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object></resources></model>'
+    pts = [(x, y, z) for z in (0, h) for y in (0, d) for x in (0, w)]
+    faces = [(0, 2, 3), (0, 3, 1), (4, 5, 7), (4, 7, 6),
+             (0, 1, 5), (0, 5, 4), (2, 6, 7), (2, 7, 3),
+             (0, 4, 6), (0, 6, 2), (1, 3, 7), (1, 7, 5)]
+    vertices = ''.join(f'<vertex x="{x}" y="{y}" z="{z}"/>' for x, y, z in pts)
+    triangles = ''.join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>'
+                        for a, b, c in faces)
+    return (f'<model unit="millimeter"><resources><object id="1"><mesh><vertices>{vertices}</vertices>'
+            f'<triangles>{triangles}</triangles></mesh></object></resources></model>')
 
 
 def _source(path, sizes, plates, notes=None):

@@ -1716,6 +1716,7 @@ def _slice_full_size_split(job, job_path, src, manifest, decisions, st):
     """Slice the exact intake-approved authored-size part groups, disk only."""
     import uuid
     from ..core.color_geometry import export_single_color_plate
+    from ..core.source_colors import inventory as source_inventory
     from ..core.orca_adapter import UP_AXES, _check_rotation, _matmul, _yaw, slice_model
     plan = job.get('full_size_split_plan') or {}
     plates = plan.get('plates') or []
@@ -1771,9 +1772,19 @@ def _slice_full_size_split(job, job_path, src, manifest, decisions, st):
     view = _per_part_view(manifest, decisions)
     slots = sorted(set(_part_slots(view, manifest).values()))
     if len(slots) != 1:
-        raise RuntimeError('full-size split plan requires one physical filament slot')
+        raise RuntimeError('full-size split plan requires one physical filament slot or toolhead')
     slot = slots[0]
-    if not (st.get('filament_slots') or {}).get(str(slot), {}).get('material'):
+    adapter = _job_adapter(job)
+    multi_tool = bool(adapter.key == 'snapmaker.u1' and adapter.multi_tool)
+    selection = None
+    if multi_tool:
+        if not isinstance(decisions, dict) or decisions.get('mode') != 'single_color':
+            raise RuntimeError('full-size split on a toolhead printer requires one explicitly selected color and toolhead')
+        adapter.normalize_tool_mapping({str(slot - 1): slot}, st)
+        selection = decisions.get('selection')
+        if not isinstance(selection, dict) or selection.get('slot') != slot:
+            raise RuntimeError('full-size split toolhead selection does not match the saved single-color decision')
+    elif not (st.get('filament_slots') or {}).get(str(slot), {}).get('material'):
         raise RuntimeError(f'full-size split physical IFS slot {slot} has no verified material')
     work = Path(job_path).parent
     derived = work / 'derived'
@@ -2072,12 +2083,37 @@ def _slice_full_size_split(job, job_path, src, manifest, decisions, st):
                 raise RuntimeError('derived plate did not land at the recorded reorientation; '
                                    'refusing to slice it as reoriented')
         slice_dir = work / 'sliced' / 'orca' / uuid.uuid4().hex
-        out, provenance, configs = slice_model(plate, slice_dir, st, preserve_layout=True,
-                                               filament_slot=slot, **_support_kw(job, supports), **_edit_kw(job))
-        finalize_multicolor(out, None, st, {'0': slot}, adapter=_job_adapter(job))
-        check = verify_gcode_offline(out, st, _job_adapter(job), slot=slot)
+        if multi_tool:
+            plate_manifest = source_inventory(plate)
+            plate_decisions = {'source_sha256': plate_manifest['source_sha256'], 'mode': 'single_color',
+                               'selection': selection}
+            out, provenance, configs = slice_model(plate, slice_dir, st,
+                                                   color_decisions=plate_decisions,
+                                                   object_ids={str(oid) for oid in report['object_ids']},
+                                                   adapter=adapter, preserve_layout=True, **_support_kw(job, supports),
+                                                   **_edit_kw(job))
+            mapping = {str(tool): int(head) for tool, head
+                       in (provenance.get('tool_mapping') or {}).items()}
+            normalized = adapter.normalize_tool_mapping(mapping, st)
+            expected_mapping = {str(slot - 1): slot}
+            if normalized != expected_mapping:
+                raise RuntimeError(f'full-size split tool mapping {normalized!r} does not match '
+                                   f'the selected toolhead {slot}')
+            from ..gcode.verify import _gcode_tools
+            emitted_tools = _gcode_tools(Path(out).read_text(errors='ignore'))
+            if emitted_tools != {slot - 1}:
+                raise RuntimeError(f'full-size split G-code uses tool(s) {sorted(emitted_tools)}, '
+                                   f'not only selected tool T{slot - 1}')
+        else:
+            out, provenance, configs = slice_model(plate, slice_dir, st, preserve_layout=True,
+                                                   filament_slot=slot, **_support_kw(job, supports),
+                                                   **_edit_kw(job))
+            finalize_multicolor(out, None, st, {'0': slot}, adapter=adapter)
+        check = verify_gcode_offline(out, st, adapter,
+                                     **({} if multi_tool else {'slot': slot}))
         artifacts.append({'slot': slot, 'plate_id': index, 'binding_key': f'{index}:{slot}',
                           'part_keys': keys, 'plate': str(plate), 'gcode': str(out),
+                          **({'tool_mapping': mapping} if multi_tool else {}),
                           **({'yaw_deg': yaw_deg} if yaw_deg is not None else {}),
                           **({'yaw_by_object': shared_yaw_by_object}
                              if shared_yaw_by_object else {}),
@@ -2098,6 +2134,8 @@ def _slice_full_size_split(job, job_path, src, manifest, decisions, st):
                           'plates_in': len(artifacts), 'parts_in': len(expected), 'fits_bed': True,
                           'bed_mm': int(st['bed_mm'][0]), 'full_size': plan_scale >= 1.0,
                           **({'scale': plan_scale} if plan_scale < 1.0 else {})}
+    if multi_tool:
+        job['tool_mapping'] = {str(slot - 1): slot}
     job['artifact_binding'] = {**_recipe_binding(job), 'source_sha256': source_sha, 'decisions_sha256': decision_sha,
                                'gcode_sha256': {row['binding_key']: file_sha256(row['gcode']) for row in artifacts}}
     job.update({'gcode': artifacts[0]['gcode'], 'gcode_verified': True,
@@ -2558,10 +2596,9 @@ def _slice_job(job_path, brim_override=None, copies=None, scale=None, recipe_sha
         and not manifest.get('painted') and manifest.get('layer_changes')
         and len({part['source_extruder'] for part in manifest['parts']}) <= 1
         and isinstance(recorded, dict) and recorded.get('mode') == 'single_color')
-    # Height-color single-color stays exempt below. A saved full-size split is
-    # outside that exemption: layered_single is false whenever the plan is set,
-    # matching the guard this refusal replaces.
-    if generic and job.get('full_size_split_plan') and not layered_single:
+    u1_single_color_split = bool(adapter.key == 'snapmaker.u1' and multi_tool
+                                 and isinstance(recorded, dict) and recorded.get('mode') == 'single_color')
+    if generic and job.get('full_size_split_plan') and not u1_single_color_split:
         step = ('Choose fewer parts so they fit on one plate, or choose a printer that supports this split.')
         raise SliceRefusal(
             f'{adapter.label} does not support the saved full-size split plan; no slicing attempted',
