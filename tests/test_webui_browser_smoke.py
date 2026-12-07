@@ -529,8 +529,10 @@ class WebUIBrowserSmokeTests(unittest.TestCase):
         self.assertIn("Design turn 1", log.inner_text())
         image = log.locator('img[src*="/preview?turn=1"]')
         self.assertEqual(image.count(), 1)
-        self.assertTrue(self.page.evaluate(
-            "img => img.complete && img.naturalWidth > 0", image.element_handle()))
+        # The preview request can still be in flight when the thread first paints.
+        self.page.wait_for_function(
+            "img => img.complete && img.naturalWidth > 0",
+            arg=image.element_handle(), timeout=30000)
 
         question.click()
         self.page.locator("ol.chat-log", has_text="Say the change").wait_for(timeout=30000)
