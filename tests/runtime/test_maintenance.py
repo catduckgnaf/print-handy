@@ -141,3 +141,22 @@ def test_start_post_maintenance_line_reads_the_printing_printers_record(monkeypa
     print_now._maintenance_detail_line("snapmaker-u1")
     print_now._maintenance_detail_line()
     assert seen == [{"printer_id": "snapmaker-u1"}, {}]
+
+
+def test_a_printer_with_no_maintenance_record_is_not_overdue_at_once(monkeypatch):
+    # A new or never-logged printer has an empty record. It used to read as
+    # overdue on the first idle tick ("full clean (0.0 print hours since last
+    # full clean)") because a missing clean counted as past the day limit.
+    monkeypatch.setattr(maintenance, "FULL_HOURS", 75)
+    monkeypatch.setattr(maintenance, "QUICK_HOURS", 25)
+    assert maintenance.reminder_text({"runs": []}, 0.0, idle=True) is None
+    assert maintenance.reminder_text({"runs": []}, 10.0, idle=True) is None
+
+
+def test_no_record_is_still_due_by_print_hours_and_says_so(monkeypatch):
+    monkeypatch.setattr(maintenance, "FULL_HOURS", 75)
+    monkeypatch.setattr(maintenance, "QUICK_HOURS", 25)
+    text = maintenance.reminder_text({"runs": []}, 80.0, idle=True)
+    assert text == "Maintenance due: full clean (80.0 print hours, no full clean recorded yet)."
+    text = maintenance.reminder_text({"runs": []}, 30.0, idle=True)
+    assert text == "Maintenance due: quick check (30.0 print hours, no quick check recorded yet)."

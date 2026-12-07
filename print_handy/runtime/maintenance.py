@@ -116,9 +116,13 @@ def due(hours_now: float, runs: list[dict[str, Any]], *, now: datetime | None = 
              for kind, row in latest.items()}
     full_row = latest["full"]
     age_days = (now - datetime.fromisoformat(full_row["at"]).astimezone(timezone.utc)).total_seconds() / 86400 if full_row and full_row.get("at") else None
+    # No full clean on record (a new printer, or one never logged) is due by
+    # print hours only: the day limit counts from a recorded clean, so an
+    # empty record must not read as overdue on the first idle tick.
     return {"quick_due": since["quick"] >= QUICK_HOURS,
-            "full_due": since["full"] >= FULL_HOURS or age_days is None or age_days >= FULL_DAYS,
-            "quick_hours_since": since["quick"], "full_hours_since": since["full"], "full_days_since": age_days}
+            "full_due": since["full"] >= FULL_HOURS or (age_days is not None and age_days >= FULL_DAYS),
+            "quick_hours_since": since["quick"], "full_hours_since": since["full"], "full_days_since": age_days,
+            "full_recorded": full_row is not None, "quick_recorded": latest["quick"] is not None}
 
 
 def reminder_text(state: dict[str, Any], hours_now: float, *, idle: bool) -> str | None:
@@ -126,8 +130,14 @@ def reminder_text(state: dict[str, Any], hours_now: float, *, idle: bool) -> str
         return None
     status = due(hours_now, state.get("runs", []))
     if status["full_due"]:
+        if not status["full_recorded"]:
+            return (f"Maintenance due: full clean ({status['full_hours_since']:.1f} print hours, "
+                    "no full clean recorded yet).")
         return f"Maintenance due: full clean ({status['full_hours_since']:.1f} print hours since last full clean)."
     if status["quick_due"]:
+        if not status["quick_recorded"]:
+            return (f"Maintenance due: quick check ({status['quick_hours_since']:.1f} print hours, "
+                    "no quick check recorded yet).")
         return f"Maintenance due: quick check ({status['quick_hours_since']:.1f} print hours since last quick check)."
     return None
 
