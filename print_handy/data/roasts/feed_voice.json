@@ -21,7 +21,7 @@
     {
       "id": "feed-voice-004",
       "family": "feed-voice-004",
-      "text": "The slicer rejected {title} again and the {printer} just sat there judging."
+      "text": "The slicer accepted {title} and the {printer} still sat there judging."
     },
     {
       "id": "feed-voice-005",
@@ -36,7 +36,7 @@
     {
       "id": "feed-voice-007",
       "family": "feed-voice-007",
-      "text": "Opening the file for {title} failed right after the bed finished heating."
+      "text": "The bed finished heating, and finished {title} still looks optional."
     },
     {
       "id": "feed-voice-008",
@@ -61,7 +61,7 @@
     {
       "id": "feed-voice-012",
       "family": "feed-voice-012",
-      "text": "Downloaded files named {title} would not open no matter the retries."
+      "text": "Downloaded {title}, printed it, and the retries were spent finding someone who wanted it."
     },
     {
       "id": "feed-voice-013",
@@ -116,7 +116,7 @@
     {
       "id": "feed-voice-023",
       "family": "feed-voice-023",
-      "text": "Three failed attempts later, {title} still would not slice cleanly."
+      "text": "Three hesitant previews later, {title} sliced cleanly and still felt like a mistake."
     },
     {
       "id": "feed-voice-024",
@@ -136,7 +136,7 @@
     {
       "id": "feed-voice-027",
       "family": "feed-voice-027",
-      "text": "Mesh errors called {title} crashed the slicer before the first layer."
+      "text": "The first layer of {title} stuck, which is more commitment than the design earned."
     },
     {
       "id": "feed-voice-028",
@@ -171,7 +171,7 @@
     {
       "id": "feed-voice-034",
       "family": "feed-voice-034",
-      "text": "Downloading {title} worked, but opening the file absolutely did not."
+      "text": "Downloading {title} worked, and finishing it did not make the file any more necessary."
     },
     {
       "id": "feed-voice-035",
@@ -221,7 +221,7 @@
     {
       "id": "feed-voice-044",
       "family": "feed-voice-044",
-      "text": "Cute files labeled {title} opened as an error and nothing else."
+      "text": "Cute files labeled {title} printed as a paperweight and nothing else."
     },
     {
       "id": "feed-voice-045",
@@ -276,7 +276,7 @@
     {
       "id": "feed-voice-055",
       "family": "feed-voice-055",
-      "text": "Slicer errors named after {title} ended play before plastic even moved."
+      "text": "Plastic moved, {title} finished, and play still never started."
     },
     {
       "id": "feed-voice-056",
@@ -396,7 +396,7 @@
     {
       "id": "feed-voice-079",
       "family": "feed-voice-079",
-      "text": "Import failed on {title} and the evening ended in menus."
+      "text": "The evening ended with finished {title} on the desk and the menus still open."
     },
     {
       "id": "feed-voice-080",
@@ -521,7 +521,7 @@
     {
       "id": "feed-voice-104",
       "family": "feed-voice-104",
-      "text": "File size of {title} promised drama and delivered a failed import."
+      "text": "File size of {title} promised drama and delivered a small finished object."
     },
     {
       "id": "feed-voice-105",
@@ -711,7 +711,7 @@
     {
       "id": "feed-voice-142",
       "family": "feed-voice-142",
-      "text": "Thumbnail images of {title} lied, then the file refused to load."
+      "text": "Thumbnail images of {title} lied, then the finished print confirmed it."
     },
     {
       "id": "feed-voice-143",
@@ -736,7 +736,7 @@
     {
       "id": "feed-voice-147",
       "family": "feed-voice-147",
-      "text": "Mystery links named {title} opened help docs instead of geometry."
+      "text": "Mystery links named {title} led to a finished print and no clearer purpose."
     },
     {
       "id": "feed-voice-148",
@@ -761,7 +761,7 @@
     {
       "id": "feed-voice-152",
       "family": "feed-voice-152",
-      "text": "Apparently {title} needed a spa day before failing in public."
+      "text": "Apparently {title} needed a spa day before being shown in public."
     },
     {
       "id": "feed-voice-153",
@@ -846,7 +846,7 @@
     {
       "id": "feed-voice-169",
       "family": "feed-voice-169",
-      "text": "Airtight boxes failed {title} so the dryer got another shift."
+      "text": "The dryer took a shift, and finished {title} still looks thirsty for attention."
     },
     {
       "id": "feed-voice-170",
@@ -1346,7 +1346,7 @@
     {
       "id": "feed-voice-269",
       "family": "feed-voice-269",
-      "text": "A graceful finish failed when the roll betrayed {title} late."
+      "text": "The last of the roll went into {title}, and the finish was complete if not graceful."
     },
     {
       "id": "feed-voice-270",
