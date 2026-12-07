@@ -3437,7 +3437,7 @@ def test_u1_fit_offer_only_includes_sliceable_full_size_split(env, monkeypatch, 
     """Real intake must not offer a generic split that U1 slicing will refuse."""
     from print_handy.core import orca_adapter
     from .test_generic_runtime import use_model
-    from .test_plate_merge import _source
+    from .test_plate_merge import _closed_box, _source
 
     from print_handy import printers, settings
     adapter_u1 = use_model(monkeypatch, 'snapmaker.u1')
@@ -3449,7 +3449,8 @@ def test_u1_fit_offer_only_includes_sliceable_full_size_split(env, monkeypatch, 
     assert adapter_u1.key == 'snapmaker.u1'
     assert jobs_store._job_adapter({'printer_id': 'test-u1'}).key == 'snapmaker.u1'
     path = env.tmp / 'u1-two-large-parts.3mf'
-    _source(path, {'1': (150, 150, 10), '2': (150, 150, 10)}, [['1', '2']])
+    _source(path, {'1': (150, 150, 10), '2': (150, 150, 10)}, [['1', '2']],
+            mesh_factory=_closed_box)
     monkeypatch.setattr(jobs_sources, 'printables_download', lambda job, chosen, dest: _copy(path, dest))
     monkeypatch.setattr(orca_adapter, 'orca_plate_capacity',
                         lambda path, st, scale=1.0, copy_limit=16, **kw: 0 if scale == 1.0 else 1)

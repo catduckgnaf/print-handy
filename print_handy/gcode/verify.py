@@ -274,6 +274,30 @@ def verify_gcode_offline(gcode_path, state, adapter=None, recorded_temps=None, s
         # The job's selected slot fills an empty active-spool record (#1524
         # review: a stock-firmware artifact carries no tool map).
         state = printer_state.with_artifact_spool(state, None, slot=slot)
+    if adapter.key == 'snapmaker.u1':
+        # U1 is Moonraker-connected but has no Flashforge native startup.
+        # Keep the U1 vendor guard and the motion/tool checks independent of
+        # the split pipeline's stricter selected-tool and provenance checks.
+        artifact = GcodeArtifact.of(gcode_path)
+        text = artifact.text
+        if artifact.raw.startswith(b'; MD5:') and not zmod_md5_valid(artifact.path):
+            raise RuntimeError('offline G-code verification failed: invalid ZMod MD5 checksum')
+        mapping = tool_map.parse(text)
+        if mapping is not None:
+            adapter.normalize_tool_mapping({tool: entry['physical_slot'] for tool, entry in mapping.items()}, state)
+        adapter.normalize_tool_mapping({str(t): t + 1 for t in _gcode_tools(text)}, state)
+        result = _verify_offline(gcode_path, state, adapter, recorded_temps=recorded_temps)
+        bounds = cached_motion_bounds(artifact.raw, text)
+        bed = state.get('bed_mm', [BED_MM, BED_MM])
+        limits = state.get('axis_limits_mm', {'x': [0, bed[0]], 'y': [0, bed[1]],
+                                               'z': [0, state.get('max_print_height_mm', MAX_HEIGHT_MM)]})
+        for axis in 'xyz':
+            low, high = bounds[axis]
+            limit_low, limit_high = map(float, limits[axis])
+            if low < limit_low - 1e-3 or high > limit_high + 1e-3:
+                raise RuntimeError(f'offline G-code verification failed: {axis.upper()} bounds '
+                                   f'{low:.3f}..{high:.3f} exceed {limit_low:.3f}..{limit_high:.3f}')
+        return {**result, 'bounds_mm': bounds}
     if adapter.connection in ('offline', 'bambulab_lan', 'prusalink', 'elegoo_sdcp', 'flashforge_stock'):
         kw = {'recorded_temps': recorded_temps} if recorded_temps else {}
         return _verify_offline(gcode_path, state, adapter, **kw)
