@@ -8,6 +8,7 @@ print, blocklist clean, and no bank quietly shrinks.
 import difflib
 import json
 import re
+from collections import Counter
 from importlib import resources
 
 import pytest
@@ -135,19 +136,21 @@ def test_no_near_duplicates_across_all_banks():
     # shorter entry, every later one does too.
     folded = sorted(((bank, text, text.casefold()) for bank, text in entries),
                     key=lambda row: len(row[2]))
+    # Character-multiset intersection is SequenceMatcher.quick_ratio. Doing
+    # that bound without a matcher keeps this gate inside the 120s test
+    # limit as the corpus grows. The verdict is still difflib ratio().
+    counts = [Counter(folded_text) for _bank, _text, folded_text in folded]
     for i, (bank_a, text_a, a) in enumerate(folded):
-        matcher = difflib.SequenceMatcher(None, a)
-        for bank_b, text_b, b in folded[i + 1:]:
-            if 2 * len(a) <= 0.88 * (len(a) + len(b)):
+        count_a = counts[i]
+        for j in range(i + 1, len(folded)):
+            bank_b, text_b, b = folded[j]
+            total = len(a) + len(b)
+            if 2 * len(a) <= 0.88 * total:
                 break
-            # set_seq2, not set_seq1: the matcher was built with ``a`` as
-            # its first sequence, and replacing that sequence left the
-            # second one empty, so ratio() was always 0 and this gate
-            # could never fire (#1002 Phase 4 bonus find).
-            matcher.set_seq2(b)
-            if matcher.real_quick_ratio() <= 0.88 or matcher.quick_ratio() <= 0.88:
+            if 2 * sum((count_a & counts[j]).values()) <= 0.88 * total:
                 continue
-            assert matcher.ratio() <= 0.88, f"{text_a!r} ({bank_a}) ~ {text_b!r} ({bank_b})"
+            assert difflib.SequenceMatcher(None, a, b).ratio() <= 0.88, (
+                f"{text_a!r} ({bank_a}) ~ {text_b!r} ({bank_b})")
 
 
 def test_known_slots_only():
