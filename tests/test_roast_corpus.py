@@ -220,6 +220,7 @@ _COMPLETED_OUTCOME_PHRASES = (
     "spool abandoned", "empty filament", "plastic vanished", "short on top",
     "bald spot", "hollow crown", "uncapped", "doomed", "starved",
     "repair attempt", "preheated evening", "kept every motor perfectly idle",
+    "exactly zero printable joy",
 )
 
 
