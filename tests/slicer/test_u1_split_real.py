@@ -7,10 +7,12 @@ opted in; the test is offline and never contacts or operates a printer.
 from contextlib import contextmanager
 import json
 import os
+import tempfile
 from pathlib import Path
 
 import pytest
 
+from print_handy import settings
 from print_handy.core import model_job, orca_adapter, source_colors, split_fit
 from print_handy.gcode.verify import _gcode_tools
 from print_handy.jobs import filament as jobs_filament
@@ -48,10 +50,21 @@ def _show_slicer_logs_on_failure(monkeypatch):
         raise
 
 
-def test_approved_seven_part_u1_split_slices_and_verifies_with_real_orca(tmp_path, monkeypatch):
+@pytest.fixture
+def slicer_work():
+    # Flatpak uses its own /tmp; use the same visible workspace as other real slices.
+    work = settings.ROOT / ".slicer-work"
+    work.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=work) as path:
+        yield Path(path)
+
+
+def test_approved_seven_part_u1_split_slices_and_verifies_with_real_orca(slicer_work, monkeypatch):
+    tmp_path = slicer_work
     source = tmp_path / "synthetic-coffee-clip.3mf"
     test_plate_merge._source(source, {str(i): (100, 100, 12) for i in range(1, 8)},
-                            [[str(i) for i in range(1, 8)]])
+                            [[str(i) for i in range(1, 8)]],
+                            mesh_factory=test_plate_merge._closed_box)
     manifest = source_colors.inventory(source)
     assert len(manifest["parts"]) == 7
     plan = split_fit.split_plan_100(source, bed=(270, 270, 270))

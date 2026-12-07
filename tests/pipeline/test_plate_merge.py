@@ -17,6 +17,12 @@ STATE = Path(__file__).parent / 'fixtures' / 'printer_hardware.json'
 
 
 def _box(w, d, h):
+    pts = [(0, 0, 0), (w, 0, 0), (0, d, 0), (0, 0, h)]
+    body = ''.join(f'<vertex x="{x}" y="{y}" z="{z}"/>' for x, y, z in pts)
+    return f'<model unit="millimeter"><resources><object id="1"><mesh><vertices>{body}</vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object></resources></model>'
+
+
+def _closed_box(w, d, h):
     pts = [(x, y, z) for z in (0, h) for y in (0, d) for x in (0, w)]
     faces = [(0, 2, 3), (0, 3, 1), (4, 5, 7), (4, 7, 6),
              (0, 1, 5), (0, 5, 4), (2, 6, 7), (2, 7, 3),
@@ -28,7 +34,7 @@ def _box(w, d, h):
             f'<triangles>{triangles}</triangles></mesh></object></resources></model>')
 
 
-def _source(path, sizes, plates, notes=None):
+def _source(path, sizes, plates, notes=None, *, mesh_factory=_box):
     """sizes {object_id: (w, d, h)}; plates [[object ids], ...]. All objects use extruder 1."""
     resources, items, objects = [], [], []
     for oid, (w, d, h) in sizes.items():
@@ -42,7 +48,7 @@ def _source(path, sizes, plates, notes=None):
     meta = f'<metadata name="Description">{notes}</metadata>' if notes else ''
     with zipfile.ZipFile(path, 'w') as archive:
         for oid, size in sizes.items():
-            archive.writestr(f'3D/Objects/object_{oid}.model', _box(*size))
+            archive.writestr(f'3D/Objects/object_{oid}.model', mesh_factory(*size))
         archive.writestr('3D/3dmodel.model', f'<model xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06" unit="millimeter">{meta}<resources>{"".join(resources)}</resources><build>{"".join(items)}</build></model>')
         archive.writestr('Metadata/model_settings.config', f'<config>{"".join(objects)}{plate_xml}</config>')
         archive.writestr('Metadata/project_settings.config', '{\n  "filament_colour": [\n    "#FFFFFF"\n  ],\n  "filament_type": [\n    "PLA"\n  ]\n}')
