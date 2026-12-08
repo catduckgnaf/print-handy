@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generated_at": "2026-12-07T23:02:29Z",
+ "generated_at": "2026-12-08T21:29:43Z",
  "source": "https://github.com/catduckgnaf/print-handy",
  "firmware": [
   {
@@ -44,24 +44,18 @@
    "stock_models": [],
    "update": "Update from Fluidd or Mainsail (Settings, Software Update) within your Forge-X line; a new line installs from a USB image. Print Handy reports Forge-X updates and does not apply them.",
    "latest": {
-    "version": "1.4.2-beta-4",
-    "tag": "1.4.2-beta-4",
-    "published_at": "2026-10-08T14:34:22Z",
-    "url": "https://github.com/DrA1ex/ff5m/releases/tag/1.4.2-beta-4"
+    "version": "1.4.2",
+    "tag": "1.4.2",
+    "published_at": "2026-12-08T12:12:05Z",
+    "url": "https://github.com/DrA1ex/ff5m/releases/tag/1.4.2"
    },
    "latest_stable": {
-    "version": "1.4.1",
-    "tag": "1.4.1",
-    "published_at": "2026-02-18T09:05:21Z",
-    "url": "https://github.com/DrA1ex/ff5m/releases/tag/1.4.1"
+    "version": "1.4.2",
+    "tag": "1.4.2",
+    "published_at": "2026-12-08T12:12:05Z",
+    "url": "https://github.com/DrA1ex/ff5m/releases/tag/1.4.2"
    },
-   "latest_prerelease": {
-    "version": "1.4.2-beta-4",
-    "tag": "1.4.2-beta-4",
-    "published_at": "2026-10-08T14:34:22Z",
-    "url": "https://github.com/DrA1ex/ff5m/releases/tag/1.4.2-beta-4",
-    "track": "beta"
-   },
+   "latest_prerelease": null,
    "audited": "1.4.1",
    "stale": false
   },
@@ -198,16 +192,16 @@
    "stock_models": [],
    "update": "Update OctoPrint from its own Software Update page. Print Handy does not update OctoPrint or the printer's board firmware.",
    "latest": {
-    "version": "2.0.2",
-    "tag": "2.0.2",
-    "published_at": "2026-11-25T12:21:44Z",
-    "url": "https://github.com/OctoPrint/OctoPrint/releases/tag/2.0.2"
+    "version": "2.0.3",
+    "tag": "2.0.3",
+    "published_at": "2026-12-08T11:18:14Z",
+    "url": "https://github.com/OctoPrint/OctoPrint/releases/tag/2.0.3"
    },
    "latest_stable": {
-    "version": "2.0.2",
-    "tag": "2.0.2",
-    "published_at": "2026-11-25T12:21:44Z",
-    "url": "https://github.com/OctoPrint/OctoPrint/releases/tag/2.0.2"
+    "version": "2.0.3",
+    "tag": "2.0.3",
+    "published_at": "2026-12-08T11:18:14Z",
+    "url": "https://github.com/OctoPrint/OctoPrint/releases/tag/2.0.3"
    },
    "latest_prerelease": null,
    "audited": "2.0.2",
