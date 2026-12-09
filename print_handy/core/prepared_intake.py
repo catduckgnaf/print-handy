@@ -3880,31 +3880,50 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
             split_unsupported = (split_adapter.key == 'snapmaker.u1' and not
                                  jobs_slice._u1_split_color_supported(
                                      split_adapter, manifest, latest.get('color_decisions')))
+            split_geometry = None
+            if not split_unsupported:
+                try:
+                    from .printer_geometry import resolve_printer_geometry
+                    split_geometry = resolve_printer_geometry(
+                        printer_id=latest.get('printer_id'), adapter=split_adapter)
+                except Exception:
+                    logger.exception('Cannot resolve target printer geometry for split planning')
             # A full-size single-plate answer (a plain rotation, or every part
             # rearranged onto one plate) ends the search: no split checks.
             rotate_100 = (any(float(r.get('scale') or 0) >= 0.995 and not r.get('supports')
                               for r in options.get('rotations') or [])
                           or bool(options.get('rearrange_100')))
+            split_validation_failed = False
             try:
-                if rotate_100 or single_body or split_unsupported:
-                    raise LookupError('a 100% one-plate fit exists, or there is nothing to split')
+                if rotate_100 or single_body or split_unsupported or split_geometry is None:
+                    raise LookupError('a 100% one-plate fit exists, or split geometry is unavailable')
                 split_plan = await fit_status.run('trying a split onto separate plates at 100%',
                                                   _heavy(split_fit.split_plan_100, path,
-                                                         int((fit_state.get('bed_mm') or BED)[0]),
+                                                         fit_state.get('bed_mm') or BED,
+                                                         height=fit_state.get('max_print_height_mm'),
                                                          brim_policy=options.get('brim_policy'), state=fit_state),
                                                   voice=_voice('split', source, iid))
+                if split_plan is not None and split_geometry is not None:
+                    from .printer_geometry import validate_split_plan_placements
+                    split_validation_failed = True
+                    await fit_status.run('verifying split plate placements',
+                                         _heavy(validate_split_plan_placements, path,
+                                                split_plan, split_geometry, manifest),
+                                         voice=_voice('split', source, iid))
+                    split_validation_failed = False
             except Exception as exc:
-                if not (rotate_100 or single_body or split_unsupported):
+                if not (rotate_100 or single_body or split_unsupported or split_geometry is None):
                     logger.warning('could not compute the full-size split plan; no split offered: %s', exc)
                 split_plan = None
             try:
-                if rotate_100 or split_plan or single_body or split_unsupported:
+                if rotate_100 or split_plan or single_body or split_unsupported or split_geometry is None or split_validation_failed:
                     # A concrete split plan supersedes the generic "parts can be
                     # separated" offer, so that check is only needed without one.
                     raise LookupError('a split plan or a 100% one-plate fit already answers this')
                 full_size_split = await fit_status.run('trying a split onto separate plates at 100%',
                                                        _heavy(plate_merge.full_size_split_possible, path, manifest,
-                                                              int((fit_state.get('bed_mm') or BED)[0]),
+                                                              fit_state.get('bed_mm') or BED,
+                                                              height=fit_state.get('max_print_height_mm'),
                                                               brim_policy=options.get('brim_policy'),
                                                               state=fit_state),
                                                        voice=_voice('split', source, iid))
@@ -4007,6 +4026,8 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
                 jobs_store.write_job(folder, latest)
             if row['kind'] == 'split':
+                if row.get('plates') and (split_geometry is None or not manifest.get('source_sha256')):
+                    raise RuntimeError('Cannot bind this split to the selected printer and source; prepare the model again.')
                 latest['plate_mode'] = 'separate'
                 latest['scale'] = float(row.get('scale') or 1.0)
                 if row.get('designer_pose'):
@@ -4027,6 +4048,15 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                                                          if row.get('reorientation_by_object') else {}),
                                                       **({'turn_reason_by_object': row['turn_reason_by_object']}
                                                          if row.get('turn_reason_by_object') else {})}
+                if latest.get('full_size_split_plan') and split_geometry is not None and manifest.get('source_sha256'):
+                    from .printer_geometry import build_split_plan_binding
+                    latest['full_size_split_plan']['binding'] = build_split_plan_binding(
+                        latest['full_size_split_plan'],
+                        split_geometry,
+                        manifest['source_sha256'],
+                        [p['key'] for p in manifest.get('parts') or []],
+                        decisions=latest.get('color_decisions'),
+                    )
                 latest.pop('orientation', None)
                 latest.pop('full_size_rearrange_plan', None)
                 receipt['full_size_split'] = True
@@ -6304,7 +6334,8 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
             try:
                 print_next.record_start_message(
                     remote, message_id, chat_id=str(source.chat_id),
-                    thread_id=str(source.thread_id) if getattr(source, 'thread_id', None) else None)
+                    thread_id=str(source.thread_id) if getattr(source, 'thread_id', None) else None,
+                    printer_id=printer_id)
             except OSError:
                 logger.debug("Best-effort recovery from OSError", exc_info=True)
         return {'action': 'skip', 'reason': 'sliced and start handled by button flow'}

@@ -1689,10 +1689,15 @@ def _slice_per_plate(job, job_path, src, manifest, decisions, view, plates, st, 
         artifacts.append({'slot': slot, 'plate_id': plate_id, 'binding_key': f'{plate_id}:{slot}', 'part_keys': keys,
                           'plate': str(plate), 'gcode': str(out), 'offline_check': check, 'plate_report': report,
                           'provenance': provenance, 'slice_config': [str(path) for path in configs]})
-    if not artifacts:
-        raise RuntimeError('every derived plate was refused: ' + '; '.join(
+    if refused:
+        # A split plan is one approved layout. Returning a partial set of verified
+        # plates would make it appear usable even though the plan as a whole failed.
+        # Keep the detailed per-plate refusal in the exception, but publish none.
+        raise RuntimeError('full-size split plan refused; no plates are publishable: ' + '; '.join(
             f"plate {r['plate_id']} slot {r['slot']}: {r['reason']}" for r in refused))
-    covered = sorted(k for row in artifacts + refused for k in row['part_keys'])
+    if not artifacts:
+        raise RuntimeError('full-size split plan produced no verified plates')
+    covered = sorted(k for row in artifacts for k in row['part_keys'])
     if covered != sorted(p['key'] for p in manifest['parts']):
         raise RuntimeError('per-plate output does not account for every source part')
     latest = json.loads(Path(job_path).read_text())
@@ -1710,6 +1715,12 @@ def _slice_per_plate(job, job_path, src, manifest, decisions, view, plates, st, 
     write_job(work, job)
     print('SLICED separate plates (not uploaded): ' + ', '.join(row['gcode'] for row in artifacts))
     return [row['gcode'] for row in artifacts]
+
+
+def _resolved_printer_geometry(adapter, printer_id):
+    """Resolve a per-job build volume for the full-size split slicer."""
+    from ..core.printer_geometry import resolve_printer_geometry
+    return resolve_printer_geometry(printer_id=printer_id, adapter=adapter)
 
 
 def _slice_full_size_split(job, job_path, src, manifest, decisions, st):
@@ -1766,18 +1777,59 @@ def _slice_full_size_split(job, job_path, src, manifest, decisions, st):
     if plan_scale < 1.0 and (reorientation_by_object or placement_by_object or any(shifts_by_plate)):
         raise RuntimeError('a scaled split plan may not carry reorientations, placements or shifts; '
                            'refusing to slice it')
-    bed_xy = [float(v) for v in (st.get('bed_mm') or [])[:2]]
-    bed_x = bed_xy[0] if bed_xy else float(st['bed_mm'][0])
-    bed_y = bed_xy[1] if len(bed_xy) > 1 else bed_x
+    # Physical printer state carries filament and telemetry, not the configured
+    # build volume. Resolve geometry from this job's selected roster entry so
+    # a secondary U1 with filament-only state cannot inherit the default printer.
+    printer_id = _job_printer_id(job)
+    if not printer_id:
+        raise RuntimeError('full-size split plan has no bound printer id; geometry cannot be resolved safely')
+    adapter = _job_adapter(job)
+    # One per-job build-volume contract (see _resolved_printer_geometry): derive X/Y/Z,
+    # the validated single-copy edge and the model from this job's own roster entry so a
+    # secondary U1 with filament-only state cannot inherit the default printer, and two
+    # jobs of the same model keep their own dimensions.
+    geometry = _resolved_printer_geometry(adapter, printer_id)
+    bed_x, bed_y, bed_z = geometry['bed_mm']
+    edge_mm = geometry['single_copy_edge_mm']
+    # Configuration supplies geometry; physical state supplies filament and nozzle evidence.
+    # Never copy nozzle, spool, or temperatures from printer defaults into physical state.
+    st = {**st, 'bed_mm': [bed_x, bed_y], 'max_print_height_mm': bed_z}
     view = _per_part_view(manifest, decisions)
     slots = sorted(set(_part_slots(view, manifest).values()))
     if len(slots) != 1:
         raise RuntimeError('full-size split plan requires one physical filament slot or toolhead')
     slot = slots[0]
-    adapter = _job_adapter(job)
+    source_sha = file_sha256(src)
+    decision_sha = decisions_digest(decisions)
+    from ..core.printer_geometry import verify_split_plan_binding
+    verify_split_plan_binding(
+        plan,
+        printer_id=printer_id,
+        adapter=adapter,
+        geometry=geometry,
+        source_sha256=source_sha,
+        expected_parts=expected,
+        slot=slot,
+        decision_sha=decision_sha,
+        slice_approval=job.get('slice_approval'),
+        job_printer_model=job.get('printer_model'),
+    )
     multi_tool = bool(adapter.key == 'snapmaker.u1' and adapter.multi_tool)
     selection = None
     if multi_tool:
+        missing_hardware = []
+        if not isinstance(st.get('nozzle'), dict) or not st['nozzle'].get('diameter_mm'):
+            missing_hardware.append('nozzle diameter')
+        if not isinstance(st.get('spool'), dict) or not st['spool']:
+            missing_hardware.append('active spool')
+        if missing_hardware:
+            from ..core.slice_refusal import SliceRefusal
+            missing = ' and '.join(missing_hardware)
+            raise SliceRefusal(
+                f'printer {printer_id!r} hardware record is missing {missing}',
+                plain=f'The selected printer has no recorded {missing}; this split cannot be sliced safely.',
+                next_step='Verify and record the selected printer hardware, then prepare the model again.',
+            )
         if not isinstance(decisions, dict) or decisions.get('mode') != 'single_color':
             raise RuntimeError('full-size split on a toolhead printer requires one explicitly selected color and toolhead')
         adapter.normalize_tool_mapping({str(slot - 1): slot}, st)
@@ -1789,8 +1841,6 @@ def _slice_full_size_split(job, job_path, src, manifest, decisions, st):
     work = Path(job_path).parent
     derived = work / 'derived'
     derived.mkdir(exist_ok=True)
-    source_sha = file_sha256(src)
-    decision_sha = decisions_digest(decisions)
     artifacts = []
     for index, keys in enumerate(plates, 1):
         plate = derived / f'full_size_split_{index}.3mf'
@@ -2009,6 +2059,7 @@ def _slice_full_size_split(job, job_path, src, manifest, decisions, st):
                 fit_by_object[oid] = {'rotation': row['rotation']}
                 member_rotations[oid] = row['rotation']
         report = export_single_color_plate(src, plate, view, keys, bed=int(st['bed_mm'][0]),
+                                           geometry=geometry,
                                            slot_colors=st.get('filament_slots') or {},
                                            **({'fit': fit} if fit is not None else {}),
                                            **({'fit_by_object': fit_by_object}
@@ -2090,7 +2141,8 @@ def _slice_full_size_split(job, job_path, src, manifest, decisions, st):
             out, provenance, configs = slice_model(plate, slice_dir, st,
                                                    color_decisions=plate_decisions,
                                                    object_ids={str(oid) for oid in report['object_ids']},
-                                                   adapter=adapter, preserve_layout=True, **_support_kw(job, supports),
+                                                   adapter=adapter, preserve_layout=True, towerless=True,
+                                                   **_support_kw(job, supports),
                                                    **_edit_kw(job))
             mapping = {str(tool): int(head) for tool, head
                        in (provenance.get('tool_mapping') or {}).items()}
@@ -2106,11 +2158,23 @@ def _slice_full_size_split(job, job_path, src, manifest, decisions, st):
                                    f'not only selected tool T{slot - 1}')
         else:
             out, provenance, configs = slice_model(plate, slice_dir, st, preserve_layout=True,
-                                                   filament_slot=slot, **_support_kw(job, supports),
+                                                   filament_slot=slot, adapter=adapter,
+                                                   **_support_kw(job, supports),
                                                    **_edit_kw(job))
             finalize_multicolor(out, None, st, {'0': slot}, adapter=adapter)
-        check = verify_gcode_offline(out, st, adapter,
-                                     **({} if multi_tool else {'slot': slot}))
+        recorded_temps = None
+        if isinstance(provenance, dict) and isinstance(provenance.get('temperatures'), dict):
+            recorded_temps = dict(provenance['temperatures'])
+            layers = provenance.get('layer_temperatures')
+            if isinstance(layers, dict):
+                if layers.get('nozzle') is not None:
+                    recorded_temps['nozzle_initial_layer'] = layers['nozzle']
+                if layers.get('bed') is not None:
+                    recorded_temps['bed_initial_layer'] = layers['bed']
+        if multi_tool:
+            check = verify_gcode_offline(out, st, adapter, recorded_temps=recorded_temps)
+        else:
+            check = verify_gcode_offline(out, st, adapter, slot=slot, recorded_temps=recorded_temps)
         artifacts.append({'slot': slot, 'plate_id': index, 'binding_key': f'{index}:{slot}',
                           'part_keys': keys, 'plate': str(plate), 'gcode': str(out),
                           **({'tool_mapping': mapping} if multi_tool else {}),
@@ -2654,7 +2718,8 @@ def _slice_job(job_path, brim_override=None, copies=None, scale=None, recipe_sha
         job['slice_recipe'] = recipe
     decisions = None if (generic and not multi_tool and not layered_single) else slice_decisions_in
     if decisions is not None:
-        decisions = validate_decisions(manifest, decisions, st, resolve_filament_selection,
+        decisions = validate_decisions(manifest, decisions, st,
+                                       lambda state, selection: resolve_filament_selection(state, selection, adapter=adapter),
                                        selected_plate_ids=selected_plates)
         if selected_plates:
             # Automated readiness for a selected-plate print: a selected

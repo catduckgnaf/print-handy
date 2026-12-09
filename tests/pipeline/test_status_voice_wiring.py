@@ -182,6 +182,7 @@ def test_each_fit_phase_call_site_names_its_stage():
         'trying the parts rearranged on one plate at 100%': {'plate_arrangement'},
         'trying rotations and smaller sizes': {'bed_fit'},
         'trying a split onto separate plates at 100%': {'split'},
+        'verifying split plate placements': {'split'},
     }
 
 

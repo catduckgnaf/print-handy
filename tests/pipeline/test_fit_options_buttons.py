@@ -217,6 +217,49 @@ def test_single_body_flow_skips_rearrange_and_split_and_offers_the_turned_size(e
     assert job['fit_brim_policy']['width_mm'] == 0.0  # the chosen turn prints without a brim
 
 
+@pytest.mark.parametrize('failure', ['unknown_geometry', 'invalid_placement'])
+def test_intake_never_offers_unverified_split(env, monkeypatch, failure):
+    """A missing geometry or failed serialized placement cannot become a generic split."""
+    from print_handy.core import plate_merge, printer_geometry, split_fit
+
+    monkeypatch.setattr(jobs_sources, 'printables_inventory', lambda url: {
+        'site': 'printables', 'slug': 'parts', 'title': 'Two parts',
+        'sources': [{'name': 'parts.stl', 'instance_id': 1}]})
+
+    def download(job, chosen, dest):
+        dest.mkdir(parents=True, exist_ok=True)
+        out = dest / 'parts.stl'
+        _stl(out, [(0, 0, 0, 130, 130, 10), (150, 0, 0, 280, 130, 10)])
+        return out
+
+    monkeypatch.setattr(jobs_sources, 'printables_download', download)
+    setattr_bound(monkeypatch, jobs_audit, 'audit', lambda path: {
+        'plates': 1, 'mesh_audit': {'shells': 2, 'dimensions_mm': [280, 130, 10]}})
+    monkeypatch.setattr(jobs_slice, 'full_size_one_plate', lambda *a, **k: None)
+    monkeypatch.setattr(oa, 'orca_plate_capacity', lambda *a, **k: 0)
+    monkeypatch.setattr(oa, 'fit_options', lambda *a, **k: {'scales': [0.9], 'rotations': []})
+    calls = []
+    monkeypatch.setattr(split_fit, 'split_plan_100', lambda *a, **k: {'plates': [['1:1'], ['2:1']]})
+    monkeypatch.setattr(plate_merge, 'full_size_split_possible', lambda *a, **k: calls.append('fallback') or True)
+    if failure == 'unknown_geometry':
+        def fail_geometry(*args, **kwargs):
+            raise RuntimeError('geometry unavailable')
+        monkeypatch.setattr(printer_geometry, 'resolve_printer_geometry', fail_geometry)
+    else:
+        monkeypatch.setattr(printer_geometry, 'resolve_printer_geometry', lambda *a, **k: {'bed_mm': [220, 220, 220]})
+        def fail_validation(*args, **kwargs):
+            raise RuntimeError('serialized placement overlaps exclusion')
+        monkeypatch.setattr(printer_geometry, 'validate_split_plan_placements', fail_validation)
+
+    event = S(source=S(chat_id='c1', thread_id=None, user_id='u'),
+              message_id='split-refusal', text='https://www.printables.com/model/1-ghost')
+    adapter = Adapter([0, 1])
+    asyncio.run(pi.prepare_link(event, adapter, state(), env.root, timeout=1))
+    prompt = next(q for q in adapter.questions if 'does not fit the' in q['question'])
+    assert not any('split' in label.lower() for label in prompt['choices'])
+    assert not calls
+
+
 def test_chosen_rotation_is_confirmed_with_the_exact_single_probe(env, monkeypatch):
     """P1-115: rotation_alternatives verifies a turn with the exact-single
     probe (copy_limit=1: one centered copy, no arranging). The confirmation

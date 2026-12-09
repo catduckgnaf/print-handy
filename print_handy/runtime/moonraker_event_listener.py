@@ -498,7 +498,9 @@ def screen_cancel_reboot(filename, *, status_reader=None, rebooter=None, clearer
     log(f"screen cancel reboot ok={ok}: {msg}")
     if ok and clearer is None and rebooter is None and not _buttonless_standalone():  # real run only; tests inject fakes
         try:
-            pab.retire_alerts(_bot_token(), filename, "Cleared after the screen cancel; nothing to do.")
+            from print_handy import listeners as _listeners
+            pab.retire_alerts(_bot_token(), filename, "Cleared after the screen cancel; nothing to do.",
+                              printer_id=_listeners.instance_printer_id() or None)
         except Exception as exc:
             warn(f"could not retire the alerts after the screen cancel: {exc!r}")
     say(msg)
@@ -3130,10 +3132,18 @@ class FilamentInsertionMonitor:
 
 # Start claims and the abandoned-start rule live in start_claims (#1320), shared with
 # the family listeners; these wrappers read this module's START_CLAIMS and
-# START_CLAIM_TTL_S, so the listener's long-standing names keep working.
+# START_CLAIM_TTL_S, so the listener's long-standing names keep working. Each reads
+# this listener's printer's claims only (#2036): another printer's claim of the same
+# remote name is not this printer's start.
+def _claim_scope():
+    from .. import listeners as _listeners
+    return _listeners.instance_printer_id()
+
+
 def start_claim_time(filename, now=None):
     """When print-now claimed this job's start announcement, or None when unclaimed/expired."""
-    return start_claims.start_claim_time(filename, now, path=START_CLAIMS, ttl_s=START_CLAIM_TTL_S)
+    return start_claims.start_claim_time(filename, now, path=START_CLAIMS, ttl_s=START_CLAIM_TTL_S,
+                                         printer_id=_claim_scope())
 
 
 def start_claimed(filename, now=None):
@@ -3143,12 +3153,13 @@ def start_claimed(filename, now=None):
 
 def claimed_start_filenames(now=None):
     """The unexpired claimed start files, as print-now recorded them (the uploaded names)."""
-    return start_claims.claimed_start_filenames(now, path=START_CLAIMS, ttl_s=START_CLAIM_TTL_S)
+    return start_claims.claimed_start_filenames(now, path=START_CLAIMS, ttl_s=START_CLAIM_TTL_S,
+                                                printer_id=_claim_scope())
 
 
 def release_start_claim(filename):
     """Drop this file's start claim (the listener's counterpart of model_job's release)."""
-    return start_claims.release_start_claim(filename, path=START_CLAIMS)
+    return start_claims.release_start_claim(filename, path=START_CLAIMS, printer_id=_claim_scope())
 
 
 ABANDONED_START_COLD_S = start_claims.ABANDONED_START_COLD_S
@@ -4190,16 +4201,26 @@ class Listener:
         Fail-soft like the polls beside it: an unreadable printer changes
         nothing.
         """
-        from .. import listeners as _listeners
-
+        # Only this printer's claims (#2036): read on this idle printer, every sibling's
+        # start looked abandoned a minute after its card posted.
+        # A claim with no recorded printer is the default printer's: an idle sibling
+        # must not abandon it (#2082, #2083).
+        scope = _claim_scope()
         default_id = settings.default_printer_id()
-        printer_id = _listeners.instance_printer_id() or default_id
+
+        def owned_claims():
+            if scope is None or scope == default_id:
+                return claimed_start_filenames()
+            return start_claims.claimed_start_filenames(
+                path=START_CLAIMS, ttl_s=START_CLAIM_TTL_S, printer_id=scope, include_unnamed=False)
+
+        claims = owned_claims()
 
         def owns_claim(filename):
-            owner = start_claims.claim_printer(filename, path=START_CLAIMS)
-            return (owner or default_id) == printer_id
+            # Re-read after each printer query: the claim may have been released or
+            # re-claimed by another printer while this listener awaited status (#2083).
+            return filename in owned_claims()
 
-        claims = [filename for filename in claimed_start_filenames() if owns_claim(filename)]
         self.abandoned_watch.retain(claims)
         for filename in claims:
             try:
@@ -4706,7 +4727,9 @@ class Listener:
             return None
         try:
             from . import print_alert_buttons as pab
-            return pab.latest_alert_message(kind, self.filename)
+            from .. import listeners as _listeners
+            return pab.latest_alert_message(kind, self.filename,
+                                            printer_id=_listeners.instance_printer_id() or None)
         except Exception as exc:
             warn(f"alert message lookup failed file={self.filename!r}: {exc!r}")
             return None
@@ -5978,10 +6001,12 @@ class Listener:
         }.get(new_state, "Print ended.")
         try:
             from . import print_alert_buttons as pab
+            from .. import listeners as _listeners
+            # Scoped to this printer (#2036): another printer paused on the same file keeps its buttons.
             await asyncio.to_thread(
                 pab.retire_alerts, _bot_token(), self.filename,
                 "This paused prompt is closed; its buttons no longer act on a live job.",
-                ("paused",), headline=headline)
+                ("paused",), headline=headline, printer_id=_listeners.instance_printer_id() or None)
         except Exception as exc:
             warn(f"retire paused prompt failed file={self.filename!r}: {exc!r}")
 

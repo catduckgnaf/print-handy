@@ -56,7 +56,7 @@ def validate_filament_selection(selection, spool_optional=False, limit=None):
             "material": selection["material"].strip(), "spoolman_id": spool_id}
 
 
-def configured_slots(state):
+def configured_slots(state, adapter=None):
     """The slot records intake offers, keyed by slot number.
 
     A recorded `filament_slots` map is used as is. A single-extruder printer with no slot map has one slot,
@@ -67,7 +67,7 @@ def configured_slots(state):
     and the printer's reported trays are matched to a job's filament slots at print start instead.
     """
     mappings = (state or {}).get("filament_slots") or {}
-    current = printers.current()
+    current = adapter or printers.current()
     if mappings or (current.slot_count != 1 and current.slots_bound_by_record):
         return mappings
     spool = (state or {}).get("spool") or {}
@@ -80,21 +80,22 @@ def configured_slots(state):
     return {"1": {"color": color, "material": material.strip(), "spoolman_id": spool.get("spoolman_id")}}
 
 
-def resolve_filament_selection(state, selection):
+def resolve_filament_selection(state, selection, adapter=None):
     """Resolve metadata from the requested slot, never the globally active spool.
 
     Configured slot labels are consistency checks, not proof of physical loading.
     An unmapped slot requires an explicit spool ID rather than an inferred one. A single-extruder
     printer's slot whose spool has no Spoolman binding needs none (#263); Spoolman is advisory (#235).
     """
-    limit = position_limit()
+    current = adapter or printers.current()
+    limit = position_limit(current)
     if not isinstance(selection, dict):
         return validate_filament_selection(selection, limit=limit)
     selection = dict(selection)
     slot = selection.get("slot")
     if not isinstance(slot, int) or isinstance(slot, bool) or not 1 <= slot <= limit:
         raise ValueError(f"filament slot must be an integer from 1 through {limit}")
-    mappings = configured_slots(state)
+    mappings = configured_slots(state, current)
     configured = mappings.get(str(slot), {}) if isinstance(mappings, dict) else {}
     if not isinstance(configured, dict):
         raise ValueError(f"slot {slot} configured mapping is invalid")
@@ -104,7 +105,7 @@ def resolve_filament_selection(state, selection):
     # whose slots are not bound in the record (single-extruder models, and the
     # Bambu AMS models since #671) needs no Spoolman ID for it.
     unbound = bool(configured) and mapped_id is None and (
-        printers.current().slot_count == 1 or not printers.current().slots_bound_by_record)
+        current.slot_count == 1 or not current.slots_bound_by_record)
     if selection.get("spoolman_id") is None:
         if mapped_id is None and not unbound:
             raise ValueError(f"slot {slot} requires an explicit Spoolman spool ID; no configured mapping")

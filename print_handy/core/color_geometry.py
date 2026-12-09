@@ -1657,7 +1657,7 @@ def _world_bounds(archive, object_ids, fit=None):
 
 
 @painted_geometry.decode_scoped
-def export_single_color_plate(source, target, decisions, part_keys, bed=BED_MM, slot_colors=None, item_shifts=None, fit=None, fit_by_object=None):
+def export_single_color_plate(source, target, decisions, part_keys, bed=BED_MM, slot_colors=None, item_shifts=None, fit=None, fit_by_object=None, geometry=None):
     """Derive one single-slot production plate without deleting source XML.
 
     Orca 2.4.2 refuses to load a package whose object or mesh blocks were
@@ -1707,6 +1707,23 @@ def export_single_color_plate(source, target, decisions, part_keys, bed=BED_MM, 
     fit uses, or the export refuses.
     """
     manifest = inventory(source)
+    if geometry is not None:
+        if not isinstance(geometry, dict):
+            raise RuntimeError('printer geometry must be a resolved mapping')
+        raw_volume = geometry.get('bed_mm')
+        if not isinstance(raw_volume, (list, tuple)) or len(raw_volume) < 3:
+            raise RuntimeError('printer geometry requires independent X/Y/Z bed dimensions')
+        try:
+            bed_x, bed_y, bed_z = (float(raw_volume[i]) for i in range(3))
+            margin = float(geometry['single_copy_edge_mm'])
+        except (KeyError, TypeError, ValueError, IndexError) as exc:
+            raise RuntimeError('printer geometry has invalid bed dimensions or edge clearance') from exc
+        if (not all(math.isfinite(v) and v > 0 for v in (bed_x, bed_y, bed_z))
+                or not math.isfinite(margin) or margin < 0):
+            raise RuntimeError('printer geometry has nonpositive dimensions or invalid edge clearance')
+    else:
+        bed_x = bed_y = bed_z = float(bed)
+        margin = _S['layout']['single_copy_edge_mm']
     world = fit_transform(fit)
     placement = None
     if fit and fit.get('placement_mm') is not None:
@@ -1824,7 +1841,6 @@ def export_single_color_plate(source, target, decisions, part_keys, bed=BED_MM, 
         payload = {name: archive.read(name) for name in names}
     minimum = [min(box[axis][0] for box in boxes) for axis in range(3)]
     maximum = [max(box[axis][1] for box in boxes) for axis in range(3)]
-    margin = _S['layout']['single_copy_edge_mm']
     # A per-object turn must land its own object flat, whichever placement
     # branch runs: every build item of a turned object shares that object's
     # rotated Z minimum (a bed-plane yaw satisfies this by construction).
@@ -1847,14 +1863,26 @@ def export_single_color_plate(source, target, decisions, part_keys, bed=BED_MM, 
                 single = {oid: _world_bounds(archive, {oid})[0] for oid in selected}
         moved = [[(box[a][0] + shift[oid][a], box[a][1] + shift[oid][a]) for a in range(3)]
                  for oid, box in single.items()]
-        if any(b[a][0] < 0 or b[a][1] > bed - margin for b in moved for a in range(2)) or any(b[2][0] < -1e-3 for b in moved):
-            raise RuntimeError('merged placement does not fit the target bed')
-        if any(b[2][1] - b[2][0] > bed for b in moved):
-            raise RuntimeError('part group exceeds the target bed height')
+        if any(b[0][0] < 0 or b[0][1] > bed_x - margin or b[1][0] < 0 or b[1][1] > bed_y - margin
+               for b in moved) or any(b[2][0] < -1e-3 for b in moved):
+            raise RuntimeError('merged placement does not fit the target printer bed')
+        if any(b[2][1] > bed_z for b in moved):
+            raise RuntimeError('part group exceeds the target printer height')
+        exclusions = [tuple(float(v) for v in rect) for rect in (geometry or {}).get('exclusions_mm') or ()]
+        if exclusions:
+            from . import orca_adapter
+            from .printer_geometry import check_exclusions_for_hulls
+            with zipfile.ZipFile(source) as archive:
+                hulls_by_oid = {}
+                for oid in selected:
+                    pts = _world_points(archive, {oid}, worlds.get(str(oid)))
+                    shifted_xy = [(p[0] + shift[oid][0], p[1] + shift[oid][1]) for p in pts]
+                    hulls_by_oid[str(oid)] = orca_adapter._hull(shifted_xy)
+            check_exclusions_for_hulls(hulls_by_oid, exclusions)
         placed = [(min(b[a][0] for b in moved), max(b[a][1] for b in moved)) for a in range(2)]
     else:
-        if maximum[2] - minimum[2] > bed:
-            raise RuntimeError('part group exceeds the target bed height')
+        if maximum[2] - minimum[2] > bed_z:
+            raise RuntimeError('part group exceeds the target printer height')
         if world is not None and any(box[2][0] - minimum[2] > 0.05 for box in boxes):
             # Turning a laid-out group tips separate parts into the air.
             raise RuntimeError('resized layout lifts a part off the bed')
@@ -1863,17 +1891,29 @@ def export_single_color_plate(source, target, decisions, part_keys, bed=BED_MM, 
             # (e.g. one that avoids a declared bed exclusion, #221); Z keeps
             # the usual drop to the bed.
             shift = [placement[0] - minimum[0], placement[1] - minimum[1], -minimum[2]]
-        elif all(minimum[axis] >= margin and maximum[axis] <= bed - margin for axis in range(2)) and abs(minimum[2]) < 1e-3:
+        elif all(minimum[axis] >= margin and maximum[axis] <= (bed_x, bed_y)[axis] - margin for axis in range(2)) and abs(minimum[2]) < 1e-3:
             shift = [0.0, 0.0, 0.0]
         else:
-            # Center, not corner: Orca adds brim/skirt outside the mesh and refuses
-            # (-52) anything whose brim crosses the bed edge.
-            shift = [bed / 2 - (minimum[0] + maximum[0]) / 2, bed / 2 - (minimum[1] + maximum[1]) / 2, -minimum[2]]
+            # Center independently on the target printer's X and Y axes.
+            shift = [bed_x / 2 - (minimum[0] + maximum[0]) / 2,
+                     bed_y / 2 - (minimum[1] + maximum[1]) / 2, -minimum[2]]
         placed = [(minimum[axis] + shift[axis], maximum[axis] + shift[axis]) for axis in range(2)]
-        if any(high > bed - margin or low < 0 for low, high in placed):
-            raise RuntimeError('part group does not fit the target bed without cropping')
+        if any(high > (bed_x, bed_y)[axis] - margin or low < 0
+               for axis, (low, high) in enumerate(placed)):
+            raise RuntimeError('part group does not fit the target printer bed without cropping')
         if placement is not None and any(abs(placed[axis][0] - placement[axis]) > 1e-6 for axis in range(2)):
             raise RuntimeError('placed plate does not start at the recorded placement')
+        exclusions = [tuple(float(v) for v in rect) for rect in (geometry or {}).get('exclusions_mm') or ()]
+        if exclusions:
+            from . import orca_adapter
+            from .printer_geometry import check_exclusions_for_hulls
+            with zipfile.ZipFile(source) as archive:
+                hulls_by_oid = {}
+                for oid in selected:
+                    pts = _world_points(archive, {oid}, world)
+                    shifted_xy = [(p[0] + shift[0], p[1] + shift[1]) for p in pts]
+                    hulls_by_oid[str(oid)] = orca_adapter._hull(shifted_xy)
+            check_exclusions_for_hulls(hulls_by_oid, exclusions)
     model_bytes = payload['3D/3dmodel.model']
     # A plain core 3MF (#716) has no slicer metadata: every object already
     # prints with logical filament 1. Synthesize the minimal settings the
@@ -1886,8 +1926,8 @@ def export_single_color_plate(source, target, decisions, part_keys, bed=BED_MM, 
     with zipfile.ZipFile(source) as archive:
         for oid in sorted(_build_ids(model_bytes) - selected):
             low, high = _world_bounds(archive, {oid})[0][0]
-            if low < bed + 50:
-                park[oid] = float(bed + 50 - low)
+            if low < bed_x + 50:
+                park[oid] = float(bed_x + 50 - low)
     model_out, kept = _select_build_items(model_bytes, selected, shift, park, world,
                                           fit_by_object=worlds or None)
     if sorted(kept) != sorted(selected):

@@ -32,7 +32,7 @@ def _drive(monkeypatch, transitions):
     monkeypatch.setattr(klipper_report, "report", lambda filename, *a, **kw: "Klipper report stub")
     monkeypatch.setattr(klipper_report, "cancelled_by_bot", lambda: True)
     monkeypatch.setattr(pab, "retire_alerts",
-                        lambda token, filename, note, kinds=("paused",), headline=None:
+                        lambda token, filename, note, kinds=("paused",), headline=None, printer_id=None:
                         retired.append((filename, kinds, headline)) or 1)
     listener = mel.Listener()
 

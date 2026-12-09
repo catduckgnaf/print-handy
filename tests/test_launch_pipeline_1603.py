@@ -42,7 +42,7 @@ def _rig(monkeypatch, events, *, confirmed=True):
     monkeypatch.setattr(print_now, "_claim_start_quietly",
                         lambda remote, job: events.append(f"claim:{remote}"))
     monkeypatch.setattr(print_now, "release_start_announcement",
-                        lambda remote: events.append(f"release_claim:{remote}"))
+                        lambda remote, printer_id=None: events.append(f"release_claim:{remote}"))
     monkeypatch.setattr(print_now, "_poll_start_confirmation",
                         lambda read, remote, **k: events.append("poll")
                         or print_now.StartPoll(confirmed, False, {"state": "printing"}, 1, 45.0))
@@ -270,7 +270,7 @@ def test_moonraker_upload_failure_uses_the_routes_own_exception(monkeypatch):
 def test_abandon_leased_upload_releases_lease_claim_and_cleanup_in_order(monkeypatch):
     events = []
     monkeypatch.setattr(print_now, "release_start_announcement",
-                        lambda remote: events.append(f"release_claim:{remote}"))
+                        lambda remote, printer_id=None: events.append(f"release_claim:{remote}"))
     print_now._abandon_leased_upload(_Lease(events), "job.gcode",
                                      on_abandon=lambda: events.append("cleanup"))
     assert events == ["lease.release", "release_claim:job.gcode", "cleanup"]

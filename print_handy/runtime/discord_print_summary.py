@@ -330,6 +330,10 @@ def find_job(filename, archive=None, context_path=None):
             __import__("logging").getLogger(__name__).debug("Could not resolve requested G-code path: %r", exc)
         else:
             __import__("logging").getLogger(__name__).warning("Could not resolve requested G-code path: %r", exc)
+    # Two printers can run one remote name (same title, plate and G-code): a printer's
+    # listener takes its own printer's job, else the first match as before (#2036).
+    from .. import instance
+    mine, first = instance.printer_id(), None
     for path, job in _job_files(archive):
         candidates = [(None, job.get("gcode"))] + [(row, row.get("gcode")) for row in job.get("derived_plates") or []]
         for row, gcode in candidates:
@@ -351,10 +355,16 @@ def find_job(filename, archive=None, context_path=None):
                 hit = bool(m) and _sha256(local) == m[1]
             if hit:
                 plate = next((p for p in plates_of(job) if p.get("gcode") == gcode), None)
-                return job, plate
+                if not mine or job.get("printer_id") == mine:
+                    return job, plate
+                first = first or (job, plate)
+    if first:
+        return first
     try:
+        from . import print_records
         ctx = json.loads(Path(context_path or CONTEXT_PATH).read_text())
-        entry = (ctx.get("jobs") or {}).get(name)
+        entry = next((jobs[name] for jobs in print_records.context_maps(ctx)
+                      if isinstance(jobs.get(name), dict)), None)
         if isinstance(entry, dict) and entry.get("title"):
             sl = entry.get("slicer_settings") or {}
             spool = entry.get("active_spool") or {}
