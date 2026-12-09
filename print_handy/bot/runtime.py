@@ -2204,7 +2204,7 @@ class BotCore(_RoutedAdapter):
             # The polls run on their own threads rather than the loop's
             # shared default pool, which is as small as eight threads on a
             # four-core host and would queue them in timeout waves. A poll
-            # that runs out of time reads as no answer, like any failed one.
+            # that fails reads as no answer; every poll's answer is kept (#2074).
             # The notices below still go out one at a time, in id order.
             from ..webui import status as status_module
 

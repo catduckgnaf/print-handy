@@ -395,3 +395,28 @@ def test_down_printers_do_not_queue_behind_a_small_default_pool(cfg, tmp_path, m
     assert elapsed < 2 * timeout_s, elapsed
     degraded = [c for _chat, c in core.adapter.calls if "Degraded alert" in c]
     assert len(degraded) == 1 and "for p7:" in degraded[0]
+
+
+def test_a_poll_queued_behind_a_hung_one_still_posts(cfg, tmp_path, monkeypatch):
+    # #2074: with one read thread, p2's poll queues behind p1's hung one.
+    # It is waited for in full, so p2's notice still goes out instead of
+    # its answer being thrown away as a timeout for having queued.
+    from print_handy.webui import status as status_module
+
+    monkeypatch.setattr(status_module, "_READ_WORKERS", 1)
+    monkeypatch.setattr(status_module, "_QUEUED_READ_WAIT_S", 0.01, raising=False)
+    printers = [{"id": f"p{n}", "chat_id": "424242"} for n in range(1, 3)]
+    core = make_core(cfg, tmp_path, SendResult(True, message_id="5"), printers)
+    core._listener_statuses = lambda: {entry["id"]: dict(DOWN["p1"]) for entry in printers}
+    never = threading.Event()
+
+    def poll(entry):
+        if entry["id"] == "p1":
+            never.wait(0.3)  # a fake poll timeout; the real one is 5 s
+            return None
+        return "paused", "p2.gcode"
+
+    monkeypatch.setattr(runtime, "_poll_moonraker_state", poll)
+    run(core.check_listener_outages())
+    degraded = [c for _chat, c in core.adapter.calls if "Degraded alert" in c]
+    assert len(degraded) == 1 and "for p2:" in degraded[0]

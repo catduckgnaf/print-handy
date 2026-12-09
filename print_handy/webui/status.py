@@ -742,22 +742,17 @@ def printer_status(data, printer_id, *, read=None, hardware_for=None,
 # The most printer reads one batch runs at once (#2036). A batch gets one
 # thread per read up to this ceiling, so every read starts together and
 # the batch waits for its slowest read instead of the sum of the hung
-# ones. The largest batch is the dashboard's: three reads per printer
-# (screen, status, spools). The Printers page schedules two and the bot's
-# outage poll one. 64 covers a 21-printer roster on the dashboard, past
-# any home or small print-farm setup. The reads are short blocking network
-# calls, so the threads mostly wait, and they end with the batch.
-_READ_WORKERS = 64
-
-# How long a read that had to queue behind the ceiling may run, counted
-# from the start of the batch. The read functions take no timeout of
-# their own to shorten, so the batch stops waiting instead: a queued read
-# that has not finished by then reads as a timeout, and one that never
-# started is dropped. A roster past the ceiling then still costs a page
-# about one timeout, not one per wave. 8 s is the longest single request
-# timeout on these paths (the screen discovery); status reads use 4 s and
-# the bot's poll 5 s.
-_QUEUED_READ_WAIT_S = 8
+# ones: a hung printer costs one timeout however many printers there are.
+# The largest batch is the dashboard's: three reads per printer (screen,
+# status, spools). The Printers page schedules two and the bot's outage
+# poll one. 256 covers an 85-printer roster on the dashboard, past any
+# home or print-farm setup this project serves; it only stops a runaway
+# batch from starting unbounded threads. A batch past it still waits for
+# every read (#2074): the extra reads queue for a free thread and their
+# results are kept, never dropped as timeouts for having queued. The reads
+# are short blocking network calls, so the threads mostly wait, and they
+# end with the batch.
+_READ_WORKERS = 256
 
 
 def _settle(call):
@@ -774,31 +769,19 @@ def read_each(calls):
     The calls must not share unlocked mutable state; callers keep that
     (the dashboard's temperature history, say) on their own thread.
 
-    Up to ``_READ_WORKERS`` calls start at once and are waited for in
-    full, since each carries its own timeout. Calls past that ceiling get
-    what is left of ``_QUEUED_READ_WAIT_S``; one still running then is
-    ``(None, TimeoutError)`` and finishes on its own in the background."""
+    Every call is waited for in full, since each carries its own timeout.
+    Up to ``_READ_WORKERS`` calls start at once; any past that ceiling
+    start as threads free up, and their outcomes are kept like the rest."""
     calls = list(calls)
     if len(calls) < 2:
         return [_settle(call) for call in calls]
     workers = max(1, min(_READ_WORKERS, len(calls)))
-    deadline = time.monotonic() + _QUEUED_READ_WAIT_S
     pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="webui-read")
     try:
         futures = [pool.submit(_settle, call) for call in calls]
-        # The pool hands out work in submission order, so the first
-        # `workers` calls are the ones that started at once.
-        outcomes = [future.result() for future in futures[:workers]]
-        for future in futures[workers:]:
-            try:
-                outcomes.append(future.result(
-                    timeout=max(0.0, deadline - time.monotonic())))
-            except TimeoutError:
-                outcomes.append((None, TimeoutError(
-                    "this read waited behind other reads and ran out of time")))
-        return outcomes
+        return [future.result() for future in futures]
     finally:
-        pool.shutdown(wait=False, cancel_futures=True)
+        pool.shutdown(wait=False)
 
 
 def settled(outcome):
