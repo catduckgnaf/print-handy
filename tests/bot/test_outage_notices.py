@@ -414,6 +414,7 @@ def test_a_poll_queued_behind_a_hung_one_still_posts(cfg, tmp_path, monkeypatch)
         if entry["id"] == "p1":
             never.wait(0.3)  # a fake poll timeout; the real one is 5 s
             return None
+        never.wait(0.1)  # a healthy poll still takes a moment to answer
         return "paused", "p2.gcode"
 
     monkeypatch.setattr(runtime, "_poll_moonraker_state", poll)

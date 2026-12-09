@@ -298,8 +298,8 @@ def test_reads_past_the_ceiling_keep_their_results(monkeypatch):
 
     def call(name, *, hangs=False, fails=False):
         def read():
-            if hangs:
-                never.wait(TIMEOUT_S)
+            # A healthy read still takes a moment to answer.
+            never.wait(TIMEOUT_S if hangs else 0.1)
             if fails:
                 raise ConnectionError(f"{name} refused")
             return name
