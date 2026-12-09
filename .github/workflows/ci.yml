@@ -311,6 +311,11 @@ jobs:
           files: coverage.xml
           flags: offline-tests
           fail_ci_if_error: false
+          # Same-repo branches need the token: Codecov refuses a tokenless
+          # upload from them ("Token required because branch is protected").
+          # Fork PRs get no secrets, so it is empty there and they upload
+          # tokenless, which Codecov accepts from forks.
+          token: ${{ secrets.CODECOV_TOKEN }}
       - name: Coverage floors for the guard modules (reporting only, 3.12 legs only)
         # Deep-dive expansion (P3): scripts/coverage_floors.py checks this
         # shard's coverage.xml against per-module line floors for the
