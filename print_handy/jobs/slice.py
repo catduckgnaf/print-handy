@@ -2171,7 +2171,10 @@ def _slice_full_size_split(job, job_path, src, manifest, decisions, st):
                     recorded_temps['nozzle_initial_layer'] = layers['nozzle']
                 if layers.get('bed') is not None:
                     recorded_temps['bed_initial_layer'] = layers['bed']
-        check = verify_gcode_offline(out, st, adapter, slot=slot, recorded_temps=recorded_temps)
+        if multi_tool:
+            check = verify_gcode_offline(out, st, adapter, recorded_temps=recorded_temps)
+        else:
+            check = verify_gcode_offline(out, st, adapter, slot=slot, recorded_temps=recorded_temps)
         artifacts.append({'slot': slot, 'plate_id': index, 'binding_key': f'{index}:{slot}',
                           'part_keys': keys, 'plate': str(plate), 'gcode': str(out),
                           **({'tool_mapping': mapping} if multi_tool else {}),

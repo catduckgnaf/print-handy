@@ -153,10 +153,14 @@ def _run_split(tmp_path, monkeypatch, printer_id):
     }))
     monkeypatch.setattr(model_job.printer_state, 'load', lambda *a, **k: state)
     monkeypatch.setattr(jobs_slice, 'finalize_multicolor', lambda *a, **k: None)
-    monkeypatch.setattr(jobs_slice, 'verify_gcode_offline', lambda *a, **k: {'ok': True})
-    monkeypatch.setattr(jobs_slice, '_recipe_changed', lambda *a, **k: False)
+    seen = {'verify_kwargs': []}
 
-    seen = {}
+    def verify(*args, **kwargs):
+        seen['verify_kwargs'].append(kwargs)
+        return {'ok': True}
+
+    monkeypatch.setattr(jobs_slice, 'verify_gcode_offline', verify)
+    monkeypatch.setattr(jobs_slice, '_recipe_changed', lambda *a, **k: False)
 
     def fake_orca(source_arg, folder, state_arg, brim=None, **kwargs):
         folder = Path(folder)
@@ -166,7 +170,9 @@ def _run_split(tmp_path, monkeypatch, printer_id):
                        f'T{slot - 1}\nG1 X1 Y1 Z0.2\n')
         seen['st'] = state_arg
         seen['adapter_key'] = adapter.key
-        return out, {'tool_mapping': {str(slot - 1): slot}}, []
+        return out, {'tool_mapping': {str(slot - 1): slot},
+                     'temperatures': {'nozzle': 210, 'bed': 60},
+                     'layer_temperatures': {'nozzle': 215, 'bed': 65}}, []
 
     monkeypatch.setattr(orca_adapter, 'slice_model', fake_orca)
     jobs_slice.slice_job(job_path)
@@ -184,6 +190,22 @@ def test_each_printer_resolves_own_geometry(tmp_path, monkeypatch, printer_id, b
     # Geometry came from the roster entry, NOT from the (empty) filament-only state.
     assert seen['st']['bed_mm'][0] == bed
     assert seen['st']['max_print_height_mm'] == height
+
+
+@pytest.mark.parametrize('printer_id,expected_slot', [('u1a', None), ('flashforge-ad5x', 3)])
+def test_split_verification_preserves_slot_contract_and_temperatures(
+        tmp_path, monkeypatch, printer_id, expected_slot):
+    _load_roster(tmp_path, monkeypatch)
+    seen = _run_split(tmp_path, monkeypatch, printer_id)
+    assert len(seen['verify_kwargs']) == 2
+    for kwargs in seen['verify_kwargs']:
+        if expected_slot is None:
+            assert 'slot' not in kwargs
+        else:
+            assert kwargs['slot'] == expected_slot
+        assert kwargs['recorded_temps'] == {
+            'nozzle': 210, 'bed': 60, 'nozzle_initial_layer': 215, 'bed_initial_layer': 65,
+        }
 
 
 def test_secondary_u1_does_not_inherit_default_printer(tmp_path, monkeypatch):
