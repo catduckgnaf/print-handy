@@ -94,14 +94,27 @@ def ticked_items(body):
     return items, unticked
 
 
-# Compound statements whose bodies still run at module or class level, so pytest
-# collects what they define: if/try/with, and also for/while/async with (#2059).
-_BLOCKS = tuple(getattr(ast, kind) for kind in (
-    "If", "Try", "TryStar", "With", "AsyncWith", "For", "AsyncFor", "While") if hasattr(ast, kind))
+# Compound statements whose bodies run when the module or class body runs, so pytest
+# collects what they define: if/try/with bodies, a for body over a non-empty literal,
+# and the else of a for or while. A while body, or a for over anything else, may never
+# run (``while False``), and async with/for cannot run at module or class level, so
+# what they define is not counted as collectable (#2059, #2084 review).
+_BLOCKS = tuple(getattr(ast, kind) for kind in ("If", "Try", "TryStar", "With") if hasattr(ast, kind))
+_LITERALS = (ast.Tuple, ast.List, ast.Set, ast.Dict, ast.Constant)
+
+
+def _runs_once_or_more(loop):
+    """True when a for loop's body certainly runs: it iterates a non-empty literal."""
+    it = loop.iter
+    if isinstance(it, ast.Dict):
+        return bool(it.keys)
+    if isinstance(it, ast.Constant):
+        return isinstance(it.value, (str, bytes)) and len(it.value) > 0
+    return isinstance(it, _LITERALS) and bool(it.elts)
 
 
 def _names(statements):
-    """Functions and classes a block defines, looking inside if/try/with/loops but not into functions."""
+    """Functions and classes a block defines, looking only into blocks that run (see _BLOCKS)."""
     found = {}
     for node in statements:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -112,6 +125,12 @@ def _names(statements):
             found.update(_names(getattr(node, "finalbody", [])))
             for handler in getattr(node, "handlers", []):
                 found.update(_names(handler.body))
+        elif isinstance(node, ast.For):
+            if _runs_once_or_more(node):
+                found.update(_names(node.body))
+            found.update(_names(node.orelse))
+        elif isinstance(node, ast.While):
+            found.update(_names(node.orelse))
     return found
 
 

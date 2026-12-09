@@ -113,8 +113,9 @@ class TrackerEvidenceTests(unittest.TestCase):
         self.assertEqual(["line 1: cites tests/test_one.py::test_x, which tests/test_one.py does not define "
                           "(pytest's id is tests/test_one.py::OneTests::test_x)."], lines)
 
-    def test_definitions_inside_module_level_loops_and_async_with_are_found(self):
-        # #2059: pytest collects a test a module-level for, while or async with defines.
+    def test_definitions_inside_module_level_blocks_that_run_are_found(self):
+        # #2059: pytest collects what a module-level for over a non-empty literal, a for or
+        # while else, and an except* handler define. The file is parsed, never imported.
         (self.root / "tests" / "test_loops.py").write_text(textwrap.dedent("""\
             raise SystemExit("test code was imported")
             for size in (1,):
@@ -124,20 +125,48 @@ class TrackerEvidenceTests(unittest.TestCase):
                 def test_in_for_else():
                     pass
             while False:
-                class LoopTests:
-                    def test_in_while(self):
-                        pass
-            async with context():
-                def test_in_async_with():
+                pass
+            else:
+                def test_in_while_else():
+                    pass
+            try:
+                pass
+            except* ValueError:
+                def test_in_except_star():
                     pass
             """), encoding="utf-8")
         body = ("- [x] For. tests/test_loops.py::test_in_for\n"
                 "- [x] For else. tests/test_loops.py::test_in_for_else\n"
-                "- [x] While. tests/test_loops.py::LoopTests::test_in_while\n"
-                "- [x] Async with. tests/test_loops.py::test_in_async_with\n")
+                "- [x] While else. tests/test_loops.py::test_in_while_else\n"
+                "- [x] Except star. tests/test_loops.py::test_in_except_star\n")
         lines, counts = self.check(body)
         self.assertEqual([], lines)
         self.assertEqual(4, counts["cited"])
+
+    def test_definitions_that_may_never_run_are_not_collectable(self):
+        # #2084 review: a while body and a for over a name or an empty literal may never
+        # run, so they define nothing pytest can collect.
+        (self.root / "tests" / "test_maybe.py").write_text(textwrap.dedent("""\
+            SIZES = ()
+            while False:
+                class LoopTests:
+                    def test_in_while(self):
+                        pass
+            for size in SIZES:
+                def test_in_for_name():
+                    pass
+            for size in ():
+                def test_in_for_empty():
+                    pass
+            """), encoding="utf-8")
+        body = ("- [x] While. tests/test_maybe.py::LoopTests::test_in_while\n"
+                "- [x] For name. tests/test_maybe.py::test_in_for_name\n"
+                "- [x] For empty. tests/test_maybe.py::test_in_for_empty\n")
+        lines, counts = self.check(body)
+        self.assertEqual(3, len(lines), lines)
+        self.assertIn("cites tests/test_maybe.py::LoopTests::test_in_while, which", lines[0])
+        self.assertIn("cites tests/test_maybe.py::test_in_for_name, which", lines[1])
+        self.assertIn("cites tests/test_maybe.py::test_in_for_empty, which", lines[2])
 
     def test_comments_and_code_fences_are_skipped_and_line_numbers_kept(self):
         body = "<!--\n- [x] hidden\n-->\n```\n- [x] example\n```\n- [x] Visible.\n"
