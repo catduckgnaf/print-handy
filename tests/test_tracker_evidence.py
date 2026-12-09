@@ -246,10 +246,20 @@ class TrackerEvidenceTests(unittest.TestCase):
             else:
                 def test_in_while_name_else():
                     pass
+            for item in (*(),):
+                def test_in_for_starred_tuple():
+                    pass
+            for item in [*SIZES]:
+                def test_in_for_starred_list():
+                    pass
+            for key in {**{}}:
+                def test_in_for_double_starred_dict():
+                    pass
             """), encoding="utf-8")
         names = ("LoopTests::test_in_while", "test_in_for_name", "test_in_for_empty", "test_in_if_false",
                  "test_in_for_else_after_break", "test_in_while_true_else", "test_in_while_tuple_else",
-                 "test_in_while_name_else")
+                 "test_in_while_name_else", "test_in_for_starred_tuple", "test_in_for_starred_list",
+                 "test_in_for_double_starred_dict")
         body = "".join(f"- [x] Case. tests/test_maybe.py::{name}\n" for name in names)
         lines, counts = self.check(body)
         self.assertEqual(len(names), len(lines), lines)
