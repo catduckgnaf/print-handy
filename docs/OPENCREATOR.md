@@ -122,9 +122,8 @@ Standard upstream Moonraker on port 7125, with the shipped
 authorization trusting clients by address, not per client (the slicer
 guidance says to remove serial numbers and API keys). Up to 0.1.7 the
 shipped `trusted_clients` was `0.0.0.0/0`, every address. From 0.1.8
-(`opencreator-fs` 019099810, upstream #31) it lists only private and link-local ranges (`10.0.0.0/8`,
-`172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, loopback and
-`FE80::/10`; 0.1.10 adds the printer's own /24 when that is not a
+(`opencreator-fs` 019099810, upstream #31) it lists only private and link-local ranges (the three RFC 1918
+private ranges, IPv4 link-local, loopback and IPv6 link-local; 0.1.10 adds the printer's own /24 when that is not a
 private range). Tailscale and other CGNAT VPN addresses
 (`100.64.0.0/10`) are deliberately left out upstream. A Print Handy
 host that reaches the printer from such an address is refused with

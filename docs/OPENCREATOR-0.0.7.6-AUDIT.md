@@ -74,8 +74,8 @@ Checked against Print Handy's dependencies:
   (`_adc_current_value`, `_extruder_servo_value`, `_motor_value`); Print
   Handy reads none of them.
 - **Moonraker authorization (0.1.8).** The shipped config now trusts only
-  `10.0.0.0/8`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`,
-  `192.168.0.0/16`, `FE80::/10` and `::1/128`, with `enable_api_key: false`
+  the three RFC 1918 private ranges, IPv4 and IPv6 loopback, and IPv4 and
+  IPv6 link-local, with `enable_api_key: false`
   unchanged. A Print Handy host on the LAN is unaffected; one reaching the
   printer through Tailscale or another CGNAT range gets 401, which Print
   Handy already reports as an authentication failure naming
