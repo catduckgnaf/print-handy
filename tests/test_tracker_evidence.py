@@ -144,8 +144,9 @@ class TrackerEvidenceTests(unittest.TestCase):
         self.assertEqual(4, counts["cited"])
 
     def test_definitions_that_may_never_run_are_not_collectable(self):
-        # #2084 review: a while body and a for over a name or an empty literal may never
-        # run, so they define nothing pytest can collect.
+        # #2084 review: a while body, a for over a name or an empty literal, an if False
+        # body, and the else of a loop that can break (or a while True) may never run at
+        # import, so they define nothing pytest can collect.
         (self.root / "tests" / "test_maybe.py").write_text(textwrap.dedent("""\
             SIZES = ()
             while False:
@@ -161,17 +162,30 @@ class TrackerEvidenceTests(unittest.TestCase):
             if False:
                 def test_in_if_false():
                     pass
+            for size in (1,):
+                if size:
+                    break
+            else:
+                def test_in_for_else_after_break():
+                    pass
+            while True:
+                break
+            else:
+                def test_in_while_true_else():
+                    pass
             """), encoding="utf-8")
         body = ("- [x] While. tests/test_maybe.py::LoopTests::test_in_while\n"
                 "- [x] For name. tests/test_maybe.py::test_in_for_name\n"
                 "- [x] For empty. tests/test_maybe.py::test_in_for_empty\n"
-                "- [x] If false. tests/test_maybe.py::test_in_if_false\n")
+                "- [x] If false. tests/test_maybe.py::test_in_if_false\n"
+                "- [x] For else after break. tests/test_maybe.py::test_in_for_else_after_break\n"
+                "- [x] While true else. tests/test_maybe.py::test_in_while_true_else\n")
         lines, counts = self.check(body)
-        self.assertEqual(4, len(lines), lines)
-        self.assertIn("cites tests/test_maybe.py::LoopTests::test_in_while, which", lines[0])
-        self.assertIn("cites tests/test_maybe.py::test_in_for_name, which", lines[1])
-        self.assertIn("cites tests/test_maybe.py::test_in_for_empty, which", lines[2])
-        self.assertIn("cites tests/test_maybe.py::test_in_if_false, which", lines[3])
+        self.assertEqual(6, len(lines), lines)
+        for line, name in zip(lines, ("LoopTests::test_in_while", "test_in_for_name", "test_in_for_empty",
+                                      "test_in_if_false", "test_in_for_else_after_break",
+                                      "test_in_while_true_else")):
+            self.assertIn(f"cites tests/test_maybe.py::{name}, which", line)
 
     def test_comments_and_code_fences_are_skipped_and_line_numbers_kept(self):
         body = "<!--\n- [x] hidden\n-->\n```\n- [x] example\n```\n- [x] Visible.\n"
