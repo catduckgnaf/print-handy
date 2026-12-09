@@ -185,10 +185,8 @@ class Sanitizer:
         verification pass.
         """
         found = 0
-        import os
-        for name, value in os.environ.items():
-            if len(value) >= 8 and name.upper().endswith(logs._SECRET_ENV_SUFFIXES):
-                found += text.count(value)
+        for value in logs.secret_env_values():
+            found += text.count(value)
         for pattern, _replacement in logs._PATTERNS:
             found += sum(1 for m in pattern.finditer(text)
                          if pattern.sub(_replacement, m.group(0)) != m.group(0))

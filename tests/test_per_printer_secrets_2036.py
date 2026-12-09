@@ -289,6 +289,24 @@ def test_values_of_roster_named_secrets_are_masked_in_logs(tmp_path, monkeypatch
         assert value not in output
 
 
+def test_short_values_of_roster_named_secrets_are_still_masked(tmp_path, monkeypatch, log_stream):
+    # #2077: the eight-character floor only guards the suffix guess. A
+    # variable the roster names is a secret by declaration, so a short
+    # check code is hidden too, while a short suffix match is not.
+    import logging
+
+    monkeypatch.setenv("AD5X_CHECK_CODE_STOCK_A", "c0d3x")
+    monkeypatch.setenv("PH2077_DEBUG_KEY", "k3yz")
+    _load(tmp_path, MIXED_ROSTER)
+    stream = log_stream("text")
+    logging.getLogger("print_handy.printers.flashforge_stock.client").warning(
+        "printer replied with c0d3x and k3yz")
+    output = stream.getvalue()
+    assert "printer replied" in output
+    assert "c0d3x" not in output
+    assert "k3yz" in output
+
+
 # A legacy single-printer config names its own variable in [services] or [flashforge_stock].
 # The names end in no secret suffix, so only the loader can say these are secrets.
 LEGACY_CUSTOM_NAMES = [
