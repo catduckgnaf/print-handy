@@ -32,6 +32,7 @@ GOOD = {
     'cults3d': 'Penguin:abcdef0123456789abcdef',
     'crealitycloud': '1234567890:4f2a9c8b7d6e5f40312a',
     'thangs': 'eyJhbGciOiJIUzI1NiJ9.' + 'b' * 30 + '.sig',
+    'printables': 'eyJhbGciOiJIUzI1NiJ9.' + 'p' * 30 + '.sig',
     'nexprint': 'tok-' + 'c' * 30,
     'myminifactory': 'mmf-' + 'd' * 30,
 }
@@ -86,6 +87,7 @@ def test_crealitycloud_one_cookie_alone_is_refused():
 
 def test_single_cookie_sites_accept_a_cookie_string():
     assert accept_pasted('thangs', 'accessToken=' + GOOD['thangs'])[0] == GOOD['thangs']
+    assert accept_pasted('printables', 'auth.access_token=' + GOOD['printables'] + '; auth.refresh_token=r')[0] == GOOD['printables']
     assert accept_pasted('nexprint', 'Cookie: auth_token=' + 'y' * 30 + '; theme=dark')[0] == 'y' * 30
     assert accept_pasted('makerworld', 'token=' + GOOD['makerworld'])[0] == GOOD['makerworld']
 

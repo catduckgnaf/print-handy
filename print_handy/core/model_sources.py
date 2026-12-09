@@ -65,7 +65,7 @@ SOURCES = (
         "printables", "Printables",
         hosts=("printables.com", "www.printables.com"),
         link_pattern=r"^/(?:[a-z]{2}/)?model/",
-        kind="open", note="no login needed",
+        kind="login",
         inventory_func="printables_inventory", download_func="printables_download"),
     ModelSource(
         "thingiverse", "Thingiverse",

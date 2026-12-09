@@ -346,7 +346,6 @@ def _provider_rows(environ):
         badge = ('<span class="badge ok">connected</span>' if value
                  else '<span class="badge">not connected</span>')
         rows.append((_esc(site.label), badge))
-    rows.append(("Printables", '<span class="badge ok">no account needed</span>'))
     return rows
 
 

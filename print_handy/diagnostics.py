@@ -218,6 +218,7 @@ class KnownCause:
 #: docs/PROJECT-REFERENCE.md section that explains it.
 _SITE_CREDENTIALS = (
     ("MakerWorld", "MakerWorld account token", "MakerWorld account token"),
+    ("Printables", "Printables login token", "Printables login token"),
     ("Thingiverse", "Thingiverse App Token", "Thingiverse App Token"),
     ("MyMiniFactory", "MyMiniFactory sign-in", "MyMiniFactory sign-in"),
     ("Cults3D", "Cults3D API key", "Cults3D API key"),

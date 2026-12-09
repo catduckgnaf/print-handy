@@ -9,6 +9,7 @@ import urllib.request
 from pathlib import Path
 
 from ..core import model_sources as _model_sources
+from ..core import site_accounts as _site_accounts
 from ..core.site_accounts import SiteLoginNeeded
 from .common import ARCHIVE, UA, request_json
 from .store import safe_slug
@@ -326,8 +327,10 @@ def printables_id(url):
     m=re.search(r'/model/(\d+)',url)
     if not m: raise ValueError("Printables URL needs /model/<number>")
     return m.group(1)
-def gql(query, variables):
-    return request_json(PRINTABLES,data={"query":query,"variables":variables},headers={"Content-Type":"application/json","Origin":"https://www.printables.com","Referer":"https://www.printables.com/"})
+def gql(query, variables, token=None):
+    headers={"Content-Type":"application/json","Origin":"https://www.printables.com","Referer":"https://www.printables.com/"}
+    if token: headers["Authorization"]=f"Bearer {token}"
+    return request_json(PRINTABLES,data={"query":query,"variables":variables},headers=headers)
 def printables_inventory(url):
     mid=printables_id(url)
     q='''query($id: ID!) { print(id:$id) { id name slug license{name} stls{id name fileSize} gcodes{id name fileSize} otherFiles{id name fileSize} } }'''
@@ -357,11 +360,38 @@ def printables_download(job, source, target):
     cached=_cached_source("printables", "id", source.get("id"), job.get("model_id"))
     if cached is not None and cached.name==Path(source.get("name") or "").name:
         return _reuse_cached(cached, target, "Printables")
+    token=_printables_token()
     q='''mutation($id:ID!,$printId:ID!,$source:DownloadSourceEnum!,$fileType:DownloadFileTypeEnum!){getDownloadLink(id:$id,printId:$printId,source:$source,fileType:$fileType){ok output{link} errors{messages}}}'''
     typ="gcode" if source["kind"] == "gcodes" else "stl"
-    d=gql(q,{"id":str(source["id"]),"printId":str(job["model_id"]),"source":"model_detail","fileType":typ})["data"]["getDownloadLink"]
-    if not d.get("ok"): raise RuntimeError(str(d.get("errors")))
+    variables={"id":str(source["id"]),"printId":str(job["model_id"]),"source":"model_detail","fileType":typ}
+    try:
+        body=gql(q,variables,token)
+    except urllib.error.HTTPError as exc:
+        if token and exc.code in (401, 403): raise _site_accounts.refused("printables") from None
+        raise
+    d=((body or {}).get("data") or {}).get("getDownloadLink")
+    if d is None:
+        # A rejected Bearer token comes back as a GraphQL error with no data.
+        if token: raise _site_accounts.refused("printables")
+        raise RuntimeError(f"Printables answered the download request without a link: {(body or {}).get('errors')}")
+    if not d.get("ok"):
+        messages=[str(m) for e in (d.get("errors") or []) for m in ((e or {}).get("messages") or [])]
+        if "turnstile_verification_failed" in messages:
+            # Printables' browser check for anonymous downloads (2026-12-09).
+            # Never solved or faked: a signed-in request does not get it.
+            if token: raise _site_accounts.refused("printables", " (it still asked for its browser check)")
+            _site_accounts.read_token("printables")  # raises the missing-login offer
+        raise RuntimeError("Printables refused the download: " + ("; ".join(messages) or "no reason given"))
     target=target/Path(source["name"]).name; download(d["output"]["link"],target); return target
+def _printables_token():
+    """The saved Printables login, or None when there is none.
+
+    Anonymous downloads are tried when nothing is saved, so the connect offer
+    appears only once Printables actually asks for a sign-in. A saved token
+    that has expired or is empty raises SiteLoginNeeded before any request.
+    """
+    value, _ = _site_accounts.stored("printables")
+    return None if value is None else _site_accounts.read_token("printables")
 
 THINGIVERSE="https://api.thingiverse.com"
 def thingiverse_headers():
