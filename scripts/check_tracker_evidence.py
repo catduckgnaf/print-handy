@@ -132,26 +132,26 @@ def _constant_items(it):
     return len(it.keys) if isinstance(it, ast.Dict) else len(elements)
 
 
-def _leaves_early(statements):
-    """True when a loop body can break or continue past its own definitions (a break or
-    continue not inside a nested loop or def)."""
+def _leaves_early(statements, exits=(ast.Break, ast.Continue)):
+    """True when a loop body can leave through one of ``exits`` (by default a break or a
+    continue, which skip the body's later definitions) not inside a nested loop or def."""
     for node in statements:
-        if isinstance(node, (ast.Break, ast.Continue)):
+        if isinstance(node, exits):
             return True
         if isinstance(node, (ast.For, ast.AsyncFor, ast.While, ast.FunctionDef,
                              ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
             # A nested loop's break or continue acts on that loop; its else acts on this one.
-            if isinstance(node, (ast.For, ast.AsyncFor, ast.While)) and _leaves_early(node.orelse):
+            if isinstance(node, (ast.For, ast.AsyncFor, ast.While)) and _leaves_early(node.orelse, exits):
                 return True
             continue
         for field in ("body", "orelse", "finalbody"):
-            if _leaves_early(getattr(node, field, None) or []):
+            if _leaves_early(getattr(node, field, None) or [], exits):
                 return True
         for handler in getattr(node, "handlers", None) or []:
-            if _leaves_early(handler.body):
+            if _leaves_early(handler.body, exits):
                 return True
         for case in getattr(node, "cases", None) or []:
-            if _leaves_early(case.body):
+            if _leaves_early(case.body, exits):
                 return True
     return False
 
@@ -170,7 +170,8 @@ def _else_runs(loop):
     while 0), since any other condition may never turn false (while (1,))."""
     if isinstance(loop, ast.While):
         return isinstance(loop.test, ast.Constant) and not loop.test.value
-    return _constant_items(loop.iter) is not None and not _leaves_early(loop.body)
+    # Only a break skips the else: a continue still lets the loop run out (#2092 review).
+    return _constant_items(loop.iter) is not None and not _leaves_early(loop.body, (ast.Break,))
 
 
 _TRIES = tuple(getattr(ast, kind) for kind in ("Try", "TryStar") if hasattr(ast, kind))

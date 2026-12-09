@@ -124,6 +124,11 @@ class TrackerEvidenceTests(unittest.TestCase):
             else:
                 def test_in_for_else():
                     pass
+            for size in (1,):
+                continue
+            else:
+                def test_in_for_else_after_continue():
+                    pass
             while False:
                 pass
             else:
@@ -138,12 +143,13 @@ class TrackerEvidenceTests(unittest.TestCase):
             """), encoding="utf-8")
         body = ("- [x] For. tests/test_loops.py::test_in_for\n"
                 "- [x] For else. tests/test_loops.py::test_in_for_else\n"
+                "- [x] For else after continue. tests/test_loops.py::test_in_for_else_after_continue\n"
                 "- [x] While else. tests/test_loops.py::test_in_while_else\n"
                 "- [x] Try. tests/test_loops.py::test_in_try\n"
                 "- [x] Finally. tests/test_loops.py::test_in_finally\n")
         lines, counts = self.check(body)
         self.assertEqual([], lines)
-        self.assertEqual(5, counts["cited"])
+        self.assertEqual(6, counts["cited"])
 
     def test_tests_under_an_if_that_is_not_a_literal_constant_are_not_collectable(self):
         # #2084 review: if 1 == 2 never runs its body, and any non-literal condition may
