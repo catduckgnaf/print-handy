@@ -354,7 +354,9 @@ def _refusal(plates, printers, source_kind):
     if scope:
         return scope
     scales = {p.get("scale") for p in plates}
-    if any(isinstance(s, float) and not math.isfinite(s) for s in scales):
+    # A shared None, 0 or text is still "uniform", so each scale must itself be a real
+    # number that is finite and above zero (#2037).
+    if not all(_usable_scale(s) for s in scales):
         return "The plates do not record a usable scale, so they are not one full-size split."
     if len(scales) != 1:
         return "The plates are at different scales, so they are not one full-size split."
@@ -363,6 +365,12 @@ def _refusal(plates, printers, source_kind):
         return (f"Distribution needs at least two available printers; "
                 f"{len(available)} {'is' if len(available) == 1 else 'are'} available.")
     return ""
+
+
+def _usable_scale(scale) -> bool:
+    # Numbers only: a numeric string is not a recorded scale.
+    return (isinstance(scale, (int, float)) and not isinstance(scale, bool)
+            and math.isfinite(scale) and scale > 0)
 
 
 def _compatibility(plates, printers, fit):
