@@ -299,6 +299,27 @@ def _setup_unsupported_saved_split(tmp_path, monkeypatch):
     return lambda: jobs_slice._slice_job(jp)
 
 
+def _setup_full_size_split_missing_hardware(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from print_handy.core import printer_geometry
+
+    src = tmp_path / "model.3mf"
+    src.write_bytes((CASES / "split-plan" / "model.3mf").read_bytes())
+    manifest = source_colors.inventory(src)
+    keys = [part["key"] for part in manifest["parts"]]
+    job = {"full_size_split_plan": {"plates": [[key] for key in keys]}}
+    decisions = {"mode": "single_color"}
+    monkeypatch.setattr(jobs_slice, "_job_printer_id", lambda _job: "test-u1")
+    monkeypatch.setattr(jobs_slice, "_job_adapter", lambda _job: SimpleNamespace(key="snapmaker.u1", multi_tool=True))
+    monkeypatch.setattr(jobs_slice, "_resolved_printer_geometry", lambda *_: {
+        "bed_mm": [256, 256, 256], "single_copy_edge_mm": 256,
+    })
+    monkeypatch.setattr(jobs_slice, "_per_part_view", lambda *_: {})
+    monkeypatch.setattr(jobs_slice, "_part_slots", lambda *_: {key: 1 for key in keys})
+    monkeypatch.setattr(printer_geometry, "verify_split_plan_binding", lambda *a, **k: None)
+    return lambda: jobs_slice._slice_full_size_split(job, tmp_path / "JOB.json", src, manifest, decisions, {})
+
+
 def _setup_wrong_recipe(tmp_path, monkeypatch):
     src = tmp_path / "model.3mf"
     src.write_bytes((CASES / "single-part" / "model.3mf").read_bytes())
@@ -736,6 +757,8 @@ def _setup_per_plate_recipe_changed(tmp_path, monkeypatch):
 # Each tuple maps 1-to-1 to a raise site in print_handy/jobs/slice.py:
 # (fn_name, exc_name, prefix, expected_kind, expected_signature, plain_substr, retryable, builder, wrapped_in_runtime_error)
 SITE_CASES = [
+    ("_slice_full_size_split", "SliceRefusal", "printer {} hardware record is missing {}",
+     None, None, "no recorded nozzle diameter and active spool", False, _setup_full_size_split_missing_hardware, False),
     ("slice_multi_plate", "SliceRefusal", "part/color choices required; run color-plan and color-select bef",
      None, None, "needs color or part choices", False, _setup_slice_multi_plate_requires_choices, False),
     ("slice_multi_plate", "SliceRefusal", "selected plate(s) {} not found in 3MF; no slicing attempted",
@@ -818,8 +841,8 @@ def test_typed_slice_refusal_raised_from_real_site(
     """Drive each typed raise site in slice.py through a minimal job fixture."""
     seen_refusals = []
     if wrapped:
-        # _slice_per_plate records SliceRefusal into refused_plates or raises RuntimeError when all fail;
-        # capture the SliceRefusal raised at the site alongside the aggregated RuntimeError.
+        # _slice_per_plate records the refusal before raising an aggregated RuntimeError;
+        # capture the original SliceRefusal alongside the fail-closed message.
         real_init = SliceRefusal.__init__
 
         def record_init(self, *args, **kwargs):
@@ -832,7 +855,7 @@ def test_typed_slice_refusal_raised_from_real_site(
     expected_cls = SliceRefusal if exc_name == "SliceRefusal" else SliceFailure
 
     if wrapped:
-        with pytest.raises(RuntimeError, match="every derived plate was refused"):
+        with pytest.raises(RuntimeError, match="full-size split plan refused; no plates are publishable:"):
             invoke()
         assert seen_refusals, f"expected {exc_name} at {fn_name} before RuntimeError aggregation"
         exc = seen_refusals[0]

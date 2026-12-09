@@ -257,6 +257,14 @@ def _split_job(tmp_path, source, plan):
     from .test_plate_merge import _job
     job_path = _job(tmp_path, source)
     data = json.loads(job_path.read_text())
+    from print_handy.core import source_colors
+    from print_handy.core.printer_geometry import build_split_plan_binding, resolve_printer_geometry
+    from print_handy.jobs import slice as jobs_slice
+    manifest = source_colors.inventory(source)
+    printer_id = jobs_slice._job_printer_id(data)
+    geometry = resolve_printer_geometry(printer_id, jobs_slice._job_adapter(data))
+    plan['binding'] = build_split_plan_binding(
+        plan, geometry, manifest['source_sha256'], [p['key'] for p in manifest['parts']], data['color_decisions'])
     data['full_size_split_plan'] = plan
     job_path.write_text(json.dumps(data))
     return job_path
@@ -755,6 +763,43 @@ def _placed_hulls(source, shifts):
     return placed
 
 
+def test_polygon_split_packing_reserves_numeric_edge_clearance(tmp_path, monkeypatch):
+    source = tmp_path / 'numeric-edge.3mf'
+    _tri_source(source)
+    original = plate_merge.pack_polygon
+    used_edges = []
+
+    def observe(*args, **kwargs):
+        used_edges.append(kwargs.get('edge'))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(plate_merge, 'pack_polygon', observe)
+    assert split_fit.split_plan_100(source, 220)
+    assert used_edges and all(edge is not None and edge > plate_merge.EDGE_MARGIN_MM
+                              for edge in used_edges)
+
+
+def test_polygon_split_preserves_fractional_proved_corners(tmp_path, monkeypatch):
+    source = tmp_path / 'fractional-corners.3mf'
+    _tri_source(source)
+    original = plate_merge.pack_polygon
+
+    def fractional_corners(*args, **kwargs):
+        corners = original(*args, **kwargs)
+        if corners is not None:
+            return {oid: (corner[0] + 0.0004, corner[1] + 0.0004)
+                    for oid, corner in corners.items()}
+        return None
+
+    monkeypatch.setattr(plate_merge, 'pack_polygon', fractional_corners)
+    plan = split_fit.split_plan_100(source, 220)
+    assert plan and plan['shifts_by_plate'][0]
+    # A packer's proved coordinates must not be rounded to a millimeter
+    # thousandth when they are serialized into the approved plan.
+    assert any(abs(value - round(value, 3)) > 0.0001
+               for shift in plan['shifts_by_plate'][0].values() for value in shift[:2])
+
+
 def test_split_plan_polygon_bins_triangles_onto_a_shared_plate(tmp_path):
     source = tmp_path / 'tri-split.3mf'
     _tri_source(source)
@@ -898,9 +943,9 @@ def test_slicing_refuses_unproved_or_malformed_shifts(tmp_path, monkeypatch):
         ({'plates': plates, 'shifts_by_plate': [{'1': [500.0, 0.0, 0.0], '2': [0.0, 0.0, 0.0]}, None]}, 'does not fit'),
     ]
     for plan, match in bad_plans:
-        job_path = _split_job(tmp_path, source, plan)
         monkeypatch.setattr(orca_adapter, 'slice_model', _fake_slice())
         with pytest.raises((RuntimeError, ValueError), match=match):
+            job_path = _split_job(tmp_path, source, plan)
             jobs_slice.slice_job(job_path)
 
 
@@ -1628,9 +1673,9 @@ def test_slicing_refuses_unproved_shared_yaws(tmp_path, monkeypatch):
           'reorientation_by_object': {'1': record}}, 'also records a turn'),
     ]
     for plan, match in bad_plans:
-        job_path = _split_job(tmp_path, source, plan)
         monkeypatch.setattr(orca_adapter, 'slice_model', _fake_slice())
         with pytest.raises((RuntimeError, ValueError), match=match):
+            job_path = _split_job(tmp_path, source, plan)
             jobs_slice.slice_job(job_path)
     # Swapped shifts: each object would land somewhere its recorded turn
     # was never proved for — the exporter refuses the off-bed placement.

@@ -81,6 +81,11 @@ def test_approved_seven_part_u1_split_slices_and_verifies_with_real_orca(slicer_
         "schema": "part_slots_v1", "mode": "single_color",
         "source_sha256": manifest["source_sha256"], "selection": selection,
     }
+    from print_handy.core.printer_geometry import build_split_plan_binding, resolve_printer_geometry
+    printer_id = jobs_slice._job_printer_id({})
+    geometry = resolve_printer_geometry(printer_id, jobs_slice._job_adapter({}))
+    plan['binding'] = build_split_plan_binding(
+        plan, geometry, manifest['source_sha256'], [p['key'] for p in manifest['parts']], decisions)
     job_path = tmp_path / "JOB.json"
     job_path.write_text(json.dumps({
         "source_url": "https://www.printables.com/model/synthetic-coffee-clip",

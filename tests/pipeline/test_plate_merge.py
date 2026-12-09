@@ -73,7 +73,7 @@ def _job(tmp_path, source, plate_mode=None):
 def _fake_slice(estimate='2h 10m 0s'):
     calls = []
 
-    def fake(source, folder, state, brim=None, first_layer=False, color_decisions=None, preserve_layout=False, filament_slot=None, item_shifts=None):
+    def fake(source, folder, state, brim=None, first_layer=False, color_decisions=None, preserve_layout=False, filament_slot=None, item_shifts=None, adapter=None):
         folder = Path(folder)
         folder.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(source) as archive:
@@ -178,6 +178,20 @@ def test_full_size_split_possible_applies_the_brim_budget(tmp_path):
     assert not plate_merge.full_size_split_possible(source, manifest, bed=bed, brim_policy=policy)
     assert not plate_merge.full_size_split_possible(source, manifest, bed=bed,
                                                      state={'brim_policy': policy})
+
+
+def test_full_size_split_fallback_uses_selected_printer_margin(tmp_path):
+    bed = (220, 200)
+    default_edge = plate_merge.EDGE_MARGIN_MM
+    width = bed[0] - 2 * default_edge - 2
+    source = tmp_path / 's.3mf'
+    _source(source, {'1': (width, 40, 10), '2': (40, 40, 10)}, [['1'], ['2']])
+    manifest = source_colors.inventory(source)
+    state = {'bed_mm': bed, 'merge_edge_margin_mm': default_edge + 2}
+    assert not plate_merge.full_size_split_possible(source, manifest, state=state)
+    assert plate_merge.full_size_split_possible(source, manifest, state=state, edge=default_edge)
+
+
 def _plan_with_slot_materials(tmp_path, slot_materials):
     """plate_merge.plan for a two-plate source whose parts use slots 1 and 2,
     with the fixture slots' materials (and colors) replaced by slot_materials
@@ -308,6 +322,19 @@ def test_multi_slot_merge_other_slot_gets_its_own_plate(tmp_path):
     with zipfile.ZipFile(target) as archive:
         settings = archive.read('Metadata/model_settings.config').decode()
     assert settings.count('<plate>') == 1 and 'value="2"' in settings
+
+
+def test_item_shift_cannot_move_part_above_configured_z_limit(tmp_path):
+    from print_handy.core import color_geometry
+    source = tmp_path / 'z-limit.3mf'
+    _source(source, {'1': (40, 40, 10)}, [['1']])
+    manifest = source_colors.inventory(source)
+    decisions = _two_slot_decisions(manifest)
+    geometry = {'bed_mm': [220, 220, 220], 'single_copy_edge_mm': 1}
+    with pytest.raises(RuntimeError, match='target printer height'):
+        color_geometry.export_single_color_plate(
+            source, tmp_path / 'above.3mf', decisions, [manifest['parts'][0]['key']],
+            item_shifts={'1': [0, 0, 215]}, geometry=geometry)
 
 
 def test_multi_slot_item_shifts_must_name_exactly_selected_objects(tmp_path):

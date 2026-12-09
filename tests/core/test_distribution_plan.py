@@ -237,9 +237,9 @@ def test_footprint_fit_fails_closed_on_sizes_that_are_not_finite_positive_number
     assert dp.footprint_fit(plate(1), printer("a", name="Left", bed=(bad, 270))) == "Left reports no bed size"
 
 
-def test_plates_without_a_finite_scale_are_not_distributed():
+def test_plates_without_a_usable_scale_are_not_distributed():
     nan = float("nan")
-    for scale in (nan, float("inf")):
+    for scale in (nan, float("inf"), None, 0, 0.0, -100.0, "100", True):
         result = plan([plate(1, scale=scale), plate(2, scale=scale)], [printer("a"), printer("b")])
         assert result["offered"] is False and result["assignments"] == []
         assert result["reason"] == "The plates do not record a usable scale, so they are not one full-size split."

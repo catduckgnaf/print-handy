@@ -80,10 +80,13 @@ def pack(extents, bed, spacing=None, edge=None, reserve_y=0.0):
     Both row directions are tried; the first that fits wins. reserve_y keeps a
     strip along the high Y edge free (prime tower).
     """
+    from .printer_geometry import bed_xy
+
     spacing = SPACING_MM if spacing is None else spacing
     edge = EDGE_MARGIN_MM if edge is None else edge
-    width = bed - 2 * edge
-    depth = bed - 2 * edge - reserve_y
+    bed_x, bed_y = bed_xy(bed)
+    width = bed_x - 2 * edge
+    depth = bed_y - 2 * edge - reserve_y
     if not extents:
         return {}
     for swap in (False, True):
@@ -299,6 +302,8 @@ def pack_polygon(hulls, bed, spacing=None, edge=None, reserve_y=0.0,
     invalid placement. Degenerate hulls (< 3 points) are packed by their
     AABB rectangle.
     """
+    from .printer_geometry import bed_xy
+
     spacing = SPACING_MM if spacing is None else spacing
     edge = EDGE_MARGIN_MM if edge is None else edge
     if not hulls:
@@ -307,7 +312,8 @@ def pack_polygon(hulls, bed, spacing=None, edge=None, reserve_y=0.0,
     clearance = float(spacing) + 2 * feature
     edge_clear = float(edge) + feature
     lo = edge_clear
-    hi_x, hi_y = float(bed) - edge_clear, float(bed) - edge_clear - float(reserve_y)
+    bed_x, bed_y = bed_xy(bed)
+    hi_x, hi_y = bed_x - edge_clear, bed_y - edge_clear - float(reserve_y)
     shapes = {}
     for key, hull in hulls.items():
         pts = [(float(x), float(y)) for x, y in hull]
@@ -768,7 +774,7 @@ def arrange_group(source, object_ids, bed, spacing=None, edge=None):
     return {'shifts': shifts, 'yaw_by_object': yaw_by_object, 'placed_bounds_mm': bounds}
 
 
-def full_size_split_possible(source, manifest, bed=None, edge=None, brim_policy=None, state=None):
+def full_size_split_possible(source, manifest, bed=None, edge=None, brim_policy=None, state=None, height=None):
     """Whether source-assigned plate groups fit individually at authored size.
 
     This is an offline geometry check for the explicit full-size split option.
@@ -781,12 +787,24 @@ def full_size_split_possible(source, manifest, bed=None, edge=None, brim_policy=
     so a split approved here is one whose brims stay on the bed — the plain
     edge-only verdict offered splits the brim-aware check had refused.
     """
-    edge = EDGE_MARGIN_MM if edge is None else edge
+    from .printer_geometry import bed_xy
+
+    if edge is None:
+        edge = float((state or {}).get('merge_edge_margin_mm', EDGE_MARGIN_MM))
     if brim_policy is not None or (state and state.get('brim_policy')):
         from .orca_adapter import required_feature_edge
         edge = float(edge) + float(required_feature_edge(state or {}, brim_policy))
     from . import color_geometry
-    bed = min(_S['printer']['bed_mm']) if bed is None else bed
+    raw_bed = bed if bed is not None else ((state or {}).get('bed_mm') or _S['printer']['bed_mm'])
+    bed_x, bed_y = bed_xy(raw_bed)
+    if height is not None:
+        height_limit = float(height)
+    elif isinstance(raw_bed, (list, tuple)) and len(raw_bed) > 2:
+        height_limit = float(raw_bed[2])
+    elif state and state.get('max_print_height_mm') is not None:
+        height_limit = float(state['max_print_height_mm'])
+    else:
+        height_limit = float(_S['printer']['max_print_height_mm'])
     try:
         with zipfile.ZipFile(source) as archive:
             settings = ET.fromstring(archive.read('Metadata/model_settings.config'))
@@ -803,9 +821,11 @@ def full_size_split_possible(source, manifest, bed=None, edge=None, brim_policy=
                 boxes = color_geometry._world_bounds(archive, set(ids))
                 bounds = [(min(box[a][0] for box in boxes), max(box[a][1] for box in boxes))
                           for a in range(3)]
-                usable = float(bed) - 2 * float(edge)
-                if (max(bounds[a][1] - bounds[a][0] for a in (0, 1)) > usable
-                        or bounds[2][1] - bounds[2][0] > _S['printer']['max_print_height_mm']):
+                usable_x = bed_x - 2 * float(edge)
+                usable_y = bed_y - 2 * float(edge)
+                if (bounds[0][1] - bounds[0][0] > usable_x
+                        or bounds[1][1] - bounds[1][0] > usable_y
+                        or bounds[2][1] - bounds[2][0] > height_limit):
                     return False
     except (RuntimeError, KeyError, zipfile.BadZipFile, ET.ParseError, ValueError):
         return False

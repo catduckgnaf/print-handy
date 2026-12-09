@@ -199,7 +199,8 @@ def test_a_healthy_fleet_renders_the_same_pages_as_one_read_at_a_time(monkeypatc
         assert code_a == code_b == 200
         assert token.sub("", page_a) == token.sub("", page_b)
     status_page = pages[8][0][1]
-    assert '<p class="job-line">benchy.gcode</p>' in status_page  # the overall card's job
+    # The overall card's job: its readable name, with the file name as the title (#2080).
+    assert '<p class="job-line" title="benchy.gcode">benchy</p>' in status_page
     assert [re.search(r"<h2>(.*?)</h2>", card).group(1) for card in _cards(status_page)] == [
         "Alpha", "Bravo", "Charlie", "Delta"]
 

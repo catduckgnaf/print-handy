@@ -146,6 +146,17 @@ def test_bound_spool_keeps_the_existing_spoolman_id_rules(monkeypatch):
         jobs_filament.resolve_filament_selection(a1_state(), {"slot": 1, "spoolman_id": 0})
 
 
+def test_u1_slot_selection_uses_target_adapter_not_default_ifs(monkeypatch):
+    u1 = use_model(monkeypatch, 'snapmaker.u1')
+    use_model(monkeypatch, 'flashforge.ad5x')
+    state = {'filament_slots': {'4': {'color': 'white', 'material': 'PLA'}}}
+    selection = jobs_filament.resolve_filament_selection(
+        state, {'slot': 4, 'color': 'white', 'material': 'PLA'}, adapter=u1)
+    assert selection['slot'] == 4 and selection['spoolman_id'] is None
+    with pytest.raises(ValueError, match='requires an explicit Spoolman spool ID'):
+        jobs_filament.resolve_filament_selection(state, {'slot': 4, 'color': 'white', 'material': 'PLA'})
+
+
 def test_multi_slot_still_requires_a_spoolman_id(monkeypatch):
     unmapped = {**ad5x_state(), "filament_slots": {"1": {"color": "white", "material": "PLA"}}}
     with pytest.raises(ValueError, match="requires an explicit Spoolman spool ID"):
