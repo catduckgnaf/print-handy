@@ -145,6 +145,34 @@ class TrackerEvidenceTests(unittest.TestCase):
         self.assertEqual([], lines)
         self.assertEqual(5, counts["cited"])
 
+    def test_tests_under_an_if_that_is_not_a_literal_constant_are_not_collectable(self):
+        # #2084 review: if 1 == 2 never runs its body, and any non-literal condition may
+        # go either way, so neither branch counts; a literal if True / if False still does.
+        (self.root / "tests" / "test_ifs.py").write_text(textwrap.dedent("""\
+            import sys
+            if 1 == 2:
+                def test_in_if_one_equals_two():
+                    pass
+            if sys.platform == "linux":
+                def test_in_if_platform():
+                    pass
+            else:
+                def test_in_else_platform():
+                    pass
+            if False:
+                pass
+            else:
+                def test_in_else_of_if_false():
+                    pass
+            """), encoding="utf-8")
+        missing = ("test_in_if_one_equals_two", "test_in_if_platform", "test_in_else_platform")
+        body = "".join(f"- [x] Case. tests/test_ifs.py::{name}\n" for name in missing)
+        body += "- [x] Else of if False. tests/test_ifs.py::test_in_else_of_if_false\n"
+        lines, counts = self.check(body)
+        self.assertEqual(len(missing), len(lines), lines)
+        for line, name in zip(lines, missing, strict=True):
+            self.assertIn(f"cites tests/test_ifs.py::{name}, which", line)
+
     def test_tests_in_a_try_handler_or_else_are_not_collectable(self):
         # #2084 review: whether except, except* or a try's else runs depends on what raises,
         # which a static scan cannot know: try: pass never enters a handler, try: def

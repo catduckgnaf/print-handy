@@ -94,13 +94,15 @@ def ticked_items(body):
     return items, unticked
 
 
-# Compound statements whose bodies run when the module or class body runs, so pytest
-# collects what they define: if/with bodies, a try body and its finally, a for body
-# over a non-empty literal, and the else of a for or while that cannot break. A while
-# body, a for over anything else, a try's except/except*/else branches (they depend on
-# what raises) and async with/for (invalid at module or class level) may never run,
-# so what they define is not counted as collectable (#2059, #2084 review).
-_BLOCKS = tuple(getattr(ast, kind) for kind in ("If", "With") if hasattr(ast, kind))
+# Compound statements whose bodies certainly run when the module or class body runs,
+# so pytest collects what they define: a with body, a try body and its finally, the
+# branch an if on a literal constant takes, a for body over a non-empty literal, and
+# the else of a for or while that cannot break. Anything that may not run is not
+# counted as collectable: either branch of an if on any other condition (``if 1 == 2``,
+# ``if sys.platform == ...``), a while body, a for over anything else, a try's
+# except/except*/else branches (they depend on what raises), and async with/for
+# (invalid at module or class level) (#2059, #2084 review).
+_BLOCKS = (ast.With,)
 _LITERALS = (ast.Tuple, ast.List, ast.Set, ast.Dict, ast.Constant)
 
 
@@ -154,9 +156,11 @@ def _names(statements):
     for node in statements:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             found[node.name] = node
-        elif isinstance(node, ast.If) and isinstance(node.test, ast.Constant):
-            # if False / if 0 never runs its body; if True never runs its else.
-            found.update(_names(node.body if node.test.value else node.orelse))
+        elif isinstance(node, ast.If):
+            # Only a literal constant decides the branch statically (if True / if False);
+            # any other condition may go either way, so neither branch counts.
+            if isinstance(node.test, ast.Constant):
+                found.update(_names(node.body if node.test.value else node.orelse))
         elif isinstance(node, _TRIES):
             # A try's body and finally run; its except, except* and else branches run only
             # depending on whether something raises, which a static scan cannot know, so
@@ -165,7 +169,6 @@ def _names(statements):
             found.update(_names(node.finalbody))
         elif isinstance(node, _BLOCKS):
             found.update(_names(node.body))
-            found.update(_names(getattr(node, "orelse", [])))
         elif isinstance(node, ast.For):
             if _runs_once_or_more(node):
                 found.update(_names(node.body))
