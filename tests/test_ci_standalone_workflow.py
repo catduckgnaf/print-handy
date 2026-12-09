@@ -166,18 +166,29 @@ class CodecovReportOnlyContract(unittest.TestCase):
         # The Codecov action's pre-flight dependency check (curl, gpg) is not
         # covered by fail_ci_if_error, and the slim container ships neither.
         job = load_workflow()["jobs"]["offline-tests"]
-        step = steps_by_name(job)["Install Codecov upload dependencies (3.12 legs only)"]
+        step = steps_by_name(job)["Install Codecov upload dependencies (3.12 legs, fork PRs only)"]
         self.assertIn("3.12", step["if"])
         self.assertIn("curl", step["run"])
         self.assertIn("gnupg", step["run"])
 
     def test_upload_step_is_report_only(self):
         job = load_workflow()["jobs"]["offline-tests"]
-        step = steps_by_name(job)["Upload coverage to Codecov (report-only)"]
+        step = steps_by_name(job)["Upload coverage to Codecov (report-only, fork PRs only)"]
         self.assertTrue(step["uses"].startswith("codecov/codecov-action@"))
         self.assertIn("3.12", step["if"])
         self.assertEqual(step["with"]["fail_ci_if_error"], "false")
         self.assertEqual(step["with"]["flags"], "offline-tests")
+
+    def test_codecov_uploads_only_for_fork_pull_requests(self):
+        # Patch coverage is a check on outside contributions: the maintainer's
+        # own branches and main never upload, and forks upload tokenless.
+        steps = steps_by_name(load_workflow()["jobs"]["offline-tests"])
+        for name in ("Install Codecov upload dependencies (3.12 legs, fork PRs only)",
+                     "Upload coverage to Codecov (report-only, fork PRs only)"):
+            condition = steps[name]["if"]
+            self.assertIn("github.event_name == 'pull_request'", condition)
+            self.assertIn("github.event.pull_request.head.repo.full_name != github.repository", condition)
+        self.assertNotIn("token", steps["Upload coverage to Codecov (report-only, fork PRs only)"]["with"])
 
     def test_codecov_config_never_gates(self):
         config = yaml.load((ROOT / "codecov.yml").read_text(), Loader=yaml.BaseLoader)
