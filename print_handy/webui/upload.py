@@ -654,7 +654,9 @@ def list_inbox(data):
         if path.is_file() and path.suffix.lower() in model_sources.DIRECT_FILE_EXTS:
             stat = path.stat()
             rows.append((path.name, stat.st_size, stat.st_mtime))
-    return sorted(rows, key=lambda row: -row[2])
+    # Uploads close together can share one mtime tick; the name breaks the
+    # tie so the order never falls back to the filesystem's directory order.
+    return sorted(rows, key=lambda row: (-row[2], row[0]))
 
 
 def delete_inbox_file(data, name) -> bool:

@@ -1,5 +1,6 @@
 """Web UI upload + inbox: files land in the inbox and nowhere else."""
 import http.client
+import os
 import re
 import threading
 import time
@@ -33,6 +34,26 @@ class UploadTests(unittest.TestCase):
         self.assertTrue(saved2.exists())
         self.assertEqual([row[0] for row in upload.list_inbox(self.data)],
                          ["clip.3mf", "clip.stl"])
+
+    def test_inbox_order_does_not_depend_on_directory_order(self):
+        # Uploads close together can share one mtime tick. Listing the
+        # folder in reverse stands in for a filesystem whose directory
+        # order disagrees with the names; the inbox order must not change.
+        for name, content in [("a.stl", b"solid a\n"), ("b.3mf", b"PK\x03\x04"),
+                              ("c.stl", b"solid c\n")]:
+            upload.save_upload(self.data, name, content)
+        folder = upload.inbox_dir(self.data)
+        os.utime(folder / "a.stl", (1000, 1000))
+        os.utime(folder / "c.stl", (1000, 1000))
+        os.utime(folder / "b.3mf", (2000, 2000))
+        real_iterdir = Path.iterdir
+
+        def reversed_iterdir(path_self):
+            return iter(sorted(real_iterdir(path_self), reverse=True))
+
+        with mock.patch.object(Path, "iterdir", reversed_iterdir):
+            rows = [row[0] for row in upload.list_inbox(self.data)]
+        self.assertEqual(rows, ["b.3mf", "a.stl", "c.stl"])
 
     def test_other_extensions_and_empty_files_are_refused(self):
         for name, content in [("notes.txt", b"hi"), ("model.gcode", b"g"),

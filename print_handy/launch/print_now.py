@@ -2296,7 +2296,9 @@ def remap_slot(target, new_slot, tool=None, state=None):
         new_sha = finalize(gcode_path, None, st, mapping)
         try:
             _verify_routed(gcode_path, routed_adapter, st, routed_id, job=job)
-        except Exception:
+        except Exception as exc:
+            logger.warning('remap-slot: full verify of %s failed, checking it offline instead: %s',
+                           gcode_path.name, exc)
             offline_st = dict(st)
             offline_st.setdefault("temps_c", {"bed": 60, "nozzle": 210})
             verify_gcode_offline(gcode_path, offline_st, routed_adapter if routed_id else None)

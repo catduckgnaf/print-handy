@@ -115,15 +115,23 @@ def restock_post(handler, form):
     """POST /data/restock: mark a material ordered, clear it, or pin it.
 
     Print Handy stores the flag locally. It does not place an order and
-    it does not write the spool.
+    it does not write the spool. ``expected`` (YYYY-MM-DD, optional) is
+    read with Mark ordered; left blank, the 14-day hold applies.
     """
-    from datetime import datetime, timezone
+    from datetime import date, datetime, timezone
     material = (form.get("material") or [""])[0].strip()
     color = (form.get("color") or [""])[0].strip()
     action = (form.get("action") or [""])[0].strip()
+    expected = (form.get("expected") or [""])[0].strip()
     if not material or action not in {"ordered", "clear", "pin"}:
         handler._redirect("/data")
         return
+    if expected:
+        try:
+            expected = date.fromisoformat(expected).isoformat()
+        except ValueError:
+            handler._redirect("/data")
+            return
     from ..core.filament_forecast import group_key
     data = handler.server.settings_data
     current = {}
@@ -145,6 +153,10 @@ def restock_post(handler, form):
     if action == "ordered":
         order["ordered_at"] = now
         order["cleared"] = False
+        # A new order replaces the old date, so a past one cannot end its hold.
+        order.pop("expected", None)
+        if expected:
+            order["expected"] = expected
     elif action == "clear":
         order["cleared"] = True
     else:

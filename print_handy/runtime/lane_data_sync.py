@@ -1234,7 +1234,9 @@ class LaneDataWatcher:
                     return False
                 try:
                     fed = bool(self.runout_feed_fn(slot, spool_id, context))
-                except Exception:
+                except Exception as exc:
+                    _log.warning("Could not feed spool #%s from IFS Slot %s into the runout recovery: %s",
+                                 spool_id, slot, exc)
                     fed = False
                 if not fed:
                     return False  # the question stays open; retry on a later poll
@@ -1256,7 +1258,9 @@ class LaneDataWatcher:
         # -- the plain screen-side load/swap ---------------------------------
         try:
             self._apply(slot, spool_id)
-        except Exception:
+        except Exception as exc:
+            _log.warning("Could not apply spool #%s loaded into IFS Slot %s at the printer screen: %s",
+                         spool_id, slot, exc)
             return False
         self._drop_noted(pending, noted, slot)
         prior = (old_fp or {}).get("spool_id")

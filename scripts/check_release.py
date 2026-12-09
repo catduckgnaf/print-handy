@@ -5,7 +5,8 @@ Run before a version is tagged (see docs/history/RELEASE-CHECKLIST.md). It check
 the surfaces that have shipped stale before:
 
 - version consistency: ``print_handy/__init__.py``, the README's
-  "Current release" line and the ``docs/history/INTERNAL_RELEASE_NOTES.md``
+  "Current release" line, the release tag in the README's download URLs
+  and the ``docs/history/INTERNAL_RELEASE_NOTES.md``
   section for the target version must all name the target version
   (the docker-publish surfaces gate checks a looser form of this at
   publish time; this check runs it before tagging, where fixes are
@@ -175,6 +176,14 @@ def unmentioned_in_prose(numbers, text):
     return missing_mentions(numbers, COVERAGE_LINE_RE.sub("", text))
 
 
+# A release tag in a README download URL. The quickstart fetched docker-compose.yml and
+# .env.example from 2.3.5 for three releases: nothing compared the tag with the version, and
+# the quickstart test replaces the download base whatever tag it names. A branch ref such as
+# main is not a release tag and is left alone.
+README_RAW_TAG_RE = re.compile(
+    r"raw\.githubusercontent\.com/catduckgnaf/print-handy/([0-9]+\.[0-9]+\.[0-9]+)/")
+
+
 def version_problems(root, version):
     problems = []
     init_text = (root / "print_handy" / "__init__.py").read_text(encoding="utf-8")
@@ -193,6 +202,10 @@ def version_problems(root, version):
     elif current.group(1) != version:
         problems.append(
             f"README.md: Current release is {current.group(1)}, "
+            f"not the release version ({version})")
+    for tag in sorted(set(README_RAW_TAG_RE.findall(readme)) - {version}):
+        problems.append(
+            f"README.md: a download URL fetches from tag {tag}, "
             f"not the release version ({version})")
     return problems
 

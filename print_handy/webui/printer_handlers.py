@@ -184,6 +184,7 @@ def printers_page(handler, notice=None, error=None, code=200):
                 "state": st.get("state") or "unavailable",
                 "filename": st.get("filename") or "",
                 "detail": st.get("detail") or "",
+                "last_job": ((body or {}).get("last_job") or {}).get("title") or "",
             }
 
     handler._send(code, printers_page_module.render(

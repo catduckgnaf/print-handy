@@ -400,6 +400,27 @@ class UnassignTests(SpoolCase):
         self.assertEqual(code, 409)
         self.assertIn("no spool assigned", body["reason"])
 
+    def test_unassign_logs_a_spool_it_could_not_read_back_to_the_shelf(self):
+        # The cache names spool #3 but Spoolman holds no claim for it, so the
+        # unassign reads the spool by id; that read fails.
+        self.fake.spools[3]["extra"].pop("ph_slot")
+        real = self.fake.__class__.__call__
+
+        def refuse_spool_read(fake, method, path, body=None):
+            if method == "GET" and path == "/api/v1/spool/3":
+                raise OSError("spoolman timed out")
+            return real(fake, method, path, body)
+
+        with mock.patch.object(self.fake.__class__, "__call__", refuse_spool_read), \
+                self.assertLogs(spool_sync.__name__, level="WARNING") as logs:
+            code, body = spools.unassign(self.data, PRINTER, {"slot": 2}, **self.deps())
+        # Unchanged fail-soft: the unassign still succeeds and drops the cache record.
+        self.assertEqual(code, 200, body)
+        self.assertEqual(body["spool_id"], 3)
+        self.assertNotIn("2", self.cache_slots())
+        self.assertTrue(any("#3" in line and "spoolman timed out" in line for line in logs.output),
+                        logs.output)
+
 
 # ---------------------------------------------------------------------- add
 

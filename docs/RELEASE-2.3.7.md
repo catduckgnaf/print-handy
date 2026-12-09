@@ -1,6 +1,6 @@
-# Print Handy 2.3.7 (Draft / Unreleased)
+# Print Handy 2.3.7 (2026-11-24)
 
-Status: Draft / Unreleased. These notes describe changes merged to `main`; this is not a published release and has no release date or version tag.
+Status: Released. Published on 2026-11-24 as tag `2.3.7`.
 
 One Docker image for amd64 + arm64: ghcr.io/catduckgnaf/print-handy:2.3.7, also tagged latest.
 

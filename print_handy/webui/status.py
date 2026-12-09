@@ -634,6 +634,39 @@ def read_live_status(adapter, view):
     raise ValueError(f"no live status read for connection {connection!r}")
 
 
+def last_job(data, entry, view):
+    """The newest finished print record on one roster printer, or None (#1771).
+
+    Read from the durable print records the Data tab and the dashboard's
+    recent prints read, through the Data tab's cached loader; nothing
+    contacts the printer. A record names its printer by the adapter's
+    display name the listener wrote (the configured name, else the model
+    label), so that name and the id select this printer's records.
+    """
+    from ..core import print_stats
+    from . import dashboard as _dashboard
+    from . import data as _data
+    records, _skipped = _data._load(data, None)
+    names = {entry["id"], printers.get(entry["model"], view).display_name}
+    best = None
+    for name in names:
+        for record in print_stats.filter_records(records, printer=name):
+            state = str(record.get("status") or "").strip().lower()
+            if state not in _dashboard._FINISHED:
+                continue
+            when = (_dashboard._epoch(record.get("completed_at"))
+                    or _dashboard._epoch(record.get("started_at")) or 0.0)
+            if best is None or when > best[0]:
+                best = (when, record, state)
+    if best is None:
+        return None
+    _when, record, state = best
+    title = print_stats.display_title(
+        record.get("title"), record.get("job_key") or record.get("gcode_file"))
+    return {"title": title or "Untitled print", "status": state,
+            "completed_at": record.get("completed_at")}
+
+
 def printer_status(data, printer_id, *, read=None, hardware_for=None,
                    hardware_facts_func=None):
     """(http_code, body) for GET /api/printers/<id>/status (#664).
@@ -695,4 +728,11 @@ def printer_status(data, printer_id, *, read=None, hardware_for=None,
     except Exception as exc:  # a hardware problem omits the key, never the status
         log.warning("printer status hardware facts failed for %s: %s",
                     printer_id, exc)
+    # The last finished job (#1771) from the print records, so the
+    # Printers card and API consumers name it while the printer is idle.
+    body["last_job"] = None
+    try:
+        body["last_job"] = last_job(data, entry, view)
+    except Exception as exc:  # a records problem is no last job, never a failed status
+        log.warning("printer status last job failed for %s: %s", printer_id, exc)
     return 200, body

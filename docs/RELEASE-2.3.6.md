@@ -1,6 +1,6 @@
-# Print Handy 2.3.6 (Draft / Unreleased)
+# Print Handy 2.3.6 (2026-11-20)
 
-Status: Draft / Unreleased. These notes describe changes merged to `main`; this is not a published release and has no release date or version tag.
+Status: Released. Published on 2026-11-20 as tag `2.3.6`.
 
 ## From “I found a model” to “that print cost me…”
 

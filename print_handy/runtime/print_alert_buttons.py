@@ -1369,6 +1369,8 @@ def alert_fields(connection: str | None = None, printer_id: str | None = None,
 
 ALERT_PRINTER_UNKNOWN = ("This alert was recorded before alerts named their printer, so I can't tell "
                          "which printer it came from. Nothing sent. Use the printer's own screen or the Web UI.")
+ALERT_PRINTER_REMOVED = ("This alert came from printer {printer_id!r}, which is no longer configured. "
+                         "Nothing sent. Use the printer's own screen.")
 
 
 def _alert_printer(alert: dict[str, Any]) -> tuple[str | None, str | None]:
@@ -1377,7 +1379,8 @@ def _alert_printer(alert: dict[str, Any]) -> tuple[str | None, str | None]:
     The alert's recorded printer; None (the configured printer) when that is the
     default printer, so the default keeps its call shape. An alert row with no
     printer_id belongs to the one configured printer. With more than one printer
-    that row is refused: it does not say which machine it came from.
+    that row is refused: it does not say which machine it came from. An alert
+    from a printer since removed from the roster is refused by name (#2036).
     """
     pid = alert.get("printer_id") or None
     try:
@@ -1394,6 +1397,10 @@ def _alert_printer(alert: dict[str, Any]) -> tuple[str | None, str | None]:
         if len(roster) > 1:
             return None, ALERT_PRINTER_UNKNOWN
         return None, None
+    if pid not in {entry["id"] for entry in roster}:
+        # The control call would only fail with a generic chat reply that
+        # never says which printer is missing.
+        return None, ALERT_PRINTER_REMOVED.format(printer_id=str(pid))
     return (None if pid == default else str(pid)), None
 
 

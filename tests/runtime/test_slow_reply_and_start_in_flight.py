@@ -228,6 +228,29 @@ def test_stop_command_during_a_start_let_it_print_sends_nothing():
     assert ad.sent[-1] == "Letting it print. Nothing sent."
 
 
+def test_stop_command_logs_an_unreadable_launch_lease(caplog):
+    """A lease read that fails still answers as before, but no longer silently."""
+    ad = FakeAdapter()
+    with mock.patch.object(print_stop, "status", return_value=ps_st("standby", "")), \
+            mock.patch.object(launch_state, "in_flight", side_effect=OSError("lease file unreadable")), \
+            caplog.at_level("WARNING", logger=print_stop.__name__):
+        asyncio.run(plugin.print_stop_dispatch(_event(), _gateway(ad)))
+    assert ad.sent[-1] == "Nothing to stop: printer is standby. Nothing sent."
+    assert any(r.levelname == "WARNING" and "launch lease could not be read" in r.getMessage()
+               and "lease file unreadable" in r.getMessage() for r in caplog.records)
+
+
+def test_stop_command_logs_unreadable_start_claims(caplog):
+    ad = FakeAdapter()
+    with mock.patch.object(print_stop, "status", return_value=ps_st("standby", "")), \
+            mock.patch.object(start_claims, "claimed_start_filenames", side_effect=ValueError("bad claims")), \
+            caplog.at_level("WARNING", logger=print_stop.__name__):
+        asyncio.run(plugin.print_stop_dispatch(_event(), _gateway(ad)))
+    assert ad.sent[-1] == "Nothing to stop: printer is standby. Nothing sent."
+    assert any(r.levelname == "WARNING" and "start claims could not be read" in r.getMessage()
+               and "bad claims" in r.getMessage() for r in caplog.records)
+
+
 # --- C: the estimate does not read like a long warmup ---------------------------------------------
 
 def test_start_estimate_says_total_including_warmup():

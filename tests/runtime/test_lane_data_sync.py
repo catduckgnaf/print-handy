@@ -532,6 +532,47 @@ def test_runout_screen_load_without_a_feed_hook_is_detected_and_named(tmp_path):
     assert watcher.poll() == []  # named once, not on every poll
 
 
+def test_runout_feed_that_raises_is_logged_and_retried(tmp_path, caplog):
+    mr = FakeMoonraker(state="paused")
+    client = FakeSpoolman([spool(18, "Old", "PLA", "111111"),
+                           spool(19, "White", "PLA", "FFFFFF")])
+    context = {"slot": 2, "cause": "runout", "prior_spool_id": 18, "filename": "benchy.gcode"}
+    feed = mock.Mock(side_effect=spool_sync.SpoolError("resume refused"))
+    watcher, applied = make_watcher(tmp_path, mr, client, runout_context_fn=lambda: context,
+                                    runout_feed_fn=feed)
+    seed(watcher, mr, {"lane2": lane(18, slot=2, color="111111", name="Old PLA")})
+    mr.lanes = {"lane2": lane(19, slot=2, color="FFFFFF", scan_time=200, name="White PLA")}
+    with caplog.at_level("WARNING", logger=lane_data_sync.__name__):
+        assert watcher.poll() == []
+    assert any(r.levelname == "WARNING" and "runout recovery" in r.getMessage()
+               and "resume refused" in r.getMessage() for r in caplog.records)
+    assert applied == []
+    # Unchanged fail-soft: the load is not adopted, so the next poll tries the feed again.
+    feed.side_effect, feed.return_value = None, True
+    assert [e["kind"] for e in watcher.poll()] == ["runout_load"]
+    assert feed.call_count == 2
+
+
+def test_screen_load_whose_apply_raises_is_logged_and_retried(tmp_path, caplog):
+    mr = FakeMoonraker()
+    client = FakeSpoolman([spool(11), spool(19, "White", "PLA", "FFFFFF")])
+    apply = mock.Mock(side_effect=spool_sync.SpoolError(
+        "Spoolman did not accept the slot assignment"))
+    watcher = lane_data_sync.LaneDataWatcher(
+        tmp_path / "lane_watch.json", mr=mr, client=client, printer_id=PID,
+        printer_state_fn=lambda _mr: mr.state, apply_fn=apply)
+    seed(watcher, mr, {"lane1": lane(11)})
+    mr.lanes = {"lane1": lane(19, color="FFFFFF", scan_time=200, name="White PLA")}
+    with caplog.at_level("WARNING", logger=lane_data_sync.__name__):
+        assert watcher.poll() == []
+    assert any(r.levelname == "WARNING" and "IFS Slot 1" in r.getMessage()
+               and "did not accept the slot assignment" in r.getMessage() for r in caplog.records)
+    # Unchanged fail-soft: nothing adopted, so the next poll applies it again.
+    apply.side_effect = None
+    assert [(e["kind"], e["spool_id"]) for e in watcher.poll()] == [("loaded", 19)]
+    assert apply.call_count == 2
+
+
 def test_feed_screen_runout_load_binds_resumes_and_clears_the_question(tmp_path, monkeypatch):
     client = FakeSpoolman([spool(18, "Old", "PLA", "111111", ph_slot="ad5x:2"),
                            spool(19, "White", "PLA", "FFFFFF")])

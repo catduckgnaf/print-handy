@@ -174,8 +174,8 @@ def test_chat_page_refreshes_only_while_a_reply_is_pending(cfg, monkeypatch):
     """The 3-second meta refresh must not wipe a half-typed message.
 
     It fires only while the bot is working on a reply with no question
-    open: idle pages and pages waiting on the operator's button press
-    render without it (PR #1106 review).
+    of this session's own open: idle pages and pages waiting on the
+    operator's button press render without it (PR #1106 review).
     """
     import asyncio
 
@@ -183,26 +183,28 @@ def test_chat_page_refreshes_only_while_a_reply_is_pending(cfg, monkeypatch):
     from print_handy.webui.chat import render_chat_page
 
     service = web.WebChatService(cfg)
-    assert 'http-equiv="refresh"' not in render_chat_page(service, form_token="t")
+    scope = web.scope_for("refresh-browser")
+    view = service.view(scope)
+    assert 'http-equiv="refresh"' not in render_chat_page(view, form_token="t")
 
     async def slow(event, **kwargs):
         await asyncio.sleep(30)
 
     monkeypatch.setattr(service.core, "process", slow)
-    assert service.submit("a slow one") is True
+    assert view.submit("a slow one") is True
     deadline = time.time() + 5
-    while not service.busy() and time.time() < deadline:
+    while not view.busy() and time.time() < deadline:
         time.sleep(0.02)
-    assert service.busy()
-    assert 'http-equiv="refresh"' in render_chat_page(service, form_token="t")
+    assert view.busy()
+    assert 'http-equiv="refresh"' in render_chat_page(view, form_token="t")
 
     # A question is open: the page already shows it, and the operator
     # may be typing — no refresh even though the turn is still running.
-    prompts.register("cid-refresh", "webui:webui::webui", "Which one?",
+    prompts.register("cid-refresh", f"webui:webui:{scope}:webui", "Which one?",
                      ["Small", "Large"])
     service.adapter._record_prompt(
         "cid-refresh", {"choices": ["Small", "Large"], "question": "Which one?"})
-    assert 'http-equiv="refresh"' not in render_chat_page(service, form_token="t")
+    assert 'http-equiv="refresh"' not in render_chat_page(view, form_token="t")
 
 
 def test_rate_limit_refuses_beyond_the_minute_budget(cfg):

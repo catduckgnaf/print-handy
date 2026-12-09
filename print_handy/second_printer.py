@@ -68,7 +68,10 @@ def routing_effect(choice, rows):
         groups.setdefault(row.get("channel") or "(no channel)", []).append(row.get("id"))
     shared = [(channel, ids) for channel, ids in groups.items() if len(ids) > 1]
     if choice == "shared" and shared:
-        channel, ids = shared[0]
+        # The new printer is the last row: name the channel it joins, not
+        # whichever shared channel the file happens to list first.
+        new_id = (rows or [{}])[-1].get("id")
+        channel, ids = next((group for group in shared if new_id in group[1]), shared[0])
         return (f"Channel {channel} will be claimed by {', '.join(ids)}. A new job in that "
                 "channel asks which printer. An existing job stays on the printer it already "
                 "belongs to.")

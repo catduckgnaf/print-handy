@@ -98,6 +98,24 @@ class ReleaseCheckBehaviour(unittest.TestCase):
         self.assertIn("__version__ is 1.2.2", result.stdout)
         self.assertIn("Current release is 1.2.2", result.stdout)
 
+    def test_stale_download_tag_in_readme_fails_closed(self):
+        """The quickstart fetched docker-compose.yml and .env.example from 2.3.5 until 2.3.8."""
+        readme = self.root / "README.md"
+        base = "https://raw.githubusercontent.com/catduckgnaf/print-handy"
+        current = readme.read_text()
+        readme.write_text(
+            current + f"curl -fLO {base}/1.2.3/docker-compose.yml\n"
+            f"![shot]({base}/main/assets/shot.png)\n")
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        readme.write_text(
+            current + f"curl -fLO {base}/1.2.3/docker-compose.yml\n"
+            f"curl -fL {base}/1.2.0/.env.example -o .env\n")
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("a download URL fetches from tag 1.2.0", result.stdout)
+        self.assertNotIn("from tag 1.2.3", result.stdout)
+
     def test_british_spelling_in_notes_fails_closed(self):
         self.notes.write_text("Covers #10 and #20, in colour.\n")
         result = self.run_cli()

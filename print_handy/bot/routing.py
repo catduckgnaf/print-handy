@@ -18,9 +18,16 @@ or ``[matrix] room_id``). The claim model:
 """
 from __future__ import annotations
 
+# Web chat is one chat for the whole install (#2036): every printer is
+# reached there, whatever chat its entry claims on a chat platform, so two
+# or more printers make it a shared channel that asks which printer.
+WEB_CHAT_ID = "webui"
+
 
 def home_chat_id(cfg, platform_name):
     """The platform's global chat: where the default printer is reached when its entry sets no chat_id."""
+    if platform_name == "webui":
+        return WEB_CHAT_ID
     if not isinstance(cfg, dict):
         return ""
     if platform_name == "matrix":
@@ -55,7 +62,7 @@ def channel_claims(cfg, platform_name):
     home = home_chat_id(cfg, platform_name)
     claims: dict[str, list[str]] = {}
     for entry in entries:
-        claim = str(entry.get("chat_id") or "") or home
+        claim = home if platform_name == "webui" else (str(entry.get("chat_id") or "") or home)
         if not claim:
             continue
         claims.setdefault(claim, []).append(str(entry["id"]))

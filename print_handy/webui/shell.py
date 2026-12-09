@@ -564,7 +564,8 @@ html:has(.wrapped) { scroll-behavior: smooth; }
 
 
 # The one script in the shell (#840): on any form submit, honor the
-# form's (or the clicked button's) data-confirm with a confirm dialog,
+# form's (or the clicked button's, or a selected option's) data-confirm
+# with a confirm dialog,
 # then disable the form's submit buttons so a slow action cannot be
 # sent twice, labeling the clicked one from its data-busy. Forms whose
 # clicked button carries the value (debug on/off, the walkthrough's
@@ -583,8 +584,9 @@ html:has(.wrapped) { scroll-behavior: smooth; }
 # submitted again on a later submit.
 SUBMIT_SCRIPT = (
     "<script>document.addEventListener('submit',function(e){var f=e.target;"
+    "var o=f.querySelector('option[data-confirm]:checked');"
     "var ask=f.dataset.confirm||(e.submitter&&e.submitter.dataset?"
-    "e.submitter.dataset.confirm:null);"
+    "e.submitter.dataset.confirm:null)||(o?o.dataset.confirm:null);"
     "if(ask&&!confirm(ask)){e.preventDefault();return;}"
     "if(e.submitter&&e.submitter.name){var h=document.createElement('input');"
     "h.type='hidden';h.name=e.submitter.name;h.value=e.submitter.value;"

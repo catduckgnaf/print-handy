@@ -3911,7 +3911,9 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                                                 split_plan, split_geometry, manifest),
                                          voice=_voice('split', source, iid))
                     split_validation_failed = False
-            except Exception:
+            except Exception as exc:
+                if not (rotate_100 or single_body or split_unsupported or split_geometry is None):
+                    logger.warning('could not compute the full-size split plan; no split offered: %s', exc)
                 split_plan = None
             try:
                 if rotate_100 or split_plan or single_body or split_unsupported or split_geometry is None or split_validation_failed:
@@ -3925,7 +3927,9 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                                                               brim_policy=options.get('brim_policy'),
                                                               state=fit_state),
                                                        voice=_voice('split', source, iid))
-            except Exception:
+            except Exception as exc:
+                if not (rotate_100 or split_plan or single_body or split_unsupported):
+                    logger.warning('could not check for a full-size split; no split offered: %s', exc)
                 full_size_split = False
             if split_plan:
                 options['split_plan'] = split_plan

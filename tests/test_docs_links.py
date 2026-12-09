@@ -1,4 +1,4 @@
-"""Every relative link and heading anchor in README.md and docs/ resolves (#1196, #1156).
+"""Every relative link and heading anchor in tracked Markdown resolves (#1196, #1156).
 
 A heading rename (#1077 stripped issue numbers from headings) silently killed
 fourteen in-page anchors, and a link whose display text was swallowed by the
@@ -10,6 +10,10 @@ fails on:
   heading of that page, and no explicit ``<a id>``, produces the anchor;
 * a link with empty display text or a control character in it.
 
+Every tracked ``.md`` file is walked, not only README.md and docs/: a fixture
+README under tests/ kept an anchor with issue numbers in it after the heading
+lost them, because nothing outside docs/ was read.
+
 External URLs, ``mailto:`` links and anchors into non-Markdown files (line
 anchors such as ``#L10``) are not checked: they need the network or the
 forge's own renderer. Anchors use the same slug rules as
@@ -19,6 +23,7 @@ forge's own renderer. Anchors use the same slug rules as
 import pathlib
 import re
 import runpy
+import subprocess
 import unittest
 from urllib.parse import unquote
 
@@ -36,9 +41,14 @@ CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
 def markdown_files():
-    files = [ROOT / "README.md"]
-    files += sorted((ROOT / "docs").rglob("*.md"))
-    return files
+    """Every tracked Markdown file; README.md and docs/ where there is no git checkout to ask."""
+    try:
+        listed = subprocess.run(["git", "ls-files", "-z", "--", "*.md"], cwd=ROOT,
+                                capture_output=True, text=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        listed = ""
+    files = sorted(path for path in (ROOT / name for name in listed.split("\0") if name) if path.is_file())
+    return files or [ROOT / "README.md", *sorted((ROOT / "docs").rglob("*.md"))]
 
 
 def prose(text):
@@ -93,6 +103,14 @@ class DocsLinkContract(unittest.TestCase):
         for page in markdown_files():
             problems += link_problems(page)
         self.assertEqual(problems, [], "\n" + "\n".join(problems))
+
+    def test_markdown_outside_docs_is_walked_in_a_checkout(self):
+        if not (ROOT / ".git").exists():
+            self.skipTest("not a git checkout: only README.md and docs/ can be listed")
+        walked = {page.relative_to(ROOT).as_posix() for page in markdown_files()}
+        for name in ("README.md", "docs/ZMOD.md", "tests/README.md",
+                     "tests/fixtures/printers/ad5x_zmod/README.md"):
+            self.assertIn(name, walked)
 
     def test_the_checker_catches_each_class_it_exists_for(self):
         import tempfile

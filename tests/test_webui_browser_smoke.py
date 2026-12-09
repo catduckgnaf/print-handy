@@ -42,6 +42,7 @@ import threading
 import unittest
 import zlib
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -84,9 +85,51 @@ JPEG_BYTES = (b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00
               b"\xff\xdb\x00C\x00\x08\x06\x06\x07\x06\x05\x08\x07\x07\x07\x09\x09\x08\x0a\x0c\x14\x0d\x0c\x0b\x0b\x0c\x19\x12\x13\x0f\x14\x1d\x1a\x1f\x1e\x1d\x1a\x1c\x1c $.,\"wxyz\xff\xc0\x00\x0b\x08\x00\x01\x00\x01\x01\x01\x11\x00\xff\xc4\x00\x1f\x00\x00\x01\x05\x01\x01\x01\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\xff\xc4\x00\xb5\x10\x00\x02\x01\x03\x03\x02\x04\x03\x05\x05\x04\x04\x00\x00\x01\x7d\x01\x02\x03\x00\x04\x11\x05\x12\x21\x31\x41\x06\x13\x51\x61\x07\x61\x71\x14\x22\x32\x81\x91\xa1\x08\x23\x42\xb1\xc1\x15\x52\xd1\xf0\x24\x33\x62\x72\x82\x09\x0a\x16\x17\x18\x19\x1a\x25\x26\x27\x28\x29\x2a\x34\x35\x36\x37\x38\x39\x3a\x43\x44\x45\x46\x47\x48\x49\x4a\x53\x54\x55\x56\x57\x58\x59\x5a\x63\x64\x65\x66\x67\x68\x69\x6a\x73\x74\x75\x76\x77\x78\x79\x7a\x83\x84\x85\x86\x87\x88\x89\x8a\x92\x93\x94\x95\x96\x97\x98\x99\x9a\xa2\xa3\xa4\xa5\xa6\xa7\xa8\xa9\xaa\xb2\xb3\xb4\xb5\xb6\xb7\xb8\xb9\xba\xc2\xc3\xc4\xc5\xc6\xc7\xc8\xc9\xca\xd2\xd3\xd4\xd5\xd6\xd7\xd8\xd9\xda\xe1\xe2\xe3\xe4\xe5\xe6\xe7\xe8\xe9\xea\xf1\xf2\xf3\xf4\xf5\xf6\xf7\xf8\xf9\xfa\xff\xda\x00\x08\x01\x01\x00\x00\x3f\x00\xfb\xd2\x8a\x28\x03\xff\xd9")
 
 
+# Window properties a bare identifier silently falls through to when the local
+# it meant is out of scope: window.name is "" and no error is raised. No Web UI
+# script means any of them, so every read or write is reported with the page
+# and the calling script position. window.top cannot be redefined.
+AMBIENT_GLOBALS = ("name", "status", "event", "length", "parent", "self", "closed",
+                   "origin", "opener", "frames", "external", "screen")
+AMBIENT_GLOBALS_PROBE = r"""(() => {
+  const report = (prop, how) => {
+    const caller = (new Error().stack || '').split('\n')[3] || '';
+    window.__phAmbientGlobal(prop, how, caller.trim());
+  };
+  for (const prop of %s) {
+    const own = Object.getOwnPropertyDescriptor(window, prop);
+    if (!own || !own.configurable || !own.get) continue;
+    Object.defineProperty(window, prop, {configurable: true, enumerable: own.enumerable,
+      get() { report(prop, 'read'); return own.get.call(window); },
+      set(value) { report(prop, 'write'); if (own.set) own.set.call(window, value); }});
+  }
+})();""" % json.dumps(AMBIENT_GLOBALS)
+# (page path, global, read or write) findings that are known and tolerated.
+# An entry whose page was visited in a run without the finding firing fails
+# the run, so a fixed script cannot leave its entry behind.
+EXPECTED_AMBIENT_GLOBALS = set()
+
+
 @unittest.skipUnless(BROWSER_SMOKE, GATE_REASON)
 class WebUIBrowserSmokeTests(unittest.TestCase):
     """The gated smoke set. Each test gets a fresh server + browser page."""
+
+    @classmethod
+    def setUpClass(cls):
+        # Across the whole run: the paths the probe saw load and the tolerated
+        # findings that fired. A run that skips a page cannot judge its entry.
+        cls.ambient_pages_visited = set()
+        cls.ambient_expected_fired = set()
+
+    @classmethod
+    def tearDownClass(cls):
+        unused = sorted(entry for entry in EXPECTED_AMBIENT_GLOBALS
+                        if entry[0] in cls.ambient_pages_visited
+                        and entry not in cls.ambient_expected_fired)
+        if unused:
+            raise AssertionError(
+                f"EXPECTED_AMBIENT_GLOBALS entries never fired on a visited page: {unused}. "
+                "The script no longer does this; delete these entries.")
 
     def setUp(self):
         from playwright.sync_api import sync_playwright
@@ -131,12 +174,19 @@ class WebUIBrowserSmokeTests(unittest.TestCase):
         self._expected_settings_refusal = False
         self.page.on("console", self._record_console_error)
         self.page.on("response", self._record_response_error)
+        self.ambient_globals = []
+        self.page.on("framenavigated", lambda frame: self.ambient_pages_visited.add(
+            urlsplit(frame.url).path))
+        self.page.expose_binding("__phAmbientGlobal", self._record_ambient_global)
+        self.page.add_init_script(AMBIENT_GLOBALS_PROBE)
 
     def tearDown(self):
         self.assertEqual(self.page_errors, [],
                          "no uncaught JavaScript errors on any visited page")
         self.assertEqual(self.console_errors, [],
                          "no console errors or unexpected HTTP errors on any visited page")
+        self.assertEqual(self.ambient_globals, [],
+                         "a page script reached a window global by a bare name")
 
     # -- helpers -------------------------------------------------------
 
@@ -325,6 +375,101 @@ class WebUIBrowserSmokeTests(unittest.TestCase):
         for marker in ("Can I slice this?", "Confirm before slicing", "Slice summary"):
             self.assertIn(marker, text)
 
+    def test_ambient_global_probe_sees_every_listed_global(self):
+        # A browser that stops exposing one of these as a configurable own
+        # property would turn the probe off for it without any error.
+        script = "(function(){return [%s];})();" % ",".join(AMBIENT_GLOBALS)
+        self.page.route(self.base + "/ambient-probe", lambda route: route.fulfill(
+            body=f"<!doctype html><script>{script}</script>", content_type="text/html"))
+        self.page.goto(self.base + "/ambient-probe")
+        self.page.evaluate("0")
+        self.assertEqual(sorted(prop for _path, prop, _how, _caller in self.ambient_globals),
+                         sorted(AMBIENT_GLOBALS))
+        self.ambient_globals.clear()
+
+    def _chat_view_metrics(self):
+        return self.page.evaluate("""() => {
+            const rows = document.querySelectorAll('#live-region .chat-log > li');
+            const last = rows[rows.length - 1];
+            const composer = document.querySelector('form.chat-composer');
+            const input = document.getElementById('c-text');
+            const send = composer.querySelector('button[type=submit]');
+            const onTop = el => {
+                const r = el.getBoundingClientRect();
+                return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === el;
+            };
+            const box = composer.getBoundingClientRect();
+            const row = last.getBoundingClientRect();
+            return {lastText: last.innerText, lastTop: row.top, lastBottom: row.bottom,
+                    composerTop: box.top, composerBottom: box.bottom, height: innerHeight,
+                    inputOnTop: onTop(input), sendOnTop: onTop(send),
+                    docWidth: document.documentElement.scrollWidth};
+        }""")
+
+    def _assert_newest_and_composer_in_view(self, metrics, newest, where):
+        self.assertIn(newest, metrics["lastText"], where)
+        self.assertGreaterEqual(metrics["composerTop"], 0, f"composer above the viewport {where}")
+        self.assertLessEqual(metrics["composerBottom"], metrics["height"] + 1,
+                             f"composer below the viewport {where}")
+        self.assertTrue(metrics["inputOnTop"], f"message box covered {where}")
+        self.assertTrue(metrics["sendOnTop"], f"Send covered {where}")
+        self.assertGreaterEqual(metrics["lastTop"], 0, f"newest message above the viewport {where}")
+        self.assertLessEqual(metrics["lastBottom"], metrics["composerTop"] + 1,
+                             f"newest message below or under the composer {where}")
+
+    def test_long_chat_keeps_newest_message_and_composer_in_view(self):
+        """#1771: with a 50-message transcript at 375, 768 and 1440 the composer
+        sits in the first viewport, the newest message is in view after load
+        and after a reply, and nothing scrolls sideways."""
+        import asyncio
+        from unittest import mock
+
+        from print_handy.bot.web import CHAT_ID
+        from print_handy.webui import server as web_server
+        from tests.webui_layout_audit import VIEWPORTS
+
+        self.login()
+        service = web_server.chat_service_for(self.httpd)
+        for number in range(1, 51):
+            kind = "operator" if number % 2 else "message"
+            service._append({"kind": kind, "content": f"Seeded message {number}"})
+        release = threading.Event()
+
+        async def reply_when_released(event):
+            # A turn often posts more than one message, so the reply can
+            # outgrow the space the working row left above the composer.
+            await asyncio.to_thread(release.wait, 30)
+            await service.adapter.send(CHAT_ID, "Checking the model.\n\nIt fits the bed.")
+            await service.adapter.send(CHAT_ID, "Slice summary: 3 plates, 2h 14m.\n\nPLA, 41 g.")
+            await service.adapter.send(CHAT_ID, f"Reply to {event.text}")
+
+        process = mock.patch.object(service.core, "process", reply_when_released)
+        process.start()
+        self.addCleanup(process.stop)
+        self.addCleanup(release.set)
+        newest = "Seeded message 50"
+        for width, height, label in VIEWPORTS:
+            with self.subTest(viewport=label):
+                self.page.set_viewport_size({"width": width, "height": height})
+                self.page.goto(self.base + "/chat", wait_until="load")
+                metrics = self._chat_view_metrics()
+                self._assert_newest_and_composer_in_view(metrics, newest, f"after load at {width}px")
+                self.assertLessEqual(metrics["docWidth"], width + 2, f"horizontal scroll at {width}px")
+
+                # The reply is held until the page is back from the post, so
+                # it arrives through the page's poll, not in the next render.
+                release.clear()
+                self.page.fill("#c-text", f"question at {width}")
+                with self.page.expect_navigation(wait_until="load"):
+                    self.page.locator("form.chat-composer button[type=submit]").click()
+                release.set()
+                newest = f"Reply to question at {width}"
+                self.page.locator("#live-region .chat-log > li:last-child",
+                                  has_text=newest).wait_for(timeout=15000)
+                metrics = self._chat_view_metrics()
+                self._assert_newest_and_composer_in_view(metrics, newest, f"after a reply at {width}px")
+                self.assertLessEqual(metrics["docWidth"], width + 2, f"horizontal scroll at {width}px")
+
     def test_login_page_renders_with_a_token_form(self):
         self.page.goto(self.base + "/login")
         self.assertEqual(self.page.title() != "", True)
@@ -368,6 +513,18 @@ class WebUIBrowserSmokeTests(unittest.TestCase):
             '.config-tabs a[data-section="camera"]').get_attribute("aria-current"), "page")
         self.assertEqual(self.page.locator("#field-search").count(), 1)
 
+    def test_restart_setup_follows_the_selected_settings_tab(self):
+        self.login()
+        self.page.goto(self.base + "/config?section=printers")
+        restart = self.page.get_by_role("button", name="Restart setup")
+        self.assertTrue(restart.is_visible())
+        self.page.locator('.config-tabs a[data-section="camera"]').click()
+        self.assertFalse(restart.is_visible())
+        self.page.locator('.config-tabs a[data-section="printers"]').click()
+        self.assertTrue(restart.is_visible())
+        self.page.goto(self.base + "/config?section=camera")
+        self.assertFalse(restart.is_visible())
+
     def _is_expected_refusal(self, url):
         return self._expected_settings_refusal and url == self.base + "/config/field"
 
@@ -377,6 +534,13 @@ class WebUIBrowserSmokeTests(unittest.TestCase):
             if "status of 400" in text and self._is_expected_refusal(message.location.get("url")):
                 return
             self.console_errors.append(text)
+
+    def _record_ambient_global(self, source, prop, how, caller):
+        path = urlsplit(source["frame"].url).path
+        if (path, prop, how) in EXPECTED_AMBIENT_GLOBALS:
+            self.ambient_expected_fired.add((path, prop, how))
+        else:
+            self.ambient_globals.append((path, prop, how, caller))
 
     def _record_response_error(self, response):
         expected = (self._is_expected_refusal(response.url) and response.status == 400
@@ -527,10 +691,14 @@ class WebUIBrowserSmokeTests(unittest.TestCase):
         log = self.page.locator("ol.chat-log")
         self.assertIn("a 40x20 plate with two holes", log.locator(".chat-op").first.inner_text())
         self.assertIn("Design turn 1", log.inner_text())
-        image = log.locator('img[src*="/preview?turn=1"]')
+        preview = 'ol.chat-log img[src*="/preview?turn=1"]'
+        image = self.page.locator(preview)
         self.assertEqual(image.count(), 1)
-        self.assertTrue(self.page.evaluate(
-            "img => img.complete && img.naturalWidth > 0", image.element_handle()))
+        # The question can show before the preview's fetch has finished.
+        self.page.wait_for_function("sel => document.querySelector(sel)?.complete",
+                                    arg=preview, timeout=30000)
+        self.assertGreater(image.evaluate("img => img.naturalWidth"), 0,
+                           "turn 1 preview did not decode")
 
         question.click()
         self.page.locator("ol.chat-log", has_text="Say the change").wait_for(timeout=30000)
@@ -539,6 +707,134 @@ class WebUIBrowserSmokeTests(unittest.TestCase):
         self.page.locator('ol.chat-log img[src*="/preview?turn=2"]').wait_for(timeout=30000)
         self.assertIn("Design turn 2", self.page.locator("ol.chat-log").inner_text())
         self.assertEqual(self.page.locator("form.design-composer").count(), 1)
+
+    def _held_turns(self):
+        """Double BotCore.process: a turn asks one question when its text ends
+        in "?", otherwise it stays busy until the test ends. Returns
+        reply(text, sent): a bot reply, through service.adapter.send, into the
+        conversation the message ``sent`` was typed in."""
+        import asyncio
+        import time
+        from unittest import mock
+
+        from print_handy.bot import runtime, web
+        from print_handy.core import link_intake
+        from print_handy.webui import server as web_server
+
+        service = web_server.chat_service_for(self.httpd)
+        self.addCleanup(service.close)
+        release = threading.Event()
+        self.addCleanup(release.set)
+        scopes = {}
+
+        async def turn(event, **kwargs):
+            scopes[event.text] = event.source.thread_id
+            if event.text.endswith("?"):
+                await link_intake.ask(service.adapter, event.source, runtime.session_key(event.source),
+                                      "Which color?", ["Black", "White"])
+            else:
+                await asyncio.get_running_loop().run_in_executor(None, release.wait, 60)
+
+        held = mock.patch.object(service.core, "process", turn)
+        held.start()
+        self.addCleanup(held.stop)
+
+        def reply(text, sent):
+            deadline = time.time() + 10
+            while not any(sent in typed for typed in scopes) and time.time() < deadline:
+                time.sleep(0.05)
+            [scope] = [scope for typed, scope in scopes.items() if sent in typed]
+            asyncio.run_coroutine_threadsafe(service.adapter.send(
+                web.CHAT_ID, text, metadata={"thread_id": scope}), service._loop).result(10)
+
+        return reply
+
+    def _logged_in_page(self, **options):
+        """A page in its own browser context: its own login, so its own chat."""
+        context = self.browser.new_context(**options)
+        page = context.new_page()
+        page.on("pageerror", lambda exc: self.page_errors.append(str(exc)))
+        page.goto(self.base + "/login")
+        page.fill('input[name="token"]', TOKEN)
+        page.click('button[type="submit"], input[type="submit"]')
+        page.wait_for_load_state("load")
+        return context, page
+
+    def test_typed_text_and_focus_survive_an_incoming_reply(self):
+        """#1763: a reply patches the transcript in place; a half-typed message
+        and the focus stay where they were, and the page does not reload."""
+        reply = self._held_turns()
+        self.login()
+        self.page.goto(self.base + "/chat")
+        self.page.fill("#c-text", "slice the widget")
+        self.page.locator("form.chat-composer button[type=submit]").click()
+        self.page.locator("#live-region .chat-working").wait_for()
+        self.page.evaluate("window.__sameDocument = true")
+        self.page.fill("#c-text", "and make it blue")
+        reply("Sliced. Ready when you are.", "slice the widget")
+        self.page.locator("#live-region", has_text="Sliced. Ready when you are.").wait_for(timeout=15000)
+        self.assertTrue(self.page.evaluate("window.__sameDocument === true"))
+        self.assertEqual(self.page.input_value("#c-text"), "and make it blue")
+        self.assertEqual(self.page.evaluate("document.activeElement.id"), "c-text")
+
+    def test_chat_workflow_and_designs_follow_events_and_fall_back_without_them(self):
+        """#1755: each page shows a reply the event stream announces; with the
+        stream blocked it still does by its poll, and with JavaScript off by
+        its no-script refresh."""
+        self.settings_data["llm"] = {"chat_url": "http://design.test/v1", "model": "fake",
+                                     "api_key_env": "LLM_API_KEY", "timeout_s": 20}
+        self.settings_data["design"] = {"enabled": True, "model": "fake", "timeout_s": 30}
+        reply = self._held_turns()
+        # page: (its name, where its message is typed, the box, the form, its poll)
+        pages = {"/chat": ("chat", "/chat", "#c-text", "form.chat-composer", "/chat/state"),
+                 "/workflow": ("workflow", "/chat", "#c-text", "form.chat-composer", "/workflow/state"),
+                 "/chat?view=design": ("design", "/chat?view=design", "#d-text", "form.design-composer",
+                                       "/chat/state?view=design")}
+        for path, (name, start, box, form, poll) in pages.items():
+            for mode in ("events", "stream down", "no script"):
+                with self.subTest(page=path, mode=mode):
+                    context, page = self._logged_in_page(java_script_enabled=mode != "no script")
+                    try:
+                        self._reply_shows(reply, context, page, path, mode, start=start, box=box,
+                                          form=form, poll=poll, sent=f"{mode} in the {name} page")
+                    finally:
+                        context.close()
+
+    def _reply_shows(self, reply, context, page, path, mode, *, start, box, form, poll, sent):
+        held_poll = mode == "events" and path != "/chat"
+        # On /chat the message asks a question: the poll stops while one is
+        # open, so only a stream event brings the reply in.
+        asks = mode == "events" and path == "/chat"
+        if mode == "stream down":
+            context.route(lambda url: "/api/v1/events" in url, lambda route: route.abort())
+        frozen = {}
+        if held_poll:
+            # The reload pages' poll is held at the state the page was
+            # rendered with, so only a stream event reloads them.
+            def freeze(route):
+                frozen.setdefault("state", route.fetch().json())
+                route.fulfill(json=frozen["state"])
+
+            context.route(lambda url: url.endswith(poll), freeze)
+        polled = []
+        page.on("request", lambda request: polled.append(request.url) if poll in request.url else None)
+        sent += "?" if asks else ""
+        page.goto(self.base + start)
+        page.fill(box, sent)
+        page.locator(f"{form} button[type=submit]").click()
+        page.wait_for_load_state("load")
+        page.goto(self.base + path)
+        if asks:
+            page.locator(".chat-prompt").wait_for(timeout=15000)
+            page.wait_for_timeout(1500)
+            before = len(polled)
+            page.wait_for_timeout(2000)
+            self.assertEqual(len(polled), before, "the poll stopped once the question was open")
+        while held_poll and "state" not in frozen:
+            page.wait_for_timeout(100)
+        text = f"Reply to {sent}"
+        reply(text, sent)
+        page.locator("body", has_text=text).wait_for(timeout=20000)
 
 
     def test_spools_page_has_no_horizontal_overflow_across_phone_and_tablet_widths(self):

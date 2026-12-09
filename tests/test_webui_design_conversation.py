@@ -463,6 +463,20 @@ def test_a_turn_preview_resolves_only_through_the_session_record(server, flow_cf
     assert status == 404
 
 
+def test_a_turn_preview_is_an_image_only_its_own_browser_gets(server, flow_cfg, pipeline):
+    browser = Browser(server)
+    start_design(server, browser)
+    url = f"/designs/{current_session(flow_cfg, browser)['id']}/preview?turn=1"
+    assert f'<img src="{url}"' in thread_text(browser.page())
+    status, png = browser.request("GET", url)
+    assert status == 200 and png.startswith(b"\x89PNG")
+    # Another browser is another web chat scope; no cookie at all is a third.
+    other = Browser(server)
+    other.page()
+    assert other.request("GET", url)[0] == 404
+    assert Browser(server).request("GET", url)[0] == 404
+
+
 # ------------------------------------------------------------ a failed first turn
 
 def test_a_failed_first_turn_says_so_and_offers_try_again(server, flow_cfg, monkeypatch):

@@ -671,7 +671,10 @@ def test_family_pause_alert_records_identity_and_duration_and_rejects_reprint(tm
         service = Mock()
         service.accepts_alert.return_value = True
         service.status.return_value = {"state": "paused", "filename": "benchy.gcode", "print_duration": 4800}
-        with patch("print_handy.printer_control.for_printer", return_value=service):
+        # b1 must be on the roster: an alert from an unconfigured printer is refused first (#2036).
+        roster = [{"id": "default"}, {"id": "b1"}]
+        with patch("print_handy.printer_control.for_printer", return_value=service), \
+                patch("print_handy.settings.printers", return_value=roster):
             out = pab.handle_click("cancel", row)
         service.cancel.assert_not_called()
         assert "earlier print" in out and "Nothing sent" in out

@@ -68,6 +68,22 @@ def test_remap_slot_on_gcode(tmp_path):
     assert "; zmod_color_data = 0|#F95D73|PLA" in gcode.read_text()
 
 
+def test_remap_slot_logs_when_the_full_verify_falls_back_to_offline(tmp_path, caplog):
+    st = _state()
+    gcode = tmp_path / "plate_1.gcode"
+    gcode.write_text(_artifact())
+    contract.finalize(gcode, None, st, {"0": 1})
+    with patch.object(launch_print_now, "_verify_routed",
+                      side_effect=RuntimeError("printer config unreadable")), \
+            caplog.at_level("WARNING", logger=launch_print_now.__name__):
+        res = launch_print_now.remap_slot(gcode, 2, tool="0", state=st)
+    # Unchanged fail-soft: the offline check passes and the remap goes through.
+    assert res["ok"] is True and res["mapping"] == {"0": 2}
+    assert contract.embedded_mapping(gcode.read_text(), st) == {"0": 2}
+    assert any(r.levelname == "WARNING" and "offline" in r.getMessage()
+               and "printer config unreadable" in r.getMessage() for r in caplog.records)
+
+
 def test_remap_slot_on_job_json(tmp_path):
     st = _state()
     gcode = tmp_path / "plate_1.gcode"

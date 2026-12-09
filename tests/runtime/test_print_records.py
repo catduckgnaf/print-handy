@@ -117,6 +117,44 @@ def test_multipart_plan_defers_until_every_part(tmp_path, monkeypatch):
     assert [(part["id"], part["completed_quantity"]) for part in plan["parts"]] == [("a", 1), ("b", 0)]
 
 
+def test_first_plate_completion_keeps_the_split_plans_scope_and_fields(tmp_path, monkeypatch):
+    """#1700: a bare "print the next plate" finds the plan by its request scope,
+    so crediting plate 1 must not drop that scope or any other plan field."""
+    from print_handy.runtime import print_next
+    monkeypatch.setattr(records, "PRINTS_DIR", tmp_path / "Prints")
+    monkeypatch.setattr(records, "PLANS_DIR", tmp_path / "Plans")
+    scope = {"platform": "discord", "requester_id": "u1", "channel_id": "c1", "printer_id": "p1"}
+    job_json = str(tmp_path / "job" / "JOB.json")
+    parts = [{"id": f"plate{n}", "label": f"Plate {n}", "plate": n, "quantity": 1,
+              "completed_quantity": 0, "status": "planned", "gcode_file": f"plate_{n}.gcode",
+              "job_json": job_json, "gcode_path": str(tmp_path / "job" / f"plate_{n}.gcode")}
+             for n in (1, 2)]
+    # The shape the split slice writes (intake.fit_flow.write_split_plan).
+    plan = {"plan_id": "ghost", "title": "Ghost", "split_reason": "the parts do not fit one bed",
+            "parts": parts, "project_id": "project-ghost", "source_kind": "multi_plate_3mf",
+            "project_run_id": "original", "request_scope": scope}
+    (tmp_path / "Plans").mkdir()
+    (tmp_path / "Plans" / "ghost.json").write_text(json.dumps(plan))
+    context = {"multipart_plan_id": "ghost", "part_id": "plate1", "required_parts": json.loads(json.dumps(parts)),
+               "project_id": "project-ghost", "project_run_id": "original",
+               "project_source_kind": "multi_plate_3mf", "started_at": "2026-12-01T10:00:00Z"}
+    monkeypatch.setattr(watcher, "load_context", lambda job_key: dict(context))
+    monkeypatch.setattr(watcher, "get_file_metadata", lambda filename: {})
+    monkeypatch.setattr(watcher, "get_active_spool", lambda: {})
+    watcher.record_completion("plate_1.gcode", "plate_1.gcode", {"state": "complete", "print_duration": 60},
+                              completed_at="2026-12-01T11:00:00Z")
+    saved = json.loads((tmp_path / "Plans" / "ghost.json").read_text())
+    assert {key: saved.get(key) for key in plan if key != "parts"} == {
+        key: value for key, value in plan.items() if key != "parts"}
+    first, second = saved["parts"]
+    assert first["status"] == "completed" and first["completed_quantity"] == 1
+    assert {key: first[key] for key in parts[0] if key not in ("status", "completed_quantity")} == {
+        key: value for key, value in parts[0].items() if key not in ("status", "completed_quantity")}
+    assert {key: second[key] for key in parts[1]} == parts[1]
+    found = print_next.find_scoped_plans(plans_dir=tmp_path / "Plans", **scope)
+    assert [p["plan_id"] for p in found] == ["ghost"]
+
+
 def test_watcher_records_mocked_moonraker_completion(tmp_path, monkeypatch):
     monkeypatch.setattr(records, "PRINTS_DIR", tmp_path / "Prints")
     monkeypatch.setattr(records, "PLANS_DIR", tmp_path / "Plans")

@@ -306,6 +306,48 @@ def test_chosen_rotation_is_confirmed_with_the_exact_single_probe(env, monkeypat
     assert job['scale'] == 0.963 and job['orientation']['axis'] == '+Z'
 
 
+def test_a_split_check_that_crashes_is_logged_and_offers_no_split(env, monkeypatch, caplog):
+    from print_handy.core import orca_adapter, plate_merge, split_fit
+    monkeypatch.setattr(jobs_sources, 'printables_inventory', lambda url: {
+        'site': 'printables', 'slug': 'desk', 'title': 'Desk organizer',
+        'sources': [{'name': 'desk_oganizer.stl', 'instance_id': 1}]})
+
+    def download(job, chosen, dest):
+        dest.mkdir(parents=True, exist_ok=True)
+        out = dest / 'desk_oganizer.stl'
+        _stl(out, [(0, 0, 0, 231.31, 157.01, 135.0)])
+        return out
+
+    def crash(message):
+        def run(*a, **k):
+            raise RuntimeError(message)
+        return run
+
+    monkeypatch.setattr(jobs_sources, 'printables_download', download)
+    # Two bodies, so both split checks run.
+    setattr_bound(monkeypatch, jobs_audit, 'audit', lambda path: {
+        'plates': 1, 'mesh_audit': {'shells': 2, 'dimensions_mm': [231.31, 157.01, 135.0]}})
+    monkeypatch.setattr(jobs_slice, 'full_size_one_plate', lambda *a, **k: None)
+    monkeypatch.setattr(split_fit, 'split_plan_100', crash('split plan crashed'))
+    monkeypatch.setattr(plate_merge, 'full_size_split_possible', crash('split check crashed'))
+    monkeypatch.setattr(orca_adapter, 'orca_plate_capacity',
+                        lambda path, st, scale=1.0, copy_limit=16, **kw: 0 if scale == 1.0 and not kw.get('rotation') else 1)
+    monkeypatch.setattr(orca_adapter, 'fit_options', lambda path, st: {
+        'scales': [0.916, 0.75, 0.5], 'rotations': [TURN, END],
+        'brim_policy': {'type': 'no_brim', 'width_mm': 0.0, 'label': 'No brim'}})
+    event = S(source=S(chat_id='c1', thread_id=None, user_id='u'),
+              message_id='desk-organizer-split-crash', text='https://www.printables.com/model/1-ghost')
+    adapter = Adapter([0, 1])  # first color, then Cancel at the fit question
+    with caplog.at_level('WARNING', logger=pi.__name__):
+        asyncio.run(pi.prepare_link(event, adapter, state(), env.root, timeout=1))
+    # Unchanged fail-soft: the question goes out without a split row.
+    prompt = next(q for q in adapter.questions if 'does not fit the' in q['question'])
+    assert prompt['choices'] == ['96.3% · turned 126°', 'Cancel']
+    messages = [r.getMessage() for r in caplog.records if r.levelname == 'WARNING']
+    assert any('split plan' in m and 'split plan crashed' in m for m in messages), messages
+    assert any('full-size split' in m and 'split check crashed' in m for m in messages), messages
+
+
 def test_only_a_turn_on_the_bed_is_applied_without_a_question():
     """#1911: a full-size tipped orientation was applied silently and stood a flat part on end."""
     turn = {'kind': 'rotate', 'scale': 1.0, 'supports': False, 'axis': '+Z', 'label': '100% · rotated'}

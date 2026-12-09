@@ -558,7 +558,8 @@ def running_low(payload, *, form_token=""):
                     if row.get("purchase_url") else "")
             flags = []
             if row.get("ordered"):
-                flags.append("ordered")
+                flags.append(f"ordered, expected {row['expected']}" if row.get("expected")
+                             else "ordered")
             if row.get("pinned"):
                 flags.append("pinned")
             if row.get("low"):
@@ -570,6 +571,8 @@ def running_low(payload, *, form_token=""):
                     f'<input type="hidden" name="_csrf" value="{_esc(form_token)}">'
                     f'<input type="hidden" name="material" value="{_esc(row.get("material"))}">'
                     f'<input type="hidden" name="color" value="{_esc(row.get("color"))}">'
+                    '<label>Expected <input type="date" name="expected" '
+                    f'value="{_esc(row.get("expected") or "")}"></label> '
                     '<button type="submit" name="action" value="ordered">Mark ordered</button> '
                     '<button type="submit" name="action" value="clear">Clear ordered</button> '
                     '<button type="submit" name="action" value="pin">Pin</button></form>')
@@ -585,7 +588,11 @@ def running_low(payload, *, form_token=""):
     label = restock.get("total_label") or "partial"
     shown = "price unknown" if total is None else f"{total:.2f}"
     bits.append(f'<p>Total {shown} ({_esc(label)}). {_esc(restock.get("currency_note") or "")}</p>')
-    bits.append('<p><a href="/data/restock.csv">Download CSV</a></p></section>')
+    # The CSV carries the page's Started by and Printer filter, so it lists the same rows.
+    filters = {key: value for key, value in (payload.get("filters") or {}).items()
+               if key in ("user", "printer") and value}
+    csv_href = "/data/restock.csv" + (f"?{urlencode(filters)}" if filters else "")
+    bits.append(f'<p><a href="{_esc(csv_href)}">Download CSV</a></p></section>')
     return "".join(bits)
 
 

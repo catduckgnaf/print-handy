@@ -97,13 +97,13 @@ import time
 import uuid
 from pathlib import Path
 
-from . import rest, runtime, web_feed
+from . import rest, routing, runtime, web_feed
 from .platform import BasePlatformAdapter, SendResult, _prompts_guard
 
 logger = logging.getLogger(__name__)
 
 OPERATOR_ID = "webui"
-CHAT_ID = "webui"
+CHAT_ID = routing.WEB_CHAT_ID
 RATE_LIMIT_PER_MINUTE = 20
 # The bot heartbeat's alert checks web chat runs too (BotCore method
 # names), and how often. Each schedules only and never raises, exactly
@@ -986,6 +986,10 @@ class ScopedChat:
 
     def open_prompts(self):
         return self.service.open_prompts(self.scope, shared=self.shared)
+
+    def own_prompts(self):
+        """The open prompts this scope's own turns asked, without shared alerts."""
+        return self.service.open_prompts(self.scope, shared=False)
 
     def open_prompt(self):
         return self.service.open_prompt(self.scope, shared=self.shared)

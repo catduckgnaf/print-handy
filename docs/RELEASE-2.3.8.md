@@ -1,6 +1,6 @@
-# Print Handy 2.3.8 (Draft / Unreleased)
+# Print Handy 2.3.8 (2026-12-02)
 
-Status: Draft / Unreleased. These notes describe changes merged to `main`; this is not a published release and has no release date or version tag.
+Status: Released. Published on 2026-12-02 as tag `2.3.8`.
 
 One Docker image for amd64 + arm64: ghcr.io/catduckgnaf/print-handy:2.3.8, also tagged latest.
 

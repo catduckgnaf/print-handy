@@ -1362,7 +1362,10 @@ def unbind_slot(slot: int, *, client: Client = spoolman, mr: Client = moonraker,
     if spool_row is None:
         try:
             got = client("GET", f"/api/v1/spool/{spool_id}", None)
-        except Exception:
+        except Exception as exc:
+            logging.getLogger(__name__).warning(
+                "Could not read spool #%s to move it from slot %s to the shelf: %s",
+                spool_id, slot, exc)
             got = None
         spool_row = got if isinstance(got, dict) else {}
     if spool_row.get("id") is not None:

@@ -334,18 +334,18 @@ var form=document.querySelector('form.config-form');if(!form)return;
 var token=(form.querySelector('input[name="_csrf"]')||{}).value||'';
 var sectionInput=form.querySelector('input[name="_section"]');
 var tabs=document.querySelectorAll('.config-tabs a[data-section]');
+var restartSetup=document.querySelector('[data-restart-setup]');
 function show(name){
   form.querySelectorAll('.config-group[data-section]').forEach(function(g){g.hidden=g.dataset.section!==name;});
   tabs.forEach(function(t){if(t.dataset.section===name)t.setAttribute('aria-current','page');else t.removeAttribute('aria-current');});
   if(sectionInput)sectionInput.value=name;
+  if(restartSetup)restartSetup.hidden=name!=='printers';
 }
 tabs.forEach(function(tab){tab.addEventListener('click',function(event){
   if(event.metaKey||event.ctrlKey||event.shiftKey||event.button)return;
   event.preventDefault();show(tab.dataset.section);
   history.replaceState(null,'','/config?section='+encodeURIComponent(tab.dataset.section));
 });});
-var restartSetup=document.querySelector('[data-restart-setup]');
-if(restartSetup)restartSetup.hidden=name!=='printers';
 var banner=document.querySelector('.restart-needed');
 function rowOf(el){return el.closest('.field')||el.parentNode;}
 function status(row,text,kind){

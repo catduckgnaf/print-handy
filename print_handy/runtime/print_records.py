@@ -1019,6 +1019,9 @@ def update_multipart_plan(data: Mapping[str, Any]) -> tuple[str | None, bool]:
         if display:
             part['display_ref'] = display
     payload = {
+        # Fields only the slice writes (request_scope, split_reason) carry over;
+        # bare /print-next finds the plan by its request_scope (#1700).
+        **(existing if isinstance(existing, dict) else {}),
         "plan_id": plan_id,
         "title": existing.get("title") if isinstance(existing, dict) else None,
         "project_id": data.get("project_id") or (existing.get("project_id") if isinstance(existing, dict) else None),

@@ -308,6 +308,47 @@ def test_two_browsers_get_separate_transcripts(running):
     assert "help from alice" not in call(port, "GET", "/chat")[1]
 
 
+def test_a_shared_alert_does_not_pause_the_running_reply(running, monkeypatch):
+    """#1763: a shared alert is open in every session, so it never means
+    this browser's reply is waiting on the operator. Counting it reported
+    the reply as not pending, which stopped the page's poll and dropped
+    the no-script refresh: the reply never showed without a manual reload."""
+    import asyncio
+    import json
+
+    from print_handy.bot import web
+    from print_handy.core import prompts
+    from print_handy.webui import chat
+
+    srv, port = running
+    browser = chat_cookie(port)
+    service = srv.chat_service
+    release = threading.Event()
+
+    async def slow(event, **kwargs):
+        await asyncio.to_thread(release.wait, 10)
+
+    monkeypatch.setattr(service.core, "process", slow)
+    session = "listener-alert:webui:1"
+    try:
+        body = urllib.parse.urlencode({"_csrf": srv.session_store.form_token,
+                                       "text": "a slow one"})
+        assert call(port, "POST", "/chat", body=body, headers=browser)[0] == 303
+        # Posted from no session's turn, the way the listener's alerts are.
+        prompts.register("alert-shared", session, "Print paused.", ["Resume", "Cancel"])
+        asyncio.run(service.adapter.send_clarify(
+            web.CHAT_ID, "Print paused.", ["Resume", "Cancel"], "alert-shared", session))
+        state = json.loads(call(port, "GET", "/chat/state", headers=browser)[1])
+        assert state["pending"] is True
+        status, page = call(port, "GET", "/chat", headers=browser)
+        assert status == 200 and "Print paused." in page and "Resume" in page
+        assert (f'<noscript><meta http-equiv="refresh" content="{chat.REFRESH_SECONDS}">'
+                '</noscript>') in page
+    finally:
+        release.set()
+        prompts.cancel_session(session)
+
+
 # ------------------------------------------------------------------ alerts at start
 
 def _start_with(tmp_path, monkeypatch, extra=""):

@@ -371,7 +371,8 @@ def start_in_flight(printer_id: str | None = None, st: dict[str, Any] | None = N
     try:
         from ..core import launch_state
         row = launch_state.in_flight(printer_id, now=now)
-    except Exception:
+    except Exception as exc:
+        logger.warning("start-in-flight check: the launch lease could not be read: %s", exc)
         row = None
     if row is not None:
         return {"file": str(row.get("remote") or "")}
@@ -388,7 +389,8 @@ def start_in_flight(printer_id: str | None = None, st: dict[str, Any] | None = N
             ts = start_claims.start_claim_time(name, now)
             if ts is not None and (max_age_s is None or now - ts <= max_age_s):
                 claims.append((ts, name))
-    except Exception:
+    except Exception as exc:
+        logger.warning("start-in-flight check: the start claims could not be read: %s", exc)
         return None
     return {"file": str(max(claims)[1])} if claims else None
 

@@ -1127,7 +1127,8 @@ def render_spools_page(view, *, form_token, notice=None, error=None, proposed=No
     parts.append("<h2>Swap two slots</h2>")
     if len(loaded_slot_options) >= 1 and len(slot_options) >= 2:
         parts.append(_form(form_token, pid, "swap",
-                           f'<label>First slot <select name="slot_a">{_options(loaded_slot_options)}</select></label> '
+                           f'<label>First slot <select name="slot_a" required>'
+                           f'{_options(loaded_slot_options, placeholder="Choose a slot")}</select></label> '
                            f'<label>Second slot <select name="slot_b" required>{_options(slot_options, placeholder="Choose a slot")}</select></label> '
                            '<button type="submit">Swap</button>',
                            attrs='data-confirm="Swap the spools in these two slots?"'))
@@ -1152,6 +1153,19 @@ def render_spools_page(view, *, form_token, notice=None, error=None, proposed=No
     new_fields = ('<label>Other brand <input name="brand_new"></label> '
                   '<label>Other color <input name="color_new"></label> '
                   '<label>Add new values <input name="confirm_new" type="checkbox" value="true"></label> ')
+    # Loading the new spool into an occupied slot shelves what is there,
+    # so that option names the spool and carries the same confirm as the
+    # card's Replace with; the shell script asks it when it is picked.
+    add_slot_options = []
+    for row in view["slots"]:
+        slot = row["slot"]
+        if row["spool"]:
+            named = _picker_label(row["spool"])
+            add_slot_options.append(
+                f'<option value="{slot}" data-confirm="{esc(f"Replace {named} in slot {slot}?")}">'
+                f'{esc(f"Slot {slot}: {named}")}</option>')
+        else:
+            add_slot_options.append(f'<option value="{slot}">Slot {slot}</option>')
     parts.append("<h2>Add a spool</h2>")
     parts.append(_form(form_token, pid, "add",
                        f'<label>Material {_material_select("material", required=True)}</label> '
@@ -1161,7 +1175,7 @@ def render_spools_page(view, *, form_token, notice=None, error=None, proposed=No
                        '<label>Grams <input name="grams" type="number" step="any" min="1" required></label> '
                        '<label>Color code (hex, optional) <input name="hex"></label> '
                        f'<label>Load into <select name="slot"><option value="">(the shelf)</option>'
-                       f'{_options(slot_options)}</select></label> '
+                       f'{"".join(add_slot_options)}</select></label> '
                        '<button type="submit">Add spool</button>'
                        "<p>Pick a slot to load the new spool straight into it; a spool already "
                        "in that slot goes back on the shelf.</p>"
