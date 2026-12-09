@@ -31,9 +31,9 @@ class OpenCreatorIsWatched(unittest.TestCase):
 
     def test_baseline_is_the_audited_release_and_names_its_evidence(self):
         entry = self.watched["OpenCreator"]
-        self.assertEqual(entry.baseline, "0.1.0")
+        self.assertEqual(entry.baseline, "0.1.9")
         self.assertIn(entry.baseline, entry.baseline_source)
-        self.assertIn("#1983", entry.baseline_source)
+        self.assertIn("#2071", entry.baseline_source)
         self.assertIn("hardware", entry.baseline_source)
 
     def test_watch_and_feed_follow_the_same_repository(self):
@@ -45,7 +45,7 @@ class OpenCreatorIsWatched(unittest.TestCase):
 
     def test_a_newer_release_opens_one_maintainer_notice(self):
         """The watch run with only the shipped OpenCreator entry: a release
-        newer than 0.0.7.6 opens exactly one issue naming it."""
+        newer than the baseline opens exactly one issue naming it."""
         import tempfile
 
         entry = self.watched["OpenCreator"]
@@ -66,12 +66,13 @@ class OpenCreatorIsWatched(unittest.TestCase):
                     ("GET", "/repos/me/repo/labels/firmware-watch"): {"name": "x"},
                     ("POST", "/repos/me/repo/issues"): {"number": 12},
                     ("GET", f"/repos/{entry.repo}/releases"): [
-                        {"tag_name": "0.1.1", "name": "", "prerelease": False,
-                         "draft": False, "published_at": "2026-12-02T00:00:00Z",
-                         "html_url": "https://example.invalid/0.1.1"},
-                        {"tag_name": "0.1.0", "name": "", "prerelease": False,
-                         "draft": False, "published_at": "2026-12-01T21:40:00Z",
-                         "html_url": "https://example.invalid/0.1.0"},
+                        # 0.1.10 must order after 0.1.9 numerically, not as text.
+                        {"tag_name": "0.1.10", "name": "", "prerelease": False,
+                         "draft": False, "published_at": "2026-12-06T00:00:00Z",
+                         "html_url": "https://example.invalid/0.1.10"},
+                        {"tag_name": "0.1.9", "name": "", "prerelease": False,
+                         "draft": False, "published_at": "2026-12-05T12:22:20Z",
+                         "html_url": "https://example.invalid/0.1.9"},
                     ],
                 }.get(key, [])
 
@@ -84,7 +85,7 @@ class OpenCreatorIsWatched(unittest.TestCase):
             watch.run(Path(tmp), "me/repo", False, Client())
         writes = [c for c in calls if c[0] != "GET"]
         self.assertEqual(len(writes), 1, writes)
-        self.assertEqual(writes[0][2]["title"], "Firmware release: OpenCreator 0.1.1")
+        self.assertEqual(writes[0][2]["title"], "Firmware release: OpenCreator 0.1.10")
 
 
 if __name__ == "__main__":

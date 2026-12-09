@@ -12,14 +12,35 @@ CAPTURE = ROOT / "tests" / "fixtures" / "opencreator" / "releases.json"
 
 def test_release_fixture_has_exact_order_versions_and_tags():
     evidence = json.loads(CAPTURE.read_text(encoding="utf-8"))
-    assert [item["tag"] for item in evidence["releases"]] == ["0.0.7.4", "0.0.7.5", "0.0.7.6", "0.1.0"]
+    assert [item["tag"] for item in evidence["releases"]] == ["0.0.7.4", "0.0.7.5", "0.0.7.6", "0.1.0", "0.1.9"]
     assert [item["tag_commit"] for item in evidence["releases"]] == [
         "d3e9125a4f45a2ab832abf478d254bd9b43780fb",
         "08ee1668ac3e60d8ae296005330596c69467a600",
         "30d58984465bb55c61b437865b9e4b794cc4b666",
-        "45723831d5b2225e41a9160ad682c18f031",
+        "45723831d5b2225e41a9160ad682da682c18f031",
+        "67c29e7e03f96aada9b72ea8ebd686404b59578f",
     ]
+    # Full 40-hex commit ids: the 0.1.0 entry was once recorded truncated.
+    assert all(len(item["tag_commit"]) == 40 for item in evidence["releases"])
     assert all(item["url"].endswith("/tag/" + item["tag"]) for item in evidence["releases"])
+
+
+def test_release_0_1_9_audit_records_unchanged_contracts_and_the_auth_change():
+    """0.1.1 to 0.1.9 (#2071): the start synthesis, toolchanger and power-loss
+    status, Misc switches and AFC objects are unchanged; Moonraker's trusted
+    clients narrowed to private ranges in 0.1.8 and the docs say so."""
+    evidence = json.loads(CAPTURE.read_text(encoding="utf-8"))
+    release = evidence["releases"][-1]
+    assert release["tag"] == "0.1.9"
+    assert release["opencreator_fs_tag_commit"] == "48e0798cff54e20efd0fd8b7cc9ad25071965516"
+    assert "virtual_sdcard C5_PRINT_START synthesis" in release["unchanged_contracts"]
+    assert "creator5_toolchanger get_status" in release["unchanged_contracts"]
+    assert "power_loss_recovery get_status" in release["unchanged_contracts"]
+    page = (ROOT / "docs" / "OPENCREATOR.md").read_text(encoding="utf-8")
+    assert "0.0.0.0/0" in page and "100.64.0.0/10" in page and "enable_api_key" in page
+    audit = (ROOT / "docs" / "OPENCREATOR-0.0.7.6-AUDIT.md").read_text(encoding="utf-8")
+    assert "## OpenCreator 0.1.1 through 0.1.9 addendum" in audit
+    assert "FLOW_CALIBRATION=" in audit  # 0.1.11's flow switch change is flagged for the next audit
 
 
 def test_versions_75_and_76_do_not_claim_mcu_contract_changes():

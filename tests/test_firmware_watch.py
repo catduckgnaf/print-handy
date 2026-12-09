@@ -817,7 +817,7 @@ class ShippedBaselines(unittest.TestCase):
             "QIDI X-Plus 4": "2.1.3", "QIDI X-Max 3": "4.3.15",
             "QIDI X-Smart 3": "4.1.13",
             "Forge-X": "1.4.1",
-            "OpenCreator": "0.1.0",
+            "OpenCreator": "0.1.9",
         }
         self.assertEqual(
             {name: w.baseline for name, w in self.watched.items() if name != "ZMod"},
