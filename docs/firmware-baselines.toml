@@ -63,8 +63,8 @@ basis = "v0.11.0 (tagged 2026-08-25) has been the newest Moonraker tag for all o
 name = "OctoPrint"
 repo = "OctoPrint/OctoPrint"
 feed = "releases"
-baseline = "2.0.2"
-basis = "2.0.2 (2026-11-25) audited against Print Handy's OctoPrint REST contracts (#1980): 2.0.2 is a bugfix release (paused controls, thumbnail refresh/delete, deleting loaded non-printing files, slider custom controls, TIMELAPSE_DOWNLOAD and FILES_DELETE overwrite permission checks, ConnectionAutorefreshed payload limit, and serial dummy-job/case-matching fixes) that leaves Print Handy's /api/printer, /api/job, /api/files/local, /api/printer/command, and /api/timelapse contracts unchanged; live-server and serial behavior remain unverified (prior 2.0.1 notes in docs/OCTOPRINT-2.0.1-AUDIT.md)"
+baseline = "2.0.3"
+basis = "2.0.3 (2026-12-08, tag at 7bcf9431e3d9fa06484fcebc24dda7fb41ac2c5e) audited against Print Handy's OctoPrint REST contracts (#2067) from the release notes and the 2.0.2...2.0.3 compare: a security and bugfix release. POST /api/files/local now sanitizes and re-canonicalizes the optional path and filename form fields and returns 400 on a name it cannot canonicalize (GHSA-5rrm-jgq6-q357, newline G-code injection via printer-storage uploads); Print Handy uploads to local storage with only the file part, already refuses CR/LF, quote, backslash and path names before any request, and checks the reported origin and path (tests/printers/test_octoprint_client.py), so its upload contract is unchanged. The serial connector's M29/M33 suppression applies only while streaming to printer storage, which Print Handy never does; quoted shell event-handler escaping (GHSA-mjp6-rj4p-85g7), XSS escaping, the M218/T tool-number check, the auto-detection error fix and the OctoKlipper warning touch nothing Print Handy calls. /api/printer, /api/job, /api/files/local select, /api/printer/command and /api/timelapse are unchanged; live-server and serial behavior remain unverified (prior notes: 2.0.2 #1980, 2.0.1 docs/OCTOPRINT-2.0.1-AUDIT.md)"
 
 [[firmware]]
 name = "Marlin"
@@ -119,16 +119,16 @@ baseline = "8.0.3"
 basis = "8.0.3 (2026-12-02) audited against the PrusaLink contracts (#1982): security and robustness release fixing lwIP #68925 network stack crashes and Wi-Fi scan freezes with no PrusaLink API contract changes; hardware behavior remains unverified"
 
 # QIDI: one repository per model, each with its own tag shape
-# (Q1_Pro_V4.4.24, Plus4_v1.7.1, Max3_V4.3.15). Q1 Pro 6.1.1 and
-# X-Plus 4 2.1.1 are audited in docs/QIDI.md; the other model baselines
+# (Q1_Pro_V4.4.24, Plus4_v1.7.1, Max3_V4.3.15). Q1 Pro 6.1.3 and
+# X-Plus 4 2.1.3 are audited in docs/QIDI.md; the other model baselines
 # remain at their independently checked versions.
 
 [[firmware]]
 name = "QIDI Q1 Pro"
 repo = "QIDITECH/QIDI_Q1_Pro"
 feed = "releases"
-baseline = "6.1.1"
-basis = "Q1_PRO_V6.1.1 (2026-11-18, commit 61836007215a8b4f71418ac62059bc81c1f40b93) audited under #1906 (PR #1923) against the upstream release page and version README; QIDI documents configuration replacement and recalibration, disallows Fluidd filament management, and directs BOX settings to QIDI Studio. Print Handy refuses Fluidd-side screen and lane_data writes for this model; hardware behavior remains unverified."
+baseline = "6.1.3"
+basis = "Q1_PRO_V6.1.3 (2026-12-03, commit b4b417116f6c44d1d1c0a4ef3f3f9a7cdb5dbdaf) audited under #2068 against the upstream release page, the version README and the compare from Q1_PRO_V6.1.1 (README-only); the release adds only IoT connectivity optimization and repeats 6.1.1's configuration replacement, recalibration, Fluidd filament management prohibition and QIDI Studio BOX settings. No Print Handy contract changes; Fluidd-side screen and lane_data writes stay refused for this model; hardware behavior remains unverified."
 
 [[firmware]]
 name = "QIDI X-Plus 3"
@@ -141,8 +141,8 @@ basis = "Plus3_V4.2.15 (2024-10-17) was the newest X-Plus 3 release when QIDI su
 name = "QIDI X-Plus 4"
 repo = "QIDITECH/QIDI_PLUS4"
 feed = "releases"
-baseline = "2.1.1"
-basis = "Plus4_v2.1.1 (2026-11-18, commit ec595fc903540564be757bcafa745cd5c4a52cd0) audited under #1906 (PR #1923) against the upstream release page and version README; QIDI documents configuration replacement and recalibration, disallows Fluidd filament management, directs BOX settings to QIDI Studio, and adds support for new BOX firmware. Print Handy refuses Fluidd-side screen and lane_data writes for this model; hardware behavior remains unverified."
+baseline = "2.1.3"
+basis = "Plus4_v2.1.3 (2026-12-03, commit c4398bedad11e85ddfaf197e25a2c7154315d498) audited under #2069 against the upstream release page, the version README and the compare from Plus4_v2.1.1 (README-only); the release adds only IoT connectivity optimization and repeats 2.1.1's configuration replacement, recalibration, Fluidd filament management prohibition and QIDI Studio BOX settings. No Print Handy contract changes; Fluidd-side screen and lane_data writes stay refused for this model; hardware behavior remains unverified."
 
 [[firmware]]
 name = "QIDI X-Max 3"
@@ -179,5 +179,5 @@ basis = "1.4.1 (2026-02-18) is the newest final Forge-X release; Print Handy's F
 name = "OpenCreator"
 repo = "FlashForge-C5-Modding-Group/OpenCreator"
 feed = "releases"
-baseline = "0.1.0"
-basis = "0.1.0 (2026-12-01) public beta release notes audited against Print Handy's OpenCreator contracts (#1983); VFA, toolchanging, purging and ACE changes are documented in the OpenCreator audit addendum, with physical hardware behavior unverified"
+baseline = "0.1.9"
+basis = "0.1.9 (2026-12-05) audited against Print Handy's OpenCreator contracts (#2071): both release notes (0.1.0 covering fs 0.1.0-0.1.8, 0.1.9), the opencreator-fs 0.1.0...0.1.9 tag compare and the kalico 69c010647...a55a2a146 compare; C5_PRINT_START synthesis, creator5_toolchanger and power_loss_recovery status, Misc switches, AFC objects and update components unchanged; 0.1.8 narrows Moonraker trusted_clients to private ranges (documented) and the firmware report no longer claims OpenCreator has no version number; recorded in the OpenCreator 0.1.1 through 0.1.9 audit addendum, with physical hardware behavior unverified"

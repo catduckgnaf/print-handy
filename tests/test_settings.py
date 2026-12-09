@@ -448,13 +448,19 @@ class OverrideTests(unittest.TestCase):
         self.assertTrue((settings.ROOT / "config/docker.yaml").is_file())
 
     def test_gitignore_preserves_yaml_and_legacy_local_configuration(self):
-        result = subprocess.run(
-            ["git", "check-ignore", "-v", "config/local.yaml", "config/local.toml"],
-            cwd=settings.ROOT, text=True, capture_output=True, check=False,
-        )
+        # The tree's .gitignore, read by git in a scratch repository: a source tree exported
+        # without .git (git archive) is still checked (#2082).
+        with tempfile.TemporaryDirectory() as scratch:
+            subprocess.run(["git", "init", "-q", scratch], check=True)
+            Path(scratch, ".gitignore").write_bytes((settings.ROOT / ".gitignore").read_bytes())
+            result = subprocess.run(
+                ["git", "-c", "core.excludesFile=", "check-ignore", "-v", "config/local.yaml", "config/local.toml"],
+                cwd=scratch, text=True, capture_output=True, check=False,
+            )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("config/local.yaml", result.stdout)
-        self.assertIn("config/local.toml", result.stdout)
+        for name in ("config/local.yaml", "config/local.toml"):
+            self.assertTrue(any(line.startswith(".gitignore:") and line.endswith("\t" + name)
+                                for line in result.stdout.splitlines()), result.stdout)
 
     def test_local_file_overrides_key_by_key(self):
         data = settings.load(local=self.toml("[printer]\nfilament_slots = 1\n"))

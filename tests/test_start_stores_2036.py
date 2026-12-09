@@ -84,7 +84,8 @@ def _card_edits(monkeypatch):
                         lambda token, channel, mid, text: edits.append((mid, channel)) or True)
     monkeypatch.setattr(mel, "_bot_token", lambda: "token")
     monkeypatch.setattr(mel, "_objects_line", lambda filename: "")
-    monkeypatch.setattr(mel.print_summary, "format_event", lambda event, filename: f"Print started: {filename}")
+    monkeypatch.setattr(mel.print_summary, "format_event",
+                        lambda event, filename, **kw: f"{mel.print_summary.VERBS[event]}: {filename}")
     return edits
 
 

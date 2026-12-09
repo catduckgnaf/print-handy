@@ -791,18 +791,20 @@ def _component_line(component, *, eligible):
 
 
 def _opencreator_line(status):
-    """The OpenCreator entry stated plainly: it has no version, only a commit position.
+    """The OpenCreator entry stated plainly: Moonraker's string and its commit position.
 
-    OpenCreator publishes no version number. Moonraker shows a git
-    describe string for the checkout, so the honest facts are that
-    string and how many commits behind it is. Unknown stays unknown.
+    Since public beta 0.1.0 OpenCreator numbers its releases (0.1.x tags
+    on opencreator-fs), but no capture shows how Moonraker renders a
+    tagged checkout, so Print Handy neither claims nor parses a release
+    number. The honest facts are the describe string Moonraker reports,
+    verbatim, and how many commits behind it is. Unknown stays unknown.
     """
     component = next((c for c in status.components
                       if _component_key(c.name) in OPENCREATOR_COMPONENTS), None)
     if component is None:
         return ("OpenCreator: not listed by this printer's Update Manager, so Print Handy "
                 "cannot tell whether it is current.")
-    head = (f"OpenCreator ({component.name}) publishes no version number. Moonraker reports "
+    head = (f"OpenCreator ({component.name}): Moonraker reports "
             f"its checkout as {component.current or 'not reported'}")
     if component.invalid:
         return f"{head}, and marks it not valid ({component.invalid}), so its state is unknown."
@@ -1975,8 +1977,8 @@ GUIDANCE = {
         title="OpenCreator firmware (Flashforge Creator 5, Creator 5 Pro)",
         can_report=("the components its Moonraker update manager lists (klipper, "
                     "moonraker, the web interfaces, the screen, and the opencreator "
-                    "entry itself). OpenCreator publishes no version number, so its "
-                    "entry is a git describe string and a count of commits behind, "
+                    "entry itself). The opencreator entry is shown as the git describe "
+                    "string Moonraker reports and a count of commits behind, "
                     "and a state Moonraker cannot read is stated as unknown, never "
                     "as up to date"),
         manual_steps=("At the printer, in Fluidd or Mainsail: Software Update, "

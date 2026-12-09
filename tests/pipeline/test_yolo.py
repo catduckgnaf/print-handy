@@ -305,6 +305,55 @@ def test_yolo_gcode_drop_prints_as_sent_and_names_the_overrides(gcode_env):
     assert result['action'] == 'skip'
 
 
+def test_yolo_gcode_still_preparing_waits_for_the_printer_and_records_its_card(gcode_env, monkeypatch):
+    """#2082: a yolo start the printer accepted but has not printed yet never posts
+    "Print started"; its card is recorded so the listener edits it when the printer prints."""
+    async def start(target):
+        return True, ('MAPPED START READBACK {"phase": "preparing", "outcome": "preparing", "started": true, '
+                      '"accepted": true, "file": "hook.gcode"}\n')
+    monkeypatch.setattr(print_next, 'start', start)
+    recorded = []
+    monkeypatch.setattr(print_next, 'record_start_message', lambda filename, mid, **kw: recorded.append((filename, mid)))
+
+    class Posted(Adapter):
+        async def send(self, chat_id, content, reply_to=None, metadata=None):
+            await super().send(chat_id, content, reply_to, metadata)
+            return S(success=True, message_id='yolo-card')
+
+    event = _gcode_event(gcode_env.tmp, 'yolo')
+    adapter = Posted([])
+    asyncio.run(prepared_intake.print_gcode_file(event, adapter, gcode_env.root, event.media_urls[0]))
+    assert adapter.sent[-1] == 'Start accepted, waiting for the printer: hook.gcode (yolo, sent as-is).'
+    assert not any(m.startswith('Print started') for m in adapter.sent)
+    assert recorded == [('hook.gcode', 'yolo-card')]
+
+
+@pytest.mark.parametrize('platform', ['telegram', 'matrix', 'webui'])
+def test_yolo_gcode_still_preparing_off_discord_promises_no_later_edit(gcode_env, monkeypatch, platform):
+    """#2087 review: only Discord edits the start post later, so elsewhere a preparing yolo
+    start neither says "Print started" nor "waiting for the printer", and records no card."""
+    async def start(target):
+        return True, ('MAPPED START READBACK {"phase": "preparing", "outcome": "preparing", "started": true, '
+                      '"accepted": true, "file": "hook.gcode"}\n')
+    monkeypatch.setattr(print_next, 'start', start)
+    recorded = []
+    monkeypatch.setattr(print_next, 'record_start_message', lambda filename, mid, **kw: recorded.append((filename, mid)))
+
+    class Posted(Adapter):
+        async def send(self, chat_id, content, reply_to=None, metadata=None):
+            await super().send(chat_id, content, reply_to, metadata)
+            return S(success=True, message_id='yolo-card')
+
+    event = _gcode_event(gcode_env.tmp, 'yolo')
+    event.source.platform = S(value=platform)
+    adapter = Posted([])
+    asyncio.run(prepared_intake.print_gcode_file(event, adapter, gcode_env.root, event.media_urls[0]))
+    assert adapter.sent[-1] == ('Start sent: hook.gcode (yolo, sent as-is). The printer has not reported '
+                                'printing yet; /print-status shows when it does.')
+    assert not any(m.startswith(('Print started', 'Start accepted, waiting')) for m in adapter.sent)
+    assert recorded == []
+
+
 @pytest.mark.parametrize('pick, started', [(0, True), (1, False)])
 def test_plain_gcode_drop_asks_instead_of_being_ignored(gcode_env, pick, started):
     event = _gcode_event(gcode_env.tmp, '')

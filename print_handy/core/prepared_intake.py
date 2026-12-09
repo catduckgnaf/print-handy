@@ -2900,13 +2900,31 @@ async def _print_gcode_file_intake(event, adapter, root, path, timeout=None, pri
     receipt.update(status=outcome.status, uploaded=outcome.started is not False or outcome.pending,
                    started=outcome.started)
     receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
-    if outcome.status == 'STARTED':
+    # #2082: a start still preparing has not printed yet. On Discord its post waits for the
+    # printer and the listener edits it to "Print started" when the printer prints it. No
+    # other platform has that edit, so there the post says what is known and promises nothing.
+    remote = (print_next.started_file(tail) if outcome.status == 'STARTED' and print_next.still_preparing(tail)
+              else None)
+    editable = platform.casefold() == 'discord'
+    if remote is not None and editable:
+        content = f'Start accepted, waiting for the printer: {name} (yolo, sent as-is).'
+    elif remote is not None:
+        content = (f'Start sent: {name} (yolo, sent as-is). The printer has not reported printing yet; '
+                   '/print-status shows when it does.')
+    elif outcome.status == 'STARTED':
         content = f'Print started: {name} (yolo, sent as-is).'
     elif outcome.pending:
         content = start_unknown_message(tail)
     else:
         content = plain_start_failure(tail)
-    await adapter.send(chat_id=source.chat_id, metadata=metadata, content=content)
+    sent = await adapter.send(chat_id=source.chat_id, metadata=metadata, content=content)
+    message_id = getattr(sent, 'message_id', None)
+    if remote is not None and message_id and editable:
+        try:
+            print_next.record_start_message(remote, message_id, chat_id=str(source.chat_id),
+                                            thread_id=str(source.thread_id) if source.thread_id else None)
+        except OSError:
+            logger.debug("could not record the yolo start message", exc_info=True)
     return {'action': 'skip', 'reason': f'yolo G-code {outcome.status.lower()}'}
 
 

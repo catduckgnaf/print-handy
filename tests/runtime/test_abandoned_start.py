@@ -130,7 +130,8 @@ def _claimed_card(monkeypatch, tmp_path, message_id="777"):
                         lambda token, channel, mid, text: edits.append((mid, channel, text)) or True)
     monkeypatch.setattr(mel, "_bot_token", lambda: "token")
     monkeypatch.setattr(mel, "_objects_line", lambda filename: "")
-    monkeypatch.setattr(mel.print_summary, "format_event", lambda event, filename: f"Print started: {filename}")
+    monkeypatch.setattr(mel.print_summary, "format_event",
+                        lambda event, filename, **kw: f"{mel.print_summary.VERBS[event]}: {filename}")
     monkeypatch.setattr(mel, "log", lambda line: None); monkeypatch.setattr(mel, "warn", lambda line: None)
     return edits
 
@@ -356,3 +357,83 @@ def test_an_idle_sibling_never_abandons_a_claim_with_no_recorded_printer(monkeyp
     printer = "flashforge-ad5x"
     poll()
     assert announced == [FILE]
+
+
+AD5X, U1 = "flashforge-ad5x", "snapmaker-u1"
+
+
+def test_an_idle_u1_leaves_the_ad5x_card_and_lease_and_the_ad5x_settles_both_when_it_prints(
+        monkeypatch, tmp_path):
+    """#2082 incident: the AD5X's start was uncertain and still preparing, its card waiting.
+    The idle U1 listener neither abandons nor edits that card, and cannot settle its lease or
+    card when it reads the same name; the AD5X listener settles both once it reports printing."""
+    from print_handy import instance
+    from print_handy.core import launch_state
+    from print_handy.runtime import print_alert_buttons as pab
+    from print_handy.runtime import print_next, start_claims
+
+    now = time.time()
+    claims = tmp_path / "claims.json"
+    claims.write_text(json.dumps({FILE: now - 125, start_claims.PRINTERS_KEY: {FILE: AD5X}}))
+    monkeypatch.setattr(mel, "START_CLAIMS", claims)
+    monkeypatch.setattr(start_claims, "START_CLAIMS", claims)
+    monkeypatch.setattr(mel, "START_CLAIM_TTL_S", 600)
+    monkeypatch.setattr(print_next, "START_MESSAGES", tmp_path / "start_messages.json")
+    print_next.record_start_message(FILE, "ad5x-card", chat_id="chan-1", printer_id=AD5X)
+    monkeypatch.setattr(mel.settings, "default_printer_id", lambda: AD5X)
+    lease = launch_state.acquire(AD5X, job_json="/archive/a/JOB.json", gcode_sha256="a" * 64, remote=FILE)
+    lease.submitting()
+    lease.uncertain("start response was lost; the printer is heating for this job")
+    edits = []
+    monkeypatch.setattr(pab, "edit_message", lambda token, channel, mid, text: edits.append((mid, text)) or True)
+    monkeypatch.setattr(mel, "_bot_token", lambda: "token")
+    monkeypatch.setattr(mel, "_objects_line", lambda filename: "")
+    monkeypatch.setattr(mel.print_summary, "find_job", lambda *a, **k: (None, None))
+    monkeypatch.setattr(mel, "log", lambda line: None); monkeypatch.setattr(mel, "warn", lambda line: None)
+    monkeypatch.setattr(mel.print_control, "_call", lambda path: {"result": {"status": {
+        "print_stats": {"state": "standby", "filename": ""},
+        "extruder": {"target": 0.0}, "heater_bed": {"target": 0.0}}}})
+
+    monkeypatch.setattr(instance, "_printer_id", U1)
+    u1 = mel.Listener()
+    u1.abandoned_watch.observe(FILE, "standby", 0.0, 0.0, now=now - 120, claimed_at=now - 125)
+    asyncio.run(u1.poll_abandoned_starts())
+    assert not mel.start_claimed(FILE)  # the U1 never takes the AD5X claim for its own
+    assert mel.announce_warmup_done(FILE) is False
+    u1.filename = FILE
+    u1._settle_launch_lease()
+    assert edits == []
+    assert launch_state.pending(AD5X)[0]["phase"] == "uncertain"
+
+    monkeypatch.setattr(instance, "_printer_id", AD5X)
+    assert mel.start_claimed(FILE)
+    ad5x = mel.Listener()
+    ad5x.filename = FILE
+    ad5x._settle_launch_lease()
+    assert mel.announce_warmup_done(FILE) is True
+    assert launch_state.pending(AD5X) == []
+    assert [mid for mid, _text in edits] == ["ad5x-card"]
+    assert edits[0][1].startswith("Print started: ")
+
+
+def test_an_abandoned_card_never_says_print_started_and_names_the_owning_printer(monkeypatch, tmp_path):
+    """#2082: the AD5X prepared its start and dropped it. Its card is edited once to say the
+    print did not start, on the AD5X, and no print_started event is published for it."""
+    from print_handy import notify
+
+    real_format_event = mel.print_summary.format_event
+    edits = _claimed_card(monkeypatch, tmp_path)
+    monkeypatch.setattr(mel.print_summary, "format_event", real_format_event)
+    monkeypatch.setattr(mel.print_summary, "find_job",
+                        lambda *a, **k: ({"printer_id": AD5X, "title": "Bracket", "derived_plates": []}, None))
+    monkeypatch.setattr(mel.print_summary._config, "cfg", lambda: {"printers": [
+        {"id": AD5X, "name": "Flashforge AD5X"}, {"id": U1, "name": "Snapmaker U1"}]})
+    emitted = []
+    monkeypatch.setattr(notify, "emit_queued", lambda name, text: emitted.append(name))
+    assert mel.announce_start_abandoned(FILE) is True
+    ((_mid, _channel, text),) = edits
+    assert text.startswith("Print did not start: ")
+    assert "Print started" not in text
+    assert "Printer: Flashforge AD5X" in text.splitlines()
+    assert text.endswith(mel.ABANDONED_START_MESSAGE)
+    assert emitted == []

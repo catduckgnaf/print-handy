@@ -35,14 +35,18 @@ not successful print or calibration execution. Nothing here is hardware
 verified as a complete workflow yet. Treat these profiles as source-backed,
 offline-tested contracts; a hardware pass remains tracked by #1490.
 
-## Public alpha: upstream's own warning
+## Public beta: upstream's own warning
 
-OpenCreator calls itself public alpha and development software on its
-home page, its firmware page and its install page. Its own words: do
+OpenCreator calls itself development software on its home page, its
+firmware page and its install page: public alpha until 0.1.0, public
+beta since. Its own words: do
 not treat any full custom firmware from the project as complete, and
 outside reviews or videos may be out of date or not working. The first
 public release (0.0.1) was 2026-10-16 and releases have landed near
-daily since. Several features are still marked Testing, Untested or
+daily since. Release 0.1.0 (2026-12-01) moved the project to public
+beta, with numbered `0.1.x` releases from then on; beta is still
+development software, and nothing below relaxes because of the new
+label. Several features are still marked Testing, Untested or
 Planned upstream, including filament runout switchover (Untested) and
 ACE Pro multiplexing (Planned). Print Handy support is therefore an
 opt-in firmware variant you select on purpose with the model keys
@@ -116,9 +120,20 @@ Moonraker only.
 ## How Print Handy talks to it
 
 Standard upstream Moonraker on port 7125, with the shipped
-authorization trusting every LAN client (the slicer guidance says to
-remove serial numbers and API keys; do not expect per-client
-authentication on the printer). Set `services.moonraker_url` to the
+authorization trusting clients by address, not per client (the slicer
+guidance says to remove serial numbers and API keys). Up to 0.1.7 the
+shipped `trusted_clients` was `0.0.0.0/0`, every address. From 0.1.8
+(`opencreator-fs` 019099810, upstream #31) it lists only private and link-local ranges (the three RFC 1918
+private ranges, IPv4 link-local, loopback and IPv6 link-local; 0.1.10 adds the printer's own /24 when that is not a
+private range). Tailscale and other CGNAT VPN addresses
+(`100.64.0.0/10`) are deliberately left out upstream. A Print Handy
+host that reaches the printer from such an address is refused with
+401 (Print Handy names `MOONRAKER_API_KEY` in that failure). The fix is
+on the printer: add the host's range to `trusted_clients`, or turn on
+`enable_api_key` (shipped `false`) and give Print Handy the key as
+`MOONRAKER_API_KEY`. Print Handy does not log in with a Moonraker user,
+so upstream's other suggestion (`force_logins` with a user) does not
+serve it. Set `services.moonraker_url` to the
 printer (CFW) or to the SBC (SBC edition). Print start is a normal
 Moonraker `/printer/print/start`. Two upstream differences to know:
 
@@ -506,10 +521,13 @@ read from the printer, with the reason and the manual path.
 - **How to update:** Software Update in Fluidd or Mainsail, while the
   printer is idle. Expect a Klipper restart afterwards.
 - **What the report says:** `/print-firmware` lists every component the
-  printer's Update Manager reports. OpenCreator publishes no version
-  number, so its entry (`opencreator`, or `opencreator-updater` on the
-  SBC edition) is shown as the git describe string Moonraker reports
-  and how many commits behind it is. When Moonraker marks the checkout
+  printer's Update Manager reports. The OpenCreator entry (`opencreator`,
+  or `opencreator-updater` on the SBC edition) is shown as the git
+  describe string Moonraker reports, verbatim, and how many commits
+  behind it is. Since public beta 0.1.0 the `opencreator-fs` repository
+  tags numbered releases (`0.1.x`), but no capture yet shows how
+  Moonraker renders a tagged checkout, so the report neither claims nor
+  parses a release number. When Moonraker marks the checkout
   not valid, or does not say how far behind it is, the report says the
   state is unknown. It never says up to date on a guess.
 - **Release notices:** a new OpenCreator release is announced in chat
@@ -517,7 +535,8 @@ read from the printer, with the reason and the manual path.
   [FIRMWARE-UPDATE.md](FIRMWARE-UPDATE.md)).
 - **Audited version:** the weekly firmware watch compares each OpenCreator
   release with the release these contracts were last checked against
-  (0.0.7.4, in `docs/firmware-baselines.toml`) and opens a maintainer issue
+  (0.1.9, in `docs/firmware-baselines.toml`; see
+  [the audit record](OPENCREATOR-0.0.7.6-AUDIT.md)) and opens a maintainer issue
   when a newer one appears, so the contracts are re-checked release by
   release.
 

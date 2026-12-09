@@ -761,7 +761,31 @@ def test_hook_warming_start_registers_message_for_listener_edit(tmp_path):
     assert result['action'] == 'skip'
     # The originating channel rides along so the warmup edit lands there (2.2.5 review, P2-11).
     assert recorded == [('plate_2.gcode', 'msg-42', {'chat_id': 'c', 'thread_id': None, 'printer_id': None})]
-    assert any(m['content'].startswith('Print started') for m in adapter.sent)
+    # #2082: not printing yet, so the post waits for the printer; the listener edits it later.
+    assert any(m['content'].startswith('Start accepted, waiting for the printer:') for m in adapter.sent)
+    assert not any(m['content'].startswith('Print started') for m in adapter.sent)
+
+
+@pytest.mark.parametrize('detail', [
+    'MAPPED START READBACK {"phase": "preparing_or_unresolved", "outcome": "unknown", "file": "plate_2.gcode"}',
+    'START SUBMITTED; AWAITING CONFIRMATION {"file": "plate_2.gcode"}\n'
+    'START READBACK {"phase": "awaiting_confirmation", "outcome": "unconfirmed", "file": "plate_2.gcode"}',
+    'MAPPED START READBACK {broken',
+])
+def test_hook_uncertain_start_never_posts_print_started(tmp_path, detail):
+    """#2082: print-now exits 0 on a start the printer has not confirmed. The command start
+    posts the intake's pending wording, records no card and leaves "Print started" to the
+    listener, which posts it once the printer reports printing (the claim was released)."""
+    recorded = []
+    with mock.patch.object(print_next, 'record_start_message', lambda *a, **kw: recorded.append(a)):
+        result, adapter, started, rows = run_hook(tmp_path, '/print-next ghost', pick=0,
+                                                  start_result=(True, detail))
+    assert started == [rows[1]['gcode']]
+    assert not any(m['content'].startswith('Print started') for m in adapter.sent)
+    from print_handy.core import prepared_intake
+    assert adapter.sent[-1]['content'] == prepared_intake.start_unknown_message(detail)
+    assert 'has not confirmed' in adapter.sent[-1]['content']
+    assert recorded == []
 def _routed_adapter_with(monkeypatch, connection, phase, native=False):
     """Route live_idle_check(printer_id) through a fake roster adapter.
 

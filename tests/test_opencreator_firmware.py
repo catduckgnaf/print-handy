@@ -48,7 +48,9 @@ def test_guidance_names_the_manual_path(key):
     guidance = fw.guidance_for(entry(key))
     assert guidance is fw.GUIDANCE["flashforge_opencreator"]
     text = fw.guidance_text(entry(key))
-    assert "Fluidd or Mainsail" in text and "no version number" in text
+    assert "Fluidd or Mainsail" in text and "git describe string" in text
+    # OpenCreator numbers its releases since 0.1.0: no "no version" claim (#2071).
+    assert "no version number" not in text
 
 
 def test_capture_parses_with_commits_behind():
@@ -62,8 +64,9 @@ def test_capture_parses_with_commits_behind():
 
 def test_report_states_no_version_and_commits_behind_and_offers_no_update():
     text = fw.report_text(fw.parse_update_status(_payload()), entry(KEYS[1]))
-    assert ("OpenCreator (opencreator) publishes no version number. Moonraker reports its "
+    assert ("OpenCreator (opencreator): Moonraker reports its "
             "checkout as v0.0.0-8, 18 commits behind its source.") in text
+    assert "no version number" not in text
     assert "/print-firmware update" not in text
     assert "does not apply firmware updates on this printer" in text
     # The Kalico checkout in the capture is dirty: Moonraker's refusal is shown.
@@ -79,6 +82,16 @@ def _status(**raw):
 def test_a_level_checkout_is_not_called_up_to_date_by_version():
     text = fw.report_text(_status(), entry(KEYS[0]))
     assert "checkout as v0.0.0-8, level with its source." in text
+
+
+def test_a_numbered_release_checkout_is_reported_verbatim():
+    """opencreator-fs tags numbered releases since 0.1.0 (0.1.9 audit, #2071).
+    Whatever string Moonraker makes of a tagged checkout is shown as it is,
+    never parsed or reinterpreted, and the commit count still decides."""
+    text = fw.report_text(_status(version="0.1.9-0-g48e0798c", remote_version="0.1.12-0-gf4b7c643",
+                                  commits_behind=[{}] * 19), entry(KEYS[0]))
+    assert "checkout as 0.1.9-0-g48e0798c, 19 commits behind its source." in text
+    assert "no version number" not in text
 
 
 def test_one_commit_behind_is_singular():
@@ -112,7 +125,7 @@ def test_a_printer_without_the_entry_says_so():
 
 def test_other_families_get_no_opencreator_line():
     text = fw.report_text(fw.parse_update_status(_payload()), entry("flashforge.ad5x"))
-    assert "publishes no version number" not in text
+    assert "OpenCreator (opencreator): Moonraker reports" not in text
     assert fw.is_apply_eligible(entry("flashforge.ad5x"))
 
 

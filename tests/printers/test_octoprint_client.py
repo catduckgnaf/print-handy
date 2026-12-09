@@ -173,7 +173,8 @@ def test_upload_refuses_when_the_server_reports_a_different_target(tmp_path, rep
 
 
 @pytest.mark.parametrize("bad", ["", "../benchy.gcode", "sub/benchy.gcode",
-                                 'quo"te.gcode', "back\\slash.gcode", "new\nline.gcode"])
+                                 'quo"te.gcode', "back\\slash.gcode", "new\nline.gcode",
+                                 "carriage\rreturn.gcode"])
 def test_upload_refuses_bad_filenames_before_any_request(tmp_path, bad):
     package = tmp_path / "benchy.gcode"
     package.write_bytes(b"G28\n")
@@ -182,3 +183,24 @@ def test_upload_refuses_bad_filenames_before_any_request(tmp_path, bad):
     with pytest.raises(OctoPrintError, match="invalid OctoPrint upload filename"):
         client.upload(package, bad)
     assert seen == []
+
+
+def test_upload_sends_only_the_file_part(tmp_path):
+    """The multipart body has one part, the file, and no path or filename fields.
+
+    OctoPrint 2.0.3 (GHSA-5rrm-jgq6-q357) began sanitizing and re-canonicalizing
+    the optional "path" and "filename" form fields of POST /api/files/local.
+    Print Handy sends neither, so its upload still lands under the file part's
+    own name, which upload() checks against the server's reply.
+    """
+    package = tmp_path / "benchy.gcode"
+    package.write_bytes(b"G28\n")
+    seen = []
+    client = _upload_client(
+        [json.dumps({"files": {"local": {"origin": "local", "path": "benchy.gcode"}}}).encode()],
+        seen)
+    client.upload(package, "benchy.gcode")
+    body = seen[0].data
+    assert body.count(b"Content-Disposition: form-data;") == 1
+    assert b'name="file"; filename="benchy.gcode"' in body
+    assert b'name="path"' not in body and b'name="filename"' not in body

@@ -722,9 +722,19 @@ async def _announce_command_start(send, target, detail, job=None, plate=None, ch
             job, plate = print_summary.find_job(target['gcode'])
         except Exception:
             logger.debug('could not look up the job for the start post', exc_info=True)
+    # #2082: an exit 0 is not a confirmed start. A start the printer has not confirmed
+    # (an uncertain or unreadable outcome) gets the intake's pending wording, and its claim
+    # was released, so the listener posts "Print started" once the printer prints it.
+    if print_next.start_unresolved(print_next.start_outcome(detail)) or print_next.outcome_unreadable(detail):
+        from print_handy.core import prepared_intake
+        return await send(prepared_intake.start_unknown_message(detail))
     message = print_summary.format_started(job, plate)
     # No roast here: the one roast per print rides the completion post (#874).
     remote = print_next.started_file(detail) if print_next.still_preparing(detail) else None
+    if remote:
+        # #2082: still preparing, so not started yet. The owning printer's listener edits
+        # this post to "Print started" when it reports printing, or to the abandonment.
+        message = message.replace('Print started:', 'Start accepted, waiting for the printer:', 1)
     sent = await send(message)
     message_id = getattr(sent, 'message_id', None) or getattr(sent, 'id', None)
     if remote and message_id:

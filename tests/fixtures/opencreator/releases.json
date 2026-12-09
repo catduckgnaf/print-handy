@@ -28,11 +28,22 @@
     },
     {
       "tag": "0.1.0",
-      "tag_commit": "45723831d5b2225e41a9160ad682c18f031",
-      "published_at": "2026-12-01T21:40:00Z",
+      "tag_commit": "45723831d5b2225e41a9160ad682da682c18f031",
+      "published_at": "2026-12-01T11:42:14Z",
       "url": "https://github.com/FlashForge-C5-Modding-Group/OpenCreator/releases/tag/0.1.0",
       "mcu_firmware": "Public beta 0.1.0 (VFA rewrite, toolchanging, bucket purge, ACE Pro / ACE 2 Pro)",
       "scope": ["VFA rewrite removing VFA_COMPENSATION", "C5_PARK_CARRIAGE and bucket purge / optional C5_PURGE_WIPE", "purge-bucket pause/resume", "ACE Pro / ACE 2 Pro configs", "power-loss recovery retention"]
+    },
+    {
+      "tag": "0.1.9",
+      "tag_commit": "67c29e7e03f96aada9b72ea8ebd686404b59578f",
+      "published_at": "2026-12-05T12:22:20Z",
+      "url": "https://github.com/FlashForge-C5-Modding-Group/OpenCreator/releases/tag/0.1.9",
+      "mcu_firmware": "Kalico a55a2a146 (198 Hz X/Y tone fix); 0.1.1 moved the mainboard link to 460800 baud",
+      "opencreator_fs_tag_commit": "48e0798cff54e20efd0fd8b7cc9ad25071965516",
+      "kalico_compare": "69c010647...a55a2a146",
+      "scope": ["mainboard serial 460800 baud", "VFA + Graphs macros", "resume heats hotends two at a time", "Moonraker trusted_clients narrowed to private ranges", "offset calibration heats first", "hidden internal temperature sensors", "MCU firmware a55a2a146"],
+      "unchanged_contracts": ["virtual_sdcard C5_PRINT_START synthesis", "creator5_toolchanger get_status", "power_loss_recovery get_status", "C5_MISC switches", "AFC objects", "update manager components"]
     }
   ],
   "audit": {
