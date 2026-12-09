@@ -158,15 +158,20 @@ class TrackerEvidenceTests(unittest.TestCase):
             for size in ():
                 def test_in_for_empty():
                     pass
+            if False:
+                def test_in_if_false():
+                    pass
             """), encoding="utf-8")
         body = ("- [x] While. tests/test_maybe.py::LoopTests::test_in_while\n"
                 "- [x] For name. tests/test_maybe.py::test_in_for_name\n"
-                "- [x] For empty. tests/test_maybe.py::test_in_for_empty\n")
+                "- [x] For empty. tests/test_maybe.py::test_in_for_empty\n"
+                "- [x] If false. tests/test_maybe.py::test_in_if_false\n")
         lines, counts = self.check(body)
-        self.assertEqual(3, len(lines), lines)
+        self.assertEqual(4, len(lines), lines)
         self.assertIn("cites tests/test_maybe.py::LoopTests::test_in_while, which", lines[0])
         self.assertIn("cites tests/test_maybe.py::test_in_for_name, which", lines[1])
         self.assertIn("cites tests/test_maybe.py::test_in_for_empty, which", lines[2])
+        self.assertIn("cites tests/test_maybe.py::test_in_if_false, which", lines[3])
 
     def test_comments_and_code_fences_are_skipped_and_line_numbers_kept(self):
         body = "<!--\n- [x] hidden\n-->\n```\n- [x] example\n```\n- [x] Visible.\n"

@@ -119,6 +119,9 @@ def _names(statements):
     for node in statements:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             found[node.name] = node
+        elif isinstance(node, ast.If) and isinstance(node.test, ast.Constant):
+            # if False / if 0 never runs its body; if True never runs its else.
+            found.update(_names(node.body if node.test.value else node.orelse))
         elif isinstance(node, _BLOCKS):
             found.update(_names(node.body))
             found.update(_names(getattr(node, "orelse", [])))
