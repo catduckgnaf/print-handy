@@ -63,8 +63,8 @@ basis = "v0.11.0 (tagged 2026-08-25) has been the newest Moonraker tag for all o
 name = "OctoPrint"
 repo = "OctoPrint/OctoPrint"
 feed = "releases"
-baseline = "2.0.2"
-basis = "2.0.2 (2026-11-25) audited against Print Handy's OctoPrint REST contracts (#1980): 2.0.2 is a bugfix release (paused controls, thumbnail refresh/delete, deleting loaded non-printing files, slider custom controls, TIMELAPSE_DOWNLOAD and FILES_DELETE overwrite permission checks, ConnectionAutorefreshed payload limit, and serial dummy-job/case-matching fixes) that leaves Print Handy's /api/printer, /api/job, /api/files/local, /api/printer/command, and /api/timelapse contracts unchanged; live-server and serial behavior remain unverified (prior 2.0.1 notes in docs/OCTOPRINT-2.0.1-AUDIT.md)"
+baseline = "2.0.3"
+basis = "2.0.3 (2026-12-08, tag at 7bcf9431e3d9fa06484fcebc24dda7fb41ac2c5e) audited against Print Handy's OctoPrint REST contracts (#2067) from the release notes and the 2.0.2...2.0.3 compare: a security and bugfix release. POST /api/files/local now sanitizes and re-canonicalizes the optional path and filename form fields and returns 400 on a name it cannot canonicalize (GHSA-5rrm-jgq6-q357, newline G-code injection via printer-storage uploads); Print Handy uploads to local storage with only the file part, already refuses CR/LF, quote, backslash and path names before any request, and checks the reported origin and path (tests/printers/test_octoprint_client.py), so its upload contract is unchanged. The serial connector's M29/M33 suppression applies only while streaming to printer storage, which Print Handy never does; quoted shell event-handler escaping (GHSA-mjp6-rj4p-85g7), XSS escaping, the M218/T tool-number check, the auto-detection error fix and the OctoKlipper warning touch nothing Print Handy calls. /api/printer, /api/job, /api/files/local select, /api/printer/command and /api/timelapse are unchanged; live-server and serial behavior remain unverified (prior notes: 2.0.2 #1980, 2.0.1 docs/OCTOPRINT-2.0.1-AUDIT.md)"
 
 [[firmware]]
 name = "Marlin"
