@@ -789,7 +789,8 @@ def full_size_split_possible(source, manifest, bed=None, edge=None, brim_policy=
     """
     from .printer_geometry import bed_xy
 
-    edge = EDGE_MARGIN_MM if edge is None else edge
+    if edge is None:
+        edge = float((state or {}).get('merge_edge_margin_mm', EDGE_MARGIN_MM))
     if brim_policy is not None or (state and state.get('brim_policy')):
         from .orca_adapter import required_feature_edge
         edge = float(edge) + float(required_feature_edge(state or {}, brim_policy))
