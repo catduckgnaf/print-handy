@@ -108,15 +108,19 @@ _LITERALS = (ast.Tuple, ast.List, ast.Set, ast.Dict, ast.Constant)
 
 
 def _runs_once_or_more(loop):
-    """True when a for loop's body certainly runs: it iterates a non-empty literal. A literal with
-    a starred (``*``) or ``**`` element may expand to nothing (``(*(),)``), so it is not counted."""
+    """True when a for loop's body certainly runs: it iterates a non-empty literal whose every
+    element is itself a constant. Anything else may expand to nothing (``(*(),)``) or raise
+    while it is built (``(1 / 0,)``), so it is not counted."""
     it = loop.iter
-    if isinstance(it, ast.Dict):
-        return bool(it.keys) and all(key is not None for key in it.keys)
     if isinstance(it, ast.Constant):
         return isinstance(it.value, (str, bytes)) and len(it.value) > 0
-    return (isinstance(it, _LITERALS) and bool(it.elts)
-            and not any(isinstance(element, ast.Starred) for element in it.elts))
+    if isinstance(it, ast.Dict):
+        elements = [*it.keys, *it.values]
+    elif isinstance(it, _LITERALS):
+        elements = list(it.elts)
+    else:
+        return False
+    return bool(elements) and all(isinstance(element, ast.Constant) for element in elements)
 
 
 def _breaks(statements):
