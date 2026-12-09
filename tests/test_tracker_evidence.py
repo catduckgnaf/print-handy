@@ -115,7 +115,8 @@ class TrackerEvidenceTests(unittest.TestCase):
 
     def test_definitions_inside_module_level_blocks_that_run_are_found(self):
         # #2059: pytest collects what a module-level for over a non-empty literal, a for or
-        # while else, and an except* handler define. The file is parsed, never imported.
+        # while else, and an except or except* handler whose try can raise define. The
+        # file is parsed, never imported.
         (self.root / "tests" / "test_loops.py").write_text(textwrap.dedent("""\
             raise SystemExit("test code was imported")
             for size in (1,):
@@ -130,18 +131,45 @@ class TrackerEvidenceTests(unittest.TestCase):
                 def test_in_while_else():
                     pass
             try:
-                pass
-            except* ValueError:
+                import optional_dependency_for_this_test
+            except ImportError:
+                def test_in_except():
+                    pass
+            try:
+                import another_optional_dependency
+            except* ImportError:
                 def test_in_except_star():
                     pass
             """), encoding="utf-8")
         body = ("- [x] For. tests/test_loops.py::test_in_for\n"
                 "- [x] For else. tests/test_loops.py::test_in_for_else\n"
                 "- [x] While else. tests/test_loops.py::test_in_while_else\n"
+                "- [x] Except. tests/test_loops.py::test_in_except\n"
                 "- [x] Except star. tests/test_loops.py::test_in_except_star\n")
         lines, counts = self.check(body)
         self.assertEqual([], lines)
-        self.assertEqual(4, counts["cited"])
+        self.assertEqual(5, counts["cited"])
+
+    def test_a_handler_whose_try_cannot_raise_is_not_collectable(self):
+        # #2084 review: try: pass never enters its except or except* handler.
+        (self.root / "tests" / "test_handlers.py").write_text(textwrap.dedent("""\
+            try:
+                pass
+            except* ValueError:
+                def test_in_unreachable_except_star():
+                    pass
+            try:
+                "a docstring-like constant"
+            except ValueError:
+                def test_in_unreachable_except():
+                    pass
+            """), encoding="utf-8")
+        body = ("- [x] Except star. tests/test_handlers.py::test_in_unreachable_except_star\n"
+                "- [x] Except. tests/test_handlers.py::test_in_unreachable_except\n")
+        lines, counts = self.check(body)
+        self.assertEqual(2, len(lines), lines)
+        self.assertIn("cites tests/test_handlers.py::test_in_unreachable_except_star, which", lines[0])
+        self.assertIn("cites tests/test_handlers.py::test_in_unreachable_except, which", lines[1])
 
     def test_definitions_that_may_never_run_are_not_collectable(self):
         # #2084 review: a while body, a for over a name or an empty literal, an if False

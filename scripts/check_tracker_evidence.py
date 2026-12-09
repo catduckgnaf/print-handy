@@ -145,6 +145,16 @@ def _else_runs(loop):
     return not (isinstance(loop, ast.While) and isinstance(loop.test, ast.Constant) and loop.test.value)
 
 
+_TRY_STAR = tuple(getattr(ast, kind) for kind in ("TryStar",) if hasattr(ast, kind))
+
+
+def _may_raise(statements):
+    """False when a try body cannot raise: only pass, a docstring or other bare constants."""
+    return any(not (isinstance(node, ast.Pass)
+                    or (isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)))
+               for node in statements)
+
+
 def _names(statements):
     """Functions and classes a block defines, looking only into blocks that run (see _BLOCKS)."""
     found = {}
@@ -158,8 +168,11 @@ def _names(statements):
             found.update(_names(node.body))
             found.update(_names(getattr(node, "orelse", [])))
             found.update(_names(getattr(node, "finalbody", [])))
-            for handler in getattr(node, "handlers", []):
-                found.update(_names(handler.body))
+            if _may_raise(node.body if isinstance(node, (ast.Try, *_TRY_STAR)) else []):
+                # A handler runs only if its try body can raise: try: import x /
+                # except ImportError counts, try: pass / except ... never runs.
+                for handler in getattr(node, "handlers", []):
+                    found.update(_names(handler.body))
         elif isinstance(node, ast.For):
             if _runs_once_or_more(node):
                 found.update(_names(node.body))
