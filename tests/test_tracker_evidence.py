@@ -115,8 +115,7 @@ class TrackerEvidenceTests(unittest.TestCase):
 
     def test_definitions_inside_module_level_blocks_that_run_are_found(self):
         # #2059: pytest collects what a module-level for over a non-empty literal, a for or
-        # while else, and an except or except* handler whose try can raise define. The
-        # file is parsed, never imported.
+        # while else, and a try body or its finally define. The file is parsed, never imported.
         (self.root / "tests" / "test_loops.py").write_text(textwrap.dedent("""\
             raise SystemExit("test code was imported")
             for size in (1,):
@@ -131,45 +130,53 @@ class TrackerEvidenceTests(unittest.TestCase):
                 def test_in_while_else():
                     pass
             try:
-                import optional_dependency_for_this_test
-            except ImportError:
-                def test_in_except():
+                def test_in_try():
                     pass
-            try:
-                import another_optional_dependency
-            except* ImportError:
-                def test_in_except_star():
+            finally:
+                def test_in_finally():
                     pass
             """), encoding="utf-8")
         body = ("- [x] For. tests/test_loops.py::test_in_for\n"
                 "- [x] For else. tests/test_loops.py::test_in_for_else\n"
                 "- [x] While else. tests/test_loops.py::test_in_while_else\n"
-                "- [x] Except. tests/test_loops.py::test_in_except\n"
-                "- [x] Except star. tests/test_loops.py::test_in_except_star\n")
+                "- [x] Try. tests/test_loops.py::test_in_try\n"
+                "- [x] Finally. tests/test_loops.py::test_in_finally\n")
         lines, counts = self.check(body)
         self.assertEqual([], lines)
         self.assertEqual(5, counts["cited"])
 
-    def test_a_handler_whose_try_cannot_raise_is_not_collectable(self):
-        # #2084 review: try: pass never enters its except or except* handler.
+    def test_tests_in_a_try_handler_or_else_are_not_collectable(self):
+        # #2084 review: whether except, except* or a try's else runs depends on what raises,
+        # which a static scan cannot know: try: pass never enters a handler, try: def
+        # helper() cannot raise either, and an import may or may not fail.
         (self.root / "tests" / "test_handlers.py").write_text(textwrap.dedent("""\
             try:
                 pass
             except* ValueError:
-                def test_in_unreachable_except_star():
+                def test_in_except_star_after_pass():
                     pass
             try:
-                "a docstring-like constant"
+                def helper():
+                    pass
             except ValueError:
-                def test_in_unreachable_except():
+                def test_in_except_after_def():
+                    pass
+            try:
+                import optional_dependency
+            except ImportError:
+                def test_in_except_after_import():
+                    pass
+            else:
+                def test_in_try_else():
                     pass
             """), encoding="utf-8")
-        body = ("- [x] Except star. tests/test_handlers.py::test_in_unreachable_except_star\n"
-                "- [x] Except. tests/test_handlers.py::test_in_unreachable_except\n")
+        names = ("test_in_except_star_after_pass", "test_in_except_after_def",
+                 "test_in_except_after_import", "test_in_try_else")
+        body = "".join(f"- [x] Case. tests/test_handlers.py::{name}\n" for name in names)
         lines, counts = self.check(body)
-        self.assertEqual(2, len(lines), lines)
-        self.assertIn("cites tests/test_handlers.py::test_in_unreachable_except_star, which", lines[0])
-        self.assertIn("cites tests/test_handlers.py::test_in_unreachable_except, which", lines[1])
+        self.assertEqual(len(names), len(lines), lines)
+        for line, name in zip(lines, names, strict=True):
+            self.assertIn(f"cites tests/test_handlers.py::{name}, which", line)
 
     def test_definitions_that_may_never_run_are_not_collectable(self):
         # #2084 review: a while body, a for over a name or an empty literal, an if False

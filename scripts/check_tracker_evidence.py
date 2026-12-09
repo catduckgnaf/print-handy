@@ -95,12 +95,12 @@ def ticked_items(body):
 
 
 # Compound statements whose bodies run when the module or class body runs, so pytest
-# collects what they define: if/try/with bodies, a for body over a non-empty literal,
-# and the else of a for or while that cannot break. A while body, or a for over
-# anything else, may never run (``while False``), and async with/for cannot run at
-# module or class level, so what they define is not counted as collectable (#2059,
-# #2084 review).
-_BLOCKS = tuple(getattr(ast, kind) for kind in ("If", "Try", "TryStar", "With") if hasattr(ast, kind))
+# collects what they define: if/with bodies, a try body and its finally, a for body
+# over a non-empty literal, and the else of a for or while that cannot break. A while
+# body, a for over anything else, a try's except/except*/else branches (they depend on
+# what raises) and async with/for (invalid at module or class level) may never run,
+# so what they define is not counted as collectable (#2059, #2084 review).
+_BLOCKS = tuple(getattr(ast, kind) for kind in ("If", "With") if hasattr(ast, kind))
 _LITERALS = (ast.Tuple, ast.List, ast.Set, ast.Dict, ast.Constant)
 
 
@@ -145,14 +145,7 @@ def _else_runs(loop):
     return not (isinstance(loop, ast.While) and isinstance(loop.test, ast.Constant) and loop.test.value)
 
 
-_TRY_STAR = tuple(getattr(ast, kind) for kind in ("TryStar",) if hasattr(ast, kind))
-
-
-def _may_raise(statements):
-    """False when a try body cannot raise: only pass, a docstring or other bare constants."""
-    return any(not (isinstance(node, ast.Pass)
-                    or (isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)))
-               for node in statements)
+_TRIES = tuple(getattr(ast, kind) for kind in ("Try", "TryStar") if hasattr(ast, kind))
 
 
 def _names(statements):
@@ -164,15 +157,15 @@ def _names(statements):
         elif isinstance(node, ast.If) and isinstance(node.test, ast.Constant):
             # if False / if 0 never runs its body; if True never runs its else.
             found.update(_names(node.body if node.test.value else node.orelse))
+        elif isinstance(node, _TRIES):
+            # A try's body and finally run; its except, except* and else branches run only
+            # depending on whether something raises, which a static scan cannot know, so
+            # what they define is not counted as collectable (#2084 review).
+            found.update(_names(node.body))
+            found.update(_names(node.finalbody))
         elif isinstance(node, _BLOCKS):
             found.update(_names(node.body))
             found.update(_names(getattr(node, "orelse", [])))
-            found.update(_names(getattr(node, "finalbody", [])))
-            if _may_raise(node.body if isinstance(node, (ast.Try, *_TRY_STAR)) else []):
-                # A handler runs only if its try body can raise: try: import x /
-                # except ImportError counts, try: pass / except ... never runs.
-                for handler in getattr(node, "handlers", []):
-                    found.update(_names(handler.body))
         elif isinstance(node, ast.For):
             if _runs_once_or_more(node):
                 found.update(_names(node.body))
