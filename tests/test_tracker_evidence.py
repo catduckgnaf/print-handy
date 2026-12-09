@@ -184,7 +184,7 @@ class TrackerEvidenceTests(unittest.TestCase):
         self.assertEqual(6, len(lines), lines)
         for line, name in zip(lines, ("LoopTests::test_in_while", "test_in_for_name", "test_in_for_empty",
                                       "test_in_if_false", "test_in_for_else_after_break",
-                                      "test_in_while_true_else")):
+                                      "test_in_while_true_else"), strict=True):
             self.assertIn(f"cites tests/test_maybe.py::{name}, which", line)
 
     def test_comments_and_code_fences_are_skipped_and_line_numbers_kept(self):
