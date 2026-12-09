@@ -109,12 +109,21 @@ def _usable_bed(bed) -> bool:
             and _positive_size(bed[0]) and _positive_size(bed[1]))
 
 
+def _finite(number) -> bool:
+    """math.isfinite, except that an int too large for a float (10**1000) is not finite
+    instead of raising OverflowError."""
+    try:
+        return math.isfinite(number)
+    except OverflowError:
+        return False
+
+
 def _positive_size(value) -> bool:
     if isinstance(value, bool):
         return False
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return False
     return math.isfinite(number) and number > 0
 
@@ -351,7 +360,7 @@ def _usable_scale(scale):
     """A scale is a finite number above zero; a missing, zero or text scale
     would otherwise pass as "uniform" when every plate shares it."""
     return (isinstance(scale, (int, float)) and not isinstance(scale, bool)
-            and math.isfinite(scale) and scale > 0)
+            and _finite(scale) and scale > 0)
 
 
 def _refusal(plates, printers, source_kind):
@@ -570,7 +579,7 @@ def _tool_key(tool):
 def _seconds(row):
     # NaN or infinity would make every load comparison meaningless, so it counts as no estimate.
     value = row.get("estimated_seconds")
-    if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and _finite(value):
         return float(value)
     return 0.0
 

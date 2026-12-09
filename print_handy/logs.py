@@ -74,13 +74,22 @@ def add_secret_env_names(names) -> None:
     _roster_secret_envs.update(name for name in names if name)
 
 
+def secret_env_values() -> list[str]:
+    """The environment values ``redact`` hides. The length floor only guards the
+    suffix guess, which can catch a short non-secret like DEBUG_KEY=1; a name the
+    roster registered is a secret by declaration, so its value is hidden however
+    short it is (#2077)."""
+    return [value for name, value in os.environ.items()
+            if value and (name in _roster_secret_envs
+                          or (len(value) >= 8 and name.upper().endswith(_SECRET_ENV_SUFFIXES)))]
+
+
 def redact(text: str) -> str:
     """Hide credentials in a string. Safe to call on any text; unmatched text is returned unchanged."""
     if not text:
         return text
-    for name, value in os.environ.items():
-        if len(value) >= 8 and (name.upper().endswith(_SECRET_ENV_SUFFIXES) or name in _roster_secret_envs):
-            text = text.replace(value, REDACTED)
+    for value in secret_env_values():
+        text = text.replace(value, REDACTED)
     for pattern, replacement in _PATTERNS:
         text = pattern.sub(replacement, text)
     return text

@@ -287,35 +287,54 @@ def test_a_dashboard_with_more_hung_reads_than_eight_waits_one_timeout():
             assert card["name"] == card["id"].upper()
 
 
-def test_reads_past_the_ceiling_share_one_timeout(monkeypatch):
-    # A batch larger than the thread ceiling: the first two reads start
-    # at once and are waited for in full; the rest only get what is left
-    # of the queued-read wait, so the batch costs one timeout, not three.
+def test_reads_past_the_ceiling_keep_their_results(monkeypatch):
+    # #2074: a batch larger than the thread ceiling. The first two reads
+    # hang and hold both threads; the rest queue behind them. A queued
+    # read is waited for like any other, so the healthy ones still report
+    # and none reads as a timeout just for having waited its turn, even
+    # where an old shared deadline would have run out long before.
     monkeypatch.setattr(status, "_READ_WORKERS", 2)
-    monkeypatch.setattr(status, "_QUEUED_READ_WAIT_S", TIMEOUT_S, raising=False)
+    monkeypatch.setattr(status, "_QUEUED_READ_WAIT_S", 0.01, raising=False)
     never = threading.Event()
-    ran = []
 
-    def call(name, *, hangs=True, fails=False):
+    def call(name, *, hangs=False, fails=False):
         def read():
-            ran.append(name)
-            if hangs:
-                never.wait(TIMEOUT_S)
+            # A healthy read still takes a moment to answer.
+            never.wait(TIMEOUT_S if hangs else 0.1)
             if fails:
                 raise ConnectionError(f"{name} refused")
             return name
         return read
 
-    started = time.monotonic()
-    outcomes = status.read_each([call("a"), call("b", fails=True), call("c"), call("d"),
-                                 call("e", hangs=False)])
-    elapsed = time.monotonic() - started
-    assert elapsed < 1.5 * TIMEOUT_S, elapsed
+    outcomes = status.read_each([call("a", hangs=True), call("b", hangs=True, fails=True),
+                                 call("c"), call("d", fails=True), call("e")])
+    assert len(outcomes) == 5
     assert outcomes[0] == ("a", None)
     assert outcomes[1][0] is None and isinstance(outcomes[1][1], ConnectionError)
-    # c and d started late and were still hung; e never got a thread.
-    for value, exc in outcomes[2:]:
-        assert value is None and isinstance(exc, TimeoutError)
-    assert len(outcomes) == 5
-    never.wait(0.1)
-    assert "e" not in ran
+    assert outcomes[2] == ("c", None)
+    assert outcomes[3][0] is None and isinstance(outcomes[3][1], ConnectionError)
+    assert outcomes[4] == ("e", None)
+
+
+def test_a_25_printer_dashboard_of_hung_reads_waits_one_timeout():
+    # #2074: 25 printers with every read hung: 75 reads, past the 64
+    # threads a batch once allowed. They all start at once, so the batch
+    # costs one timeout, not a second wave for the reads that queued, and
+    # every read's own answer comes back.
+    never = threading.Event()
+
+    def call(n):
+        def read():
+            never.wait(TIMEOUT_S)
+            return n
+        return read
+
+    started = time.monotonic()
+    outcomes = status.read_each([call(n) for n in range(75)])
+    elapsed = time.monotonic() - started
+    # A second wave would cost at least 2 * TIMEOUT_S; the margin below that absorbs
+    # starting 75 threads on a slow CI runner (1.14 s was seen against 1.125 s).
+    assert elapsed < 1.9 * TIMEOUT_S, elapsed
+    assert outcomes == [(n, None) for n in range(75)]
+
+
