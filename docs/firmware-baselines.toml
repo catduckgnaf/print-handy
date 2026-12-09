@@ -127,8 +127,8 @@ basis = "8.0.3 (2026-12-02) audited against the PrusaLink contracts (#1982): sec
 name = "QIDI Q1 Pro"
 repo = "QIDITECH/QIDI_Q1_Pro"
 feed = "releases"
-baseline = "6.1.1"
-basis = "Q1_PRO_V6.1.1 (2026-11-18, commit 61836007215a8b4f71418ac62059bc81c1f40b93) audited under #1906 (PR #1923) against the upstream release page and version README; QIDI documents configuration replacement and recalibration, disallows Fluidd filament management, and directs BOX settings to QIDI Studio. Print Handy refuses Fluidd-side screen and lane_data writes for this model; hardware behavior remains unverified."
+baseline = "6.1.3"
+basis = "Q1_PRO_V6.1.3 (2026-12-03, commit b4b417116f6c44d1d1c0a4ef3f3f9a7cdb5dbdaf) audited under #2068 against the upstream release page, the version README and the compare from Q1_PRO_V6.1.1 (README-only); the release adds only IoT connectivity optimization and repeats 6.1.1's configuration replacement, recalibration, Fluidd filament management prohibition and QIDI Studio BOX settings. No Print Handy contract changes; Fluidd-side screen and lane_data writes stay refused for this model; hardware behavior remains unverified."
 
 [[firmware]]
 name = "QIDI X-Plus 3"
@@ -141,8 +141,8 @@ basis = "Plus3_V4.2.15 (2024-10-17) was the newest X-Plus 3 release when QIDI su
 name = "QIDI X-Plus 4"
 repo = "QIDITECH/QIDI_PLUS4"
 feed = "releases"
-baseline = "2.1.1"
-basis = "Plus4_v2.1.1 (2026-11-18, commit ec595fc903540564be757bcafa745cd5c4a52cd0) audited under #1906 (PR #1923) against the upstream release page and version README; QIDI documents configuration replacement and recalibration, disallows Fluidd filament management, directs BOX settings to QIDI Studio, and adds support for new BOX firmware. Print Handy refuses Fluidd-side screen and lane_data writes for this model; hardware behavior remains unverified."
+baseline = "2.1.3"
+basis = "Plus4_v2.1.3 (2026-12-03, commit c4398bedad11e85ddfaf197e25a2c7154315d498) audited under #2069 against the upstream release page, the version README and the compare from Plus4_v2.1.1 (README-only); the release adds only IoT connectivity optimization and repeats 2.1.1's configuration replacement, recalibration, Fluidd filament management prohibition and QIDI Studio BOX settings. No Print Handy contract changes; Fluidd-side screen and lane_data writes stay refused for this model; hardware behavior remains unverified."
 
 [[firmware]]
 name = "QIDI X-Max 3"
