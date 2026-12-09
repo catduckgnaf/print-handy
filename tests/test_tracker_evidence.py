@@ -236,18 +236,24 @@ class TrackerEvidenceTests(unittest.TestCase):
             else:
                 def test_in_while_true_else():
                     pass
+            while (1,):
+                pass
+            else:
+                def test_in_while_tuple_else():
+                    pass
+            while SIZES:
+                pass
+            else:
+                def test_in_while_name_else():
+                    pass
             """), encoding="utf-8")
-        body = ("- [x] While. tests/test_maybe.py::LoopTests::test_in_while\n"
-                "- [x] For name. tests/test_maybe.py::test_in_for_name\n"
-                "- [x] For empty. tests/test_maybe.py::test_in_for_empty\n"
-                "- [x] If false. tests/test_maybe.py::test_in_if_false\n"
-                "- [x] For else after break. tests/test_maybe.py::test_in_for_else_after_break\n"
-                "- [x] While true else. tests/test_maybe.py::test_in_while_true_else\n")
+        names = ("LoopTests::test_in_while", "test_in_for_name", "test_in_for_empty", "test_in_if_false",
+                 "test_in_for_else_after_break", "test_in_while_true_else", "test_in_while_tuple_else",
+                 "test_in_while_name_else")
+        body = "".join(f"- [x] Case. tests/test_maybe.py::{name}\n" for name in names)
         lines, counts = self.check(body)
-        self.assertEqual(6, len(lines), lines)
-        for line, name in zip(lines, ("LoopTests::test_in_while", "test_in_for_name", "test_in_for_empty",
-                                      "test_in_if_false", "test_in_for_else_after_break",
-                                      "test_in_while_true_else"), strict=True):
+        self.assertEqual(len(names), len(lines), lines)
+        for line, name in zip(lines, names, strict=True):
             self.assertIn(f"cites tests/test_maybe.py::{name}, which", line)
 
     def test_comments_and_code_fences_are_skipped_and_line_numbers_kept(self):

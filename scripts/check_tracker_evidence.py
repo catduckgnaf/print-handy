@@ -97,9 +97,10 @@ def ticked_items(body):
 # Compound statements whose bodies certainly run when the module or class body runs,
 # so pytest collects what they define: a with body, a try body and its finally, the
 # branch an if on a literal constant takes, a for body over a non-empty literal, and
-# the else of a for or while that cannot break. Anything that may not run is not
-# counted as collectable: either branch of an if on any other condition (``if 1 == 2``,
-# ``if sys.platform == ...``), a while body, a for over anything else, a try's
+# the else of a for that cannot break or of a while on a falsy literal (while False).
+# Anything that may not run is not counted as collectable: either branch of an if on
+# any other condition (``if 1 == 2``, ``if sys.platform == ...``), a while body or any
+# other while's else (``while (1,)``), a for over anything else, a try's
 # except/except*/else branches (they depend on what raises), and async with/for
 # (invalid at module or class level) (#2059, #2084 review).
 _BLOCKS = (ast.With,)
@@ -140,11 +141,12 @@ def _breaks(statements):
 
 
 def _else_runs(loop):
-    """A loop's else runs only when the loop ends without break; a while whose condition is a
-    truthy constant never ends that way."""
-    if _breaks(loop.body):
-        return False
-    return not (isinstance(loop, ast.While) and isinstance(loop.test, ast.Constant) and loop.test.value)
+    """A loop's else runs only when the loop ends without break. A for that cannot break always
+    gets there; a while is only known to when its condition is a falsy literal constant
+    (while False / while 0), since any other condition may never turn false (while (1,))."""
+    if isinstance(loop, ast.While):
+        return isinstance(loop.test, ast.Constant) and not loop.test.value
+    return not _breaks(loop.body)
 
 
 _TRIES = tuple(getattr(ast, kind) for kind in ("Try", "TryStar") if hasattr(ast, kind))
