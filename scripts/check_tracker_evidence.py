@@ -15,8 +15,14 @@ cited test name that the file does not define. Names are looked up with
 same file); test code is never imported or run. A bare file path with no test
 name is not a citation, but a missing file is still reported.
 
-What it cannot check: whether the cited test goes through the production
-entry point, or whether it proves the item at all. That stays review work.
+A definition counts only where it certainly runs when the module or class body
+does; one behind a branch that may be skipped (an ``if`` on a non-constant, a
+loop that may not iterate, an ``except`` handler) is reported as not defined.
+
+What it cannot check: whether the module imports at all (any statement that
+raises at import stops pytest collecting the whole file, which only running it
+shows; CI does), whether the cited test goes through the production entry
+point, or whether it proves the item at all. That stays review work.
 
     gh issue view 1771 --json body > issue.json
     check_tracker_evidence.py --metadata issue.json   # JSON {body}, as gh prints it
