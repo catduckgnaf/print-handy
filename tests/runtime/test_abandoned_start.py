@@ -268,10 +268,43 @@ def test_an_abandoned_start_releases_its_launch_lease_for_the_next_print(monkeyp
     monkeypatch.setattr(mel, "log", lambda line: None); monkeypatch.setattr(mel, "warn", lambda line: None)
     from print_handy import listeners
     monkeypatch.setattr(listeners, "instance_printer_id", lambda: key)
+    monkeypatch.setattr(mel.settings, "default_printer_id", lambda: key)
     asyncio.run(listener.poll_abandoned_starts())
     assert launch_state.pending(key) == []
     launch_state.acquire(key, job_json="/archive/b/JOB.json", gcode_sha256="b" * 64,
                          remote="Next.gcode").release()
+
+
+def test_only_the_owning_listener_can_abandon_a_discord_start(monkeypatch, tmp_path):
+    from print_handy import listeners
+    from print_handy.runtime import start_claims
+
+    claims = tmp_path / "claims.json"
+    now = time.time()
+    claims.write_text(json.dumps({FILE: now - 125, start_claims.PRINTERS_KEY: {FILE: "flashforge-ad5x"}}))
+    monkeypatch.setattr(mel, "START_CLAIMS", claims)
+    monkeypatch.setattr(mel, "START_CLAIM_TTL_S", 600)
+    printer = "snapmaker-u1"
+    monkeypatch.setattr(listeners, "instance_printer_id", lambda: printer)
+    announced = []
+    monkeypatch.setattr(mel, "announce_start_abandoned", announced.append)
+    monkeypatch.setattr(mel.Listener, "_release_abandoned_lease", lambda *_: None)
+    monkeypatch.setattr(mel.print_control, "_call", lambda path: {"result": {"status": {
+        "print_stats": {"state": "standby", "filename": ""},
+        "extruder": {"target": 0.0}, "heater_bed": {"target": 0.0}}}})
+
+    def poll():
+        listener = mel.Listener()
+        listener.abandoned_watch.observe(FILE, "standby", 0.0, 0.0, now=now - 120, claimed_at=now - 125)
+        asyncio.run(listener.poll_abandoned_starts())
+
+    poll()
+    assert announced == []
+    assert json.loads(claims.read_text())[FILE] == now - 125
+    printer = "flashforge-ad5x"
+    poll()
+    assert announced == [FILE]
+    assert FILE not in json.loads(claims.read_text())
 
 
 def test_release_abandoned_touches_only_that_files_sent_lease():

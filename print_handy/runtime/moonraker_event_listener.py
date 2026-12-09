@@ -4186,7 +4186,16 @@ class Listener:
         Fail-soft like the polls beside it: an unreadable printer changes
         nothing.
         """
-        claims = claimed_start_filenames()
+        from .. import listeners as _listeners
+
+        default_id = settings.default_printer_id()
+        printer_id = _listeners.instance_printer_id() or default_id
+
+        def owns_claim(filename):
+            owner = start_claims.claim_printer(filename, path=START_CLAIMS)
+            return (owner or default_id) == printer_id
+
+        claims = [filename for filename in claimed_start_filenames() if owns_claim(filename)]
         self.abandoned_watch.retain(claims)
         for filename in claims:
             try:
@@ -4203,6 +4212,9 @@ class Listener:
             def target(name):
                 value = (status.get(name) or {}).get("target")
                 return float(value) if isinstance(value, (int, float)) else None
+            if not owns_claim(filename):
+                self.abandoned_watch.retire(filename)
+                continue  # ownership may have changed while awaiting printer status
             if self.abandoned_watch.observe(filename, stats.get("state"),
                                             target("extruder"), target("heater_bed"),
                                             claimed_at=start_claim_time(filename)):
