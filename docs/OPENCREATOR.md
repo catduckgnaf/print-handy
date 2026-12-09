@@ -35,10 +35,11 @@ not successful print or calibration execution. Nothing here is hardware
 verified as a complete workflow yet. Treat these profiles as source-backed,
 offline-tested contracts; a hardware pass remains tracked by #1490.
 
-## Public alpha: upstream's own warning
+## Public beta: upstream's own warning
 
-OpenCreator calls itself public alpha and development software on its
-home page, its firmware page and its install page. Its own words: do
+OpenCreator calls itself development software on its home page, its
+firmware page and its install page: public alpha until 0.1.0, public
+beta since. Its own words: do
 not treat any full custom firmware from the project as complete, and
 outside reviews or videos may be out of date or not working. The first
 public release (0.0.1) was 2026-10-16 and releases have landed near
