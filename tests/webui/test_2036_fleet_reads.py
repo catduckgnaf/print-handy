@@ -332,7 +332,9 @@ def test_a_25_printer_dashboard_of_hung_reads_waits_one_timeout():
     started = time.monotonic()
     outcomes = status.read_each([call(n) for n in range(75)])
     elapsed = time.monotonic() - started
-    assert elapsed < 1.5 * TIMEOUT_S, elapsed
+    # A second wave would cost at least 2 * TIMEOUT_S; the margin below that absorbs
+    # starting 75 threads on a slow CI runner (1.14 s was seen against 1.125 s).
+    assert elapsed < 1.9 * TIMEOUT_S, elapsed
     assert outcomes == [(n, None) for n in range(75)]
 
 
