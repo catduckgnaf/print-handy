@@ -323,3 +323,36 @@ def test_release_abandoned_touches_only_that_files_sent_lease():
     if released is None:  # FILE is plain gcode: the printer reports it bare or under gcodes/
         released = launch_state.release_abandoned(key, "gcodes/" + FILE)
     assert released["reconciled"] == "not_started" and launch_state.pending(key) == []
+
+
+def test_an_idle_sibling_never_abandons_a_claim_with_no_recorded_printer(monkeypatch, tmp_path):
+    """An unnamed claim is the default printer's (#2082, #2083): a secondary listener
+    reading an idle, cold printer leaves it and its start card alone."""
+    from print_handy import listeners
+
+    claims = tmp_path / "claims.json"
+    now = time.time()
+    claims.write_text(json.dumps({FILE: now - 125}))
+    monkeypatch.setattr(mel, "START_CLAIMS", claims)
+    monkeypatch.setattr(mel, "START_CLAIM_TTL_S", 600)
+    monkeypatch.setattr(mel.settings, "default_printer_id", lambda: "flashforge-ad5x")
+    printer = "snapmaker-u1"
+    monkeypatch.setattr(listeners, "instance_printer_id", lambda: printer)
+    announced = []
+    monkeypatch.setattr(mel, "announce_start_abandoned", announced.append)
+    monkeypatch.setattr(mel.Listener, "_release_abandoned_lease", lambda *_: None)
+    monkeypatch.setattr(mel.print_control, "_call", lambda path: {"result": {"status": {
+        "print_stats": {"state": "standby", "filename": ""},
+        "extruder": {"target": 0.0}, "heater_bed": {"target": 0.0}}}})
+
+    def poll():
+        listener = mel.Listener()
+        listener.abandoned_watch.observe(FILE, "standby", 0.0, 0.0, now=now - 120, claimed_at=now - 125)
+        asyncio.run(listener.poll_abandoned_starts())
+
+    poll()
+    assert announced == []
+    assert json.loads(claims.read_text())[FILE] == now - 125
+    printer = "flashforge-ad5x"
+    poll()
+    assert announced == [FILE]

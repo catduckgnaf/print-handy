@@ -689,11 +689,22 @@ def _record_start_with_context(gcode_path, moonraker_name=None, started_at=None,
         ctx['watch_risk'] = why
     ctx["record_path"]=print_records.write_start_record(ctx)
     record_path=ctx["record_path"]
-    try: side=json.loads(CONTEXT.read_text())
-    except (OSError, ValueError): side={}
-    if not isinstance(side.get("jobs"),dict): side={"jobs":{}}
-    side["jobs"][key]={**side["jobs"].get(key,{}),**ctx}
-    tmp=CONTEXT.with_suffix(".tmp"); tmp.write_text(json.dumps(side,indent=2)+"\n"); os.replace(tmp,CONTEXT)
+    pid=_recorded_printer_id(job)
+    from ..runtime import state_file
+    # Every printer's start merges into this one file: the read, merge and write hold the
+    # shared state-file lock so a concurrent start cannot drop this entry or another's.
+    with state_file.locked(CONTEXT):
+        try: side=json.loads(CONTEXT.read_text())
+        except (OSError, ValueError): side={}
+        if not isinstance(side.get("jobs"),dict): side={"jobs":{}}
+        jobs=side["jobs"]
+        if pid:
+            # Two printers can start one remote name (#2036): a job that names its printer keeps
+            # its context under that printer; the "jobs" map stays for jobs that name none.
+            by_printer=side["printers"]=side["printers"] if isinstance(side.get("printers"),dict) else {}
+            jobs=by_printer[str(pid)]=by_printer[str(pid)] if isinstance(by_printer.get(str(pid)),dict) else {}
+        jobs[key]={**jobs.get(key,{}),**ctx}
+        state_file.write_atomic(CONTEXT, side)
     print(f"PRINT RECORD: {ctx['record_path']}")
     return record_path
 
@@ -713,7 +724,8 @@ INTAKE_RECEIPTS = Path(os.environ.get("PRINT_HANDY_INTAKE_RECEIPTS", settings.st
 
 
 def _write_claims(claims):
-    tmp = START_CLAIMS.with_suffix(".tmp"); tmp.write_text(json.dumps(claims)); os.replace(tmp, START_CLAIMS)
+    from ..runtime import state_file
+    state_file.write_atomic(START_CLAIMS, claims, indent=None)
 
 
 def _read_claims():
@@ -722,27 +734,48 @@ def _read_claims():
     return claims if isinstance(claims, dict) else {}
 
 
+def _claims_locked():
+    """The shared state-file lock every claim writer holds over its read, change and write.
+
+    Two printers' starts and the listeners' releases all rewrite this one file; without it
+    one writer's stale copy drops another printer's claim (#2036). Readers need no lock:
+    the file is replaced atomically."""
+    from ..runtime import state_file
+    return state_file.locked(START_CLAIMS)
+
+
 def claim_start_announcement(remote, now=None, printer_id=None):
-    from ..runtime.start_claims import PRINTERS_KEY
+    from ..runtime.start_claims import BY_PRINTER_KEY, claim_entries
     now = time.time() if now is None else now
-    raw = _read_claims()
-    claims = {k: v for k, v in raw.items()
-              if isinstance(v, (int, float)) and now - v < START_CLAIM_TTL_S}
-    old = raw.get(PRINTERS_KEY)
-    printers = {k: p for k, p in old.items() if k in claims and k != remote} if isinstance(old, dict) else {}
-    claims[remote] = now
-    if printer_id:
-        printers[remote] = str(printer_id)
-    if printers:
-        claims[PRINTERS_KEY] = printers
-    _write_claims(claims)
+    with _claims_locked():
+        claims, named = {}, {}
+        # A named printer's claim lives under its own id (#2036), so two printers that start
+        # the same remote name each keep theirs; old-shape named claims move there on this write.
+        for owner, key, ts in claim_entries(_read_claims()):
+            if now - ts < START_CLAIM_TTL_S:
+                (named.setdefault(owner, {}) if owner else claims)[key] = ts
+        (named.setdefault(str(printer_id), {}) if printer_id else claims)[remote] = now
+        if named:
+            claims[BY_PRINTER_KEY] = named
+        _write_claims(claims)
 
 
-def release_start_announcement(remote):
-    claims = _read_claims()
-    if claims.pop(remote, None) is not None:
-        try: _write_claims(claims)
-        except OSError: logger.warning("could not persist launch claims", exc_info=True)
+def release_start_announcement(remote, printer_id=None):
+    """Free this start's claim: with a printer_id, that printer's (or an unnamed one), never a sibling's."""
+    from ..runtime.start_claims import without_claim
+    try:
+        with _claims_locked():
+            claims = _read_claims()
+            kept = without_claim(claims, remote, printer_id, match=lambda name, key: key == name)
+            if kept != claims:
+                _write_claims(kept)
+    except OSError:
+        logger.warning("could not persist launch claims", exc_info=True)
+
+
+def _release_claim(lease, remote):
+    """Free the start claim this launch took, for the printer its lease holds."""
+    release_start_announcement(remote, printer_id=getattr(lease, "printer", None))
 
 
 Z_OFFSET_NOTICE = ("Z offset: no explicit START_PRINT Z_OFFSET; effective offset depends on the "
@@ -1325,7 +1358,7 @@ def _settle_lost_start(lease, st, remote, exc, *, base, heaters_were_off, first_
     if rejection is not None:
         if quiet:
             lease.release()  # the printer refused it and shows no sign of work: nothing started
-            release_start_announcement(remote)
+            _release_claim(lease, remote)
             return None, rejection
         lease.uncertain(f'start request rejected ({rejection}) but the printer shows activity: {exc!r}')
     out = {**base, **verdict}
@@ -1333,7 +1366,7 @@ def _settle_lost_start(lease, st, remote, exc, *, base, heaters_were_off, first_
         lease.uncertain(out['message'])
         # Nobody has announced this start, so let the listener post the "Print started" card
         # when print_stats reaches this file.
-        release_start_announcement(remote)
+        _release_claim(lease, remote)
     return out, rejection
 
 
@@ -1475,7 +1508,7 @@ def _uncertain_after_submission(lease, remote, exc, *, method, phase=start_truth
         lease.uncertain(f'readback after the start request failed: {reason}')
     except Exception as lease_exc:
         logger.warning('could not mark the lease uncertain: %s', lease_exc)
-    release_start_announcement(remote)
+    _release_claim(lease, remote)
     message = f'the start was sent, but reading the printer back failed ({reason}); do not resubmit'
     out = {**(extra or {}), 'started': False, 'accepted': False, 'file': remote, 'method': method,
            **start_truth.uncertain_fields(phase), 'message': message}
@@ -1490,7 +1523,7 @@ def _submission_failed(lease, remote, label, exc):
     """Upload or start raised for a transport whose client collapses both into one step: uncertain,
     claim released, outcome line printed, never resubmitted. Raises."""
     lease.uncertain(f"{label} submission did not complete: {exc!r}")
-    release_start_announcement(remote)
+    _release_claim(lease, remote)
     _emit_start_outcome({'started': False, 'accepted': False, 'file': remote, **start_truth.uncertain_fields(),
                          'message': f'{label} submission did not complete; do not resubmit'})
     if isinstance(exc, RuntimeError):
@@ -1577,7 +1610,7 @@ def _settle_polled_start(lease, poll, remote, *, method, uncertain_detail=None, 
             f"submitted, awaiting confirmation; printer reported state {poll.live.get('state') or 'unknown'}, "
             f"file {poll.live.get('filename') or 'none'!r} on the last of {poll.snapshots} snapshot(s) "
             f"over {poll.window_s:g}s"))
-        release_start_announcement(remote)
+        _release_claim(lease, remote)
     return {"started": poll.confirmed, "accepted": True, "file": remote, "method": method, "phase": phase,
             "outcome": outcome, "live": poll.live, "message": message, **extra}
 
@@ -2004,7 +2037,7 @@ def print_mapped_native(g, st, mesh, mapping, job, job_path, wait_s, reprint):
         receipt_error = None
     if receipt_error is not None:
         lease.release()
-        release_start_announcement(remote)
+        _release_claim(lease, remote)
         _write_checkpoint(checkpoint, {**checkpoint_data, 'phase': 'rejected', 'rejection': receipt_error})
         recorder.finish('refused', rejection=receipt_error)
         raise SystemExit(_rejected_start_message(receipt_error))
@@ -2082,7 +2115,7 @@ def _confirm_mapped_start(st, g, lease, remote, wait_s, out, checkpoint, job_pat
         # settles (no history entry, no print) and that refuses every later start.
         reason = 'it heated for this job, then went back to standby without printing; check the IFS slot and HelixScreen'
         lease.release()
-        release_start_announcement(remote)
+        _release_claim(lease, remote)
         _write_checkpoint(checkpoint, {**out, 'phase': 'abandoned', 'rejection': reason})
         recorder.finish('abandoned', phase='abandoned', moonraker_state=state)
         raise SystemExit(_rejected_start_message(reason))
@@ -2105,7 +2138,7 @@ def _confirm_mapped_start(st, g, lease, remote, wait_s, out, checkpoint, job_pat
         lease.uncertain(out['message'])
     else:
         lease.uncertain(out['message'])  # reconciled when the printer reports this file
-        release_start_announcement(remote)  # unannounced: the listener posts the start card
+        _release_claim(lease, remote)  # unannounced: the listener posts the start card
     _emit_mapped_outcome(out)
     recorder.finish(out.get('outcome') or 'unknown', phase=out.get('phase'),
                     moonraker_state=out.get('moonraker_state'), message=out.get('message'))
@@ -2391,7 +2424,7 @@ def _abandon_leased_upload(lease, remote, on_abandon=None):
     not_submitted). The caller re-raises.
     """
     lease.release()  # nothing was sent to start
-    release_start_announcement(remote)  # the claim was taken in the block above
+    _release_claim(lease, remote)  # the claim was taken in the block above
     if on_abandon is not None:
         on_abandon()
 
@@ -3017,12 +3050,12 @@ def _confirm_generic_start(st, remote, wait_s, lease, *, baseline):
         lease.release()  # accepted; the busy printer now refuses another start
         return start_truth.generic_fields(truth, file=remote, method="print/start"), readback, state
     if truth.verdict == start_truth.NOT_STARTED:
-        release_start_announcement(remote)
+        _release_claim(lease, remote)
         lease.release()  # the printer reports this file's start failed
         raise SystemExit("The printer did not start the print, and it was not retried. "
                          "Check the printer screen before trying again." + _detail_tail(readback.message))
     lease.uncertain("submitted, awaiting confirmation")  # reconciled when the printer reports this file
-    release_start_announcement(remote)
+    _release_claim(lease, remote)
     return start_truth.generic_fields(truth, file=remote, method="print/start"), readback, state
 
 

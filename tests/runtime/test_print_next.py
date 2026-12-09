@@ -760,7 +760,7 @@ def test_hook_warming_start_registers_message_for_listener_edit(tmp_path):
             S(source=src, text='/print-next ghost', internal=False), gateway))
     assert result['action'] == 'skip'
     # The originating channel rides along so the warmup edit lands there (2.2.5 review, P2-11).
-    assert recorded == [('plate_2.gcode', 'msg-42', {'chat_id': 'c', 'thread_id': None})]
+    assert recorded == [('plate_2.gcode', 'msg-42', {'chat_id': 'c', 'thread_id': None, 'printer_id': None})]
     assert any(m['content'].startswith('Print started') for m in adapter.sent)
 def _routed_adapter_with(monkeypatch, connection, phase, native=False):
     """Route live_idle_check(printer_id) through a fake roster adapter.

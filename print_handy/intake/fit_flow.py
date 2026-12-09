@@ -676,25 +676,27 @@ def _fit_state(state, job):
     so without the model they would apply the default printer's bed exclusion
     area to another printer's job (#1195), and without the build volume they
     fall back to the default printer's bed (``state.get('bed_mm', BED)``): a
-    Snapmaker U1 job was fit-checked on the AD5X's 220 mm bed. A job with no
-    printer id, or the default printer's id, gets the state's own geometry. An
-    id the roster does not know raises (settings.by_id), so the probe fails by
-    name instead of guessing.
+    Snapmaker U1 job was fit-checked on the AD5X's 220 mm bed. A job without a
+    printer id retains the legacy state; every named printer gets geometry from
+    its own validated configuration, including the default printer. An unknown
+    id raises (settings.by_id), so the probe fails by name instead of guessing.
     """
     printer_id = job.get('printer_id')
     if not printer_id:
         return state
     fit = {**state, 'printer_model': settings.by_id(printer_id)['model']}
-    if printer_id != settings.default_printer_id():
-        volume = settings.view_for(printer_id)['printer']
-        fit['bed_mm'] = [float(v) for v in volume['bed_mm'][:2]]
-        # Settings validation requires a positive height for every printer
-        # (settings._positive), so the view always has one. Read it
-        # unconditionally: a missing or empty height fails by name here
-        # instead of letting the probe fall back to the default printer's
-        # height (copied state or MAX_HEIGHT_MM).
-        height = volume.get('max_print_height_mm')
-        if height is None:
-            raise settings.SettingsError(f'printer {printer_id!r} has no max_print_height_mm')
-        fit['max_print_height_mm'] = float(height)
+    view = settings.view_for(printer_id)
+    volume = view['printer']
+    fit['bed_mm'] = [float(v) for v in volume['bed_mm'][:2]]
+    # Do not inherit a stale height from the hardware record or process default.
+    height = volume.get('max_print_height_mm')
+    if height is None:
+        raise settings.SettingsError(f'printer {printer_id!r} has no max_print_height_mm')
+    fit['max_print_height_mm'] = float(height)
+    layout = view.get('layout')
+    if isinstance(layout, dict):
+        if layout.get('single_copy_edge_mm') is not None:
+            fit['single_copy_edge_mm'] = float(layout['single_copy_edge_mm'])
+        if layout.get('merge_edge_margin_mm') is not None:
+            fit['merge_edge_margin_mm'] = float(layout['merge_edge_margin_mm'])
     return fit

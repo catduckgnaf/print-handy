@@ -199,14 +199,38 @@ def test_every_printer_view_carries_its_own_height():
         assert height is not None and float(height) > 0, key
 
 
+def test_default_printer_fit_uses_config_not_stale_hardware(monkeypatch):
+    from print_handy.intake import fit_flow
+    monkeypatch.setattr(fit_flow.settings, 'by_id', lambda printer_id, data=None: {
+        'id': printer_id, 'model': 'fixture'})
+    monkeypatch.setattr(fit_flow.settings, 'default_printer_id', lambda data=None: 'first')
+    monkeypatch.setattr(fit_flow.settings, 'view_for', lambda printer_id, data=None: {
+        'printer': {'bed_mm': [260, 190], 'max_print_height_mm': 175}})
+    hardware = {'bed_mm': [220, 220], 'max_print_height_mm': 220,
+                'filament_slots': {'1': {'material': 'PLA'}}}
+    state = fit_flow._fit_state(hardware, {'printer_id': 'first'})
+    assert state['bed_mm'] == [260, 190]
+    assert state['max_print_height_mm'] == 175
+    assert state['filament_slots'] == hardware['filament_slots']
+    assert hardware['bed_mm'] == [220, 220]
+
+
 def test_intake_fit_state_keeps_the_default_printers_own_geometry(monkeypatch):
     from print_handy.core import prepared_intake as pi
     from print_handy.intake import fit_flow as intake_fit_flow
     monkeypatch.setattr(pi.settings, 'by_id', lambda printer_id, data=None: {'id': printer_id, 'model': 'ad5x'})
     monkeypatch.setattr(pi.settings, 'default_printer_id', lambda data=None: 'first')
-    monkeypatch.setattr(pi.settings, 'view_for', lambda *a, **k: pytest.fail('the default printer needs no view'))
+    monkeypatch.setattr(pi.settings, 'view_for', lambda *a, **k: {
+        'printer': {'bed_mm': [220, 220], 'max_print_height_mm': 220}})
     state = {'bed_mm': [220, 220]}
-    assert intake_fit_flow._fit_state(state, {'printer_id': 'first'}) == {'bed_mm': [220, 220], 'printer_model': 'ad5x'}
+    assert intake_fit_flow._fit_state(state, {'printer_id': 'first'}) == {
+        'bed_mm': [220, 220], 'max_print_height_mm': 220, 'printer_model': 'ad5x'}
+
+
+def test_split_planner_unknown_job_model_does_not_drop_exclusions():
+    from print_handy.core import split_fit
+    with pytest.raises(RuntimeError, match='cannot resolve.*exclusion'):
+        split_fit._declared_exclusions({'printer_model': 'unknown-fixture-model'})
 
 
 def test_split_planner_reads_the_job_printers_exclusions(monkeypatch):
@@ -220,6 +244,23 @@ def test_split_planner_reads_the_job_printers_exclusions(monkeypatch):
     assert split_fit._declared_exclusions({}) == []  # the default printer declares none
     _two_models(monkeypatch, a1_mini_like, ())
     assert split_fit._declared_exclusions({'printer_model': 'other-fixture'}) == []
+
+
+def test_intake_split_planner_receives_xy_and_height():
+    import ast
+    import inspect
+    from print_handy.core import prepared_intake as pi
+
+    tree = ast.parse(inspect.getsource(pi))
+    calls = [node for node in ast.walk(tree)
+             if isinstance(node, ast.Call) and getattr(node.func, 'id', None) == '_heavy'
+             and node.args and isinstance(node.args[0], ast.Attribute)
+             and node.args[0].attr == 'split_plan_100']
+    assert len(calls) == 1
+    bed = calls[0].args[2]
+    # No scalar X bed: the call must pass the full pair without integer truncation.
+    assert not isinstance(bed, ast.Call) or getattr(bed.func, 'id', None) != 'int'
+    assert any(keyword.arg == 'height' for keyword in calls[0].keywords)
 
 
 def test_every_intake_fit_probe_gets_the_job_printer_state():

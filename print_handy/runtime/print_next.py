@@ -23,7 +23,7 @@ from typing import Any, Callable, Mapping
 from urllib.error import URLError
 
 from .. import settings
-from . import _config
+from . import _config, state_file
 
 ARCHIVE = _config.archive_dir()
 CLAIMS_DIR = _config.state_dir() / "print-next-claims"
@@ -212,6 +212,9 @@ def plate_question(plan: Mapping[str, Any]) -> tuple[str, list[str], list[str]] 
 PREPARING_MARK = "PREPARATION STILL RUNNING"
 SUBMITTED_MARK = "START SUBMITTED; AWAITING CONFIRMATION"  # what model_job print-now really prints
 START_MESSAGES = _config.state_file("PRINT_HANDY_START_MESSAGES", "print_handy_start_messages.json")
+# Rows for a named printer (#2036): {printer_id: {remote: row}} under this key; unnamed rows
+# (single-printer installs, files written before it) stay keyed by remote at the top.
+START_MESSAGES_BY_PRINTER = "_by_printer"
 START_MESSAGE_TTL_S = float(_config.cfg()["listener"]["start_claim_ttl_s"])
 
 
@@ -308,55 +311,94 @@ def _timestamp(value: Any) -> float | None:
         return None
 
 
+def _fresh_start_messages(rows: Mapping[str, Any], now: float) -> dict[str, Any]:
+    kept = {}
+    for k, v in rows.items():
+        if not isinstance(v, dict) or k == START_MESSAGES_BY_PRINTER:
+            continue
+        ts = _timestamp(v.get("ts") or 0)
+        if ts is not None and now - ts < START_MESSAGE_TTL_S:
+            kept[k] = v
+    return kept
+
+
 def record_start_message(filename: str, message_id: str, now: float | None = None,
-                         chat_id: str | None = None, thread_id: str | None = None) -> None:
+                         chat_id: str | None = None, thread_id: str | None = None,
+                         printer_id: str | None = None) -> None:
     """Remember the one Discord start message so the listener can edit it after warmup.
 
     The destination it was posted to is recorded alongside the id (#P2-11):
     an intake may originate in any authorized channel or a Discord thread,
     and the warmup edit must go to that channel (a thread is its own
-    channel), not the single configured announcement channel.
+    channel), not the single configured announcement channel. A start for a
+    named printer is kept under that printer (#2036): two printers can start
+    the same remote name, and each listener edits its own printer's card.
     """
     now = time.time() if now is None else now
-    rows = {}
-    for k, v in _read_start_messages().items():
-        if not isinstance(v, dict):
-            continue
-        ts = _timestamp(v.get("ts") or 0)
-        if ts is not None and now - ts < START_MESSAGE_TTL_S:
-            rows[k] = v
     row = {"message_id": str(message_id), "ts": now}
     channel_id = str(thread_id or chat_id or "") or None
     if channel_id:
         row["channel_id"] = channel_id
-    rows[Path(str(filename)).name] = row
-    START_MESSAGES.parent.mkdir(parents=True, exist_ok=True)
-    tmp = START_MESSAGES.with_suffix(".tmp")
-    tmp.write_text(json.dumps(rows), encoding="utf-8")
-    os.replace(tmp, START_MESSAGES)
+    # Every printer's start card shares this file: the read, merge and write hold the
+    # shared state-file lock so a concurrent start cannot drop another printer's card.
+    with state_file.locked(START_MESSAGES):
+        old = _read_start_messages()
+        rows = _fresh_start_messages(old, now)
+        named = old.get(START_MESSAGES_BY_PRINTER)
+        named = {pid: kept for pid, by_name in (named.items() if isinstance(named, dict) else ())
+                 if isinstance(by_name, dict) and (kept := _fresh_start_messages(by_name, now))}
+        (named.setdefault(str(printer_id), {}) if printer_id else rows)[Path(str(filename)).name] = row
+        if named:
+            rows[START_MESSAGES_BY_PRINTER] = named
+        state_file.write_atomic(START_MESSAGES, rows, indent=None)
 
 
-def take_start_message_target(filename: str, now: float | None = None) -> tuple[str | None, str | None]:
+def _start_message_key(rows: Mapping[str, Any], filename: str) -> str | None:
+    name = str(filename or "")
+    key = Path(name).name
+    if key in rows:
+        return key
+    # Recorded under the uploaded name; the listener asks with the printer's path (3mf_print/X.gcode).
+    from ..core.launch_state import same_remote
+    return next((k for k in rows if k != START_MESSAGES_BY_PRINTER
+                 and (same_remote(name, k) or same_remote(Path(name).name, k))), None)
+
+
+def take_start_message_target(filename: str, now: float | None = None,
+                              printer_id: str | None = None) -> tuple[str | None, str | None]:
     """The recorded start message id and its destination channel, consumed once.
 
     The channel is None for rows recorded before destinations were kept;
-    callers fall back to the configured announcement channel then.
+    callers fall back to the configured announcement channel then. The
+    printer defaults to this process's (a listener's own, #2036): its own
+    start first, then an unnamed one; with no printer, any recorded start.
     """
+    from .. import instance
     now = time.time() if now is None else now
-    rows = _read_start_messages()
-    name = str(filename or "")
-    key = Path(name).name
-    if key not in rows:
-        # Recorded under the uploaded name; the listener asks with the printer's path (3mf_print/X.gcode).
-        from ..core.launch_state import same_remote
-        key = next((k for k in rows if same_remote(name, k) or same_remote(Path(name).name, k)), key)
-    row = rows.pop(key, None)
-    ts = _timestamp(row.get("ts") or 0) if isinstance(row, dict) else None
-    if ts is None or not 0 <= now - ts < START_MESSAGE_TTL_S:
-        return None, None
-    tmp = START_MESSAGES.with_suffix(".tmp")
-    tmp.write_text(json.dumps(rows), encoding="utf-8")
-    os.replace(tmp, START_MESSAGES)
+    pid = printer_id or instance.printer_id()
+    with state_file.locked(START_MESSAGES):  # the same lock record_start_message holds
+        rows = _read_start_messages()
+        named = rows.get(START_MESSAGES_BY_PRINTER)
+        named = named if isinstance(named, dict) else {}
+        maps = ([named.get(str(pid))] if pid else []) + [rows]
+        if not pid:
+            maps += list(named.values())
+        row = None
+        for found in maps:
+            key = _start_message_key(found, filename) if isinstance(found, dict) else None
+            if key is not None:
+                row = found.pop(key)
+                break
+        if START_MESSAGES_BY_PRINTER in rows:
+            named = {k: v for k, v in named.items() if v}
+            if named:
+                rows[START_MESSAGES_BY_PRINTER] = named
+            else:
+                del rows[START_MESSAGES_BY_PRINTER]
+        ts = _timestamp(row.get("ts") or 0) if isinstance(row, dict) else None
+        if ts is None or not 0 <= now - ts < START_MESSAGE_TTL_S:
+            return None, None
+        state_file.write_atomic(START_MESSAGES, rows, indent=None)
     message_id = str(row.get("message_id") or "") or None
     channel_id = str(row.get("channel_id") or "") or None
     return message_id, channel_id

@@ -210,7 +210,26 @@ def _iso_from_epoch(value: Any) -> str | None:
     return normalize_utc(value)
 
 
-def load_context(job_key: str, path: Path | None = None) -> dict[str, Any]:
+def context_maps(payload: Mapping[str, Any], printer_id: str | None = None) -> list[dict[str, Any]]:
+    """The sidecar's job maps to search, in order (#2036).
+
+    A job that names its printer is kept under ``printers.<id>``, so two
+    printers starting one remote name do not overwrite each other; the
+    ``jobs`` map holds jobs that name none and every entry written before.
+    The printer defaults to this process's (a listener's own): its map, then
+    ``jobs``. A process serving no printer reads ``jobs``, then each printer's.
+    """
+    from .. import instance
+    pid = printer_id or instance.printer_id()
+    printers = payload.get("printers")
+    printers = printers if isinstance(printers, dict) else {}
+    maps = ([printers.get(str(pid))] if pid else []) + [payload.get("jobs")]
+    if not pid:
+        maps += list(printers.values())
+    return [jobs for jobs in maps if isinstance(jobs, dict)]
+
+
+def load_context(job_key: str, path: Path | None = None, printer_id: str | None = None) -> dict[str, Any]:
     """Load the optional Print Handy confirmation context without guessing.
 
     Supported sidecar shapes are either one job object, or
@@ -223,7 +242,8 @@ def load_context(job_key: str, path: Path | None = None) -> dict[str, Any]:
     print-file-name match (:func:`print_file_name`), used only when exactly
     one job in the sidecar shares it.
     A miss with a ``jobs`` dict never returns the whole file as a context:
-    that shape is a map, not one job.
+    that shape is a map, not one job. Which printer's entry is read follows
+    :func:`context_maps`.
     """
     configured = path or _config.state_file("PRINT_HANDY_CONTEXT_PATH", "print_handy_context.json")
     try:
@@ -232,8 +252,7 @@ def load_context(job_key: str, path: Path | None = None) -> dict[str, Any]:
         return {}
     if not isinstance(payload, dict):
         return {}
-    jobs = payload.get("jobs")
-    if isinstance(jobs, dict):
+    for jobs in context_maps(payload, printer_id):
         if isinstance(jobs.get(job_key), dict):
             return dict(jobs[job_key])
         wanted = print_file_name(str(job_key or ""))
@@ -241,6 +260,7 @@ def load_context(job_key: str, path: Path | None = None) -> dict[str, Any]:
                    if isinstance(job, dict) and print_file_name(str(key)) == wanted and wanted]
         if len(matches) == 1:
             return dict(matches[0])
+    if isinstance(payload.get("jobs"), dict) or isinstance(payload.get("printers"), dict):
         return {}
     if payload.get("job_key") in (None, job_key):
         return payload

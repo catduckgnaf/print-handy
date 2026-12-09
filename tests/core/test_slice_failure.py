@@ -257,7 +257,8 @@ def test_slice_boundaries_bare_runtime_errors_are_allowlisted():
     allowlist = {
         'multi-plate 3MF objects ': 'an audited source object missing a plate assignment is an internal inventory invariant',
         "plate_mode must be 'merge' or 'separate'": 'caller mode is constrained by the internal slice planner',
-        'every derived plate was refused: ': 'all per-plate slicer refusals are reported as an aggregated pipeline failure',
+        'full-size split plan refused; no plates are publishable: ': 'any per-plate refusal fails the whole approved split plan as an aggregated pipeline failure',
+        'full-size split plan produced no verified plates': 'a split plan with no plates is an internal planner invariant',
         'per-plate output does not account for every source part': 'artifact/source accounting invariant',
     }
     offenders = []
@@ -277,8 +278,6 @@ def test_slice_boundaries_bare_runtime_errors_are_allowlisted():
                 text = ''.join(v.value for v in ast.walk(arg) if isinstance(v, ast.Constant) and isinstance(v.value, str))
             else:
                 text = ''
-            if text.startswith('every derived plate was refused:'):
-                continue
             if any(text.startswith(allowed) for allowed in allowlist):
                 continue
             offenders.append((name, node.lineno, text))

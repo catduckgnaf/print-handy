@@ -347,16 +347,23 @@ def _check_inputs(plates, printers):
         raise ValueError("every printer needs a unique id")
 
 
+def _usable_scale(scale):
+    """A scale is a finite number above zero; a missing, zero or text scale
+    would otherwise pass as "uniform" when every plate shares it."""
+    return (isinstance(scale, (int, float)) and not isinstance(scale, bool)
+            and math.isfinite(scale) and scale > 0)
+
+
 def _refusal(plates, printers, source_kind):
     if len(plates) < 2:
         return "This project fits on one plate, so it stays on one printer."
     scope = source_in_scope(source_kind)
     if scope:
         return scope
-    scales = {p.get("scale") for p in plates}
-    if any(isinstance(s, float) and not math.isfinite(s) for s in scales):
+    scales = [p.get("scale") for p in plates]
+    if not all(_usable_scale(s) for s in scales):
         return "The plates do not record a usable scale, so they are not one full-size split."
-    if len(scales) != 1:
+    if len(set(scales)) != 1:
         return "The plates are at different scales, so they are not one full-size split."
     available = [p for p in printers if not availability_reasons(p)]
     if len(available) < 2:

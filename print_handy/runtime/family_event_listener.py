@@ -179,7 +179,7 @@ class FamilyListener:
         if self._claim_fn is not None:
             return bool(self._claim_fn(filename))
         from . import start_claims
-        return bool(start_claims.start_claimed(filename))
+        return bool(start_claims.start_claimed(filename, printer_id=self._printer_id))
 
     def _begin(self, filename, *, witnessed: bool):
         """Classify a newly observed active print. Returns the record."""

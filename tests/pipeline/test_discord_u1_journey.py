@@ -9,7 +9,7 @@ from print_handy.core import model_job, orca_adapter, prepared_intake
 from print_handy.jobs import slice as jobs_slice, sources as jobs_sources
 from tests.bound_names import setattr_bound
 from tests.pipeline.test_generic_runtime import use_model
-from tests.pipeline.test_plate_merge import STATE, _source
+from tests.pipeline.test_plate_merge import STATE, _closed_box, _source
 from tests.pipeline.test_prepared_intake import Adapter, _copy, env as env, state as state
 
 REAL_SLICE = jobs_slice.slice_job
@@ -27,7 +27,7 @@ def test_discord_approval_runs_real_u1_split_slice(env, monkeypatch):
     monkeypatch.setattr(model_job.printer_state, 'load', lambda *a, **kw: st)
     path = env.tmp / 'source.3mf'
     _source(path, {str(i): (100, 100, 12) for i in range(1, 8)},
-            [[str(i) for i in range(1, 8)]])
+            [[str(i) for i in range(1, 8)]], mesh_factory=_closed_box)
     monkeypatch.setattr(jobs_sources, 'printables_download', lambda job, chosen, dest: _copy(path, dest))
     monkeypatch.setattr(orca_adapter, 'orca_plate_capacity',
                         lambda path, st, scale=1.0, copy_limit=16, **kw: 0 if scale == 1.0 else 1)

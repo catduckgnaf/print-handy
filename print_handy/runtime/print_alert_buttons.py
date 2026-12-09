@@ -579,13 +579,20 @@ def edit_message(token: str, channel_id: str, message_id: str, content: str,
         return False
 
 
-def latest_alert_message(kind: str, filename: str) -> tuple[str, str] | None:
-    """(channel_id, message_id) of the newest Discord alert of ``kind`` for this job, or None."""
+def latest_alert_message(kind: str, filename: str, printer_id: str | None = None) -> tuple[str, str] | None:
+    """(channel_id, message_id) of the newest Discord alert of ``kind`` for this job, or None.
+
+    ``printer_id`` limits the search to that printer's alerts, as ``retire_alerts``
+    scopes (#2036): two printers can run the same file, and one printer's runout
+    rewrite must not edit the other's alert. None searches every printer.
+    """
     with _LOCK:
         data = _load()
     best = None
     for row in data.values():
         if not isinstance(row, dict) or row.get("kind") != kind or row.get("filename") != filename:
+            continue
+        if not _retired_for(row, printer_id):
             continue
         if not (row.get("message_id") and row.get("channel_id")):
             continue
@@ -1637,8 +1644,7 @@ def retire_alerts(token: str, filename: str | None, note: str, kinds: tuple[str,
     (P2-176): two printers can pause the same filename in one channel,
     and one printer's print ending must not strip the other's live
     Resume/Cancel buttons. Unscoped (None) retires every match, as
-    before — the Moonraker listener retires its own printer's alerts
-    that way.
+    before; a printer's listener passes its own id (#2036).
     """
     retired = 0
     with _LOCK:

@@ -12,7 +12,7 @@ import urllib.request  # noqa: F401  (tests patch urllib.request.urlopen through
 from pathlib import Path
 from typing import Any
 
-from . import _config
+from . import _config, state_file
 
 BASE = _config.moonraker_url()
 BOT_CANCEL = _config.state_file("PRINT_BOT_CANCEL_MARKER", "last_bot_cancel.json")
@@ -89,11 +89,37 @@ def mark_bot_cancel(now: float | None = None, printer_id: str | None = None) -> 
     The marker names the printer it was sent to (#1373 review): one install can
     run several printers, and a screen cancel on printer B within the window
     must not read as the bot's cancel of printer A.
+
+    Each printer also keeps its own time under "printers" (#2036): with one
+    slot, a second printer's cancel inside the window overwrote the first's,
+    and the first printer's listener then force restarted it as a screen cancel.
     """
+    at = time.time() if now is None else now
+    if not printer_id:
+        # The default printer's cancel arrives unnamed; unnamed counts for every printer.
+        try:
+            from .. import settings
+            printer_id = settings.default_printer_id()
+        except Exception:
+            __import__("logging").getLogger(__name__).warning(
+                "could not name the default printer for the bot cancel marker", exc_info=True)
+    # Two printers cancelled at once must not each write a marker holding only their own
+    # time, so the read, merge and write run under the shared state-file lock. A lock that
+    # cannot be had in time still writes: a lost marker force restarts a printer the bot
+    # cancelled. The write is atomic, so cancelled_by_bot reads without the lock.
     try:
-        BOT_CANCEL.parent.mkdir(parents=True, exist_ok=True)
-        BOT_CANCEL.write_text(json.dumps({"at": time.time() if now is None else now,
-                                          "printer_id": printer_id}))
+        with state_file.locked(BOT_CANCEL):
+            try:
+                old = json.loads(BOT_CANCEL.read_text())
+            except (OSError, ValueError):
+                old = {}
+            times = old.get("printers") if isinstance(old, dict) else None
+            times = {pid: t for pid, t in (times if isinstance(times, dict) else {}).items()
+                     if isinstance(t, (int, float)) and at - t < BOT_WINDOW_S}
+            if printer_id:
+                times[str(printer_id)] = at
+            state_file.write_atomic(BOT_CANCEL, {"at": at, "printer_id": printer_id, "printers": times},
+                                    indent=None)
     except OSError:
         __import__("logging").getLogger(__name__).warning("Suppressed exception in best-effort runtime operation", exc_info=True)
 
@@ -108,6 +134,9 @@ def cancelled_by_bot(now: float | None = None) -> bool:
         return False
     from .. import instance
     mine, theirs = instance.printer_id(), marker.get("printer_id")
+    times = marker.get("printers")
+    if mine and isinstance(times, dict) and isinstance(times.get(str(mine)), (int, float)):
+        return now - times[str(mine)] < BOT_WINDOW_S
     # A marker for another printer is not this listener's cancel; an unnamed one
     # (a single-printer install, or an older marker) still counts.
     return not (mine and theirs and str(mine) != str(theirs))

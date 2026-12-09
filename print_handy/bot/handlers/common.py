@@ -731,7 +731,8 @@ async def _announce_command_start(send, target, detail, job=None, plate=None, ch
         try:
             # The originating channel/thread, so the warmup edit does not fall
             # back to the configured channel (2.2.5 review, P2-11).
-            print_next.record_start_message(remote, str(message_id), chat_id=chat_id, thread_id=thread_id)
+            print_next.record_start_message(remote, str(message_id), chat_id=chat_id, thread_id=thread_id,
+                                            printer_id=print_next._target_printer_id(target))
         except OSError:
             logger.debug('could not record the start message for the warmup edit', exc_info=True)
     return sent
