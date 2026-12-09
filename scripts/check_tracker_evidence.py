@@ -94,13 +94,19 @@ def ticked_items(body):
     return items, unticked
 
 
+# Compound statements whose bodies still run at module or class level, so pytest
+# collects what they define: if/try/with, and also for/while/async with (#2059).
+_BLOCKS = tuple(getattr(ast, kind) for kind in (
+    "If", "Try", "TryStar", "With", "AsyncWith", "For", "AsyncFor", "While") if hasattr(ast, kind))
+
+
 def _names(statements):
-    """Functions and classes a block defines, looking inside if/try/with but not into functions."""
+    """Functions and classes a block defines, looking inside if/try/with/loops but not into functions."""
     found = {}
     for node in statements:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             found[node.name] = node
-        elif isinstance(node, (ast.If, ast.Try, ast.With)):
+        elif isinstance(node, _BLOCKS):
             found.update(_names(node.body))
             found.update(_names(getattr(node, "orelse", [])))
             found.update(_names(getattr(node, "finalbody", [])))

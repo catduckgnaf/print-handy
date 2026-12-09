@@ -113,6 +113,32 @@ class TrackerEvidenceTests(unittest.TestCase):
         self.assertEqual(["line 1: cites tests/test_one.py::test_x, which tests/test_one.py does not define "
                           "(pytest's id is tests/test_one.py::OneTests::test_x)."], lines)
 
+    def test_definitions_inside_module_level_loops_and_async_with_are_found(self):
+        # #2059: pytest collects a test a module-level for, while or async with defines.
+        (self.root / "tests" / "test_loops.py").write_text(textwrap.dedent("""\
+            raise SystemExit("test code was imported")
+            for size in (1,):
+                def test_in_for():
+                    pass
+            else:
+                def test_in_for_else():
+                    pass
+            while False:
+                class LoopTests:
+                    def test_in_while(self):
+                        pass
+            async with context():
+                def test_in_async_with():
+                    pass
+            """), encoding="utf-8")
+        body = ("- [x] For. tests/test_loops.py::test_in_for\n"
+                "- [x] For else. tests/test_loops.py::test_in_for_else\n"
+                "- [x] While. tests/test_loops.py::LoopTests::test_in_while\n"
+                "- [x] Async with. tests/test_loops.py::test_in_async_with\n")
+        lines, counts = self.check(body)
+        self.assertEqual([], lines)
+        self.assertEqual(4, counts["cited"])
+
     def test_comments_and_code_fences_are_skipped_and_line_numbers_kept(self):
         body = "<!--\n- [x] hidden\n-->\n```\n- [x] example\n```\n- [x] Visible.\n"
         lines, counts = self.check(body)
