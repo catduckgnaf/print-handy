@@ -28,7 +28,9 @@ CONTEXT_PATH = _config.state_file("PRINT_HANDY_CONTEXT_PATH", "print_handy_conte
 WARMUP_S = 5 * 60
 ET = _config.tz()  # the configured display timezone (discord.timezone); the name is historical
 VERBS = {"started": "Print started", "slice": "Print preparing", "complete": "Print complete", "cancelled": "Print cancelled",
-         "error": "Print stopped with an error", "paused": "Print paused"}
+         "error": "Print stopped with an error", "paused": "Print paused",
+         # #2082: a claimed start the printer prepared and then dropped never printed.
+         "abandoned": "Print did not start"}
 
 # Kinds that end a print. A terminal post pings the person who started
 # the print — but the ping is a send-path decision (#1095): the starter

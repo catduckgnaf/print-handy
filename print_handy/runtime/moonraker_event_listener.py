@@ -3184,7 +3184,9 @@ def announce_start_abandoned(filename):
     if not message_id:
         log(f"no recorded start message; abandoned start not edited file={filename!r}")
         return False
-    text = print_summary.format_event("started", filename)
+    # #2082: it never printed, so the card never says "Print started" and no print_started
+    # event goes to MQTT/ntfy. Its Printer line names the owning printer.
+    text = print_summary.format_event("abandoned", filename, emit=False)
     line = _objects_line(filename)
     if line:
         text += "\n" + line
