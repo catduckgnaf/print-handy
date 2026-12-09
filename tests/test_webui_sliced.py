@@ -89,7 +89,7 @@ def test_sources_page_offers_the_start_with_a_link_form_only_when_chat_can_take_
     assert 'name="_csrf" value="tok123"' in page and 'name="url"' in page
     assert "Start with a link" in page and 'href="/workflow"' in page
     page = sources.render_sources_page(form_token="tok123", chat_enabled=False)
-    assert "<form" not in page
+    assert 'action="/workflow/link"' not in page and 'name="url"' not in page
     assert "Web chat is not enabled" in page
 
 

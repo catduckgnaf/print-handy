@@ -116,6 +116,7 @@ EXPECTED = [
     ("POST", "/designs/*/continue", SC),
     ("POST", "/external-intake/confirm", SC),
     ("POST", "/workflow/link", SC),
+    ("POST", "/sources/connect", SC),
     ("POST", "/workflow/choice", SC),
     ("POST", "/workflow/start", SC),
     ("POST", "/workflow/upload", SC),

@@ -400,6 +400,23 @@ RISK_NOTE = ("Pasting is quickest, but know where it goes: Print Handy stores th
              "keep a copy. If that bothers you, use the file instead.")
 
 
+def walkthrough(site):
+    """``(intro, steps)``: why ``site`` needs a login and where the value comes from.
+
+    The one source of the instructions: chat's connect offer and the Web UI's
+    Sources page both render it, so the two cannot drift.
+    """
+    acc = LOGIN_SITES[site]
+    intro = acc.intro or (
+        f"Print Handy can't sign in for you ({acc.label}'s login page has a robot check, and "
+        "passwords are never stored), so it uses the login token your browser already has.")
+    steps = list(acc.steps) or [
+        f"Sign in at {acc.sign_in_url} in a browser.",
+        "Open the developer tools (F12), then Application (Chrome/Edge) or Storage (Firefox).",
+        f"Copy the value from {acc.where}."]
+    return intro, steps
+
+
 def connect_steps(site, *, renew=False, lead=""):
     """The complete chat walkthrough for connecting ``site``, in one message.
 
@@ -409,13 +426,7 @@ def connect_steps(site, *, renew=False, lead=""):
     """
     acc = LOGIN_SITES[site]
     path = display_path(site)
-    intro = acc.intro or (
-        f"Print Handy can't sign in for you ({acc.label}'s login page has a robot check, and "
-        "passwords are never stored), so it uses the login token your browser already has.")
-    steps = list(acc.steps) or [
-        f"Sign in at {acc.sign_in_url} in a browser.",
-        "Open the developer tools (F12), then Application (Chrome/Edge) or Storage (Firefox).",
-        f"Copy the value from {acc.where}."]
+    intro, steps = walkthrough(site)
     lines = ([lead.strip(), ""] if lead.strip() else []) + [intro, ""]
     lines += [f"{n}. {text}" for n, text in enumerate(steps, 1)]
     lines.append(f"{len(steps) + 1}. **Paste it here as your next message**, or save it on the "

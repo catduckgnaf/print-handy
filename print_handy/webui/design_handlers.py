@@ -15,6 +15,7 @@ import secrets
 from urllib.parse import parse_qs, urlparse
 
 log = logging.getLogger(__name__)
+from ..core import site_accounts
 from . import chat as chat_module
 from . import controls as controls_module
 from . import data as data_module
@@ -32,12 +33,35 @@ from . import sources as sources_module
 from .sessions import REMEMBER_TTL_S
 
 
-def sources_page(handler):
-    handler._send(200, sources_module.render_sources_page(
+def sources_page(handler, notice=None, error=None, open_site=None, status=200):
+    if notice is None and error is None:
+        connected = (parse_qs(urlparse(handler.path).query).get("connected") or [""])[0]
+        account = site_accounts.LOGIN_SITES.get(connected)
+        if account is not None:
+            notice = (f"{account.label} connected. If chat is waiting on this login, press "
+                      f"Saved, try again there; otherwise just post the {account.label} link.")
+    handler._send(status, sources_module.render_sources_page(
         theme=handler._theme(), nav=data_module.nav_for(handler.server.settings_data),
         form_token=handler._form_token(),
-        chat_enabled=handler._web_chat_enabled()),
+        chat_enabled=handler._web_chat_enabled(),
+        notice=notice, error=error, open_site=open_site),
         "text/html; charset=utf-8")
+
+
+def sources_connect_post(handler, form):
+    """POST /sources/connect: save a pasted login token for one site.
+
+    Success redirects (so a reload never re-posts the token); a refusal
+    re-renders the page with the reason and that site's section open.
+    The value itself is never rendered, logged or echoed.
+    """
+    site = ((form or {}).get("site") or [""])[0].strip()
+    raw = ((form or {}).get("token") or [""])[0]
+    notice, error = sources_module.connect(site, raw)
+    if error:
+        sources_page(handler, error=error, open_site=site, status=400)
+        return
+    handler._redirect(f"/sources?connected={site}#connect")
 
 DESIGN_COOKIE = "webui_design"
 _DESIGN_NONCE = re.compile(r"[0-9a-f]{12}")

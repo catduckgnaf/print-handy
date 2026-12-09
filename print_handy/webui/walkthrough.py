@@ -352,8 +352,9 @@ def _provider_rows(environ):
 def _providers_html(environ):
     return (shell.render_table(("Model site", "State"), _provider_rows(environ), scroll=False)
             + '<p class="note">Tokens live in files on this machine or in environment '
-            "variables, never in the settings file — that is why there is nothing "
-            "to type here. The bot asks in chat when one is first needed.</p>")
+            "variables, never in the settings file. Paste one on the "
+            '<a href="/sources#connect">Sources page</a>, or the bot asks in chat when '
+            "one is first needed.</p>")
 
 
 def _connected_count(environ):
