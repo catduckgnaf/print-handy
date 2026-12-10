@@ -3168,11 +3168,10 @@ ABANDONED_START_MESSAGE = ("The printer stopped preparing this job without print
 AbandonedStartWatch = start_claims.AbandonedStartWatch
 
 
-# Abandoned starts whose Discord edit failed (#2082): (owning printer id, filename) -> the exact
-# card (message id, channel, recorded ts) that launch posted. The printer id is kept so a
-# sibling printer polling first never looks up, acts on or discards another printer's retry. The card stays recorded until an edit lands, and
-# each poll retries it against this saved target, never against whatever card the file has now.
-_ABANDONED_CARD_RETRY = {}
+# A start card whose abandonment edit Discord refused (#2082) is flagged "abandoned" in the
+# start-message store itself, so the retry survives a listener restart and stays scoped to the
+# owning printer. The card stays recorded until an edit lands; each poll retries it against
+# its own saved target, never against whatever card the file has now.
 
 
 def _abandoned_card_text(filename):
@@ -3221,9 +3220,9 @@ def announce_start_abandoned(filename):
     """
     message_id = channel_id = ts = None
     from .. import instance
+    from . import print_next
     pid = instance.printer_id()
     try:
-        from . import print_next
         message_id, channel_id, ts = print_next.peek_start_message_target(filename, printer_id=pid)
     except Exception as exc:
         warn(f"start message lookup failed file={filename!r}: {exc!r}")
@@ -3231,39 +3230,34 @@ def announce_start_abandoned(filename):
         log(f"no recorded start message; abandoned start not edited file={filename!r}")
         return False
     if _edit_abandoned_card(filename, message_id, channel_id, ts, printer_id=pid):
-        _ABANDONED_CARD_RETRY.pop((pid, filename), None)
         return True
     warn(f"start message edit failed id={message_id}; will retry")
-    _ABANDONED_CARD_RETRY[(pid, filename)] = (message_id, channel_id, ts)
+    try:
+        print_next.mark_start_message_abandoned(filename, message_id, ts, printer_id=pid)
+    except Exception as exc:
+        warn(f"start message retry flag failed id={message_id}: {exc!r}")
     return False
 
 
 def retry_abandoned_cards():
     """Retry the abandoned-start edits Discord refused; each keeps its original target.
 
-    Gives up on a card that is gone, or was replaced by a newer launch's card, without
-    touching that newer card. Only this printer's own retries run: a sibling printer's
-    queued card is left for its owner's poll (#2082).
+    Pending cards are read from the start-message store (flagged by announce_start_abandoned),
+    so a restart loses none. A card replaced by a newer launch carries no flag and is never
+    touched, and the identity-checked consume leaves a newer card alone. Only this printer's
+    own cards run: a sibling's are left for its poll (#2082).
     """
     from . import print_next
     from .. import instance
     own = instance.printer_id()
-    for (pid, filename), (message_id, channel_id, ts) in list(_ABANDONED_CARD_RETRY.items()):
-        if pid != own:
-            continue
-        key = (pid, filename)
-        try:
-            current_id, _channel, current_ts = print_next.peek_start_message_target(
-                filename, printer_id=pid)
-        except Exception as exc:
-            warn(f"start message lookup failed file={filename!r}: {exc!r}")
-            continue
-        if current_id != message_id or current_ts != ts:
-            # Consumed, expired or replaced by a newer launch: this launch's retry is over.
-            _ABANDONED_CARD_RETRY.pop(key, None)
-            continue
-        if _edit_abandoned_card(filename, message_id, channel_id, ts, printer_id=pid):
-            _ABANDONED_CARD_RETRY.pop(key, None)
+    try:
+        pending = print_next.pending_abandoned_cards(
+            own, include_unscoped=own == settings.default_printer_id())
+    except Exception as exc:
+        warn(f"start message retry lookup failed: {exc!r}")
+        return
+    for filename, message_id, channel_id, ts in pending:
+        _edit_abandoned_card(filename, message_id, channel_id, ts, printer_id=own)
 
 
 def announce_warmup_done(filename):

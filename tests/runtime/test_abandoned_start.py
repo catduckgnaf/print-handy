@@ -132,7 +132,6 @@ def _claimed_card(monkeypatch, tmp_path, message_id="777"):
                         lambda filename, now=None, printer_id=None:
                         (message_id, "chan-1", 1.0) if message_id else (None, None, None))
     monkeypatch.setattr(print_next, "consume_start_message", lambda *a, **k: True)
-    monkeypatch.setattr(mel, "_ABANDONED_CARD_RETRY", {})
     monkeypatch.setattr(pab, "edit_message",
                         lambda token, channel, mid, text: edits.append((mid, channel, text)) or True)
     monkeypatch.setattr(mel, "_bot_token", lambda: "token")
@@ -522,7 +521,6 @@ def _real_store(monkeypatch, tmp_path):
     """The real start-message store in tmp_path, Discord edit scripted per call."""
     from print_handy.runtime import print_alert_buttons as pab, print_next
     monkeypatch.setattr(print_next, "START_MESSAGES", tmp_path / "start_messages.json")
-    monkeypatch.setattr(mel, "_ABANDONED_CARD_RETRY", {})
     calls = []
     outcomes = []
 
@@ -553,7 +551,7 @@ def test_failed_abandonment_edit_is_kept_and_retried_with_the_same_target(monkey
     mel.retry_abandoned_cards()                               # lands
     assert [(mid, ch) for mid, ch, _t in calls] == [("111", "chan-A")] * 3
     assert print_next.peek_start_message_target(FILE) == (None, None, None)
-    assert mel._ABANDONED_CARD_RETRY == {}
+    assert print_next.pending_abandoned_cards(AD5X_ID) == []
     mel.retry_abandoned_cards()
     assert len(calls) == 3                                    # settled: nothing edits twice
 
@@ -569,7 +567,7 @@ def test_retry_never_consumes_or_edits_a_newer_launchs_card(monkeypatch, tmp_pat
     print_next.record_start_message(FILE, "222", now=now, chat_id="chan-B", printer_id=AD5X_ID)
     mel.retry_abandoned_cards()
     assert len(calls) == 1                                    # the stale retry made no edit
-    assert mel._ABANDONED_CARD_RETRY == {}                    # and gave up
+    assert print_next.pending_abandoned_cards(AD5X_ID) == []                    # and gave up
     assert print_next.peek_start_message_target(FILE)[:2] == ("222", "chan-B")  # newer card intact
 
 
@@ -608,10 +606,10 @@ def test_consume_failure_after_a_landed_edit_keeps_the_retry(monkeypatch, tmp_pa
     monkeypatch.setattr(print_next, "consume_start_message", flaky)
     assert mel.announce_start_abandoned(FILE) is False
     assert print_next.peek_start_message_target(FILE)[0] == "111"
-    assert list(mel._ABANDONED_CARD_RETRY) == [(AD5X_ID, FILE)]          # retry kept, target preserved
+    assert [f for f, *_ in print_next.pending_abandoned_cards(AD5X_ID)] == [FILE]          # retry kept, target preserved
     mel.retry_abandoned_cards()
     assert print_next.peek_start_message_target(FILE) == (None, None, None)
-    assert mel._ABANDONED_CARD_RETRY == {}
+    assert print_next.pending_abandoned_cards(AD5X_ID) == []
     assert [(m, c) for m, c, _t in calls] == [("111", "chan-A")] * 2
 
 
@@ -622,16 +620,16 @@ def test_sibling_printer_poll_never_edits_or_consumes_another_printers_retry(mon
     monkeypatch.setattr(instance, "printer_id", lambda: AD5X_ID)
     outcomes.append(False)
     assert mel.announce_start_abandoned(FILE) is False
-    assert list(mel._ABANDONED_CARD_RETRY) == [(AD5X_ID, FILE)]
+    assert [f for f, *_ in print_next.pending_abandoned_cards(AD5X_ID)] == [FILE]
     n = len(calls)
     monkeypatch.setattr(instance, "printer_id", lambda: U1_ID)    # the sibling polls first
     mel.retry_abandoned_cards()
     assert len(calls) == n                                         # no Discord edit for the sibling
-    assert list(mel._ABANDONED_CARD_RETRY) == [(AD5X_ID, FILE)]
+    assert [f for f, *_ in print_next.pending_abandoned_cards(AD5X_ID)] == [FILE]
     assert print_next.peek_start_message_target(FILE, printer_id=AD5X_ID)[0] == "111"
     monkeypatch.setattr(instance, "printer_id", lambda: AD5X_ID)  # the owner polls
     mel.retry_abandoned_cards()
-    assert len(calls) == n + 1 and mel._ABANDONED_CARD_RETRY == {}
+    assert len(calls) == n + 1 and print_next.pending_abandoned_cards(AD5X_ID) == []
     assert print_next.peek_start_message_target(FILE, printer_id=AD5X_ID) == (None, None, None)
 
 
@@ -669,6 +667,32 @@ def test_real_abandonment_poll_retries_a_failed_edit_for_the_owning_printer(monk
     asyncio.run(listener.poll_abandoned_starts())             # the next poll retries it
     assert len(calls) == 2 and print_next.peek_start_message_target(FILE)[0] is None
     assert all(mid == "111" and ch == "chan-A" for mid, ch, _t in calls)
+
+
+def test_refused_abandonment_edit_survives_a_listener_restart(monkeypatch, tmp_path):
+    """The retry is flagged in the store, not in memory: nothing but the file carries it over."""
+    print_next, calls, outcomes = _real_store(monkeypatch, tmp_path)
+    print_next.record_start_message(FILE, "111", now=time.time(), chat_id="chan-A", printer_id=AD5X_ID)
+    monkeypatch.setattr(instance, "printer_id", lambda: AD5X_ID)
+    outcomes.append(False)
+    assert mel.announce_start_abandoned(FILE) is False
+    assert not hasattr(mel, "_ABANDONED_CARD_RETRY")                 # no process-local queue
+    stored = json.loads((tmp_path / "start_messages.json").read_text())
+    assert stored["_by_printer"][AD5X_ID][FILE]["abandoned"] is True
+    # A restarted listener has only the file: it still finds the card and its saved target.
+    assert [(f, m, c) for f, m, c, _t in print_next.pending_abandoned_cards(AD5X_ID)] == [(FILE, "111", "chan-A")]
+    assert print_next.pending_abandoned_cards(U1_ID) == []            # a sibling never sees it
+    mel.retry_abandoned_cards()
+    assert [(m, c) for m, c, _t in calls] == [("111", "chan-A")] * 2
+    assert print_next.peek_start_message_target(FILE, printer_id=AD5X_ID) == (None, None, None)
+
+
+def test_mark_abandoned_never_flags_a_newer_launchs_card(monkeypatch, tmp_path):
+    print_next, _calls, _outcomes = _real_store(monkeypatch, tmp_path)
+    print_next.record_start_message(FILE, "111", now=500.0, printer_id=AD5X_ID)
+    print_next.record_start_message(FILE, "222", now=600.0, printer_id=AD5X_ID)
+    assert print_next.mark_start_message_abandoned(FILE, "111", 500.0, printer_id=AD5X_ID) is False
+    assert print_next.pending_abandoned_cards(AD5X_ID, now=601.0) == []
 
 
 AD5X_ID = "ad5x"
