@@ -4,8 +4,6 @@ The planner tests call the real ``plate_merge.plan`` and the exporter tests run 
 ``export_single_color_plate`` through ``jobs.slice``; only Orca is replaced by the usual fake.
 """
 import json
-import zipfile
-from pathlib import Path
 
 import pytest
 
@@ -13,7 +11,7 @@ from print_handy.core import color_geometry, plate_merge, source_colors
 from print_handy.core.slice_refusal import SliceRefusal
 from print_handy.jobs import slice as jobs_slice
 from tests.pipeline import test_plate_merge as tpm
-from tests.pipeline.test_plate_merge import _fake_slice, _job, _plan, _prism_source, _source
+from tests.pipeline.test_plate_merge import _fake_slice, _job, _prism_source, _source
 
 STATE = tpm.STATE
 
