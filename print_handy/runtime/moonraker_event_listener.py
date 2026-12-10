@@ -3242,10 +3242,15 @@ def retry_abandoned_cards():
     """Retry the abandoned-start edits Discord refused; each keeps its original target.
 
     Gives up on a card that is gone, or was replaced by a newer launch's card, without
-    touching that newer card.
+    touching that newer card. Only this printer's own retries run: a sibling printer's
+    queued card is left for its owner's poll (#2082).
     """
     from . import print_next
+    from .. import instance
+    own = instance.printer_id()
     for (pid, filename), (message_id, channel_id, ts) in list(_ABANDONED_CARD_RETRY.items()):
+        if pid != own:
+            continue
         key = (pid, filename)
         try:
             current_id, _channel, current_ts = print_next.peek_start_message_target(

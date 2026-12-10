@@ -615,18 +615,23 @@ def test_consume_failure_after_a_landed_edit_keeps_the_retry(monkeypatch, tmp_pa
     assert [(m, c) for m, c, _t in calls] == [("111", "chan-A")] * 2
 
 
-def test_sibling_printer_poll_never_discards_another_printers_retry(monkeypatch, tmp_path):
-    """The AD5X's failed edit stays queued and is retried for the AD5X when the U1 polls first."""
+def test_sibling_printer_poll_never_edits_or_consumes_another_printers_retry(monkeypatch, tmp_path):
+    """The AD5X's failed edit stays queued untouched when the U1 polls; the AD5X retries it."""
     print_next, calls, outcomes = _real_store(monkeypatch, tmp_path)
     print_next.record_start_message(FILE, "111", now=time.time(), chat_id="chan-A", printer_id=AD5X_ID)
     monkeypatch.setattr(instance, "printer_id", lambda: AD5X_ID)
     outcomes.append(False)
     assert mel.announce_start_abandoned(FILE) is False
     assert list(mel._ABANDONED_CARD_RETRY) == [(AD5X_ID, FILE)]
+    n = len(calls)
     monkeypatch.setattr(instance, "printer_id", lambda: U1_ID)    # the sibling polls first
     mel.retry_abandoned_cards()
-    assert calls and all(mid == "111" and ch == "chan-A" for mid, ch, _t in calls)
-    assert mel._ABANDONED_CARD_RETRY == {}                        # settled by its owner's lookup
+    assert len(calls) == n                                         # no Discord edit for the sibling
+    assert list(mel._ABANDONED_CARD_RETRY) == [(AD5X_ID, FILE)]
+    assert print_next.peek_start_message_target(FILE, printer_id=AD5X_ID)[0] == "111"
+    monkeypatch.setattr(instance, "printer_id", lambda: AD5X_ID)  # the owner polls
+    mel.retry_abandoned_cards()
+    assert len(calls) == n + 1 and mel._ABANDONED_CARD_RETRY == {}
     assert print_next.peek_start_message_target(FILE, printer_id=AD5X_ID) == (None, None, None)
 
 
