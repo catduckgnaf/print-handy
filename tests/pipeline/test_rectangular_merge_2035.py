@@ -333,3 +333,21 @@ def test_full_size_rearrangement_plans_with_the_bound_printer_clearance(tmp_path
     jobs_slice.full_size_one_plate(source, st, decisions)
     assert seen['geometry'] is geometry
     assert seen['edge'] == 7.0
+
+
+def test_shelf_packer_checks_exclusions_against_the_placed_footprint_in_the_turned_row_pass():
+    """Only the column-wise (swap) pass fits this set on a 36 x 38 bed. Orientation is kept, so an
+    exclusion inside a placed part's real footprint must be refused and nothing may overlap."""
+    extents = {"a": (10, 28), "b": (12, 20), "c": (8, 26), "d": (10, 10)}
+    bed = (36, 38, 200)
+    free = plate_merge.pack(extents, bed, spacing=2, edge=0)
+    assert free is not None and free["c"] == (26.0, 12.0)
+    for exclusion in ((30, 30, 34, 37), (27, 13, 29, 14), (14, 25, 20, 27)):
+        placed = plate_merge.pack(extents, bed, spacing=2, edge=0, exclusions=[exclusion])
+        if placed is None:
+            continue
+        for key, (px, py) in placed.items():
+            w, d = extents[key]
+            assert not (px < exclusion[2] and px + w > exclusion[0]
+                        and py < exclusion[3] and py + d > exclusion[1])
+    assert plate_merge.pack(extents, bed, spacing=2, edge=0, exclusions=[(30, 30, 34, 37)]) is None
