@@ -215,6 +215,25 @@ def _isolated_launch_state(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _isolated_control_lock(tmp_path, monkeypatch):
+    """The printer control lock is a per-test file, never the runner's real state dir (#2082).
+
+    control_lock() resolves its flock file through settings.printer_state_dir, which does not
+    follow the suite's test settings, so every run on one host shared
+    ~/.local/share/print-handy/state/printers/<id>/control.lock. A second pytest run, or
+    anything else holding that file, made print_now tests refuse with "another printer
+    control action is in flight" (the two intermittent test_yolo failures).
+    """
+    from print_handy.core import control_lock as _cl
+    real = _cl.control_lock
+
+    def isolated(printer_id=None, *, state_dir=None):
+        return real(printer_id, state_dir=state_dir or tmp_path / "control-lock-state")
+
+    monkeypatch.setattr(_cl, "control_lock", isolated)
+
+
+@pytest.fixture(autouse=True)
 def _isolated_legacy_state_folder(tmp_path, monkeypatch):
     """The doctor's pre-2.4.0 folder check (#1817) never reads the runner's real home."""
     from print_handy import doctor

@@ -10,6 +10,10 @@ import asyncio
 import json
 import time
 
+import pytest
+
+from print_handy import instance
+
 from print_handy.runtime import moonraker_event_listener as mel
 
 FILE = "Replay-Part_plate_1_" + "ab" * 32 + ".gcode"
@@ -124,8 +128,10 @@ def _claimed_card(monkeypatch, tmp_path, message_id="777"):
     edits = []
     from print_handy.runtime import print_alert_buttons as pab
     from print_handy.runtime import print_next
-    monkeypatch.setattr(print_next, "take_start_message_target",
-                        lambda filename, now=None: (message_id, "chan-1") if message_id else (None, None))
+    monkeypatch.setattr(print_next, "peek_start_message_target",
+                        lambda filename, now=None, printer_id=None:
+                        (message_id, "chan-1", 1.0) if message_id else (None, None, None))
+    monkeypatch.setattr(print_next, "consume_start_message", lambda *a, **k: True)
     monkeypatch.setattr(pab, "edit_message",
                         lambda token, channel, mid, text: edits.append((mid, channel, text)) or True)
     monkeypatch.setattr(mel, "_bot_token", lambda: "token")
@@ -362,11 +368,10 @@ def test_an_idle_sibling_never_abandons_a_claim_with_no_recorded_printer(monkeyp
 AD5X, U1 = "flashforge-ad5x", "snapmaker-u1"
 
 
-def test_an_idle_u1_leaves_the_ad5x_card_and_lease_and_the_ad5x_settles_both_when_it_prints(
-        monkeypatch, tmp_path):
-    """#2082 incident: the AD5X's start was uncertain and still preparing, its card waiting.
-    The idle U1 listener neither abandons nor edits that card, and cannot settle its lease or
-    card when it reads the same name; the AD5X listener settles both once it reports printing."""
+@pytest.mark.parametrize("owner,sibling", [(AD5X, U1), (U1, AD5X)])
+def test_only_owner_settles_uncertain_start_when_it_reports_printing(
+        monkeypatch, tmp_path, owner, sibling):
+    """An idle sibling cannot abandon or settle the owner's uncertain launch and card."""
     from print_handy import instance
     from print_handy.core import launch_state
     from print_handy.runtime import print_alert_buttons as pab
@@ -374,14 +379,14 @@ def test_an_idle_u1_leaves_the_ad5x_card_and_lease_and_the_ad5x_settles_both_whe
 
     now = time.time()
     claims = tmp_path / "claims.json"
-    claims.write_text(json.dumps({FILE: now - 125, start_claims.PRINTERS_KEY: {FILE: AD5X}}))
+    claims.write_text(json.dumps({FILE: now - 125, start_claims.PRINTERS_KEY: {FILE: owner}}))
     monkeypatch.setattr(mel, "START_CLAIMS", claims)
     monkeypatch.setattr(start_claims, "START_CLAIMS", claims)
     monkeypatch.setattr(mel, "START_CLAIM_TTL_S", 600)
     monkeypatch.setattr(print_next, "START_MESSAGES", tmp_path / "start_messages.json")
-    print_next.record_start_message(FILE, "ad5x-card", chat_id="chan-1", printer_id=AD5X)
+    print_next.record_start_message(FILE, "owner-card", chat_id="chan-1", printer_id=owner)
     monkeypatch.setattr(mel.settings, "default_printer_id", lambda: AD5X)
-    lease = launch_state.acquire(AD5X, job_json="/archive/a/JOB.json", gcode_sha256="a" * 64, remote=FILE)
+    lease = launch_state.acquire(owner, job_json="/archive/a/JOB.json", gcode_sha256="a" * 64, remote=FILE)
     lease.submitting()
     lease.uncertain("start response was lost; the printer is heating for this job")
     edits = []
@@ -394,26 +399,97 @@ def test_an_idle_u1_leaves_the_ad5x_card_and_lease_and_the_ad5x_settles_both_whe
         "print_stats": {"state": "standby", "filename": ""},
         "extruder": {"target": 0.0}, "heater_bed": {"target": 0.0}}}})
 
-    monkeypatch.setattr(instance, "_printer_id", U1)
-    u1 = mel.Listener()
-    u1.abandoned_watch.observe(FILE, "standby", 0.0, 0.0, now=now - 120, claimed_at=now - 125)
-    asyncio.run(u1.poll_abandoned_starts())
-    assert not mel.start_claimed(FILE)  # the U1 never takes the AD5X claim for its own
+    monkeypatch.setattr(instance, "_printer_id", sibling)
+    other = mel.Listener()
+    other.abandoned_watch.observe(FILE, "standby", 0.0, 0.0, now=now - 120, claimed_at=now - 125)
+    asyncio.run(other.poll_abandoned_starts())
+    assert not mel.start_claimed(FILE)
     assert mel.announce_warmup_done(FILE) is False
-    u1.filename = FILE
-    u1._settle_launch_lease()
+    other.filename = FILE
+    other._settle_launch_lease()
     assert edits == []
-    assert launch_state.pending(AD5X)[0]["phase"] == "uncertain"
+    assert launch_state.pending(owner)[0]["phase"] == "uncertain"
 
-    monkeypatch.setattr(instance, "_printer_id", AD5X)
+    monkeypatch.setattr(instance, "_printer_id", owner)
     assert mel.start_claimed(FILE)
-    ad5x = mel.Listener()
-    ad5x.filename = FILE
-    ad5x._settle_launch_lease()
+    owning_listener = mel.Listener()
+    owning_listener.filename = FILE
+    owning_listener._settle_launch_lease()
     assert mel.announce_warmup_done(FILE) is True
-    assert launch_state.pending(AD5X) == []
-    assert [mid for mid, _text in edits] == ["ad5x-card"]
+    assert launch_state.pending(owner) == []
+    assert [mid for mid, _text in edits] == ["owner-card"]
     assert edits[0][1].startswith("Print started: ")
+
+
+@pytest.mark.parametrize("owner,sibling,owner_name", [
+    (AD5X, U1, "Flashforge AD5X"), (U1, AD5X, "Snapmaker U1"),
+])
+def test_only_owner_reports_a_genuinely_abandoned_start(monkeypatch, tmp_path, owner, sibling, owner_name):
+    """Real claim, card and uncertain lease survive a sibling's cold polls, then settle on owner."""
+    from print_handy import instance, notify
+    from print_handy.core import launch_state
+    from print_handy.launch import print_now
+    from print_handy.runtime import print_alert_buttons as pab
+    from print_handy.runtime import print_next, start_claims
+
+    clock = [time.time()]
+    monkeypatch.setattr(mel.time, "time", lambda: clock[0])
+    claims = tmp_path / "claims.json"
+    monkeypatch.setattr(mel, "START_CLAIMS", claims)
+    monkeypatch.setattr(print_now, "START_CLAIMS", claims)
+    monkeypatch.setattr(mel, "START_CLAIM_TTL_S", 600)
+    print_now.claim_start_announcement(FILE, printer_id=owner)
+    monkeypatch.setattr(print_next, "START_MESSAGES", tmp_path / "start_messages.json")
+    print_next.record_start_message(FILE, "owner-card", chat_id="chan-1", printer_id=owner)
+    lease = launch_state.acquire(owner, job_json="/archive/a/JOB.json", gcode_sha256="a" * 64, remote=FILE)
+    lease.submitting()
+    lease.uncertain("preparing, never printed")
+    edits, emitted = [], []
+    monkeypatch.setattr(pab, "edit_message", lambda token, channel, mid, text: edits.append((channel, mid, text)) or True)
+    monkeypatch.setattr(notify, "emit_queued", lambda name, text: emitted.append(name))
+    monkeypatch.setattr(mel, "_bot_token", lambda: "token")
+    monkeypatch.setattr(mel, "_objects_line", lambda filename: "")
+    monkeypatch.setattr(mel.print_summary, "find_job",
+                        lambda *a, **k: ({"printer_id": owner, "title": "Bracket", "derived_plates": []}, None))
+    monkeypatch.setattr(mel.print_summary._config, "cfg", lambda: {"printers": [
+        {"id": AD5X, "name": "Flashforge AD5X"}, {"id": U1, "name": "Snapmaker U1"}]})
+    monkeypatch.setattr(mel.settings, "default_printer_id", lambda: AD5X)
+    monkeypatch.setattr(mel, "log", lambda line: None)
+    monkeypatch.setattr(mel, "warn", lambda line: None)
+    monkeypatch.setattr(mel.print_control, "_call", lambda path: {"result": {"status": {
+        "print_stats": {"state": "standby", "filename": ""},
+        "extruder": {"target": 0.0}, "heater_bed": {"target": 0.0}}}})
+
+    monkeypatch.setattr(instance, "_printer_id", sibling)
+    other = mel.Listener()
+    asyncio.run(other.poll_abandoned_starts())
+    clock[0] += mel.ABANDONED_START_COLD_S + 1
+    asyncio.run(other.poll_abandoned_starts())
+    assert edits == []
+    assert start_claims.claimed_start_filenames(path=claims, printer_id=owner) == [FILE]
+    assert launch_state.pending(owner)[0]["phase"] == "uncertain"
+
+    monkeypatch.setattr(instance, "_printer_id", owner)
+    listener = mel.Listener()
+    asyncio.run(listener.poll_abandoned_starts())
+    clock[0] += mel.ABANDONED_START_COLD_S - 1
+    asyncio.run(listener.poll_abandoned_starts())
+    assert edits == []
+    assert launch_state.pending(owner)[0]["phase"] == "uncertain"
+    clock[0] += 1
+    asyncio.run(listener.poll_abandoned_starts())
+    assert start_claims.claimed_start_filenames(path=claims, printer_id=owner) == []
+    assert launch_state.pending(owner) == []
+    assert len(edits) == 1
+    channel, message, text = edits[0]
+    assert (channel, message) == ("chan-1", "owner-card")
+    assert text.startswith("Print did not start: ")
+    assert "Print started" not in text
+    assert f"Printer: {owner_name}" in text.splitlines()
+    assert text.endswith(mel.ABANDONED_START_MESSAGE)
+    assert emitted == []
+    asyncio.run(listener.poll_abandoned_starts())
+    assert len(edits) == 1
 
 
 def test_an_abandoned_card_never_says_print_started_and_names_the_owning_printer(monkeypatch, tmp_path):
@@ -437,3 +513,187 @@ def test_an_abandoned_card_never_says_print_started_and_names_the_owning_printer
     assert "Printer: Flashforge AD5X" in text.splitlines()
     assert text.endswith(mel.ABANDONED_START_MESSAGE)
     assert emitted == []
+
+
+# ---- #2082: a failed abandonment edit is retried against its own card -------------------
+
+def _real_store(monkeypatch, tmp_path):
+    """The real start-message store in tmp_path, Discord edit scripted per call."""
+    from print_handy.runtime import print_alert_buttons as pab, print_next
+    monkeypatch.setattr(print_next, "START_MESSAGES", tmp_path / "start_messages.json")
+    calls = []
+    outcomes = []
+
+    def edit(token, channel, mid, text):
+        calls.append((mid, channel, text))
+        # The store lock is never held across the network call.
+        assert not print_next.state_file._held_counts(), "store lock held during Discord edit"
+        result = outcomes.pop(0) if outcomes else True
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(pab, "edit_message", edit)
+    monkeypatch.setattr(mel, "_bot_token", lambda: "token")
+    monkeypatch.setattr(mel, "_objects_line", lambda filename: "")
+    monkeypatch.setattr(mel, "log", lambda line: None); monkeypatch.setattr(mel, "warn", lambda line: None)
+    return print_next, calls, outcomes
+
+
+def test_failed_abandonment_edit_is_kept_and_retried_with_the_same_target(monkeypatch, tmp_path):
+    print_next, calls, outcomes = _real_store(monkeypatch, tmp_path)
+    print_next.record_start_message(FILE, "111", now=time.time(), chat_id="chan-A", printer_id=AD5X_ID)
+    monkeypatch.setattr(instance, "printer_id", lambda: AD5X_ID)
+    outcomes.extend([False, RuntimeError("discord 500"), True])
+    assert mel.announce_start_abandoned(FILE) is False        # refused: card stays recorded
+    mel.retry_abandoned_cards()                               # raised: still kept
+    assert print_next.peek_start_message_target(FILE)[0] == "111"
+    mel.retry_abandoned_cards()                               # lands
+    assert [(mid, ch) for mid, ch, _t in calls] == [("111", "chan-A")] * 3
+    assert print_next.peek_start_message_target(FILE) == (None, None, None)
+    assert print_next.pending_abandoned_cards(AD5X_ID) == []
+    mel.retry_abandoned_cards()
+    assert len(calls) == 3                                    # settled: nothing edits twice
+
+
+def test_retry_never_consumes_or_edits_a_newer_launchs_card(monkeypatch, tmp_path):
+    print_next, calls, outcomes = _real_store(monkeypatch, tmp_path)
+    monkeypatch.setattr(instance, "printer_id", lambda: AD5X_ID)
+    now = time.time()
+    print_next.record_start_message(FILE, "111", now=now - 30, chat_id="chan-A", printer_id=AD5X_ID)
+    outcomes.append(False)
+    assert mel.announce_start_abandoned(FILE) is False
+    # A newer launch of the same file records its own card before the retry runs.
+    print_next.record_start_message(FILE, "222", now=now, chat_id="chan-B", printer_id=AD5X_ID)
+    mel.retry_abandoned_cards()
+    assert len(calls) == 1                                    # the stale retry made no edit
+    assert print_next.pending_abandoned_cards(AD5X_ID) == []                    # and gave up
+    assert print_next.peek_start_message_target(FILE)[:2] == ("222", "chan-B")  # newer card intact
+
+
+def test_edit_in_flight_cannot_consume_a_card_recorded_during_the_edit(monkeypatch, tmp_path):
+    """The newer claim lands between the edit and the consume: identity check keeps it."""
+    print_next, calls, outcomes = _real_store(monkeypatch, tmp_path)
+    monkeypatch.setattr(instance, "printer_id", lambda: AD5X_ID)
+    now = time.time()
+    print_next.record_start_message(FILE, "111", now=now - 30, chat_id="chan-A", printer_id=AD5X_ID)
+    from print_handy.runtime import print_alert_buttons as pab
+    real_edit = pab.edit_message
+
+    def edit_then_newer_launch(token, channel, mid, text):
+        ok = real_edit(token, channel, mid, text)
+        print_next.record_start_message(FILE, "222", now=now, chat_id="chan-B", printer_id=AD5X_ID)
+        return ok
+
+    monkeypatch.setattr(pab, "edit_message", edit_then_newer_launch)
+    assert mel.announce_start_abandoned(FILE) is True
+    assert print_next.peek_start_message_target(FILE)[:2] == ("222", "chan-B")
+
+
+def test_consume_failure_after_a_landed_edit_keeps_the_retry(monkeypatch, tmp_path):
+    """The edit landed but the store write failed: the card is still recorded, so retry."""
+    print_next, calls, _outcomes = _real_store(monkeypatch, tmp_path)
+    print_next.record_start_message(FILE, "111", now=time.time(), chat_id="chan-A", printer_id=AD5X_ID)
+    monkeypatch.setattr(instance, "printer_id", lambda: AD5X_ID)
+    real_consume = print_next.consume_start_message
+    failures = [OSError("disk full")]
+
+    def flaky(*args, **kwargs):
+        if failures:
+            raise failures.pop(0)
+        return real_consume(*args, **kwargs)
+
+    monkeypatch.setattr(print_next, "consume_start_message", flaky)
+    assert mel.announce_start_abandoned(FILE) is False
+    assert print_next.peek_start_message_target(FILE)[0] == "111"
+    assert [f for f, *_ in print_next.pending_abandoned_cards(AD5X_ID)] == [FILE]          # retry kept, target preserved
+    mel.retry_abandoned_cards()
+    assert print_next.peek_start_message_target(FILE) == (None, None, None)
+    assert print_next.pending_abandoned_cards(AD5X_ID) == []
+    assert [(m, c) for m, c, _t in calls] == [("111", "chan-A")] * 2
+
+
+def test_sibling_printer_poll_never_edits_or_consumes_another_printers_retry(monkeypatch, tmp_path):
+    """The AD5X's failed edit stays queued untouched when the U1 polls; the AD5X retries it."""
+    print_next, calls, outcomes = _real_store(monkeypatch, tmp_path)
+    print_next.record_start_message(FILE, "111", now=time.time(), chat_id="chan-A", printer_id=AD5X_ID)
+    monkeypatch.setattr(instance, "printer_id", lambda: AD5X_ID)
+    outcomes.append(False)
+    assert mel.announce_start_abandoned(FILE) is False
+    assert [f for f, *_ in print_next.pending_abandoned_cards(AD5X_ID)] == [FILE]
+    n = len(calls)
+    monkeypatch.setattr(instance, "printer_id", lambda: U1_ID)    # the sibling polls first
+    mel.retry_abandoned_cards()
+    assert len(calls) == n                                         # no Discord edit for the sibling
+    assert [f for f, *_ in print_next.pending_abandoned_cards(AD5X_ID)] == [FILE]
+    assert print_next.peek_start_message_target(FILE, printer_id=AD5X_ID)[0] == "111"
+    monkeypatch.setattr(instance, "printer_id", lambda: AD5X_ID)  # the owner polls
+    mel.retry_abandoned_cards()
+    assert len(calls) == n + 1 and print_next.pending_abandoned_cards(AD5X_ID) == []
+    assert print_next.peek_start_message_target(FILE, printer_id=AD5X_ID) == (None, None, None)
+
+
+def test_consume_start_message_requires_the_same_card(monkeypatch, tmp_path):
+    print_next, _calls, _outcomes = _real_store(monkeypatch, tmp_path)
+    print_next.record_start_message(FILE, "111", now=500.0, printer_id=AD5X_ID)
+    assert print_next.consume_start_message(FILE, "999", 500.0, printer_id=AD5X_ID) is False
+    assert print_next.consume_start_message(FILE, "111", 501.0, printer_id=AD5X_ID) is False
+    assert print_next.consume_start_message(FILE, "111", 500.0, printer_id=U1_ID) is False
+    assert print_next.consume_start_message(FILE, "111", 500.0, printer_id=AD5X_ID) is True
+    assert print_next.consume_start_message(FILE, "111", 500.0, printer_id=AD5X_ID) is False
+
+
+def test_real_abandonment_poll_retries_a_failed_edit_for_the_owning_printer(monkeypatch, tmp_path):
+    """Owner-scoped end to end: the U1 listener never touches the AD5X card, the AD5X retries it."""
+    print_next, calls, outcomes = _real_store(monkeypatch, tmp_path)
+    now = time.time()
+    now_claim = now - 120
+    print_next.record_start_message(FILE, "111", now=now, chat_id="chan-A", printer_id=AD5X_ID)
+    monkeypatch.setattr(instance, "printer_id", lambda: AD5X_ID)
+    outcomes.append(False)
+    listener = mel.Listener()
+    listener.abandoned_watch.observe(FILE, "standby", 0.0, 0.0, now=now - 120, claimed_at=now_claim)
+    monkeypatch.setattr(mel, "_claim_scope", lambda: None)
+    monkeypatch.setattr(mel, "claimed_start_filenames", lambda now=None: [FILE])
+    monkeypatch.setattr(mel, "start_claim_time", lambda filename, now=None: now_claim)
+    monkeypatch.setattr(mel, "release_start_claim", lambda filename: None)
+    monkeypatch.setattr(mel.Listener, "_release_abandoned_lease", lambda self, filename: None)
+    monkeypatch.setattr(mel.print_control, "_call", lambda path: {"result": {"status": {
+        "print_stats": {"state": "standby", "filename": ""},
+        "extruder": {"target": 0.0}, "heater_bed": {"target": 0.0}}}})
+    monkeypatch.setattr(mel.print_summary, "format_event", lambda *a, **k: "Print did not start: x")
+    asyncio.run(listener.poll_abandoned_starts())             # edit refused; claim released
+    assert len(calls) == 1 and print_next.peek_start_message_target(FILE)[0] == "111"
+    asyncio.run(listener.poll_abandoned_starts())             # the next poll retries it
+    assert len(calls) == 2 and print_next.peek_start_message_target(FILE)[0] is None
+    assert all(mid == "111" and ch == "chan-A" for mid, ch, _t in calls)
+
+
+def test_refused_abandonment_edit_survives_a_listener_restart(monkeypatch, tmp_path):
+    """The retry is flagged in the store, not in memory: nothing but the file carries it over."""
+    print_next, calls, outcomes = _real_store(monkeypatch, tmp_path)
+    print_next.record_start_message(FILE, "111", now=time.time(), chat_id="chan-A", printer_id=AD5X_ID)
+    monkeypatch.setattr(instance, "printer_id", lambda: AD5X_ID)
+    outcomes.append(False)
+    assert mel.announce_start_abandoned(FILE) is False
+    assert not hasattr(mel, "_ABANDONED_CARD_RETRY")                 # no process-local queue
+    stored = json.loads((tmp_path / "start_messages.json").read_text())
+    assert stored["_by_printer"][AD5X_ID][FILE]["abandoned"] is True
+    # A restarted listener has only the file: it still finds the card and its saved target.
+    assert [(f, m, c) for f, m, c, _t in print_next.pending_abandoned_cards(AD5X_ID)] == [(FILE, "111", "chan-A")]
+    assert print_next.pending_abandoned_cards(U1_ID) == []            # a sibling never sees it
+    mel.retry_abandoned_cards()
+    assert [(m, c) for m, c, _t in calls] == [("111", "chan-A")] * 2
+    assert print_next.peek_start_message_target(FILE, printer_id=AD5X_ID) == (None, None, None)
+
+
+def test_mark_abandoned_never_flags_a_newer_launchs_card(monkeypatch, tmp_path):
+    print_next, _calls, _outcomes = _real_store(monkeypatch, tmp_path)
+    print_next.record_start_message(FILE, "111", now=500.0, printer_id=AD5X_ID)
+    print_next.record_start_message(FILE, "222", now=600.0, printer_id=AD5X_ID)
+    assert print_next.mark_start_message_abandoned(FILE, "111", 500.0, printer_id=AD5X_ID) is False
+    assert print_next.pending_abandoned_cards(AD5X_ID, now=601.0) == []
+
+
+AD5X_ID = "ad5x"
+U1_ID = "u1"

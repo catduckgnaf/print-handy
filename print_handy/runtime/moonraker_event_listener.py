@@ -3168,39 +3168,96 @@ ABANDONED_START_MESSAGE = ("The printer stopped preparing this job without print
 AbandonedStartWatch = start_claims.AbandonedStartWatch
 
 
-def announce_start_abandoned(filename):
-    """A claimed start never became a print: edit its one start card, never post another.
+# A start card whose abandonment edit Discord refused (#2082) is flagged "abandoned" in the
+# start-message store itself, so the retry survives a listener restart and stays scoped to the
+# owning printer. The card stays recorded until an edit lands; each poll retries it against
+# its own saved target, never against whatever card the file has now.
 
-    Mirrors announce_warmup_done: the recorded start message id is consumed, so the edit
-    happens at most once, and with no recorded id the start post is left as is.
-    """
-    message_id = None
-    channel_id = None
-    try:
-        from . import print_next
-        message_id, channel_id = print_next.take_start_message_target(filename)
-    except Exception as exc:
-        warn(f"start message lookup failed file={filename!r}: {exc!r}")
-    if not message_id:
-        log(f"no recorded start message; abandoned start not edited file={filename!r}")
-        return False
+
+def _abandoned_card_text(filename):
     # #2082: it never printed, so the card never says "Print started" and no print_started
     # event goes to MQTT/ntfy. Its Printer line names the owning printer.
     text = print_summary.format_event("abandoned", filename, emit=False)
     line = _objects_line(filename)
     if line:
         text += "\n" + line
-    text += "\n" + ABANDONED_START_MESSAGE
+    return text + "\n" + ABANDONED_START_MESSAGE
+
+
+def _edit_abandoned_card(filename, message_id, channel_id, ts, printer_id=None):
+    """Edit one saved start card, then consume it only if it is still that launch's card.
+
+    No store lock is held across the Discord call: the card is read, the edit runs unlocked,
+    and consume_start_message re-checks the card's identity (message id and ts) under the
+    lock, so a newer launch's card for the same file is never consumed by this late edit.
+    """
+    from . import print_alert_buttons as pab, print_next
     try:
-        from . import print_alert_buttons as pab
-        if pab.edit_message(_bot_token(), channel_id or announcer.DISCORD_CHAT_ID,
-                            message_id, text):
-            log(f"start message edited (abandoned) id={message_id} file={filename!r}")
-            return True
+        edited = pab.edit_message(_bot_token(), channel_id or announcer.DISCORD_CHAT_ID,
+                                  message_id, _abandoned_card_text(filename))
     except Exception as exc:
         warn(f"start message edit error id={message_id}: {exc!r}")
-    warn(f"start message edit failed id={message_id}; leaving the start post as is")
+        edited = False
+    if not edited:
+        return False
+    log(f"start message edited (abandoned) id={message_id} file={filename!r}")
+    try:
+        print_next.consume_start_message(filename, message_id, ts, printer_id=printer_id)
+    except Exception as exc:
+        # The edit landed but the card is still recorded (for example a state write failed):
+        # report failure so the retry stays queued and consumes it on a later poll.
+        warn(f"start message consume failed id={message_id}: {exc!r}; will retry")
+        return False
+    return True
+
+
+def announce_start_abandoned(filename):
+    """A claimed start never became a print: edit its one start card, never post another.
+
+    The card is read without consuming it and dropped only after Discord accepted the edit
+    (#2082), so a failed edit is kept for retry_abandoned_cards with its target preserved.
+    With no recorded card the start post is left as is.
+    """
+    message_id = channel_id = ts = None
+    from .. import instance
+    from . import print_next
+    pid = instance.printer_id()
+    try:
+        message_id, channel_id, ts = print_next.peek_start_message_target(filename, printer_id=pid)
+    except Exception as exc:
+        warn(f"start message lookup failed file={filename!r}: {exc!r}")
+    if not message_id:
+        log(f"no recorded start message; abandoned start not edited file={filename!r}")
+        return False
+    if _edit_abandoned_card(filename, message_id, channel_id, ts, printer_id=pid):
+        return True
+    warn(f"start message edit failed id={message_id}; will retry")
+    try:
+        print_next.mark_start_message_abandoned(filename, message_id, ts, printer_id=pid)
+    except Exception as exc:
+        warn(f"start message retry flag failed id={message_id}: {exc!r}")
     return False
+
+
+def retry_abandoned_cards():
+    """Retry the abandoned-start edits Discord refused; each keeps its original target.
+
+    Pending cards are read from the start-message store (flagged by announce_start_abandoned),
+    so a restart loses none. A card replaced by a newer launch carries no flag and is never
+    touched, and the identity-checked consume leaves a newer card alone. Only this printer's
+    own cards run: a sibling's are left for its poll (#2082).
+    """
+    from . import print_next
+    from .. import instance
+    own = instance.printer_id()
+    try:
+        pending = print_next.pending_abandoned_cards(
+            own, include_unscoped=own == settings.default_printer_id())
+    except Exception as exc:
+        warn(f"start message retry lookup failed: {exc!r}")
+        return
+    for filename, message_id, channel_id, ts in pending:
+        _edit_abandoned_card(filename, message_id, channel_id, ts, printer_id=own)
 
 
 def announce_warmup_done(filename):
@@ -4207,6 +4264,7 @@ class Listener:
         # start looked abandoned a minute after its card posted.
         # A claim with no recorded printer is the default printer's: an idle sibling
         # must not abandon it (#2082, #2083).
+        await asyncio.to_thread(retry_abandoned_cards)
         scope = _claim_scope()
         default_id = settings.default_printer_id()
 
