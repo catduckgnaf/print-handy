@@ -803,6 +803,8 @@ def test_printables_browser_check_with_a_login_reads_as_refused(printables, monk
 @pytest.mark.parametrize('answer', [
     {'data': None, 'errors': [{'message': 'Unauthorized'}]},
     {'data': None, 'errors': [{'message': 'Auth required', 'extensions': {'code': 'UNAUTHENTICATED'}}]},
+    {'data': {'getDownloadLink': {'ok': False, 'output': None, 'errors': [{'messages': ['unauthorized']}]}}},
+    {'data': {'getDownloadLink': {'ok': False, 'output': None, 'errors': [{'messages': ['invalid_token']}]}}},
     urllib.error.HTTPError('https://api.printables.com/graphql/', 401, 'Unauthorized', {}, None),
 ])
 def test_printables_rejected_login_reads_as_refused(printables, monkeypatch, answer):
@@ -834,7 +836,10 @@ def test_printables_expired_login_is_named_before_any_request(printables, monkey
     assert caught.value.reason == 'expired' and calls == []
 
 
-def test_printables_other_refusals_name_the_reason(printables, monkeypatch):
+@pytest.mark.parametrize('with_token', [False, True])
+def test_printables_other_refusals_name_the_reason(printables, monkeypatch, with_token):
+    if with_token:
+        save_token('printables', jwt(time.time() + 3600))
     answer = {'data': {'getDownloadLink': {'ok': False, 'output': None,
                                            'errors': [{'messages': ['download_limit_reached']}]}}}
     printables_fake(monkeypatch, answer, [])

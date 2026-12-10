@@ -381,7 +381,9 @@ def _printables_auth_error(errors):
         if ext.get("status") in (401, 403) or ext.get("statusCode") in (401, 403) or http_ext.get("status") in (401, 403):
             return True
         texts = [err.get("message")] + list(err.get("messages") or ())
-        if any(isinstance(text, str) and _PRINTABLES_AUTH_TEXT.search(text) for text in texts):
+        if any(isinstance(text, str) and (text.strip().lower() in _PRINTABLES_AUTH_CODES
+                                          or _PRINTABLES_AUTH_TEXT.search(text))
+               for text in texts):
             return True
     return False
 
@@ -412,6 +414,8 @@ def printables_download(job, source, target):
             # Never solved or faked: a signed-in request does not get it.
             if token: raise _site_accounts.refused("printables", " (it still asked for its browser check)")
             _site_accounts.read_token("printables")  # raises the missing-login offer
+        if token and _printables_auth_error(d.get("errors")):
+            raise _site_accounts.refused("printables")
         raise RuntimeError("Printables refused the download: " + ("; ".join(messages) or "no reason given"))
     target=target/Path(source["name"]).name; download(d["output"]["link"],target); return target
 def _printables_token():
