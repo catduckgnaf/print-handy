@@ -1033,6 +1033,11 @@ def plan(source, manifest, plates, slots, state, bed=None, spacing=None, job=Non
         # wins only by using it needs the same prime_tower_xy proof on the
         # placed hull AABBs (conservative supersets of the hulls).
         hulls = _object_hulls(source, object_ids)
+        if hulls is None and exclusions:
+            # Declared exclusions make a rectangle layout order-sensitive: the shelf
+            # packer refused it, so judge the real hulls (rectangles included)
+            # against the exclusion zones instead of splitting a job that fits.
+            hulls = _object_hulls_all(source, object_ids)
         if hulls is not None:
             placed = pack_polygon(hulls, bed, spacing, edge=edge, reserve_y=reserve, exclusions=exclusions)
             if placed is not None:

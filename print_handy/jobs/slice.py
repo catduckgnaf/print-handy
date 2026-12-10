@@ -650,8 +650,11 @@ def _job_fit(job, brim_override):
     return fit, supports, brim_override
 
 
-def _merge_edge(brim):
+def _merge_edge(brim, geometry=None):
     """Bed-edge margin for merge/rearrange packing: the merge edge margin plus the job's brim.
+
+    ``geometry`` is the job printer's resolved geometry; its own merge edge
+    clearance replaces the process-wide default.
 
     The single-plate arranger already adds the brim (full_size_one_plate);
     the merge planner and the per-slot rearranger must too, or a brim on a
@@ -659,7 +662,8 @@ def _merge_edge(brim):
     crosses the bed edge.
     """
     from ..core.plate_merge import EDGE_MARGIN_MM
-    return EDGE_MARGIN_MM + float(brim or 0)
+    margin = (geometry or {}).get('merge_edge_margin_mm', EDGE_MARGIN_MM)
+    return float(margin) + float(brim or 0)
 
 
 def _export_geometry(st):
@@ -681,7 +685,7 @@ def _export_geometry(st):
     return geometry
 
 
-def _rearranged_group_placement(src, manifest, group, bed, brim=0, exclusions=()):
+def _rearranged_group_placement(src, manifest, group, bed, brim=0, exclusions=(), geometry=None):
     """export_single_color_plate kwargs that place one rearranged slot plate at 100%.
 
     ``bed`` is the (X, Y) build plate and ``exclusions`` the declared bed exclusion rectangles.
@@ -690,7 +694,7 @@ def _rearranged_group_placement(src, manifest, group, bed, brim=0, exclusions=()
     from ..core.orca_adapter import _yaw
     keys = set(group['part_keys'])
     object_ids = {str(part['object_id']) for part in manifest['parts'] if part['key'] in keys}
-    arranged = plate_merge.arrange_group(src, object_ids, bed, edge=_merge_edge(brim), exclusions=exclusions)
+    arranged = plate_merge.arrange_group(src, object_ids, bed, edge=_merge_edge(brim, geometry), exclusions=exclusions)
     if arranged is None:
         raise RuntimeError(f"the slot {group['slot']} parts do not fit one {bed[0]:g}x{bed[1]:g} mm plate at 100% even "
                            'rearranged; choose split or shrink instead. Nothing sliced')
@@ -938,7 +942,7 @@ def slice_multi_plate(job, job_path, src, manifest, decisions, st, brim_override
         # The planner's capacity is the job printer's position count: a
         # multi_tool model's toolheads, not the configured printer's IFS
         # slots (a Creator-configured process has filament_slots=1) (P1-72).
-        verdict = plate_merge.plan(src, manifest, plates, slots, st, job=job, edge=_merge_edge(plan_brim),
+        verdict = plate_merge.plan(src, manifest, plates, slots, st, job=job, edge=_merge_edge(plan_brim, geometry),
                                    capacity=position_limit(adapter), multi_tool=adapter.tool_based,
                                    geometry=geometry)
         if verdict['mode'] == 'merge':
@@ -2912,7 +2916,8 @@ def _slice_job(job_path, brim_override=None, copies=None, scale=None, recipe_sha
                 # author's layout, which is what overflowed the bed.
                 placement_kw = _rearranged_group_placement(
                     src, manifest, group, tuple(float(v) for v in st['bed_mm'][:2]), brim=brim_override,
-                    exclusions=[tuple(rect) for rect in export_geometry.get('exclusions_mm') or ()])
+                    exclusions=[tuple(rect) for rect in export_geometry.get('exclusions_mm') or ()],
+                    geometry=export_geometry)
             report = export_single_color_plate(src, plate, decisions, group['part_keys'], slot_colors=st.get('filament_slots') or {}, geometry=export_geometry, **placement_kw)
             slice_dir = work / 'sliced' / 'orca' / uuid.uuid4().hex
             # Chat edit settings (#903) ride onto every derived plate too:
