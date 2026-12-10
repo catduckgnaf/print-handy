@@ -78,7 +78,7 @@ def test_callback_swap_stale_refusal_and_reslice_launch(tmp_path, monkeypatch):
     jp = tmp_path / 'JOB.json'
     jp.write_text(json.dumps({'downloaded_file': str(p), 'color_schema': 'part_slots_v1', 'audit': {'plates': 1},
                               'color_manifest': source_colors.inventory(p)}))
-    def plate_fake(src, target, decisions, part_keys, bed=None, slot_colors=None):
+    def plate_fake(src, target, decisions, part_keys, bed=None, slot_colors=None, geometry=None):
         Path(target).write_text(json.dumps(part_keys)); return {'offline_test': True}
     def slice_fake(plate, folder, st, brim, preserve_layout=True, filament_slot=None):
         folder.mkdir(parents=True); out = folder / 'plate_1.gcode'

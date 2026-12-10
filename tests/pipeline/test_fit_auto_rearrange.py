@@ -582,8 +582,8 @@ def test_merge_and_rearrange_packing_keep_the_brim_on_the_bed():
     import inspect
     body = inspect.getsource(plate_merge.plan)
     # Every packer the planner tries receives the edge.
-    for call in ('pack(extents, bed, spacing, edge=edge', '_turned_attempt(hulls_all, float(bed), spacing, reserve, edge=edge, tower_mm=tower_mm)',
-                 'pack_polygon(hulls, bed, spacing, edge=edge', '_yawed_merge_attempt(source, object_ids, extents, bed, spacing, reserve, edge=edge, tower_mm=tower_mm)'):
+    for call in ('pack(extents, bed, spacing, edge=edge', '_turned_attempt(hulls_all, bed, spacing, reserve, edge=edge, tower_mm=tower_mm,',
+                 'pack_polygon(hulls, bed, spacing, edge=edge', '_yawed_merge_attempt(source, object_ids, extents, bed, spacing, reserve, edge=edge, tower_mm=tower_mm,'):
         assert call in body, call
 
 

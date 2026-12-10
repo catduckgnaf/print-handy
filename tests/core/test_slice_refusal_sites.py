@@ -635,6 +635,10 @@ def _setup_stl_inches_exceed_bed(tmp_path, monkeypatch):
     return lambda: jobs_slice._slice_job(jp)
 
 
+def _setup_export_geometry_missing(tmp_path, monkeypatch):
+    return lambda: jobs_slice._export_geometry({'bed_mm': [220, 220]})
+
+
 def _setup_outside_bed(tmp_path, monkeypatch):
     src = tmp_path / "huge.stl"
     _write_ascii_stl(src, (260, 260, 20))
@@ -757,6 +761,8 @@ def _setup_per_plate_recipe_changed(tmp_path, monkeypatch):
 # Each tuple maps 1-to-1 to a raise site in print_handy/jobs/slice.py:
 # (fn_name, exc_name, prefix, expected_kind, expected_signature, plain_substr, retryable, builder, wrapped_in_runtime_error)
 SITE_CASES = [
+    ("_export_geometry", "SliceRefusal", "the job printer geometry (X/Y/Z, edge clearance, exclusions) was",
+     None, None, "build volume", False, _setup_export_geometry_missing, False),
     ("_slice_full_size_split", "SliceRefusal", "printer {} hardware record is missing {}",
      None, None, "no recorded nozzle diameter and active spool", False, _setup_full_size_split_missing_hardware, False),
     ("slice_multi_plate", "SliceRefusal", "part/color choices required; run color-plan and color-select bef",
