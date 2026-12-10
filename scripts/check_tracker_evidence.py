@@ -133,6 +133,27 @@ def _constant_items(it):
     return len(it.keys) if isinstance(it, ast.Dict) else len(elements)
 
 
+def _cannot_raise(statements):
+    """True when every statement is statically known to execute without raising."""
+    for node in statements:
+        if isinstance(node, (ast.Pass, ast.Break, ast.Continue)):
+            continue
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
+            continue
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            args = node.args
+            if (node.decorator_list or node.returns or getattr(node, "type_params", None)
+                    or args.defaults or any(default is not None for default in args.kw_defaults)):
+                return False
+            all_args = [*args.posonlyargs, *args.args, *args.kwonlyargs,
+                        *(arg for arg in (args.vararg, args.kwarg) if arg is not None)]
+            if any(arg.annotation is not None for arg in all_args):
+                return False
+            continue
+        return False
+    return True
+
+
 def _leaves_early(statements, exits=(ast.Break, ast.Continue)):
     """True when a loop body can leave through one of ``exits`` (by default a break or a
     continue, which skip the body's later definitions) not inside a nested loop or def."""
@@ -148,9 +169,10 @@ def _leaves_early(statements, exits=(ast.Break, ast.Continue)):
         for field in ("body", "orelse", "finalbody"):
             if _leaves_early(getattr(node, field, None) or [], exits):
                 return True
-        for handler in getattr(node, "handlers", None) or []:
-            if _leaves_early(handler.body, exits):
-                return True
+        if not isinstance(node, _TRIES) or not _cannot_raise(node.body):
+            for handler in getattr(node, "handlers", None) or []:
+                if _leaves_early(handler.body, exits):
+                    return True
         for case in getattr(node, "cases", None) or []:
             if _leaves_early(case.body, exits):
                 return True
@@ -198,8 +220,10 @@ def _collect(statements, stop_on_loop_exit=False):
             found.update(body_found)
             final_found, final_exits = _collect(node.finalbody, stop_on_loop_exit)
             found.update(final_found)
-            if stop_on_loop_exit and (body_exits or final_exits or _leaves_early(node.orelse)
-                                      or any(_leaves_early(handler.body) for handler in node.handlers)):
+            if stop_on_loop_exit and (
+                    body_exits or final_exits or _leaves_early(node.orelse)
+                    or (not _cannot_raise(node.body)
+                        and any(_leaves_early(handler.body) for handler in node.handlers))):
                 return found, True
         elif isinstance(node, _BLOCKS):
             body_found, body_exits = _collect(node.body, stop_on_loop_exit)

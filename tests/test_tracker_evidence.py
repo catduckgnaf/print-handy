@@ -160,6 +160,21 @@ class TrackerEvidenceTests(unittest.TestCase):
                     break
                 def test_after_dead_break():
                     pass
+            for size in (1,):
+                try:
+                    pass
+                except Exception:
+                    break
+                def test_after_dead_except_break():
+                    pass
+            for size in (1,):
+                try:
+                    def _helper():
+                        pass
+                except Exception:
+                    break
+                def test_after_bare_def_except_break():
+                    pass
             while False:
                 pass
             else:
@@ -182,12 +197,14 @@ class TrackerEvidenceTests(unittest.TestCase):
                 "- [x] In try before break. tests/test_loops.py::test_in_try_before_break\n"
                 "- [x] In finally after break. tests/test_loops.py::test_in_finally_after_break\n"
                 "- [x] After dead break. tests/test_loops.py::test_after_dead_break\n"
+                "- [x] After dead except break. tests/test_loops.py::test_after_dead_except_break\n"
+                "- [x] After bare def except break. tests/test_loops.py::test_after_bare_def_except_break\n"
                 "- [x] While else. tests/test_loops.py::test_in_while_else\n"
                 "- [x] Try. tests/test_loops.py::test_in_try\n"
                 "- [x] Finally. tests/test_loops.py::test_in_finally\n")
         lines, counts = self.check(body)
         self.assertEqual([], lines)
-        self.assertEqual(13, counts["cited"])
+        self.assertEqual(15, counts["cited"])
 
     def test_tests_under_an_if_that_is_not_a_literal_constant_are_not_collectable(self):
         # #2084 review: if 1 == 2 never runs its body, and any non-literal condition may
@@ -342,8 +359,8 @@ class TrackerEvidenceTests(unittest.TestCase):
                     pass
             for item in (1,):
                 try:
-                    pass
-                except Exception:
+                    import optional_dependency
+                except ImportError:
                     break
                 def test_after_except_break():
                     pass
