@@ -356,6 +356,36 @@ def printables_inventory(url):
             f"Printables listing for model {mid} exposes no STL/3MF via the Printables API "
             f"(stls is empty; {'; '.join(detail)}), so there is no selectable geometry to reslice")
     return job
+_PRINTABLES_AUTH_CODES = frozenset({
+    "UNAUTHENTICATED", "UNAUTHORIZED", "FORBIDDEN", "AUTH_ERROR",
+    "AUTHENTICATION_ERROR", "INVALID_TOKEN", "TOKEN_EXPIRED",
+})
+_PRINTABLES_AUTH_TEXT = re.compile(
+    r"\b(?:unauthenticated|unauthorized|forbidden|not authenticated|"
+    r"authentication (?:required|failed)|"
+    r"(?:invalid|expired|missing|revoked)(?: access)? token|"
+    r"token(?: has)? expired|signature has expired|jwt (?:expired|invalid)|login required)\b",
+    re.I,
+)
+
+
+def _printables_auth_error(errors):
+    for err in errors or ():
+        if not isinstance(err, dict):
+            continue
+        ext = err.get("extensions") if isinstance(err.get("extensions"), dict) else {}
+        code = str(ext.get("code") or "").strip().upper()
+        if code in _PRINTABLES_AUTH_CODES:
+            return True
+        http_ext = ext.get("http") if isinstance(ext.get("http"), dict) else {}
+        if ext.get("status") in (401, 403) or ext.get("statusCode") in (401, 403) or http_ext.get("status") in (401, 403):
+            return True
+        texts = [err.get("message")] + list(err.get("messages") or ())
+        if any(isinstance(text, str) and _PRINTABLES_AUTH_TEXT.search(text) for text in texts):
+            return True
+    return False
+
+
 def printables_download(job, source, target):
     cached=_cached_source("printables", "id", source.get("id"), job.get("model_id"))
     if cached is not None and cached.name==Path(source.get("name") or "").name:
@@ -371,9 +401,10 @@ def printables_download(job, source, target):
         raise
     d=((body or {}).get("data") or {}).get("getDownloadLink")
     if d is None:
-        # A rejected Bearer token comes back as a GraphQL error with no data.
-        if token: raise _site_accounts.refused("printables")
-        raise RuntimeError(f"Printables answered the download request without a link: {(body or {}).get('errors')}")
+        # A rejected Bearer token comes back as an auth GraphQL error with no data.
+        errors=(body or {}).get("errors")
+        if token and _printables_auth_error(errors): raise _site_accounts.refused("printables")
+        raise RuntimeError(f"Printables answered the download request without a link: {errors}")
     if not d.get("ok"):
         messages=[str(m) for e in (d.get("errors") or []) for m in ((e or {}).get("messages") or [])]
         if "turnstile_verification_failed" in messages:

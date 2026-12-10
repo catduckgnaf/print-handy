@@ -802,6 +802,7 @@ def test_printables_browser_check_with_a_login_reads_as_refused(printables, monk
 
 @pytest.mark.parametrize('answer', [
     {'data': None, 'errors': [{'message': 'Unauthorized'}]},
+    {'data': None, 'errors': [{'message': 'Auth required', 'extensions': {'code': 'UNAUTHENTICATED'}}]},
     urllib.error.HTTPError('https://api.printables.com/graphql/', 401, 'Unauthorized', {}, None),
 ])
 def test_printables_rejected_login_reads_as_refused(printables, monkeypatch, answer):
@@ -810,6 +811,18 @@ def test_printables_rejected_login_reads_as_refused(printables, monkeypatch, ans
     with pytest.raises(SiteLoginNeeded) as caught:
         jobs_sources.printables_download(PRINTABLES_JOB, PRINTABLES_JOB['sources'][0], printables)
     assert caught.value.reason == 'refused'
+
+
+@pytest.mark.parametrize('answer', [
+    {'data': None, 'errors': [{'message': 'Internal server error', 'extensions': {'code': 'INTERNAL_SERVER_ERROR'}}]},
+    {'data': None, 'errors': []},
+])
+def test_printables_non_auth_graphql_error_does_not_ask_for_login(printables, monkeypatch, answer):
+    save_token('printables', jwt(time.time() + 3600))
+    printables_fake(monkeypatch, answer, [])
+    with pytest.raises(RuntimeError, match='without a link') as caught:
+        jobs_sources.printables_download(PRINTABLES_JOB, PRINTABLES_JOB['sources'][0], printables)
+    assert not isinstance(caught.value, SiteLoginNeeded)
 
 
 def test_printables_expired_login_is_named_before_any_request(printables, monkeypatch):
