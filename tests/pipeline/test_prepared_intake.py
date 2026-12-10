@@ -1084,8 +1084,10 @@ def test_warming_start_on_telegram_posts_no_roast_and_records_no_edit(env, monke
     result = asyncio.run(prepared_intake.prepare_link(event, adapter, state(), env.root, timeout=1))
     receipt = json.loads(next(env.root.glob('*.json')).read_text())
     assert receipt['status'] == 'STARTED' and len(env.starts) == 1
-    starts = [m for m in adapter.sent if m.startswith('Print started')]
+    starts = [m for m in adapter.sent if m.startswith('Start sent:')]
     assert len(starts) == 1 and "One roast for the Ghost Stand" not in starts[0]
+    assert 'has not reported printing' in starts[0]
+    assert not any(m.startswith('Print started') for m in adapter.sent)
     assert roast_calls == []
     assert print_next.take_start_message('ghost_plate_1_abc.gcode') is None
 
