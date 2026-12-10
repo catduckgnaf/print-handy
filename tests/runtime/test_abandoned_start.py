@@ -365,11 +365,9 @@ AD5X, U1 = "flashforge-ad5x", "snapmaker-u1"
 
 
 @pytest.mark.parametrize("owner,sibling", [(AD5X, U1), (U1, AD5X)])
-def test_an_idle_u1_leaves_the_ad5x_card_and_lease_and_the_ad5x_settles_both_when_it_prints(
+def test_only_owner_settles_uncertain_start_when_it_reports_printing(
         monkeypatch, tmp_path, owner, sibling):
-    """#2082 incident: the AD5X's start was uncertain and still preparing, its card waiting.
-    The idle U1 listener neither abandons nor edits that card, and cannot settle its lease or
-    card when it reads the same name; the AD5X listener settles both once it reports printing."""
+    """An idle sibling cannot abandon or settle the owner's uncertain launch and card."""
     from print_handy import instance
     from print_handy.core import launch_state
     from print_handy.runtime import print_alert_buttons as pab
