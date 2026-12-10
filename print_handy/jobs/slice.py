@@ -828,6 +828,12 @@ def slice_multi_plate(job, job_path, src, manifest, decisions, st, brim_override
     from ..core import plate_merge
     if not decisions:
         raise SliceRefusal('part/color choices required; run color-plan and color-select before slicing', plain='This model needs color or part choices before it can be sliced.', next_step='Run `color-plan` and `color-select`, then prepare the model again.')
+    # Printer state contains filament facts, not necessarily build dimensions.
+    # Use the job-bound adapter for both merge planning and every export path.
+    adapter = _job_adapter(job)
+    geometry = _resolved_printer_geometry(adapter, _job_printer_id(job))
+    bed_x, bed_y, bed_z = geometry['bed_mm']
+    st = {**st, 'bed_mm': [bed_x, bed_y], 'max_print_height_mm': bed_z}
     implicit = False
     try:
         plates = plate_manifest(src)['plates']
