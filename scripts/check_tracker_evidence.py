@@ -161,10 +161,18 @@ def _leaves_early(statements, exits=(ast.Break, ast.Continue)):
     for node in statements:
         if isinstance(node, exits):
             return True
+        if isinstance(node, (ast.Break, ast.Continue)):
+            # An earlier unconditional exit makes later statements in this block unreachable.
+            return False
         if isinstance(node, (ast.For, ast.AsyncFor, ast.While, ast.FunctionDef,
                              ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
             # A nested loop's break or continue acts on that loop; its else acts on this one.
             if isinstance(node, (ast.For, ast.AsyncFor, ast.While)) and _leaves_early(node.orelse, exits):
+                return True
+            continue
+        if isinstance(node, ast.If) and isinstance(node.test, ast.Constant):
+            taken = node.body if node.test.value else node.orelse
+            if _leaves_early(taken, exits):
                 return True
             continue
         for field in ("body", "orelse", "finalbody"):
@@ -188,7 +196,8 @@ def _else_runs(loop):
     if isinstance(loop, ast.While):
         return isinstance(loop.test, ast.Constant) and not loop.test.value
     # Only a break skips the else: a continue still lets the loop run out (#2092 review).
-    return _constant_items(loop.iter) is not None and not _leaves_early(loop.body, (ast.Break,))
+    items = _constant_items(loop.iter)
+    return items is not None and (items == 0 or not _leaves_early(loop.body, (ast.Break,)))
 
 
 _TRIES = tuple(getattr(ast, kind) for kind in ("Try", "TryStar") if hasattr(ast, kind))
