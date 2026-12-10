@@ -79,7 +79,7 @@ def test_sources_page_status_uses_the_real_credential_state(monkeypatch, tmp_pat
     assert status["MakerOnline"] == "No key needed"
     assert status["Cults3D"] == "Needs your API key"
     assert status["Thingiverse"] == "Not connected"
-    assert status["Printables"] == "Ready"
+    assert status["Printables"] == "Not connected"
     html = sources_page.render_sources_page()
     for source in model_sources.SOURCES:
         assert source.label in html

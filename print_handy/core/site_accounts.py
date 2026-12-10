@@ -2,7 +2,7 @@
 
 Every model site that needs a credential is listed in ``LOGIN_SITES``:
 MakerWorld, Thingiverse and Cults3D use a token or key the operator creates
-on the site; Creality Cloud, Thangs and Nexprint use the login token the
+on the site; Printables, Creality Cloud, Thangs and Nexprint use the login token the
 operator's signed-in browser already holds (a cookie value); MyMiniFactory
 uses its documented OAuth sign-in. None of these can be logged in to from a
 script (login pages sit behind robot checks, and Print Handy never stores a
@@ -79,6 +79,20 @@ LOGIN_SITES = {
         "Cookies for https://makerworld.com, the cookie named `token`",
         "MakerWorld account token", env="MAKERWORLD_TOKEN", cookies=("token",),
         shape="the long value of the `token` cookie"),
+    # Printables gates anonymous downloads behind a Cloudflare Turnstile
+    # check a script cannot pass (getDownloadLink answers
+    # ``turnstile_verification_failed``, observed 2026-12-09). A signed-in
+    # request, its ``auth.access_token`` cookie sent as a Bearer token, gets
+    # the link with no Turnstile token. The model lookup stays anonymous.
+    "printables": LoginSite(
+        "printables", "Printables", "printables", "https://www.printables.com",
+        "Cookies for https://www.printables.com, the cookie named `auth.access_token`",
+        "Printables login token", env="PRINTABLES_TOKEN", cookies=("auth.access_token",),
+        shape="the long value of the `auth.access_token` cookie (it starts with `eyJ`)",
+        intro="Printables now downloads files only for a signed-in account: anonymous downloads "
+              "hit a browser check Print Handy won't fake. Print Handy can't sign in for you "
+              "(passwords are never stored), so it uses the login token your browser already "
+              "has. Printables sign-ins are short-lived, so expect to renew it now and then."),
     "thingiverse": LoginSite(
         "thingiverse", "Thingiverse", "thingiverse", "https://www.thingiverse.com",
         "the App Token on your Thingiverse app's page",
@@ -318,6 +332,7 @@ _PASTE_PATTERNS = {
     "cults3d": r"[^:\s]+:[A-Za-z0-9_\-]{16,}",
     "crealitycloud": r"\d{4,}:[^\s:]{16,}",
     "thangs": r"(?=.{40,})[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+",  # a JWT (its `exp` is documented)
+    "printables": r"(?=.{40,})eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+",  # a JWT
 }
 
 
@@ -385,6 +400,23 @@ RISK_NOTE = ("Pasting is quickest, but know where it goes: Print Handy stores th
              "keep a copy. If that bothers you, use the file instead.")
 
 
+def walkthrough(site):
+    """``(intro, steps)``: why ``site`` needs a login and where the value comes from.
+
+    The one source of the instructions: chat's connect offer and the Web UI's
+    Sources page both render it, so the two cannot drift.
+    """
+    acc = LOGIN_SITES[site]
+    intro = acc.intro or (
+        f"Print Handy can't sign in for you ({acc.label}'s login page has a robot check, and "
+        "passwords are never stored), so it uses the login token your browser already has.")
+    steps = list(acc.steps) or [
+        f"Sign in at {acc.sign_in_url} in a browser.",
+        "Open the developer tools (F12), then Application (Chrome/Edge) or Storage (Firefox).",
+        f"Copy the value from {acc.where}."]
+    return intro, steps
+
+
 def connect_steps(site, *, renew=False, lead=""):
     """The complete chat walkthrough for connecting ``site``, in one message.
 
@@ -394,13 +426,7 @@ def connect_steps(site, *, renew=False, lead=""):
     """
     acc = LOGIN_SITES[site]
     path = display_path(site)
-    intro = acc.intro or (
-        f"Print Handy can't sign in for you ({acc.label}'s login page has a robot check, and "
-        "passwords are never stored), so it uses the login token your browser already has.")
-    steps = list(acc.steps) or [
-        f"Sign in at {acc.sign_in_url} in a browser.",
-        "Open the developer tools (F12), then Application (Chrome/Edge) or Storage (Firefox).",
-        f"Copy the value from {acc.where}."]
+    intro, steps = walkthrough(site)
     lines = ([lead.strip(), ""] if lead.strip() else []) + [intro, ""]
     lines += [f"{n}. {text}" for n, text in enumerate(steps, 1)]
     lines.append(f"{len(steps) + 1}. **Paste it here as your next message**, or save it on the "

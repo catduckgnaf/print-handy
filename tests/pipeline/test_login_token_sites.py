@@ -13,6 +13,7 @@ import base64
 import io
 import json
 import time
+import urllib.error
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace as S
@@ -264,7 +265,7 @@ def test_source_report_shows_every_site_and_never_a_credential(home, monkeypatch
     assert 'connected (variable)' in lines['Nexprint']
     assert 'login expired' in lines['Thangs'] and 'renewing it' in lines['Thangs']
     assert 'not connected' in lines['MakerWorld'] and 'connecting it' in lines['MakerWorld']
-    assert 'no login needed' in lines['Printables']
+    assert 'not connected' in lines['Printables']
     assert 'listing only' in lines['MakerOnline'] and 'listing only' in lines['Cults3D']
     assert 'not supported' in lines['GrabCAD']
     assert 'tv-secret-123' not in report and 'np-secret-456' not in report
@@ -742,3 +743,112 @@ def test_design_fetch_keeps_a_known_cause(home, monkeypatch, tmp_path):
         design.fetch_link_source('https://makerworld.com/en/models/931302-holder', tmp_path/'src')
     assert 'account token' in str(caught.value)
     assert 'check the link is public' not in str(caught.value)
+
+
+# ---------------------------------------------------------------- Printables
+
+PRINTABLES_JOB = {'site': 'printables', 'model_id': '83628', 'title': 'Print-in-Place Bag Clip',
+                  'sources': [{'id': '1182', 'name': '5 cm bag clip.3mf', 'kind': 'stls'}]}
+TURNSTILE = {'data': {'getDownloadLink': {
+    'ok': False, 'output': None, 'errors': [{'messages': ['turnstile_verification_failed']}]}}}
+LINK = {'data': {'getDownloadLink': {
+    'ok': True, 'output': {'link': 'https://files.printables.com/media/clip.3mf'}, 'errors': None}}}
+
+
+def printables_fake(monkeypatch, answer, calls):
+    def fake(url, *, data=None, headers=None, timeout=25, moonraker_url=False):
+        calls.append(dict(headers or {}))
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    monkeypatch.setattr(jobs_sources, 'request_json', fake)
+
+
+@pytest.fixture
+def printables(home, monkeypatch, tmp_path):
+    monkeypatch.setattr(jobs_sources, 'ARCHIVE', tmp_path/'archive')
+    return tmp_path/'src'
+
+
+def test_printables_download_sends_the_saved_login(printables, monkeypatch):
+    token = jwt(time.time() + 3600)
+    save_token('printables', token)
+    calls, seen = [], []
+    printables_fake(monkeypatch, LINK, calls)
+    fake_file_download(monkeypatch, seen=seen)
+    dest = jobs_sources.printables_download(PRINTABLES_JOB, PRINTABLES_JOB['sources'][0], printables)
+    assert dest.name == '5 cm bag clip.3mf' and seen == ['https://files.printables.com/media/clip.3mf']
+    assert calls[0]['Authorization'] == f'Bearer {token}'
+
+
+def test_printables_browser_check_without_a_login_offers_to_connect(printables, monkeypatch):
+    # Live 2026-12-09: every anonymous getDownloadLink answered this.
+    calls = []
+    printables_fake(monkeypatch, TURNSTILE, calls)
+    with pytest.raises(SiteLoginNeeded) as caught:
+        jobs_sources.printables_download(PRINTABLES_JOB, PRINTABLES_JOB['sources'][0], printables)
+    assert caught.value.site == 'printables' and caught.value.reason == 'missing'
+    assert 'Authorization' not in calls[0]  # tried anonymously first
+    assert 'turnstile' not in str(caught.value)
+
+
+def test_printables_browser_check_with_a_login_reads_as_refused(printables, monkeypatch):
+    save_token('printables', jwt(time.time() + 3600))
+    printables_fake(monkeypatch, TURNSTILE, [])
+    with pytest.raises(SiteLoginNeeded) as caught:
+        jobs_sources.printables_download(PRINTABLES_JOB, PRINTABLES_JOB['sources'][0], printables)
+    assert caught.value.reason == 'refused'
+
+
+@pytest.mark.parametrize('answer', [
+    {'data': None, 'errors': [{'message': 'Unauthorized'}]},
+    {'data': None, 'errors': [{'message': 'Auth required', 'extensions': {'code': 'UNAUTHENTICATED'}}]},
+    {'data': {'getDownloadLink': {'ok': False, 'output': None, 'errors': [{'messages': ['unauthorized']}]}}},
+    {'data': {'getDownloadLink': {'ok': False, 'output': None, 'errors': [{'messages': ['invalid_token']}]}}},
+    urllib.error.HTTPError('https://api.printables.com/graphql/', 401, 'Unauthorized', {}, None),
+])
+def test_printables_rejected_login_reads_as_refused(printables, monkeypatch, answer):
+    save_token('printables', jwt(time.time() + 3600))
+    printables_fake(monkeypatch, answer, [])
+    with pytest.raises(SiteLoginNeeded) as caught:
+        jobs_sources.printables_download(PRINTABLES_JOB, PRINTABLES_JOB['sources'][0], printables)
+    assert caught.value.reason == 'refused'
+
+
+@pytest.mark.parametrize('answer', [
+    {'data': None, 'errors': [{'message': 'Internal server error', 'extensions': {'code': 'INTERNAL_SERVER_ERROR'}}]},
+    {'data': None, 'errors': []},
+])
+def test_printables_non_auth_graphql_error_does_not_ask_for_login(printables, monkeypatch, answer):
+    save_token('printables', jwt(time.time() + 3600))
+    printables_fake(monkeypatch, answer, [])
+    with pytest.raises(RuntimeError, match='without a link') as caught:
+        jobs_sources.printables_download(PRINTABLES_JOB, PRINTABLES_JOB['sources'][0], printables)
+    assert not isinstance(caught.value, SiteLoginNeeded)
+
+
+def test_printables_expired_login_is_named_before_any_request(printables, monkeypatch):
+    save_token('printables', jwt(time.time() - 60))
+    calls = []
+    printables_fake(monkeypatch, LINK, calls)
+    with pytest.raises(SiteLoginNeeded) as caught:
+        jobs_sources.printables_download(PRINTABLES_JOB, PRINTABLES_JOB['sources'][0], printables)
+    assert caught.value.reason == 'expired' and calls == []
+
+
+@pytest.mark.parametrize('with_token', [False, True])
+def test_printables_other_refusals_name_the_reason(printables, monkeypatch, with_token):
+    if with_token:
+        save_token('printables', jwt(time.time() + 3600))
+    answer = {'data': {'getDownloadLink': {'ok': False, 'output': None,
+                                           'errors': [{'messages': ['download_limit_reached']}]}}}
+    printables_fake(monkeypatch, answer, [])
+    with pytest.raises(RuntimeError, match='Printables refused the download: download_limit_reached') as caught:
+        jobs_sources.printables_download(PRINTABLES_JOB, PRINTABLES_JOB['sources'][0], printables)
+    assert not isinstance(caught.value, SiteLoginNeeded)
+
+
+def test_printables_connect_walkthrough_names_the_cookie():
+    text = site_accounts.connect_steps('printables')
+    assert '`auth.access_token`' in text and 'browser check' in text
+    assert site_accounts.LOGIN_SITES['printables'].docs_url.endswith('#printables-login-token')

@@ -1058,6 +1058,9 @@ class _Handler(BaseHTTPRequestHandler):
     def _sources_page(self):
         return design_handlers_module.sources_page(self)
 
+    def _sources_connect_post(self, form):
+        return design_handlers_module.sources_connect_post(self, form)
+
     def _designs_page(self, notice=None, error=None):
         return design_handlers_module.designs_page(self, notice, error)
 

@@ -219,6 +219,8 @@ ROUTES = (
           decode=False),
     _post("/external-intake/confirm", SESSION_CSRF, "_external_intake_confirm_post", back="/external-intake"),
     _post("/workflow/link", SESSION_CSRF, "_workflow_link_post", back="/workflow"),
+    # Connect a model site (Sources page): a pasted login token saved to its token file.
+    _post("/sources/connect", SESSION_CSRF, "_sources_connect_post", back="/sources"),
     _post("/workflow/choice", SESSION_CSRF, "_workflow_choice_post", back="/workflow"),
     _post("/workflow/start", SESSION_CSRF, "_workflow_start_post", back="/workflow"),
     _post("/workflow/upload", SESSION_CSRF, "_workflow_upload_post", back="/workflow", multipart=True),

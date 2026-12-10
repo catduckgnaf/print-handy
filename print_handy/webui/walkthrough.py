@@ -346,15 +346,15 @@ def _provider_rows(environ):
         badge = ('<span class="badge ok">connected</span>' if value
                  else '<span class="badge">not connected</span>')
         rows.append((_esc(site.label), badge))
-    rows.append(("Printables", '<span class="badge ok">no account needed</span>'))
     return rows
 
 
 def _providers_html(environ):
     return (shell.render_table(("Model site", "State"), _provider_rows(environ), scroll=False)
             + '<p class="note">Tokens live in files on this machine or in environment '
-            "variables, never in the settings file — that is why there is nothing "
-            "to type here. The bot asks in chat when one is first needed.</p>")
+            "variables, never in the settings file. Paste one on the "
+            '<a href="/sources#connect">Sources page</a>, or the bot asks in chat when '
+            "one is first needed.</p>")
 
 
 def _connected_count(environ):

@@ -8,14 +8,18 @@ show their saved-credential state through
 :func:`print_handy.core.site_accounts.credential_state`, which reports
 a state word only; a credential itself is never rendered.
 
-The registry table is read-only: connecting a site still happens by
-dropping a link in chat and following the walkthrough there. The one
-action the page offers is the Start with a link form (#1450), which
-hands a pasted link to the workflow page, where the intake runs with
-its questions as on-page buttons, ending in a download or a print
-start.
+The registry table is read-only. The page offers two actions: the
+Start with a link form (#1450), which hands a pasted link to the
+workflow page, where the intake runs with its questions as on-page
+buttons, ending in a download or a print start; and Connect a site,
+one form per login site with the same walkthrough chat shows
+(site_accounts.walkthrough) and a masked box whose value is checked
+(accept_pasted) and written to the site's token file (save_token). The
+value never enters a chat transcript, and the page never renders it.
 """
 from __future__ import annotations
+
+import re
 
 from ..core import model_sources, site_accounts
 from . import shell
@@ -62,10 +66,90 @@ def sources_rows():
     return rows
 
 
-def render_sources_page(*, theme=shell.DEFAULT_THEME, nav=None, form_token: str = "",
-                        chat_enabled: bool = True):
-    """The GET /sources page: every place a model link can come from."""
+_CODE = re.compile(r"`([^`]+)`")
+_BOLD = re.compile(r"\*\*([^*]+)\*\*")
+_URL = re.compile(r"(?<![\w\"'=>])(https?://[^\s<]+?)(?=[.,)]?(?:\s|$|<))")
+_STATE_TEXT = {"ready": "Connected", "expired": "Login expired",
+               "empty": "Saved login is empty", "missing": "Not connected"}
+
+
+def _inline(text):
+    """The walkthrough's chat markup as HTML: `code`, **bold**, bare links."""
+    out = []
+    for n, piece in enumerate(_CODE.split(str(text))):
+        if n % 2:
+            out.append(f"<code>{_esc(piece)}</code>")
+            continue
+        piece = _BOLD.sub(r"<strong>\1</strong>", _esc(piece))
+        out.append(_URL.sub(r'<a href="\1" target="_blank" rel="noopener noreferrer">\1</a>', piece))
+    return "".join(out).replace("\n", "<br>")
+
+
+def _connect_section(form_token, open_site=None):
+    """Connect a site: per login site, the walkthrough and a masked paste box."""
     parts = [
+        "<h2 id=\"connect\">Connect a site</h2>",
+        "<p>Sites that download only for a signed-in account need your login token. "
+        "Paste it here and Print Handy saves it on this machine, readable only by the "
+        "account Print Handy runs as. It is never shown again, never logged and never "
+        "posted in chat. Chat asks for it too when a download first needs it.</p>"]
+    for acc in site_accounts.LOGIN_SITES.values():
+        state = site_accounts.credential_state(acc.site)
+        intro, steps = site_accounts.walkthrough(acc.site)
+        opened = " open" if acc.site == open_site else ""
+        parts.append(
+            f'<details class="disclosure wrap-anywhere" id="connect-{_esc(acc.site)}"{opened}><summary><strong>{_esc(acc.label)}</strong>'
+            f": {_esc(_STATE_TEXT.get(state, state))}</summary>"
+            f"<p>{_inline(intro)}</p><ol>"
+            + "".join(f"<li>{_inline(step)}</li>" for step in steps)
+            + "</ol>"
+            f'<form method="post" action="/sources/connect" autocomplete="off">'
+            f'<input type="hidden" name="_csrf" value="{_esc(form_token)}">'
+            f'<input type="hidden" name="site" value="{_esc(acc.site)}">'
+            f"<p><label>{_esc(acc.label)} token "
+            f'<input name="token" type="password" required autocomplete="off" '
+            f'spellcheck="false" placeholder="{_esc(_plain(acc.shape))}"></label> '
+            f'<button type="submit">{"Replace" if state == "ready" else "Save"}</button></p></form>'
+            f"<p class=\"help\">Saved as <code>{_esc(site_accounts.display_path(acc.site))}</code>. "
+            f'Details: <a href="{_esc(acc.docs_url)}" target="_blank" rel="noopener noreferrer">'
+            f"{_esc(acc.doc_section)}</a>.</p></details>")
+    return "".join(parts)
+
+
+def _plain(text):
+    return _CODE.sub(r"\1", str(text))
+
+
+def connect(site, raw):
+    """``(notice, error)`` for a pasted token: saved, or the reason it was not.
+
+    Neither text ever contains the pasted value.
+    """
+    if site not in site_accounts.LOGIN_SITES:
+        return None, "That is not a site Print Handy connects to."
+    acc = site_accounts.LOGIN_SITES[site]
+    token, problem = site_accounts.accept_pasted(site, raw)
+    if problem:
+        # Chat's wording offers `cancel`; a form needs no way out.
+        return None, re.sub(r",? or reply `cancel`", "", problem)
+    try:
+        site_accounts.save_token(site, token)
+    except OSError as exc:
+        return None, (f"Couldn't save the {acc.label} token to {site_accounts.display_path(site)} "
+                      f"({exc.strerror or type(exc).__name__}).")
+    return (f"{acc.label} connected. If chat is waiting on this login, press Saved, try again "
+            f"there; otherwise just post the {acc.label} link."), None
+
+
+def render_sources_page(*, theme=shell.DEFAULT_THEME, nav=None, form_token: str = "",
+                        chat_enabled: bool = True, notice=None, error=None, open_site=None):
+    """The GET /sources page: every place a model link can come from."""
+    parts = []
+    if notice:
+        parts.append(f'<p class="notice">{_esc(notice)}</p>')
+    if error:
+        parts.append(f'<p class="error">{_esc(error)}</p>')
+    parts += [
         "<p>Drop a link to a model on any of these sites in chat and "
         "Print Handy fetches it, slices it and asks before printing. "
         "This list is the same registry the bot's link intake reads, "
@@ -103,6 +187,7 @@ def render_sources_page(*, theme=shell.DEFAULT_THEME, nav=None, form_token: str 
     ]
     parts.append(shell.render_table(
         ("Source", "Support", "Status", "Site", "Notes"), body))
+    parts.append(_connect_section(form_token, open_site))
     parts.append(
         "<p>Uploading a file instead? Use the <a href=\"/upload\">upload "
         "page</a>, or drop the .stl/.3mf file in chat directly.</p>")
@@ -110,4 +195,4 @@ def render_sources_page(*, theme=shell.DEFAULT_THEME, nav=None, form_token: str 
                       theme=theme, heading="Model sources", nav=nav)
 
 
-__all__ = ["render_sources_page", "sources_rows"]
+__all__ = ["connect", "render_sources_page", "sources_rows"]
