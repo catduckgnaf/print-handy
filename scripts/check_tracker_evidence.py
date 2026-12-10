@@ -108,8 +108,9 @@ def ticked_items(body):
 # either branch of an if on any other condition (``if 1 == 2``, ``if sys.platform == ...``),
 # a while body or any other while's else (``while (1,)``), a for over anything else, a
 # try's except/except*/else branches (they depend on what raises), any definition after
-# a reachable break or continue in a loop body, and async with/for (invalid at module
-# or class level) (#2059, #2084 review, #2092 review).
+# a potentially raising statement in a try body covered by an except handler, any
+# definition after a reachable break or continue in a loop body, and async with/for
+# (invalid at module or class level) (#2059, #2084 review, #2092 review).
 _BLOCKS = (ast.With,)
 _LITERALS = (ast.Tuple, ast.List, ast.Set, ast.Dict, ast.Constant)
 
@@ -193,66 +194,105 @@ def _else_runs(loop):
 _TRIES = tuple(getattr(ast, kind) for kind in ("Try", "TryStar") if hasattr(ast, kind))
 
 
-def _collect(statements, stop_on_loop_exit=False):
-    """Functions and classes reached in statement order, plus whether control may exit an enclosing loop."""
+def _collect(statements, stop_on_loop_exit=False, stop_on_raise=False):
+    """Functions and classes certainly reached in order, plus ``(loop_exited, may_raise)``."""
     found = {}
     for node in statements:
         if stop_on_loop_exit and isinstance(node, (ast.Break, ast.Continue)):
-            return found, True
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            return found, True, False
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if stop_on_raise and not _cannot_raise([node]):
+                return found, False, True
+            found[node.name] = node
+        elif isinstance(node, ast.ClassDef):
+            if stop_on_raise:
+                return found, False, True
             found[node.name] = node
         elif isinstance(node, ast.If):
             # Only a literal constant decides the branch statically (if True / if False);
             # any other condition may go either way, so neither branch counts.
             if isinstance(node.test, ast.Constant):
-                branch_found, branch_exits = _collect(
-                    node.body if node.test.value else node.orelse, stop_on_loop_exit)
+                branch_found, branch_exits, branch_raises = _collect(
+                    node.body if node.test.value else node.orelse, stop_on_loop_exit, stop_on_raise)
                 found.update(branch_found)
-                if branch_exits:
-                    return found, True
-            elif stop_on_loop_exit and (_leaves_early(node.body) or _leaves_early(node.orelse)):
-                return found, True
+                if branch_exits or (stop_on_raise and branch_raises):
+                    return found, branch_exits, branch_raises
+            else:
+                if stop_on_loop_exit and (_leaves_early(node.body) or _leaves_early(node.orelse)):
+                    return found, True, True
+                if stop_on_raise:
+                    return found, False, True
         elif isinstance(node, _TRIES):
             # A try's body and finally run; its except, except* and else branches run only
             # depending on whether something raises, which a static scan cannot know, so
-            # what they define is not counted as collectable (#2084 review).
-            body_found, body_exits = _collect(node.body, stop_on_loop_exit)
+            # what they define is not counted as collectable (#2084 review). When a handler
+            # can catch an exception, definitions after a potentially raising statement in
+            # the try body may be skipped while the module still finishes importing.
+            caught_here = bool(node.handlers)
+            body_found, body_exits, body_raises = _collect(
+                node.body, stop_on_loop_exit, stop_on_raise or caught_here)
             found.update(body_found)
-            final_found, final_exits = _collect(node.finalbody, stop_on_loop_exit)
+            final_found, final_exits, final_raises = _collect(
+                node.finalbody, stop_on_loop_exit, stop_on_raise)
             found.update(final_found)
-            if stop_on_loop_exit and (
-                    body_exits or final_exits or _leaves_early(node.orelse)
-                    or (not _cannot_raise(node.body)
-                        and any(_leaves_early(handler.body) for handler in node.handlers))):
-                return found, True
+            handler_exits = not _cannot_raise(node.body) and any(
+                _leaves_early(handler.body) for handler in node.handlers)
+            loop_exited = stop_on_loop_exit and (
+                body_exits or final_exits or _leaves_early(node.orelse) or handler_exits)
+            try_raises = (
+                final_raises
+                or (not caught_here and body_raises)
+                or (caught_here and not _cannot_raise(node.body)
+                    and any(not _cannot_raise(handler.body) for handler in node.handlers))
+                or not _cannot_raise(node.orelse)
+            )
+            if loop_exited or (stop_on_raise and try_raises):
+                return found, loop_exited, try_raises
         elif isinstance(node, _BLOCKS):
-            body_found, body_exits = _collect(node.body, stop_on_loop_exit)
+            if stop_on_raise:
+                return found, False, True
+            body_found, body_exits, _ = _collect(node.body, stop_on_loop_exit, False)
             found.update(body_found)
             if body_exits:
-                return found, True
+                return found, True, False
         elif isinstance(node, ast.For):
+            body_raises = False
             if _constant_items(node.iter):
                 # A nested loop's break/continue targets that loop; its else targets the outer one.
-                body_found, _ = _collect(node.body, stop_on_loop_exit=True)
+                body_found, _, body_raises = _collect(
+                    node.body, stop_on_loop_exit=True, stop_on_raise=stop_on_raise)
                 found.update(body_found)
+            if stop_on_raise and (_constant_items(node.iter) is None or body_raises):
+                return found, False, True
             if _else_runs(node):
-                else_found, else_exits = _collect(node.orelse, stop_on_loop_exit)
+                else_found, else_exits, else_raises = _collect(node.orelse, stop_on_loop_exit, stop_on_raise)
                 found.update(else_found)
-                if else_exits:
-                    return found, True
-            elif stop_on_loop_exit and _leaves_early(node.orelse):
-                return found, True
+                if else_exits or (stop_on_raise and else_raises):
+                    return found, else_exits, else_raises
+            else:
+                if stop_on_loop_exit and _leaves_early(node.orelse):
+                    return found, True, True
+                if stop_on_raise and not _cannot_raise(node.orelse):
+                    return found, False, True
         elif isinstance(node, ast.While):
+            if stop_on_raise and not (isinstance(node.test, ast.Constant) and not node.test.value):
+                return found, False, True
             if _else_runs(node):
-                else_found, else_exits = _collect(node.orelse, stop_on_loop_exit)
+                else_found, else_exits, else_raises = _collect(node.orelse, stop_on_loop_exit, stop_on_raise)
                 found.update(else_found)
-                if else_exits:
-                    return found, True
-            elif stop_on_loop_exit and _leaves_early(node.orelse):
-                return found, True
-        elif stop_on_loop_exit and _leaves_early([node]):
-            return found, True
-    return found, False
+                if else_exits or (stop_on_raise and else_raises):
+                    return found, else_exits, else_raises
+            else:
+                if stop_on_loop_exit and _leaves_early(node.orelse):
+                    return found, True, True
+                if stop_on_raise and not _cannot_raise(node.orelse):
+                    return found, False, True
+        else:
+            exits_here = stop_on_loop_exit and _leaves_early([node])
+            raises_here = not _cannot_raise([node])
+            if exits_here or (stop_on_raise and raises_here):
+                return found, exits_here, raises_here
+    return found, False, False
 
 
 def _names(statements):

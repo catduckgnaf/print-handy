@@ -186,6 +186,20 @@ class TrackerEvidenceTests(unittest.TestCase):
             finally:
                 def test_in_finally():
                     pass
+            try:
+                def test_before_raise_in_caught_try():
+                    pass
+                1 / 0
+            except ZeroDivisionError:
+                pass
+            def test_after_caught_try():
+                pass
+            try:
+                1 / 0
+                def test_in_try_finally_without_except():
+                    pass
+            finally:
+                pass
             """), encoding="utf-8")
         body = ("- [x] For. tests/test_loops.py::test_in_for\n"
                 "- [x] For else. tests/test_loops.py::test_in_for_else\n"
@@ -201,10 +215,13 @@ class TrackerEvidenceTests(unittest.TestCase):
                 "- [x] After bare def except break. tests/test_loops.py::test_after_bare_def_except_break\n"
                 "- [x] While else. tests/test_loops.py::test_in_while_else\n"
                 "- [x] Try. tests/test_loops.py::test_in_try\n"
-                "- [x] Finally. tests/test_loops.py::test_in_finally\n")
+                "- [x] Finally. tests/test_loops.py::test_in_finally\n"
+                "- [x] Before raise in caught try. tests/test_loops.py::test_before_raise_in_caught_try\n"
+                "- [x] After caught try. tests/test_loops.py::test_after_caught_try\n"
+                "- [x] Try finally without except. tests/test_loops.py::test_in_try_finally_without_except\n")
         lines, counts = self.check(body)
         self.assertEqual([], lines)
-        self.assertEqual(15, counts["cited"])
+        self.assertEqual(18, counts["cited"])
 
     def test_tests_under_an_if_that_is_not_a_literal_constant_are_not_collectable(self):
         # #2084 review: if 1 == 2 never runs its body, and any non-literal condition may
@@ -258,9 +275,34 @@ class TrackerEvidenceTests(unittest.TestCase):
             else:
                 def test_in_try_else():
                     pass
+            try:
+                1 / 0
+                def test_after_raise_in_caught_try():
+                    pass
+            except ZeroDivisionError:
+                pass
+            try:
+                try:
+                    1 / 0
+                    def test_in_nested_try_finally_under_except():
+                        pass
+                finally:
+                    pass
+            except ZeroDivisionError:
+                pass
+            def decorator(fn):
+                return fn
+            try:
+                @decorator
+                def test_decorated_in_caught_try():
+                    pass
+            except Exception:
+                pass
             """), encoding="utf-8")
         names = ("test_in_except_star_after_pass", "test_in_except_after_def",
-                 "test_in_except_after_import", "test_in_try_else")
+                 "test_in_except_after_import", "test_in_try_else",
+                 "test_after_raise_in_caught_try", "test_in_nested_try_finally_under_except",
+                 "test_decorated_in_caught_try")
         body = "".join(f"- [x] Case. tests/test_handlers.py::{name}\n" for name in names)
         lines, counts = self.check(body)
         self.assertEqual(len(names), len(lines), lines)
