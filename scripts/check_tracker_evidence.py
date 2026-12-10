@@ -102,13 +102,14 @@ def ticked_items(body):
 
 # Compound statements whose bodies certainly run when the module or class body runs,
 # so pytest collects what they define: a with body, a try body and its finally, the
-# branch an if on a literal constant takes, a for body over a non-empty literal, and
-# the else of a for that cannot break or of a while on a falsy literal (while False).
-# Anything that may not run is not counted as collectable: either branch of an if on
-# any other condition (``if 1 == 2``, ``if sys.platform == ...``), a while body or any
-# other while's else (``while (1,)``), a for over anything else, a try's
-# except/except*/else branches (they depend on what raises), and async with/for
-# (invalid at module or class level) (#2059, #2084 review).
+# branch an if on a literal constant takes, a for body over a non-empty literal up to
+# any break or continue, and the else of a for that cannot break or of a while on a
+# falsy literal (while False). Anything that may not run is not counted as collectable:
+# either branch of an if on any other condition (``if 1 == 2``, ``if sys.platform == ...``),
+# a while body or any other while's else (``while (1,)``), a for over anything else, a
+# try's except/except*/else branches (they depend on what raises), any definition after
+# a reachable break or continue in a loop body, and async with/for (invalid at module
+# or class level) (#2059, #2084 review, #2092 review).
 _BLOCKS = (ast.With,)
 _LITERALS = (ast.Tuple, ast.List, ast.Set, ast.Dict, ast.Constant)
 
@@ -156,13 +157,6 @@ def _leaves_early(statements, exits=(ast.Break, ast.Continue)):
     return False
 
 
-def _body_runs(loop):
-    """A for body's definitions certainly run when it iterates a non-empty literal of constants
-    and never breaks or continues past them."""
-    items = _constant_items(loop.iter)
-    return bool(items) and not _leaves_early(loop.body)
-
-
 def _else_runs(loop):
     """A loop's else runs only when the loop ends without break. A for gets there when its
     iterable is a literal of constants (so building it cannot raise) and its body cannot
@@ -177,33 +171,69 @@ def _else_runs(loop):
 _TRIES = tuple(getattr(ast, kind) for kind in ("Try", "TryStar") if hasattr(ast, kind))
 
 
-def _names(statements):
-    """Functions and classes a block defines, looking only into blocks that run (see _BLOCKS)."""
+def _collect(statements, stop_on_loop_exit=False):
+    """Functions and classes reached in statement order, plus whether control may exit an enclosing loop."""
     found = {}
     for node in statements:
+        if stop_on_loop_exit and isinstance(node, (ast.Break, ast.Continue)):
+            return found, True
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             found[node.name] = node
         elif isinstance(node, ast.If):
             # Only a literal constant decides the branch statically (if True / if False);
             # any other condition may go either way, so neither branch counts.
             if isinstance(node.test, ast.Constant):
-                found.update(_names(node.body if node.test.value else node.orelse))
+                branch_found, branch_exits = _collect(
+                    node.body if node.test.value else node.orelse, stop_on_loop_exit)
+                found.update(branch_found)
+                if branch_exits:
+                    return found, True
+            elif stop_on_loop_exit and (_leaves_early(node.body) or _leaves_early(node.orelse)):
+                return found, True
         elif isinstance(node, _TRIES):
             # A try's body and finally run; its except, except* and else branches run only
             # depending on whether something raises, which a static scan cannot know, so
             # what they define is not counted as collectable (#2084 review).
-            found.update(_names(node.body))
-            found.update(_names(node.finalbody))
+            body_found, body_exits = _collect(node.body, stop_on_loop_exit)
+            found.update(body_found)
+            final_found, final_exits = _collect(node.finalbody, stop_on_loop_exit)
+            found.update(final_found)
+            if stop_on_loop_exit and (body_exits or final_exits or _leaves_early(node.orelse)
+                                      or any(_leaves_early(handler.body) for handler in node.handlers)):
+                return found, True
         elif isinstance(node, _BLOCKS):
-            found.update(_names(node.body))
+            body_found, body_exits = _collect(node.body, stop_on_loop_exit)
+            found.update(body_found)
+            if body_exits:
+                return found, True
         elif isinstance(node, ast.For):
-            if _body_runs(node):
-                found.update(_names(node.body))
+            if _constant_items(node.iter):
+                # A nested loop's break/continue targets that loop; its else targets the outer one.
+                body_found, _ = _collect(node.body, stop_on_loop_exit=True)
+                found.update(body_found)
             if _else_runs(node):
-                found.update(_names(node.orelse))
-        elif isinstance(node, ast.While) and _else_runs(node):
-            found.update(_names(node.orelse))
-    return found
+                else_found, else_exits = _collect(node.orelse, stop_on_loop_exit)
+                found.update(else_found)
+                if else_exits:
+                    return found, True
+            elif stop_on_loop_exit and _leaves_early(node.orelse):
+                return found, True
+        elif isinstance(node, ast.While):
+            if _else_runs(node):
+                else_found, else_exits = _collect(node.orelse, stop_on_loop_exit)
+                found.update(else_found)
+                if else_exits:
+                    return found, True
+            elif stop_on_loop_exit and _leaves_early(node.orelse):
+                return found, True
+        elif stop_on_loop_exit and _leaves_early([node]):
+            return found, True
+    return found, False
+
+
+def _names(statements):
+    """Functions and classes a block defines, looking only into blocks that run (see _BLOCKS)."""
+    return _collect(statements)[0]
 
 
 def _member(cls, name, module, seen=()):

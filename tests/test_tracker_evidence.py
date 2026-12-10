@@ -129,6 +129,37 @@ class TrackerEvidenceTests(unittest.TestCase):
             else:
                 def test_in_for_else_after_continue():
                     pass
+            for size in (1,):
+                def test_before_break():
+                    pass
+                break
+            for size in (1,):
+                def test_before_continue():
+                    pass
+                continue
+            for size in (1,):
+                def test_before_cond_break():
+                    pass
+                if size:
+                    break
+            for size in (1,):
+                with open(__file__) as _fh:
+                    def test_in_with_before_break():
+                        pass
+                    break
+            for size in (1,):
+                try:
+                    def test_in_try_before_break():
+                        pass
+                    break
+                finally:
+                    def test_in_finally_after_break():
+                        pass
+            for size in (1,):
+                if False:
+                    break
+                def test_after_dead_break():
+                    pass
             while False:
                 pass
             else:
@@ -144,12 +175,19 @@ class TrackerEvidenceTests(unittest.TestCase):
         body = ("- [x] For. tests/test_loops.py::test_in_for\n"
                 "- [x] For else. tests/test_loops.py::test_in_for_else\n"
                 "- [x] For else after continue. tests/test_loops.py::test_in_for_else_after_continue\n"
+                "- [x] Before break. tests/test_loops.py::test_before_break\n"
+                "- [x] Before continue. tests/test_loops.py::test_before_continue\n"
+                "- [x] Before cond break. tests/test_loops.py::test_before_cond_break\n"
+                "- [x] In with before break. tests/test_loops.py::test_in_with_before_break\n"
+                "- [x] In try before break. tests/test_loops.py::test_in_try_before_break\n"
+                "- [x] In finally after break. tests/test_loops.py::test_in_finally_after_break\n"
+                "- [x] After dead break. tests/test_loops.py::test_after_dead_break\n"
                 "- [x] While else. tests/test_loops.py::test_in_while_else\n"
                 "- [x] Try. tests/test_loops.py::test_in_try\n"
                 "- [x] Finally. tests/test_loops.py::test_in_finally\n")
         lines, counts = self.check(body)
         self.assertEqual([], lines)
-        self.assertEqual(6, counts["cited"])
+        self.assertEqual(13, counts["cited"])
 
     def test_tests_under_an_if_that_is_not_a_literal_constant_are_not_collectable(self):
         # #2084 review: if 1 == 2 never runs its body, and any non-literal condition may
@@ -285,13 +323,53 @@ class TrackerEvidenceTests(unittest.TestCase):
                 break
                 def test_after_break():
                     pass
+            for item in (1,):
+                if item:
+                    break
+                def test_after_cond_break():
+                    pass
+            for item in (1,):
+                if item:
+                    continue
+                def test_after_cond_continue():
+                    pass
+            for item in (1,):
+                with open(__file__) as _fh:
+                    break
+                    def test_in_with_after_break():
+                        pass
+                def test_after_with_break():
+                    pass
+            for item in (1,):
+                try:
+                    pass
+                except Exception:
+                    break
+                def test_after_except_break():
+                    pass
+            for item in (1,):
+                try:
+                    break
+                finally:
+                    break
+                def test_after_finally_break():
+                    pass
+            for item in (1,):
+                for inner in (1,):
+                    pass
+                else:
+                    break
+                def test_after_nested_else_break():
+                    pass
             """), encoding="utf-8")
         names = ("LoopTests::test_in_while", "test_in_for_name", "test_in_for_empty", "test_in_if_false",
                  "test_in_for_else_after_break", "test_in_while_true_else", "test_in_while_tuple_else",
                  "test_in_while_name_else", "test_in_for_starred_tuple", "test_in_for_starred_list",
                  "test_in_for_double_starred_dict", "test_in_for_raising_element",
                  "test_in_for_name_element", "test_in_else_of_raising_for", "test_in_else_of_for_over_name",
-                 "test_after_continue", "test_after_break")
+                 "test_after_continue", "test_after_break", "test_after_cond_break",
+                 "test_after_cond_continue", "test_in_with_after_break", "test_after_with_break",
+                 "test_after_except_break", "test_after_finally_break", "test_after_nested_else_break")
         body = "".join(f"- [x] Case. tests/test_maybe.py::{name}\n" for name in names)
         lines, counts = self.check(body)
         self.assertEqual(len(names), len(lines), lines)
