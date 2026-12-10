@@ -406,9 +406,9 @@ def test_plan_reserves_the_fitted_nozzles_tower_width(tmp_path, monkeypatch):
     seen = []
     real_pack = plate_merge.pack
 
-    def spy_pack(extents, bed, spacing=None, edge=None, reserve_y=0.0):
+    def spy_pack(extents, bed, spacing=None, edge=None, reserve_y=0.0, exclusions=()):
         seen.append(reserve_y)
-        return real_pack(extents, bed, spacing, edge=edge, reserve_y=reserve_y)
+        return real_pack(extents, bed, spacing, edge=edge, reserve_y=reserve_y, exclusions=exclusions)
     monkeypatch.setattr(plate_merge, 'pack', spy_pack)
     plate_merge.plan(source, manifest, plates, slots, state)
     expected = (60 + plate_merge.TOWER_CLEARANCE_MM + plate_merge.TOWER_SLACK_MM

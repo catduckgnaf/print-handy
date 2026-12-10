@@ -2529,7 +2529,7 @@ def _tower_friendly_delta(bounds, centered, bed=BED_MM, tower=None):
 
 
 def prime_tower_candidates(part_bounds, bed=None, tower=None, margin=None,
-                           limit=4, spread=20):
+                           limit=4, spread=20, exclusions=()):
     """Tower origins that clear every part by margin, best first.
 
     bed, tower and margin default to the configured values at call time
@@ -2540,7 +2540,8 @@ def prime_tower_candidates(part_bounds, bed=None, tower=None, margin=None,
     conflict check. Callers retry the next candidate; candidates are kept at
     least `spread` mm apart so a retry actually moves the tower.
     """
-    bed = BED_MM if bed is None else bed
+    from .printer_geometry import bed_xy
+    bed_x, bed_y = bed_xy(BED_MM if bed is None else bed)
     if tower is not None and float(tower) <= 0:
         # A towerless plan (#832: the printer purges into its chute) has no tower to place, so
         # there is no clearance to prove and nothing to search.
@@ -2549,6 +2550,9 @@ def prime_tower_candidates(part_bounds, bed=None, tower=None, margin=None,
     margin = TOWER_MARGIN_MM if margin is None else margin
 
     def overlaps(x, y):
+        for ex0, ey0, ex1, ey1 in exclusions:
+            if x < ex1 + margin and x + tower > ex0 - margin and y < ey1 + margin and y + tower > ey0 - margin:
+                return True
         for (x0, x1), (y0, y1), _z in part_bounds:
             if x < x1 + margin and x + tower > x0 - margin and y < y1 + margin and y + tower > y0 - margin:
                 return True
@@ -2561,19 +2565,20 @@ def prime_tower_candidates(part_bounds, bed=None, tower=None, margin=None,
             dx = 0 if x0 <= cx <= x1 else min(abs(cx - x0), abs(cx - x1))
             dy = 0 if y0 <= cy <= y1 else min(abs(cy - y0), abs(cy - y1))
             gaps.append((dx * dx + dy * dy) ** 0.5)
-        return min(gaps) if gaps else bed
+        return min(gaps) if gaps else max(bed_x, bed_y)
 
     step = 5
     # Orca grows the tower past its nominal width (brim plus purge depth); a
     # tower flush with the bed edge slices to G-code in the unprintable area.
     edge = math.ceil(TOWER_EDGE_MM)
-    top = bed - tower - edge
+    top_x = bed_x - tower - edge
+    top_y = bed_y - tower - edge
     scored = sorted(((clearance(x, y), x, y)
-                     for y in range(edge, int(top) + 1, step)
-                     for x in range(edge, int(top) + 1, step) if not overlaps(x, y)),
+                     for y in range(edge, int(top_y) + 1, step)
+                     for x in range(edge, int(top_x) + 1, step) if not overlaps(x, y)),
                     key=lambda c: (-c[0], c[2], c[1]))
     if not scored:
-        raise RuntimeError(f'no prime tower position clears every part on the {bed:g} mm bed')
+        raise RuntimeError(f'no prime tower position clears every part on the {bed_x:g} x {bed_y:g} mm bed')
     picked = []
     for _score, x, y in scored:
         if all(abs(x - px) >= spread or abs(y - py) >= spread for px, py in picked):
@@ -2583,9 +2588,10 @@ def prime_tower_candidates(part_bounds, bed=None, tower=None, margin=None,
     return picked
 
 
-def prime_tower_xy(part_bounds, bed=None, tower=None, margin=None):
+def prime_tower_xy(part_bounds, bed=None, tower=None, margin=None, exclusions=()):
     """Best axis-aligned tower origin (the old fixed (15, 150) landed inside a stencil); None when towerless."""
-    candidates = prime_tower_candidates(part_bounds, bed=bed, tower=tower, margin=margin, limit=1)
+    candidates = prime_tower_candidates(part_bounds, bed=bed, tower=tower, margin=margin, limit=1,
+                                        exclusions=exclusions)
     return candidates[0] if candidates else None
 
 
