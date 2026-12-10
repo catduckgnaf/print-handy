@@ -357,8 +357,8 @@ def printables_inventory(url):
             f"(stls is empty; {'; '.join(detail)}), so there is no selectable geometry to reslice")
     return job
 _PRINTABLES_AUTH_CODES = frozenset({
-    "UNAUTHENTICATED", "UNAUTHORIZED", "FORBIDDEN", "AUTH_ERROR",
-    "AUTHENTICATION_ERROR", "INVALID_TOKEN", "TOKEN_EXPIRED",
+    "unauthenticated", "unauthorized", "forbidden", "auth_error",
+    "authentication_error", "invalid_token", "token_expired",
 })
 _PRINTABLES_AUTH_TEXT = re.compile(
     r"\b(?:unauthenticated|unauthorized|forbidden|not authenticated|"
@@ -374,7 +374,7 @@ def _printables_auth_error(errors):
         if not isinstance(err, dict):
             continue
         ext = err.get("extensions") if isinstance(err.get("extensions"), dict) else {}
-        code = str(ext.get("code") or "").strip().upper()
+        code = str(ext.get("code") or "").strip().lower()
         if code in _PRINTABLES_AUTH_CODES:
             return True
         http_ext = ext.get("http") if isinstance(ext.get("http"), dict) else {}
