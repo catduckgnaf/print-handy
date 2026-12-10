@@ -417,6 +417,77 @@ def test_only_owner_settles_uncertain_start_when_it_reports_printing(
     assert edits[0][1].startswith("Print started: ")
 
 
+@pytest.mark.parametrize("owner,sibling,owner_name", [
+    (AD5X, U1, "Flashforge AD5X"), (U1, AD5X, "Snapmaker U1"),
+])
+def test_only_owner_reports_a_genuinely_abandoned_start(monkeypatch, tmp_path, owner, sibling, owner_name):
+    """Real claim, card and uncertain lease survive a sibling's cold polls, then settle on owner."""
+    from print_handy import instance, notify
+    from print_handy.core import launch_state
+    from print_handy.launch import print_now
+    from print_handy.runtime import print_alert_buttons as pab
+    from print_handy.runtime import print_next, start_claims
+
+    clock = [time.time()]
+    monkeypatch.setattr(mel.time, "time", lambda: clock[0])
+    claims = tmp_path / "claims.json"
+    monkeypatch.setattr(mel, "START_CLAIMS", claims)
+    monkeypatch.setattr(print_now, "START_CLAIMS", claims)
+    monkeypatch.setattr(mel, "START_CLAIM_TTL_S", 600)
+    print_now.claim_start_announcement(FILE, printer_id=owner)
+    monkeypatch.setattr(print_next, "START_MESSAGES", tmp_path / "start_messages.json")
+    print_next.record_start_message(FILE, "owner-card", chat_id="chan-1", printer_id=owner)
+    lease = launch_state.acquire(owner, job_json="/archive/a/JOB.json", gcode_sha256="a" * 64, remote=FILE)
+    lease.submitting()
+    lease.uncertain("preparing, never printed")
+    edits, emitted = [], []
+    monkeypatch.setattr(pab, "edit_message", lambda token, channel, mid, text: edits.append((channel, mid, text)) or True)
+    monkeypatch.setattr(notify, "emit_queued", lambda name, text: emitted.append(name))
+    monkeypatch.setattr(mel, "_bot_token", lambda: "token")
+    monkeypatch.setattr(mel, "_objects_line", lambda filename: "")
+    monkeypatch.setattr(mel.print_summary, "find_job",
+                        lambda *a, **k: ({"printer_id": owner, "title": "Bracket", "derived_plates": []}, None))
+    monkeypatch.setattr(mel.print_summary._config, "cfg", lambda: {"printers": [
+        {"id": AD5X, "name": "Flashforge AD5X"}, {"id": U1, "name": "Snapmaker U1"}]})
+    monkeypatch.setattr(mel.settings, "default_printer_id", lambda: AD5X)
+    monkeypatch.setattr(mel, "log", lambda line: None)
+    monkeypatch.setattr(mel, "warn", lambda line: None)
+    monkeypatch.setattr(mel.print_control, "_call", lambda path: {"result": {"status": {
+        "print_stats": {"state": "standby", "filename": ""},
+        "extruder": {"target": 0.0}, "heater_bed": {"target": 0.0}}}})
+
+    monkeypatch.setattr(instance, "_printer_id", sibling)
+    other = mel.Listener()
+    asyncio.run(other.poll_abandoned_starts())
+    clock[0] += mel.ABANDONED_START_COLD_S + 1
+    asyncio.run(other.poll_abandoned_starts())
+    assert edits == []
+    assert start_claims.claimed_start_filenames(path=claims, printer_id=owner) == [FILE]
+    assert launch_state.pending(owner)[0]["phase"] == "uncertain"
+
+    monkeypatch.setattr(instance, "_printer_id", owner)
+    listener = mel.Listener()
+    asyncio.run(listener.poll_abandoned_starts())
+    clock[0] += mel.ABANDONED_START_COLD_S - 1
+    asyncio.run(listener.poll_abandoned_starts())
+    assert edits == []
+    assert launch_state.pending(owner)[0]["phase"] == "uncertain"
+    clock[0] += 1
+    asyncio.run(listener.poll_abandoned_starts())
+    assert start_claims.claimed_start_filenames(path=claims, printer_id=owner) == []
+    assert launch_state.pending(owner) == []
+    assert len(edits) == 1
+    channel, message, text = edits[0]
+    assert (channel, message) == ("chan-1", "owner-card")
+    assert text.startswith("Print did not start: ")
+    assert "Print started" not in text
+    assert f"Printer: {owner_name}" in text.splitlines()
+    assert text.endswith(mel.ABANDONED_START_MESSAGE)
+    assert emitted == []
+    asyncio.run(listener.poll_abandoned_starts())
+    assert len(edits) == 1
+
+
 def test_an_abandoned_card_never_says_print_started_and_names_the_owning_printer(monkeypatch, tmp_path):
     """#2082: the AD5X prepared its start and dropped it. Its card is edited once to say the
     print did not start, on the AD5X, and no print_started event is published for it."""

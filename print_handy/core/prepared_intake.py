@@ -2903,12 +2903,12 @@ async def _print_gcode_file_intake(event, adapter, root, path, timeout=None, pri
     # #2082: a start still preparing has not printed yet. On Discord its post waits for the
     # printer and the listener edits it to "Print started" when the printer prints it. No
     # other platform has that edit, so there the post says what is known and promises nothing.
-    remote = (print_next.started_file(tail) if outcome.status == 'STARTED' and print_next.still_preparing(tail)
-              else None)
+    warming = outcome.status == 'STARTED' and print_next.still_preparing(tail)
+    remote = print_next.started_file(tail) if warming else None
     editable = platform.casefold() == 'discord'
-    if remote is not None and editable:
+    if warming and remote is not None and editable:
         content = f'Start accepted, waiting for the printer: {name} (yolo, sent as-is).'
-    elif remote is not None:
+    elif warming:
         content = (f'Start sent: {name} (yolo, sent as-is). The printer has not reported printing yet; '
                    '/print-status shows when it does.')
     elif outcome.status == 'STARTED':
@@ -6334,9 +6334,14 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
             # No roast on the start post: the one roast per print rides the
             # completion post (#874), which the listener adds there.
             message = print_summary.format_started(exact_job, exact_plate) + later
-            if remote is not None:
-                # The listener promotes this same Discord message once printing is observed.
-                message = message.replace('Print started:', 'Start accepted, waiting for the printer:', 1)
+            if warming:
+                if remote is not None:
+                    # The listener promotes this same Discord message once printing is observed.
+                    message = message.replace('Print started:', 'Start accepted, waiting for the printer:', 1)
+                else:
+                    # No editable target: report only what is known, without promising an update.
+                    message = message.replace('Print started:', 'Start sent:', 1)
+                    message += '\nThe printer has not reported printing yet; /print-status shows its status.'
         else:
             message = print_summary.scrub(_launch_refusal_text(tail))
             if _restart_helps(tail):
