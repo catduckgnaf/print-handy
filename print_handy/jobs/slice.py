@@ -753,9 +753,15 @@ def full_size_one_plate(source, state, decisions=None, capacity=None, multi_tool
         view = _per_part_view(manifest, decisions)
         slots = _part_slots(view, manifest)
         flagged = {**(job or {}), 'full_size_rearrange_plan': {'rearrange_plate': True}}
+        # The job printer's own X/Y/Z, clearance and exclusions, the same record the
+        # slice and export use, so this fit check cannot disagree with them.
+        geometry = st.get('printer_geometry')
+        if geometry is None and job:
+            geometry = _resolved_printer_geometry(_job_adapter(job), _job_printer_id(job))
         verdict = plate_merge.plan(source, manifest, _plates_for(source, manifest), slots, st,
                                    bed=(float(bed[0]), float(bed[1])), job=flagged,
-                                   edge=_merge_edge(st.get('brim_override')),
+                                   edge=_merge_edge(st.get('brim_override'), geometry),
+                                   geometry=geometry,
                                    capacity=capacity, multi_tool=multi_tool)
         if verdict.get('mode') != 'merge':
             return None

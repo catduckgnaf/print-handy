@@ -311,3 +311,25 @@ def test_exports_refuse_without_a_resolved_geometry_record():
         jobs_slice._export_geometry({'printer_geometry': {'bed_mm': [220, 220]}})
     geometry = _geometry((220, 180, 200))
     assert jobs_slice._export_geometry({'printer_geometry': geometry}) is geometry
+
+
+def test_full_size_rearrangement_plans_with_the_bound_printer_clearance(tmp_path, monkeypatch):
+    """The 100% one-plate fit check must use the printer's clearance and geometry, as export does."""
+    from tests.pipeline.test_fit_auto_rearrange import _turn_needed_source
+    from tests.pipeline.test_plate_merge import _two_slot_decisions
+    source = tmp_path / 'turns.3mf'
+    _turn_needed_source(source)
+    decisions = _two_slot_decisions(source_colors.inventory(source))
+    geometry = _geometry((220, 220, 250), edge=7.0)
+    st = _state((220, 220), printer_geometry=geometry)
+    seen = {}
+    real_plan = plate_merge.plan
+
+    def spy(*args, **kwargs):
+        seen.update(kwargs)
+        return real_plan(*args, **kwargs)
+
+    monkeypatch.setattr(plate_merge, 'plan', spy)
+    jobs_slice.full_size_one_plate(source, st, decisions)
+    assert seen['geometry'] is geometry
+    assert seen['edge'] == 7.0
