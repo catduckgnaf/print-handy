@@ -130,9 +130,18 @@ def test_per_part_rearranged_job_slices_one_multicolor_plate(tmp_path, monkeypat
     _turn_needed_source(source)
     job_path, manifest = _per_part_job(tmp_path, source)
     calls = []
+    bound_adapters = []
+    real_job_adapter = jobs_slice._job_adapter
+
+    def capture_job_adapter(job):
+        adapter = real_job_adapter(job)
+        bound_adapters.append(adapter)
+        return adapter
+    monkeypatch.setattr(jobs_slice, '_job_adapter', capture_job_adapter)
 
     def fake_slice(source_arg, folder, state, brim=None, first_layer=False, color_decisions=None,
-                   preserve_layout=False, filament_slot=None, item_shifts=None, fit_by_object=None):
+                   preserve_layout=False, filament_slot=None, item_shifts=None, fit_by_object=None, *, adapter):
+        assert adapter is bound_adapters[-1]
         folder = Path(folder)
         folder.mkdir(parents=True, exist_ok=True)
         _mapping, geometry = color_geometry.export_color_geometry(
@@ -391,9 +400,18 @@ def test_duplo_shaped_per_part_job_is_rearranged_without_asking_and_slices(env, 
     st['filament_slots'].update({k: {**st['filament_slots'].get(k, {}), **v} for k, v in state()['filament_slots'].items()})
     monkeypatch.setattr(model_job.printer_state, 'load', lambda *a, **k: st)
     exported = []
+    bound_adapters = []
+    real_job_adapter = jobs_slice._job_adapter
+
+    def capture_job_adapter(job):
+        bound_adapter = real_job_adapter(job)
+        bound_adapters.append(bound_adapter)
+        return bound_adapter
+    monkeypatch.setattr(jobs_slice, '_job_adapter', capture_job_adapter)
 
     def fake_slice_model(source_arg, folder, state_, brim=None, first_layer=False, color_decisions=None,
-                         preserve_layout=False, filament_slot=None, item_shifts=None, fit_by_object=None):
+                         preserve_layout=False, filament_slot=None, item_shifts=None, fit_by_object=None, *, adapter):
+        assert adapter is bound_adapters[-1]
         folder = Path(folder)
         folder.mkdir(parents=True, exist_ok=True)
         _mapping, geometry = color_geometry.export_color_geometry(

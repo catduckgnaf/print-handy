@@ -787,9 +787,18 @@ def test_multi_slot_yawed_merge_slices_with_the_recorded_turn(tmp_path, monkeypa
     job_path.write_text(json.dumps(job))
     monkeypatch.setattr(plate_merge, 'plan', lambda *a, **k: verdict)
     calls = []
+    bound_adapters = []
+    real_job_adapter = jobs_slice._job_adapter
+
+    def capture_job_adapter(job):
+        adapter = real_job_adapter(job)
+        bound_adapters.append(adapter)
+        return adapter
+    monkeypatch.setattr(jobs_slice, '_job_adapter', capture_job_adapter)
 
     def fake_slice(source_arg, folder, state, brim=None, first_layer=False, color_decisions=None,
-                   preserve_layout=False, filament_slot=None, item_shifts=None, fit_by_object=None):
+                   preserve_layout=False, filament_slot=None, item_shifts=None, fit_by_object=None, *, adapter):
+        assert adapter is bound_adapters[-1]
         # Only Orca itself is faked: the real multicolor export runs with the
         # exact arguments _slice_merged passes, so the geometry report is
         # the exporter's own record of the turned placement.
