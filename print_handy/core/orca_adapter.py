@@ -1742,9 +1742,12 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
         # Studio or a Bambu Studio primary keeps the rebuild.
         route_slicer = ('flash_studio' if printer.config.get('slicer', {}).get('flash_studio_path')
                         else slicer_choice(printer))
+        from .printer_geometry import resolve_printer_geometry
+        job_geometry = resolve_printer_geometry(adapter=printer)
         mapping, geometry = export_per_part(source, input_path, color_decisions, item_shifts=item_shifts,
                                             object_ids=object_ids, scale=scale, fit_by_object=fit_by_object,
                                             identity_tools=multi_tool, tower_mm=tower_mm, slicer=route_slicer,
+                                            printer_geometry=job_geometry,
                                             **({'rotation': rotation} if rotation is not None else {}))
         if towerless and len(set((mapping or {}).values())) > 1:
             raise RuntimeError('a slice fit without a prime tower changes tools; refit it with a tower')

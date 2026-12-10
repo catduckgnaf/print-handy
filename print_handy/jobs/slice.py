@@ -1037,7 +1037,7 @@ def _slice_fitted_assembly(job, job_path, src, manifest, decisions, view, fit, p
             raise plate_merge.SplitNeeded(
                 f"the model is {box[0][1] - box[0][0]:.0f} x {box[1][1] - box[1][0]:.0f} mm that way, "
                 f"larger than the {bed[0]:.0f} x {bed[1]:.0f} mm bed")
-    out, provenance, configs = slice_model(src, slice_dir, st, brim, color_decisions=decisions,
+    out, provenance, configs = slice_model(src, slice_dir, st, brim, color_decisions=decisions, adapter=adapter,
                                            **({'object_ids': selected_object_ids} if selected_object_ids else {}),
                                            **({'scale': scale} if scale != 1.0 else {}),
                                            **({'rotation': rotation} if rotation else {}),
@@ -1380,6 +1380,7 @@ def _slice_painted_plates(job, job_path, src, manifest, decisions, view, plates,
     import uuid
     from ..core.orca_adapter import _yaw, slice_model
     source_sha = file_sha256(src); decision_sha = decisions_digest(decisions)
+    adapter = _job_adapter(job)
     fit = painted_fit(src, view, plates, float(job.get('scale') or 1.0), tower_mm=_painted_tower_mm(st))
     scale = fit['scale']
     if scale is None:
@@ -1398,13 +1399,13 @@ def _slice_painted_plates(job, job_path, src, manifest, decisions, view, plates,
         towerless = layout.get('tower_mm') == 0.0
         out, provenance, configs = slice_model(src, slice_dir, st, brim_override, color_decisions=view,
                                                object_ids=ids, scale=None if scale == 1.0 else scale,
-                                               rotation=_yaw(yaw) if yaw else None,
+                                               rotation=_yaw(yaw) if yaw else None, adapter=adapter,
                                                **({'towerless': True} if towerless else {}),
                                                **_support_kw(job), **_edit_kw(job))
         geometry = provenance.get('geometry') or {}
         if sorted(r['part_key'] for r in geometry.get('parts', [])) != sorted(keys):
             raise RuntimeError(f"painted plate {plate['id']} dropped or duplicated a source part")
-        check = verify_gcode_offline(out, st, _job_adapter(job))
+        check = verify_gcode_offline(out, st, adapter)
         tools = provenance.get('tool_mapping') or {}
         artifacts.append({'plate_id': plate['id'], 'slot': sorted(set(tools.values())),
                           'binding_key': f"{plate['id']}:painted", 'part_keys': keys,
@@ -1513,7 +1514,7 @@ def _slice_merged(job, job_path, src, manifest, decisions, view, verdict, st, br
         selected_object_ids = sorted({str(p['object_id']) for p in manifest['parts']}, key=str) if job.get('selected_plates') else None
         out, provenance, configs = slice_model(src, slice_dir, st, brim_override,
                                                color_decisions=view if manifest.get('painted') else decisions,
-                                               item_shifts=verdict['shifts'], **_support_kw(job), **_edit_kw(job),
+                                               adapter=_job_adapter(job), item_shifts=verdict['shifts'], **_support_kw(job), **_edit_kw(job),
                                                **({'object_ids': selected_object_ids} if selected_object_ids else {}),
                                                **({'fit_by_object': fit_by_object} if fit_by_object else {}))
         geometry = provenance.get('geometry') or {}
@@ -1617,7 +1618,7 @@ def _slice_merged_multi_tool(job, job_path, src, manifest, decisions, view, verd
     selected_object_ids = sorted({str(p['object_id']) for p in manifest['parts']}, key=str) if job.get('selected_plates') else None
     out, provenance, configs = slice_model(src, slice_dir, st, brim_override,
                                            color_decisions=view if manifest.get('painted') else decisions,
-                                           item_shifts=verdict['shifts'], **_support_kw(job), **_edit_kw(job),
+                                           adapter=adapter, item_shifts=verdict['shifts'], **_support_kw(job), **_edit_kw(job),
                                            **({'object_ids': selected_object_ids} if selected_object_ids else {}),
                                            **({'fit_by_object': fit_by_object} if fit_by_object else {}))
     mapping = {str(tool): int(slot) for tool, slot in (provenance.get('tool_mapping') or {}).items()}

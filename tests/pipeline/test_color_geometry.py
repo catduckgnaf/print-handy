@@ -501,6 +501,7 @@ def test_slice_job_applies_chosen_fit_to_the_whole_multicolor_plate(tmp_path, mo
 
     def fake_slice(source, folder, state, brim=None, first_layer=False, color_decisions=None, preserve_layout=False,
                    filament_slot=None, supports=None, scale=None, rotation=None, **kwargs):
+        assert kwargs.pop('adapter') is not None
         assert not kwargs and filament_slot is None and not preserve_layout
         calls.append({'scale': scale, 'rotation': rotation, 'supports': supports, 'brim': brim})
         folder = Path(folder); folder.mkdir(parents=True, exist_ok=True)

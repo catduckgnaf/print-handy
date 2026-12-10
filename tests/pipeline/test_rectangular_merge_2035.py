@@ -342,9 +342,11 @@ def test_full_size_fallback_geometry_reaches_real_single_color_export(tmp_path, 
     geometry = _bind(monkeypatch, (180, 100, 150), exclusions=[(150, 0, 180, 100)], edge=2.0)
     job_path = _job(tmp_path, source)
     job = json.loads(job_path.read_text())
-    decisions = _decisions(source_colors.inventory(source))
-    job['color_decisions'] = decisions
     state = _state((220, 220))
+    manifest = source_colors.inventory(source)
+    decisions = source_colors.validate_decisions(
+        manifest, _decisions(manifest), state, tpm.jobs_filament.resolve_filament_selection)
+    job['color_decisions'] = decisions
     plan = jobs_slice.full_size_one_plate(source, state, decisions, job=job)
     assert plan and plan['rearrange_plate']
     assert 'printer_geometry' not in state
