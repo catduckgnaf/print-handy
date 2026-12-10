@@ -12,6 +12,8 @@ import time
 
 import pytest
 
+from print_handy import instance
+
 from print_handy.runtime import moonraker_event_listener as mel
 
 FILE = "Replay-Part_plate_1_" + "ab" * 32 + ".gcode"
@@ -543,7 +545,7 @@ def _real_store(monkeypatch, tmp_path):
 def test_failed_abandonment_edit_is_kept_and_retried_with_the_same_target(monkeypatch, tmp_path):
     print_next, calls, outcomes = _real_store(monkeypatch, tmp_path)
     print_next.record_start_message(FILE, "111", now=time.time(), chat_id="chan-A", printer_id=AD5X_ID)
-    monkeypatch.setattr(print_next.instance, "printer_id", lambda: AD5X_ID)
+    monkeypatch.setattr(instance, "printer_id", lambda: AD5X_ID)
     outcomes.extend([False, RuntimeError("discord 500"), True])
     assert mel.announce_start_abandoned(FILE) is False        # refused: card stays recorded
     mel.retry_abandoned_cards()                               # raised: still kept
@@ -558,7 +560,7 @@ def test_failed_abandonment_edit_is_kept_and_retried_with_the_same_target(monkey
 
 def test_retry_never_consumes_or_edits_a_newer_launchs_card(monkeypatch, tmp_path):
     print_next, calls, outcomes = _real_store(monkeypatch, tmp_path)
-    monkeypatch.setattr(print_next.instance, "printer_id", lambda: AD5X_ID)
+    monkeypatch.setattr(instance, "printer_id", lambda: AD5X_ID)
     now = time.time()
     print_next.record_start_message(FILE, "111", now=now - 30, chat_id="chan-A", printer_id=AD5X_ID)
     outcomes.append(False)
@@ -574,7 +576,7 @@ def test_retry_never_consumes_or_edits_a_newer_launchs_card(monkeypatch, tmp_pat
 def test_edit_in_flight_cannot_consume_a_card_recorded_during_the_edit(monkeypatch, tmp_path):
     """The newer claim lands between the edit and the consume: identity check keeps it."""
     print_next, calls, outcomes = _real_store(monkeypatch, tmp_path)
-    monkeypatch.setattr(print_next.instance, "printer_id", lambda: AD5X_ID)
+    monkeypatch.setattr(instance, "printer_id", lambda: AD5X_ID)
     now = time.time()
     print_next.record_start_message(FILE, "111", now=now - 30, chat_id="chan-A", printer_id=AD5X_ID)
     from print_handy.runtime import print_alert_buttons as pab
@@ -605,7 +607,7 @@ def test_real_abandonment_poll_retries_a_failed_edit_for_the_owning_printer(monk
     print_next, calls, outcomes = _real_store(monkeypatch, tmp_path)
     now = time.time()
     print_next.record_start_message(FILE, "111", now=now, chat_id="chan-A", printer_id=AD5X_ID)
-    monkeypatch.setattr(print_next.instance, "printer_id", lambda: AD5X_ID)
+    monkeypatch.setattr(instance, "printer_id", lambda: AD5X_ID)
     outcomes.append(False)
     listener = mel.Listener()
     listener.abandoned_watch.observe(FILE, "standby", 0.0, 0.0, now=now - 120)
