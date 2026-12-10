@@ -1735,6 +1735,12 @@ def _slice_full_size_split(job, job_path, src, manifest, decisions, st):
     flattened = [key for group in plates for key in group]
     if len(flattened) < 2 or len(flattened) != len(set(flattened)) or set(flattened) != expected:
         raise RuntimeError('full-size split plan does not cover every source part exactly once')
+    # A distribution job (#2037) slices only the plates assigned to its printer: the
+    # other plates belong to other printers and must not get G-code for this one.
+    only = job.get('distribution_plates')
+    if only is not None and (not isinstance(only, list) or not only or not all(
+            type(index) is int and 1 <= index <= len(plates) for index in only)):
+        raise RuntimeError('distribution_plates must name plates of the full-size split plan')
     yaw_by_object = plan.get('yaw_by_object') or {}
     if not isinstance(yaw_by_object, dict):
         raise RuntimeError('full-size split plan yaw_by_object must be a mapping of object id to degrees')
@@ -1843,6 +1849,8 @@ def _slice_full_size_split(job, job_path, src, manifest, decisions, st):
     derived.mkdir(exist_ok=True)
     artifacts = []
     for index, keys in enumerate(plates, 1):
+        if only is not None and index not in only:
+            continue
         plate = derived / f'full_size_split_{index}.3mf'
         turned = {key_to_object[key] for key in keys if key_to_object[key] in yaw_by_object}
         placed = {key_to_object[key] for key in keys if key_to_object[key] in placement_by_object}

@@ -14,10 +14,10 @@ start claim or bed-clear record: every assignment it records is "pending".
 The only printer contact is print_next.live_idle_check, the same read-only
 check a next-plate start runs before it does anything.
 
-Until per-destination geometry exists (#2037 slice 3 after the shared
-printer geometry lands), a plate counts as fitting a printer only when that
+For the proposal a plate counts as fitting a printer only when that
 printer's bed and height hold the bed the plate was laid out on. A smaller
-bed is never assumed to fit.
+bed is never assumed to fit. The plate's exact fit on its destination's own
+geometry is checked when the plates are prepared (runtime.distribution_prepare).
 """
 from __future__ import annotations
 
@@ -276,10 +276,15 @@ def describe(plan: Mapping[str, Any], block: Mapping[str, Any], problems: list[s
     plates = {p["id"]: p for p in block.get("plates") or () if isinstance(p, dict) and p.get("id")}
     status = {str(p.get("id")): p.get("status") or "planned" for p in plan.get("parts") or () if isinstance(p, dict)}
     names = {row.get("printer_id"): row.get("name") or row.get("printer_id") for row in proposal.get("printers") or ()}
+    # Only the record's own assignments carry a preparation state; a fresh proposal has none yet.
+    kept = {str(p.get("id")): p.get(ASSIGNMENT_KEY) or {} for p in plan.get("parts") or ()
+            if isinstance(p, dict) and block.get("recorded_at")}
+    sliced = any(row.get("state") in ("prepared", "failed") for row in kept.values())
     lines = [f"Distribution proposal for {plan.get('title') or 'this project'} (plan {plan.get('plan_id')})",
              (f"Recorded on the plan at {block['recorded_at']}." if block.get("recorded_at")
               else "Not recorded. Add --record to keep it on the plan."),
-             "Proposal only: nothing is sliced, uploaded or started, and no approval is given."]
+             ("Prepared plates are sliced on disk only: nothing is uploaded or started, and no approval is given."
+              if sliced else "Proposal only: nothing is sliced, uploaded or started, and no approval is given.")]
     for problem in problems or ():
         lines.append(f"Warning: {problem}.")
     if proposal.get("offered"):
@@ -292,6 +297,16 @@ def describe(plan: Mapping[str, Any], block: Mapping[str, Any], problems: list[s
                          f"Goes to {names.get(a['printer_id'], a['printer_id'])} ({a['printer_model']}), "
                          f"tool {a['tool']}, profile {a['profile']}. "
                          f"Plate {status.get(a['plate_id'], 'planned')}, approval {a.get('approval')}.")
+            row = kept.get(a["plate_id"]) or {}
+            if row.get("state") == "prepared":
+                artifact = row.get("artifact") or {}
+                how = "sliced for" if artifact.get("sliced") else "its own slice, laid out for"
+                lines.append(f"  Prepared: {Path(str(artifact.get('gcode'))).name}, {how} "
+                             f"{names.get(row.get('printer_id'), row.get('printer_id'))}.")
+            elif row.get("state") == "failed":
+                lines.append(f"  Failed: {row.get('failure')}.")
+            elif row.get("state"):
+                lines.append(f"  {str(row['state']).capitalize()}: not prepared yet.")
     else:
         lines.append(f"Not offered: {proposal.get('reason')}")
         for plate_id, plate in plates.items():
