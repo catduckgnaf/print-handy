@@ -406,9 +406,9 @@ def test_plan_reserves_the_fitted_nozzles_tower_width(tmp_path, monkeypatch):
     seen = []
     real_pack = plate_merge.pack
 
-    def spy_pack(extents, bed, spacing=None, edge=None, reserve_y=0.0):
+    def spy_pack(extents, bed, spacing=None, edge=None, reserve_y=0.0, exclusions=()):
         seen.append(reserve_y)
-        return real_pack(extents, bed, spacing, edge=edge, reserve_y=reserve_y)
+        return real_pack(extents, bed, spacing, edge=edge, reserve_y=reserve_y, exclusions=exclusions)
     monkeypatch.setattr(plate_merge, 'pack', spy_pack)
     plate_merge.plan(source, manifest, plates, slots, state)
     expected = (60 + plate_merge.TOWER_CLEARANCE_MM + plate_merge.TOWER_SLACK_MM
@@ -787,9 +787,18 @@ def test_multi_slot_yawed_merge_slices_with_the_recorded_turn(tmp_path, monkeypa
     job_path.write_text(json.dumps(job))
     monkeypatch.setattr(plate_merge, 'plan', lambda *a, **k: verdict)
     calls = []
+    bound_adapters = []
+    real_job_adapter = jobs_slice._job_adapter
+
+    def capture_job_adapter(job):
+        adapter = real_job_adapter(job)
+        bound_adapters.append(adapter)
+        return adapter
+    monkeypatch.setattr(jobs_slice, '_job_adapter', capture_job_adapter)
 
     def fake_slice(source_arg, folder, state, brim=None, first_layer=False, color_decisions=None,
-                   preserve_layout=False, filament_slot=None, item_shifts=None, fit_by_object=None):
+                   preserve_layout=False, filament_slot=None, item_shifts=None, fit_by_object=None, *, adapter):
+        assert adapter is bound_adapters[-1]
         # Only Orca itself is faked: the real multicolor export runs with the
         # exact arguments _slice_merged passes, so the geometry report is
         # the exporter's own record of the turned placement.

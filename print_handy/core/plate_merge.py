@@ -73,12 +73,20 @@ def separate_hint(source, job=None):
     return match.group(0) if match else None
 
 
-def pack(extents, bed, spacing=None, edge=None, reserve_y=0.0):
+def _hits_exclusion(x, y, w, d, exclusions):
+    """True when the (x, y, w, d) footprint overlaps any (x0, y0, x1, y1) exclusion."""
+    return any(x < x1 - 1e-9 and x + w > x0 + 1e-9 and y < y1 - 1e-9 and y + d > y0 + 1e-9
+               for x0, y0, x1, y1 in exclusions)
+
+
+def pack(extents, bed, spacing=None, edge=None, reserve_y=0.0, exclusions=()):
     """Shelf packing of axis-aligned (w, d) footprints. Orientation is kept.
 
     Returns {key: (x, y)} lower-left corners, or None when it does not fit.
     Both row directions are tried; the first that fits wins. reserve_y keeps a
-    strip along the high Y edge free (prime tower).
+    strip along the high Y edge free (prime tower). A shelf layout that
+    touches a declared bed exclusion is refused (None), so the hull fallbacks,
+    which route around exclusions, get their turn.
     """
     from .printer_geometry import bed_xy
 
@@ -108,6 +116,9 @@ def pack(extents, bed, spacing=None, edge=None, reserve_y=0.0):
             placed[key] = (edge + px, edge + py)
             x += a + spacing
             row = max(row, b)
+        if ok and exclusions and any(_hits_exclusion(px, py, extents[k][0], extents[k][1], exclusions)
+                                     for k, (px, py) in placed.items()):
+            ok = False
         if ok:
             return placed
     return None
@@ -462,7 +473,7 @@ def _object_hulls_all(source, object_ids):
     return hulls
 
 
-def _solo_yaw(hull, usable):
+def _solo_yaw(hull, usable_x, usable_y=None):
     """The yaw one object's hull needs to fit the usable bed area, or None.
 
     0.0 when the authored envelope already fits — authored orientation is
@@ -476,17 +487,18 @@ def _solo_yaw(hull, usable):
     area. The sweep is numerical evidence, not a continuous-angle proof.
     """
     from .split_fit import mesh_yaw_candidates
+    usable_y = usable_x if usable_y is None else usable_y
     xs = [p[0] for p in hull]
     ys = [p[1] for p in hull]
-    if max(xs) - min(xs) <= usable + 1e-9 and max(ys) - min(ys) <= usable + 1e-9:
+    if max(xs) - min(xs) <= usable_x + 1e-9 and max(ys) - min(ys) <= usable_y + 1e-9:
         return 0.0
-    for _ratio, degrees, envelope in mesh_yaw_candidates(hull, usable, usable):
-        if degrees > 0 and envelope[0] <= usable + 1e-9 and envelope[1] <= usable + 1e-9:
+    for _ratio, degrees, envelope in mesh_yaw_candidates(hull, usable_x, usable_y):
+        if degrees > 0 and envelope[0] <= usable_x + 1e-9 and envelope[1] <= usable_y + 1e-9:
             return float(degrees)
     return None
 
 
-def _yawed_merge_attempt(source, object_ids, extents, bed, spacing, reserve, edge=None, tower_mm=None):
+def _yawed_merge_attempt(source, object_ids, extents, bed, spacing, reserve, edge=None, tower_mm=None, exclusions=()):
     """Proved one-bed packing with solo-needing objects turned, or None.
 
     Returns (corners, tower_xy, yaw_by_object, trial_hulls): corners in
@@ -504,11 +516,12 @@ def _yawed_merge_attempt(source, object_ids, extents, bed, spacing, reserve, edg
     hulls = _object_hulls_all(source, object_ids)
     if hulls is None:
         return None
+    from .printer_geometry import bed_xy
     edge = EDGE_MARGIN_MM if edge is None else edge
-    usable = float(bed) - 2 * edge
+    bed_x, bed_y = bed_xy(bed)
     yaw_by_object, trial = {}, {}
     for oid in object_ids:
-        degrees = _solo_yaw(hulls[oid], usable)
+        degrees = _solo_yaw(hulls[oid], bed_x - 2 * edge, bed_y - 2 * edge)
         if degrees is None:
             return None
         if degrees > 0:
@@ -519,11 +532,11 @@ def _yawed_merge_attempt(source, object_ids, extents, bed, spacing, reserve, edg
     if not yaw_by_object:
         # Nothing needs a turn: the authored verdicts above stand.
         return None
-    placed = pack_polygon(trial, bed, spacing, edge=edge, reserve_y=reserve)
+    placed = pack_polygon(trial, bed, spacing, edge=edge, reserve_y=reserve, exclusions=exclusions)
     if placed is not None:
         return placed, None, yaw_by_object, trial
     if reserve:
-        loose = pack_polygon(trial, bed, spacing, edge=edge)
+        loose = pack_polygon(trial, bed, spacing, edge=edge, exclusions=exclusions)
         if loose is not None:
             loose_bounds = []
             for oid, (px, py) in loose.items():
@@ -535,7 +548,8 @@ def _yawed_merge_attempt(source, object_ids, extents, bed, spacing, reserve, edg
                     extent = extents[oid]
                 loose_bounds.append(((px, px + extent[0]), (py, py + extent[1]), (0.0, 0.0)))
             try:
-                tower_xy = color_geometry.prime_tower_xy(loose_bounds, bed=bed, tower=tower_mm)
+                tower_xy = color_geometry.prime_tower_xy(loose_bounds, bed=bed, tower=tower_mm,
+                                                         exclusions=exclusions)
             except RuntimeError:
                 tower_xy = None
             else:
@@ -554,7 +568,7 @@ def rearrange_requested(job):
 
 
 def pack_turned(footprints, width, depth, spacing=None, edge=None,
-                max_nodes=TURNED_MAX_NODES):
+                max_nodes=TURNED_MAX_NODES, exclusions=()):
     """Pack (w, d) rectangles with each one either as authored or turned 90 degrees.
 
     ``footprints`` maps key -> (w, d). The usable area is
@@ -581,6 +595,8 @@ def pack_turned(footprints, width, depth, spacing=None, edge=None,
     placed, nodes = [], 0
 
     def clash(x, y, w, d):
+        if exclusions and _hits_exclusion(x, y, w, d, exclusions):
+            return True
         for _k, px, py, pw, pd, _t in placed:
             if not (x + w + spacing <= px + 1e-7 or px + pw + spacing <= x + 1e-7
                     or y + d + spacing <= py + 1e-7 or py + pd + spacing <= y + 1e-7):
@@ -612,7 +628,7 @@ def pack_turned(footprints, width, depth, spacing=None, edge=None,
     return {key: (x, y, turned) for key, x, y, _w, _d, turned in placed}
 
 
-def _turned_attempt(hulls, bed, spacing, reserve, edge=None, tower_mm=None):
+def _turned_attempt(hulls, bed, spacing, reserve, edge=None, tower_mm=None, exclusions=()):
     """One-bed placement where any object may turn 90 degrees, or None.
 
     Returns (corners, tower_xy, yaw_by_object, trial_hulls) in the
@@ -622,7 +638,9 @@ def _turned_attempt(hulls, bed, spacing, reserve, edge=None, tower_mm=None):
     leave a ``prime_tower_xy`` spot clear of every placed rectangle.
     """
     from . import color_geometry
+    from .printer_geometry import bed_xy
     from .split_fit import _rotate_hull_xy
+    bed_x, bed_y = bed_xy(bed)
     footprints = {oid: (max(p[0] for p in h) - min(p[0] for p in h), max(p[1] for p in h) - min(p[1] for p in h))
                   for oid, h in hulls.items()}
     tower_key = object()
@@ -634,11 +652,11 @@ def _turned_attempt(hulls, bed, spacing, reserve, edge=None, tower_mm=None):
     tower_side = (TOWER_MM if tower_mm is None else tower_mm) + 2 * grow + 5.0
     # Reserved strip first (the planner's usual fast path), then the tower as
     # a packed item, then the whole bed with a tower spot searched afterwards.
-    attempts = (((bed - reserve, False, False), (bed, True, True), (bed, True, False)) if reserve
-                else ((bed, False, False),))
+    attempts = (((bed_y - reserve, False, False), (bed_y, True, True), (bed_y, True, False)) if reserve
+                else ((bed_y, False, False),))
     for depth, needs_tower, tower_item in attempts:
         items = {**footprints, tower_key: (tower_side, tower_side)} if tower_item else footprints
-        placed = pack_turned(items, bed, depth, spacing, edge=edge)
+        placed = pack_turned(items, bed_x, depth, spacing, edge=edge, exclusions=exclusions)
         if placed is None:
             continue
         placed.pop(tower_key, None)
@@ -649,7 +667,8 @@ def _turned_attempt(hulls, bed, spacing, reserve, edge=None, tower_mm=None):
                 w, d = footprints[oid][::-1] if turned else footprints[oid]
                 bounds.append(((x, x + w), (y, y + d), (0.0, 0.0)))
             try:
-                tower_xy = color_geometry.prime_tower_xy(bounds, bed=bed, tower=tower_mm)
+                tower_xy = color_geometry.prime_tower_xy(bounds, bed=bed, tower=tower_mm,
+                                                         exclusions=exclusions)
             except RuntimeError:
                 continue
         yaw_by_object = {oid: 90.0 for oid, (_x, _y, turned) in placed.items() if turned}
@@ -659,7 +678,7 @@ def _turned_attempt(hulls, bed, spacing, reserve, edge=None, tower_mm=None):
     return None
 
 
-def _authored_layout(boxes, plates, bed, spacing, edge, tower_mm, towers, state, job):
+def _authored_layout(boxes, plates, bed, spacing, edge, tower_mm, towers, state, job, exclusions=None):
     """Rigid placement that keeps the author's relative layout, or None (#1862).
 
     The packers re-place every object, which moved parts the author had
@@ -699,19 +718,22 @@ def _authored_layout(boxes, plates, bed, spacing, edge, tower_mm, towers, state,
     lo = min(boxes[o][0][0] for o in ids), min(boxes[o][1][0] for o in ids)
     hi = max(boxes[o][0][1] for o in ids), max(boxes[o][1][1] for o in ids)
     width, depth = hi[0] - lo[0], hi[1] - lo[1]
-    if width > bed - 2 * edge + 1e-9 or depth > bed - 2 * edge + 1e-9:
+    from .printer_geometry import bed_xy
+    bed_x, bed_y = bed_xy(bed)
+    if width > bed_x - 2 * edge + 1e-9 or depth > bed_y - 2 * edge + 1e-9:
         return None
     from . import color_geometry, split_fit
-    exclusions = split_fit._declared_exclusions(state)
-    top = bed - edge
-    centre = ((bed - width) / 2, (bed - depth) / 2)
+    if exclusions is None:
+        exclusions = split_fit._declared_exclusions(state)
+    top_x, top_y = bed_x - edge, bed_y - edge
+    centre = ((bed_x - width) / 2, (bed_y - depth) / 2)
     # Centred first (what an unshifted export does), then each edge and corner
     # of the usable area, which frees a tower lane on a crowded bed.
-    origins = [centre, (centre[0], edge), (centre[0], top - depth), (edge, centre[1]),
-               (top - width, centre[1]), (edge, edge), (top - width, edge), (edge, top - depth),
-               (top - width, top - depth)]
+    origins = [centre, (centre[0], edge), (centre[0], top_y - depth), (edge, centre[1]),
+               (top_x - width, centre[1]), (edge, edge), (top_x - width, edge), (edge, top_y - depth),
+               (top_x - width, top_y - depth)]
     for ox, oy in origins:
-        if ox < edge - 1e-9 or oy < edge - 1e-9 or ox + width > top + 1e-9 or oy + depth > top + 1e-9:
+        if ox < edge - 1e-9 or oy < edge - 1e-9 or ox + width > top_x + 1e-9 or oy + depth > top_y + 1e-9:
             continue
         placed = {o: (boxes[o][0][0] - lo[0] + ox, boxes[o][1][0] - lo[1] + oy) for o in ids}
         if any(px < x1 - 1e-9 and px + (boxes[o][0][1] - boxes[o][0][0]) > x0 + 1e-9
@@ -723,7 +745,8 @@ def _authored_layout(boxes, plates, bed, spacing, edge, tower_mm, towers, state,
             rects = [((px, px + boxes[o][0][1] - boxes[o][0][0]), (py, py + boxes[o][1][1] - boxes[o][1][0]), (0.0, 0.0))
                      for o, (px, py) in placed.items()]
             try:
-                tower_xy = color_geometry.prime_tower_xy(rects, bed=bed, tower=tower_mm)
+                tower_xy = color_geometry.prime_tower_xy(rects, bed=bed, tower=tower_mm,
+                                                         exclusions=exclusions)
             except RuntimeError:
                 continue
         return placed, tower_xy
@@ -748,14 +771,15 @@ def _shifts(placed, boxes, extents, yaw_by_object, yaw_hulls):
     return shifts, bounds
 
 
-def arrange_group(source, object_ids, bed, spacing=None, edge=None):
+def arrange_group(source, object_ids, bed, spacing=None, edge=None, exclusions=()):
     """Full-size placement of one single-color plate's objects, turning any by 90 degrees.
 
     Used when a rearranged per-part job splits by slot: each slot plate is
     packed on its own bed instead of keeping the author's layout (which is
     what overflowed the bed in the first place). Returns
     {'shifts', 'yaw_by_object', 'placed_bounds_mm'} or None when the group
-    does not fit one bed at 100%.
+    does not fit one bed at 100%. ``bed`` is a scalar or an (X, Y) pair and
+    ``exclusions`` the declared bed exclusion rectangles.
     """
     spacing = SPACING_MM if spacing is None else spacing
     from . import color_geometry
@@ -766,7 +790,7 @@ def arrange_group(source, object_ids, bed, spacing=None, edge=None):
     with zipfile.ZipFile(source) as archive:
         boxes = {oid: color_geometry._world_bounds(archive, {oid})[0] for oid in object_ids}
     extents = {oid: (box[0][1] - box[0][0], box[1][1] - box[1][0]) for oid, box in boxes.items()}
-    attempt = _turned_attempt(hulls, float(bed), spacing, 0.0, edge=edge)
+    attempt = _turned_attempt(hulls, bed, spacing, 0.0, edge=edge, exclusions=exclusions)
     if attempt is None:
         return None
     placed, _tower, yaw_by_object, trial = attempt
@@ -843,7 +867,7 @@ def _assembly_members(manifest):
 
 
 def plan(source, manifest, plates, slots, state, bed=None, spacing=None, job=None, edge=None,
-         capacity=None, multi_tool=False):
+         capacity=None, multi_tool=False, geometry=None):
     """Return a merge plan or a split decision with a human reason.
 
     manifest: source_colors.inventory(source); plates: model_job.plate_manifest(source)['plates'];
@@ -860,20 +884,54 @@ def plan(source, manifest, plates, slots, state, bed=None, spacing=None, job=Non
     the positions are toolheads: each carries its own filament and heater,
     so mixed materials across positions are allowed and a capacity refusal
     names toolheads instead of IFS slots.
+
+    ``geometry`` is the job printer's resolved build volume
+    (``printer_geometry.resolve_printer_geometry``): independent X/Y/Z in
+    ``bed_mm``, its own ``merge_edge_margin_mm`` and the declared
+    ``exclusions_mm``. Without it the bed comes from ``bed`` or
+    ``state['bed_mm']`` (X and Y both required) and exclusions from the
+    printer model the state names. A bed or height that cannot be read
+    raises RuntimeError instead of planning a square or default bed.
     """
     spacing = SPACING_MM if spacing is None else spacing
-    edge = EDGE_MARGIN_MM if edge is None else edge
+    from .printer_geometry import bed_xy
     from . import color_geometry
+    if geometry is not None:
+        raw_volume = geometry.get('bed_mm') if isinstance(geometry, dict) else None
+        if not isinstance(raw_volume, (list, tuple)) or len(raw_volume) < 3:
+            raise RuntimeError('printer geometry requires independent X/Y/Z bed dimensions')
+        bed_x, bed_y = bed_xy(raw_volume)
+        height_mm = float(raw_volume[2])
+        exclusions = [tuple(float(v) for v in rect) for rect in (geometry.get('exclusions_mm') or ())]
+        if edge is None:
+            edge = float(geometry.get('merge_edge_margin_mm', EDGE_MARGIN_MM))
+    else:
+        raw_bed = bed if bed is not None else (state or {}).get('bed_mm')
+        if raw_bed is None:
+            raise RuntimeError('merge planning needs the job printer bed dimensions; none were supplied')
+        if isinstance(raw_bed, (list, tuple)) and len(raw_bed) < 2:
+            raise RuntimeError('merge planning needs both X and Y bed dimensions')
+        bed_x, bed_y = bed_xy(raw_bed)
+        if (state or {}).get('max_print_height_mm') is None:
+            raise RuntimeError('merge planning needs the job printer maximum print height; none was supplied')
+        height_mm = float(state['max_print_height_mm'])
+        exclusions = None
+    if not math.isfinite(height_mm) or height_mm <= 0:
+        raise RuntimeError('merge planning needs a positive maximum print height')
+    edge = EDGE_MARGIN_MM if edge is None else edge
+    if exclusions is None:
+        from . import split_fit
+        exclusions = [tuple(float(v) for v in rect) for rect in split_fit._declared_exclusions(state)]
+    bed = (bed_x, bed_y)
     # Reserve and check room for the tower the slice will actually emit:
     # the configured size raised to the fitted nozzle's tuned width (P2-34).
     # A ZMod printer that purges into its own chute (#832) emits no tower: reserve none.
     from . import purge
     tower_mm = purge.tower_mm((state.get('nozzle') or {}).get('diameter_mm'),
                               purge.resolve(state=state))
-    bed = int(bed or state['bed_mm'][0])
     out = {'mode': 'split', 'reason': None, 'plates_in': len(plates),
            'objects_in': sorted({p['object_id'] for p in manifest['parts']}, key=str),
-           'parts_in': sorted(p['key'] for p in manifest['parts']), 'bed_mm': bed, 'spacing_mm': spacing}
+           'parts_in': sorted(p['key'] for p in manifest['parts']), 'bed_mm': [bed_x, bed_y], 'spacing_mm': spacing}
     hint = separate_hint(source, job)
     if hint:
         out['reason'] = f'author notes ask for separate printing ("{hint}")'
@@ -918,30 +976,32 @@ def plan(source, manifest, plates, slots, state, bed=None, spacing=None, job=Non
     extents, tall = {}, []
     for oid, box in boxes.items():
         extents[oid] = (box[0][1] - box[0][0], box[1][1] - box[1][0])
-        if box[2][1] - box[2][0] > float(state['max_print_height_mm']):
+        if box[2][1] - box[2][0] > height_mm:
             tall.append(oid)
     if tall:
         out['reason'] = f'object(s) {",".join(tall)} exceed the printer height'
         return out
     reserve = (tower_mm + TOWER_CLEARANCE_MM + TOWER_SLACK_MM + edge) if len(used) > 1 and tower_mm else 0.0
     placed, tower_xy, packing = None, None, 'rectangle'
-    authored = _authored_layout(boxes, plates, bed, spacing, edge, tower_mm, bool(reserve), state, job)
+    authored = _authored_layout(boxes, plates, bed, spacing, edge, tower_mm, bool(reserve), state, job,
+                                exclusions=exclusions)
     if authored is not None:
         # The author's own layout already meets every constraint (#1862): keep
         # it, moved as one rigid body, instead of re-packing the parts.
         placed, tower_xy = authored
         packing = 'authored'
     if placed is None:
-        placed = pack(extents, bed, spacing, edge=edge, reserve_y=reserve)
+        placed = pack(extents, bed, spacing, edge=edge, reserve_y=reserve, exclusions=exclusions)
     if placed is None and reserve:
         # The reserved strip is a fast path, not the rule. Pack without it and
         # accept only when the exporter's own tower search clears every part.
-        loose = pack(extents, bed, spacing, edge=edge)
+        loose = pack(extents, bed, spacing, edge=edge, exclusions=exclusions)
         if loose is not None:
             loose_bounds = [((px, px + extents[oid][0]), (py, py + extents[oid][1]), (0.0, 0.0))
                             for oid, (px, py) in loose.items()]
             try:
-                tower_xy = color_geometry.prime_tower_xy(loose_bounds, bed=bed, tower=tower_mm)
+                tower_xy = color_geometry.prime_tower_xy(loose_bounds, bed=bed, tower=tower_mm,
+                                                         exclusions=exclusions)
             except RuntimeError:
                 tower_xy = None
             else:
@@ -959,7 +1019,8 @@ def plan(source, manifest, plates, slots, state, bed=None, spacing=None, job=Non
         # spacing, edge and tower rules; the turns flow into the same
         # yaw_by_object + shifts channel as R2b, so slicing re-proves them.
         hulls_all = _object_hulls_all(source, object_ids)
-        attempt = _turned_attempt(hulls_all, float(bed), spacing, reserve, edge=edge, tower_mm=tower_mm) if hulls_all else None
+        attempt = (_turned_attempt(hulls_all, bed, spacing, reserve, edge=edge, tower_mm=tower_mm,
+                                   exclusions=exclusions) if hulls_all else None)
         if attempt is not None:
             placed, tower_xy, yaw_by_object, yaw_hulls = attempt
             packing = 'turned'
@@ -972,17 +1033,23 @@ def plan(source, manifest, plates, slots, state, bed=None, spacing=None, job=Non
         # wins only by using it needs the same prime_tower_xy proof on the
         # placed hull AABBs (conservative supersets of the hulls).
         hulls = _object_hulls(source, object_ids)
+        if hulls is None and exclusions:
+            # Declared exclusions make a rectangle layout order-sensitive: the shelf
+            # packer refused it, so judge the real hulls (rectangles included)
+            # against the exclusion zones instead of splitting a job that fits.
+            hulls = _object_hulls_all(source, object_ids)
         if hulls is not None:
-            placed = pack_polygon(hulls, bed, spacing, edge=edge, reserve_y=reserve)
+            placed = pack_polygon(hulls, bed, spacing, edge=edge, reserve_y=reserve, exclusions=exclusions)
             if placed is not None:
                 packing = 'polygon'
             elif reserve:
-                loose = pack_polygon(hulls, bed, spacing, edge=edge)
+                loose = pack_polygon(hulls, bed, spacing, edge=edge, exclusions=exclusions)
                 if loose is not None:
                     loose_bounds = [((px, px + extents[oid][0]), (py, py + extents[oid][1]), (0.0, 0.0))
                                     for oid, (px, py) in loose.items()]
                     try:
-                        tower_xy = color_geometry.prime_tower_xy(loose_bounds, bed=bed, tower=tower_mm)
+                        tower_xy = color_geometry.prime_tower_xy(loose_bounds, bed=bed, tower=tower_mm,
+                                                         exclusions=exclusions)
                     except RuntimeError:
                         tower_xy = None
                     else:
@@ -993,12 +1060,13 @@ def plan(source, manifest, plates, slots, state, bed=None, spacing=None, job=Non
         # object rotated to its recorded yaw (see _yawed_merge_attempt);
         # the proved corners flow into the same realizable shifts, with a
         # turned object's shift measured from its rotated bounds.
-        attempt = _yawed_merge_attempt(source, object_ids, extents, bed, spacing, reserve, edge=edge, tower_mm=tower_mm)
+        attempt = _yawed_merge_attempt(source, object_ids, extents, bed, spacing, reserve, edge=edge, tower_mm=tower_mm,
+                                       exclusions=exclusions)
         if attempt is not None:
             placed, tower_xy, yaw_by_object, yaw_hulls = attempt
             packing = 'polygon'
     if placed is None:
-        out['reason'] = (f'{len(extents)} parts do not fit one {bed}x{bed} mm bed with {spacing:g} mm spacing'
+        out['reason'] = (f'{len(extents)} parts do not fit one {bed_x:g}x{bed_y:g} mm bed with {spacing:g} mm spacing'
                          + (' and a prime tower' if reserve else '')
                          + (', even rearranged' if rearrange_requested(job) else ''))
         return out

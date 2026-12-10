@@ -390,7 +390,7 @@ def selection_tool_map(source, decisions, object_ids=None):
 @painted_geometry.decode_scoped
 def export_color_geometry(source, target, decisions, item_shifts=None, object_ids=None, scale=None, fit_by_object=None,
                           identity_tools=False, tower_mm=None, layer_mode=None, *, ranges_carried=False,
-                          rotation=None):
+                          rotation=None, printer_geometry=None):
     """object_ids limits export to those build objects (one authored plate);
     scale shrinks the selection uniformly before bed centering.
 
@@ -623,9 +623,23 @@ def export_color_geometry(source, target, decisions, item_shifts=None, object_id
     if len(leaves) != len(manifest['parts']):
         raise RuntimeError('geometry and selection inventory disagree')
     bounds = [(min(p[a] for _, _, ps in leaves for p in ps), max(p[a] for _, _, ps in leaves for p in ps)) for a in range(3)]
-    delta = [110 - sum(bounds[a]) / 2 for a in (0, 1)] + [-bounds[2][0]]
+    from .printer_geometry import bed_xy
+    if printer_geometry is None:
+        bed, tower_bed, exclusions = (220.0, 220.0), None, ()
+    else:
+        if not isinstance(printer_geometry, dict) or 'bed_mm' not in printer_geometry or 'exclusions_mm' not in printer_geometry:
+            raise RuntimeError('printer geometry requires bed dimensions and exclusions')
+        bed = bed_xy(printer_geometry['bed_mm'])
+        tower_bed, exclusions = bed, printer_geometry['exclusions_mm']
+        if not isinstance(exclusions, (list, tuple)) or any(
+                not isinstance(r, (list, tuple)) or len(r) != 4 or
+                any(not isinstance(v, (int, float)) or not math.isfinite(v) for v in r) or
+                r[0] >= r[2] or r[1] >= r[3] for r in exclusions):
+            raise RuntimeError('printer geometry has invalid exclusions')
+    delta = [bed[a] / 2 - sum(bounds[a]) / 2 for a in (0, 1)] + [-bounds[2][0]]
     if item_shifts is None:
-        delta = _tower_friendly_delta(bounds, delta, tower=tower_mm)
+        delta = _tower_friendly_delta(bounds, delta, bed=bed if printer_geometry is not None else BED_MM,
+                                      tower=tower_mm, exclusions=exclusions)
     if item_shifts is not None and {str(k) for k in item_shifts} != {str(p['object_id']) for p in manifest['parts']}:
         raise RuntimeError('item shifts must name exactly the source objects')
     tag = lambda name: '{' + CORE + '}' + name
@@ -777,6 +791,22 @@ def export_color_geometry(source, target, decisions, item_shifts=None, object_id
             ET.SubElement(instance, 'metadata', key='instance_id', value='0')
             ET.SubElement(build, tag('item'), objectid=mesh_id, printable='1')
         box = [(min(p[a] for p in placed), max(p[a] for p in placed)) for a in range(3)]
+        if printer_geometry is not None:
+            # Check the exact transformed vertices, not source or assembly bounds.
+            # This also applies to towerless jobs and pre-planned item shifts.
+            dims = printer_geometry['bed_mm']
+            max_z = float(dims[2]) if isinstance(dims, (list, tuple)) and len(dims) > 2 else None
+            if max_z is not None and (not math.isfinite(max_z) or max_z <= 0):
+                raise RuntimeError('target printer height is invalid')
+            if (any(not math.isfinite(v) for point in placed for v in point)
+                    or any(box[a][0] < -1e-6 or box[a][1] > bed[a] + 1e-6 for a in (0, 1))
+                    or box[2][0] < -1e-3
+                    or (max_z is not None and box[2][1] > max_z + 1e-6)):
+                raise RuntimeError('placed part does not fit the target printer build volume')
+            if exclusions:
+                from .orca_adapter import _hull
+                from .printer_geometry import check_exclusions_for_hulls
+                check_exclusions_for_hulls({part['key']: _hull([(p[0], p[1]) for p in placed])}, exclusions)
         part_bounds.append(box)
         records.append({'part_key': part['key'], 'build_key': key, 'tool': tool, 'slot': slot,
                         'vertices': len(points), 'triangles': triangle_count,
@@ -929,7 +959,7 @@ def export_color_geometry(source, target, decisions, item_shifts=None, object_id
         # placed bounds, the build bounds and the prime tower placement
         # (which raises exactly as below when no position clears the parts)
         # -- with no package built, serialized or written.
-        towers = prime_tower_candidates(part_bounds, tower=tower_mm)
+        towers = prime_tower_candidates(part_bounds, bed=tower_bed, tower=tower_mm, exclusions=exclusions)
         tower = towers[0] if towers else None
         return mapping, {'source_sha256': digest(source), 'converted_sha256': None,
                          'measure_only': True, 'parts': records,
@@ -964,8 +994,9 @@ def export_color_geometry(source, target, decisions, item_shifts=None, object_id
     # Staged write (Phase C, #1110 C1): a failure during the write itself can
     # no longer leave a truncated destination; the staging file validates
     # (zip integrity) before it replaces the target.
+    # Prove the tower before replacing an existing destination.
+    towers = prime_tower_candidates(part_bounds, bed=tower_bed, tower=tower_mm, exclusions=exclusions)
     write_package_atomically(target, payload)
-    towers = prime_tower_candidates(part_bounds, tower=tower_mm)
     tower = towers[0] if towers else None  # None: a towerless plan (#832)
     carried_features = {(record['part_key'], key)
                         for record, mesh_id in zip(records, (str(i) for i in range(1, len(records) + 1)))
@@ -2506,22 +2537,28 @@ def _drop_unused_relationships(rels_bytes, unused_models):
     return b'\n'.join(kept)
 
 
-def _tower_friendly_delta(bounds, centered, bed=BED_MM, tower=None):
+def _tower_friendly_delta(bounds, centered, bed=BED_MM, tower=None, exclusions=()):
     """Centered placement unless the prime tower cannot fit beside it; then
     slide the whole layout (rigidly) toward a bed edge to free a tower lane."""
     if tower is not None and float(tower) <= 0:
         return centered  # towerless (#832): nothing needs a lane
     w, h = bounds[0][1] - bounds[0][0], bounds[1][1] - bounds[1][0]
-    lo, hi = TOWER_EDGE_MM, bed - TOWER_EDGE_MM
-    cx, cy = (bed - w) / 2, (bed - h) / 2
-    candidates = [(cx, cy), (cx, lo), (cx, hi - h), (lo, cy), (hi - w, cy),
-                  (lo, lo), (hi - w, lo), (lo, hi - h), (hi - w, hi - h)]
+    from .printer_geometry import bed_xy
+    bed_x, bed_y = bed_xy(bed)
+    lo = TOWER_EDGE_MM
+    hi_x, hi_y = bed_x - lo, bed_y - lo
+    cx, cy = (bed_x - w) / 2, (bed_y - h) / 2
+    candidates = [(cx, cy), (cx, lo), (cx, hi_y - h), (lo, cy), (hi_x - w, cy),
+                  (lo, lo), (hi_x - w, lo), (lo, hi_y - h), (hi_x - w, hi_y - h)]
     for x0, y0 in candidates:
-        if x0 < lo - 1e-6 or y0 < lo - 1e-6 or x0 + w > hi + 1e-6 or y0 + h > hi + 1e-6:
+        if x0 < lo - 1e-6 or y0 < lo - 1e-6 or x0 + w > hi_x + 1e-6 or y0 + h > hi_y + 1e-6:
             continue
         box = [(x0, x0 + w), (y0, y0 + h), (0, 0)]
+        if any(x0 < ex[2] and x0 + w > ex[0] and y0 < ex[3] and y0 + h > ex[1]
+               for ex in exclusions):
+            continue
         try:
-            prime_tower_xy([box], tower=tower)
+            prime_tower_xy([box], bed=(bed_x, bed_y), tower=tower, exclusions=exclusions)
         except RuntimeError:
             continue
         return [x0 - bounds[0][0], y0 - bounds[1][0], centered[2]]
@@ -2529,7 +2566,7 @@ def _tower_friendly_delta(bounds, centered, bed=BED_MM, tower=None):
 
 
 def prime_tower_candidates(part_bounds, bed=None, tower=None, margin=None,
-                           limit=4, spread=20):
+                           limit=4, spread=20, exclusions=()):
     """Tower origins that clear every part by margin, best first.
 
     bed, tower and margin default to the configured values at call time
@@ -2540,7 +2577,8 @@ def prime_tower_candidates(part_bounds, bed=None, tower=None, margin=None,
     conflict check. Callers retry the next candidate; candidates are kept at
     least `spread` mm apart so a retry actually moves the tower.
     """
-    bed = BED_MM if bed is None else bed
+    from .printer_geometry import bed_xy
+    bed_x, bed_y = bed_xy(BED_MM if bed is None else bed)
     if tower is not None and float(tower) <= 0:
         # A towerless plan (#832: the printer purges into its chute) has no tower to place, so
         # there is no clearance to prove and nothing to search.
@@ -2549,6 +2587,9 @@ def prime_tower_candidates(part_bounds, bed=None, tower=None, margin=None,
     margin = TOWER_MARGIN_MM if margin is None else margin
 
     def overlaps(x, y):
+        for ex0, ey0, ex1, ey1 in exclusions:
+            if x < ex1 + margin and x + tower > ex0 - margin and y < ey1 + margin and y + tower > ey0 - margin:
+                return True
         for (x0, x1), (y0, y1), _z in part_bounds:
             if x < x1 + margin and x + tower > x0 - margin and y < y1 + margin and y + tower > y0 - margin:
                 return True
@@ -2561,19 +2602,20 @@ def prime_tower_candidates(part_bounds, bed=None, tower=None, margin=None,
             dx = 0 if x0 <= cx <= x1 else min(abs(cx - x0), abs(cx - x1))
             dy = 0 if y0 <= cy <= y1 else min(abs(cy - y0), abs(cy - y1))
             gaps.append((dx * dx + dy * dy) ** 0.5)
-        return min(gaps) if gaps else bed
+        return min(gaps) if gaps else max(bed_x, bed_y)
 
     step = 5
     # Orca grows the tower past its nominal width (brim plus purge depth); a
     # tower flush with the bed edge slices to G-code in the unprintable area.
     edge = math.ceil(TOWER_EDGE_MM)
-    top = bed - tower - edge
+    top_x = bed_x - tower - edge
+    top_y = bed_y - tower - edge
     scored = sorted(((clearance(x, y), x, y)
-                     for y in range(edge, int(top) + 1, step)
-                     for x in range(edge, int(top) + 1, step) if not overlaps(x, y)),
+                     for y in range(edge, int(top_y) + 1, step)
+                     for x in range(edge, int(top_x) + 1, step) if not overlaps(x, y)),
                     key=lambda c: (-c[0], c[2], c[1]))
     if not scored:
-        raise RuntimeError(f'no prime tower position clears every part on the {bed:g} mm bed')
+        raise RuntimeError(f'no prime tower position clears every part on the {bed_x:g} x {bed_y:g} mm bed')
     picked = []
     for _score, x, y in scored:
         if all(abs(x - px) >= spread or abs(y - py) >= spread for px, py in picked):
@@ -2583,9 +2625,10 @@ def prime_tower_candidates(part_bounds, bed=None, tower=None, margin=None,
     return picked
 
 
-def prime_tower_xy(part_bounds, bed=None, tower=None, margin=None):
+def prime_tower_xy(part_bounds, bed=None, tower=None, margin=None, exclusions=()):
     """Best axis-aligned tower origin (the old fixed (15, 150) landed inside a stencil); None when towerless."""
-    candidates = prime_tower_candidates(part_bounds, bed=bed, tower=tower, margin=margin, limit=1)
+    candidates = prime_tower_candidates(part_bounds, bed=bed, tower=tower, margin=margin, limit=1,
+                                        exclusions=exclusions)
     return candidates[0] if candidates else None
 
 

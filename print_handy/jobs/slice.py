@@ -650,8 +650,11 @@ def _job_fit(job, brim_override):
     return fit, supports, brim_override
 
 
-def _merge_edge(brim):
+def _merge_edge(brim, geometry=None):
     """Bed-edge margin for merge/rearrange packing: the merge edge margin plus the job's brim.
+
+    ``geometry`` is the job printer's resolved geometry; its own merge edge
+    clearance replaces the process-wide default.
 
     The single-plate arranger already adds the brim (full_size_one_plate);
     the merge planner and the per-slot rearranger must too, or a brim on a
@@ -659,18 +662,41 @@ def _merge_edge(brim):
     crosses the bed edge.
     """
     from ..core.plate_merge import EDGE_MARGIN_MM
-    return EDGE_MARGIN_MM + float(brim or 0)
+    margin = (geometry or {}).get('merge_edge_margin_mm', EDGE_MARGIN_MM)
+    return float(margin) + float(brim or 0)
 
 
-def _rearranged_group_placement(src, manifest, group, bed, brim=0):
-    """export_single_color_plate kwargs that place one rearranged slot plate at 100%."""
+def _export_geometry(st):
+    """The job printer's resolved geometry that slice_multi_plate stored in ``st``.
+
+    Every merged and per-plate export must run against the same X/Y/Z,
+    clearance and exclusions the planner used. A missing or malformed record
+    is a refusal, never a fall back to a square bed from X alone.
+    """
+    from ..core.slice_refusal import SliceRefusal
+    geometry = (st or {}).get('printer_geometry')
+    volume = geometry.get('bed_mm') if isinstance(geometry, dict) else None
+    if (not isinstance(volume, (list, tuple)) or len(volume) < 3
+            or geometry.get('single_copy_edge_mm') is None):
+        raise SliceRefusal(
+            'the job printer geometry (X/Y/Z, edge clearance, exclusions) was not resolved for this export; no slicing attempted',
+            plain='Print Handy could not confirm this printer\'s build volume for the plate export.',
+            next_step='Prepare the model again so the printer\'s build volume is read from its configuration.')
+    return geometry
+
+
+def _rearranged_group_placement(src, manifest, group, bed, brim=0, exclusions=(), geometry=None):
+    """export_single_color_plate kwargs that place one rearranged slot plate at 100%.
+
+    ``bed`` is the (X, Y) build plate and ``exclusions`` the declared bed exclusion rectangles.
+    """
     from ..core import plate_merge
     from ..core.orca_adapter import _yaw
     keys = set(group['part_keys'])
     object_ids = {str(part['object_id']) for part in manifest['parts'] if part['key'] in keys}
-    arranged = plate_merge.arrange_group(src, object_ids, bed, edge=_merge_edge(brim))
+    arranged = plate_merge.arrange_group(src, object_ids, bed, edge=_merge_edge(brim, geometry), exclusions=exclusions)
     if arranged is None:
-        raise RuntimeError(f"the slot {group['slot']} parts do not fit one {bed} mm plate at 100% even "
+        raise RuntimeError(f"the slot {group['slot']} parts do not fit one {bed[0]:g}x{bed[1]:g} mm plate at 100% even "
                            'rearranged; choose split or shrink instead. Nothing sliced')
     kwargs = {'item_shifts': arranged['shifts']}
     if arranged['yaw_by_object']:
@@ -727,9 +753,15 @@ def full_size_one_plate(source, state, decisions=None, capacity=None, multi_tool
         view = _per_part_view(manifest, decisions)
         slots = _part_slots(view, manifest)
         flagged = {**(job or {}), 'full_size_rearrange_plan': {'rearrange_plate': True}}
+        # The job printer's own X/Y/Z, clearance and exclusions, the same record the
+        # slice and export use, so this fit check cannot disagree with them.
+        geometry = st.get('printer_geometry')
+        if geometry is None and job:
+            geometry = _resolved_printer_geometry(_job_adapter(job), _job_printer_id(job))
         verdict = plate_merge.plan(source, manifest, _plates_for(source, manifest), slots, st,
-                                   bed=int(bed[0]), job=flagged,
-                                   edge=_merge_edge(st.get('brim_override')),
+                                   bed=(float(bed[0]), float(bed[1])), job=flagged,
+                                   edge=_merge_edge(st.get('brim_override'), geometry),
+                                   geometry=geometry,
                                    capacity=capacity, multi_tool=multi_tool)
         if verdict.get('mode') != 'merge':
             return None
@@ -833,7 +865,7 @@ def slice_multi_plate(job, job_path, src, manifest, decisions, st, brim_override
     adapter = _job_adapter(job)
     geometry = _resolved_printer_geometry(adapter, _job_printer_id(job))
     bed_x, bed_y, bed_z = geometry['bed_mm']
-    st = {**st, 'bed_mm': [bed_x, bed_y], 'max_print_height_mm': bed_z}
+    st = {**st, 'bed_mm': [bed_x, bed_y], 'max_print_height_mm': bed_z, 'printer_geometry': geometry}
     implicit = False
     try:
         plates = plate_manifest(src)['plates']
@@ -916,8 +948,9 @@ def slice_multi_plate(job, job_path, src, manifest, decisions, st, brim_override
         # The planner's capacity is the job printer's position count: a
         # multi_tool model's toolheads, not the configured printer's IFS
         # slots (a Creator-configured process has filament_slots=1) (P1-72).
-        verdict = plate_merge.plan(src, manifest, plates, slots, st, job=job, edge=_merge_edge(plan_brim),
-                                   capacity=position_limit(adapter), multi_tool=adapter.tool_based)
+        verdict = plate_merge.plan(src, manifest, plates, slots, st, job=job, edge=_merge_edge(plan_brim, geometry),
+                                   capacity=position_limit(adapter), multi_tool=adapter.tool_based,
+                                   geometry=geometry)
         if verdict['mode'] == 'merge':
             merged_slice = (_slice_merged_multi_tool if adapter.tool_based else _slice_merged)
             try:
@@ -1004,7 +1037,7 @@ def _slice_fitted_assembly(job, job_path, src, manifest, decisions, view, fit, p
             raise plate_merge.SplitNeeded(
                 f"the model is {box[0][1] - box[0][0]:.0f} x {box[1][1] - box[1][0]:.0f} mm that way, "
                 f"larger than the {bed[0]:.0f} x {bed[1]:.0f} mm bed")
-    out, provenance, configs = slice_model(src, slice_dir, st, brim, color_decisions=decisions,
+    out, provenance, configs = slice_model(src, slice_dir, st, brim, color_decisions=decisions, adapter=adapter,
                                            **({'object_ids': selected_object_ids} if selected_object_ids else {}),
                                            **({'scale': scale} if scale != 1.0 else {}),
                                            **({'rotation': rotation} if rotation else {}),
@@ -1347,6 +1380,7 @@ def _slice_painted_plates(job, job_path, src, manifest, decisions, view, plates,
     import uuid
     from ..core.orca_adapter import _yaw, slice_model
     source_sha = file_sha256(src); decision_sha = decisions_digest(decisions)
+    adapter = _job_adapter(job)
     fit = painted_fit(src, view, plates, float(job.get('scale') or 1.0), tower_mm=_painted_tower_mm(st))
     scale = fit['scale']
     if scale is None:
@@ -1365,13 +1399,13 @@ def _slice_painted_plates(job, job_path, src, manifest, decisions, view, plates,
         towerless = layout.get('tower_mm') == 0.0
         out, provenance, configs = slice_model(src, slice_dir, st, brim_override, color_decisions=view,
                                                object_ids=ids, scale=None if scale == 1.0 else scale,
-                                               rotation=_yaw(yaw) if yaw else None,
+                                               rotation=_yaw(yaw) if yaw else None, adapter=adapter,
                                                **({'towerless': True} if towerless else {}),
                                                **_support_kw(job), **_edit_kw(job))
         geometry = provenance.get('geometry') or {}
         if sorted(r['part_key'] for r in geometry.get('parts', [])) != sorted(keys):
             raise RuntimeError(f"painted plate {plate['id']} dropped or duplicated a source part")
-        check = verify_gcode_offline(out, st, _job_adapter(job))
+        check = verify_gcode_offline(out, st, adapter)
         tools = provenance.get('tool_mapping') or {}
         artifacts.append({'plate_id': plate['id'], 'slot': sorted(set(tools.values())),
                           'binding_key': f"{plate['id']}:painted", 'part_keys': keys,
@@ -1388,7 +1422,7 @@ def _slice_painted_plates(job, job_path, src, manifest, decisions, view, plates,
     job['plate_merge'] = {'mode': 'split', 'painted': True, 'plates_in': len(plates), 'plates_out': len(artifacts),
                           'reason': 'painted multicolor plates sliced separately, one multicolor G-code each',
                           'scales': {str(a['plate_id']): a['scale'] for a in artifacts}, 'fits_bed': True,
-                          'bed_mm': int(st['bed_mm'][0])}
+                          'bed_mm': [float(v) for v in st['bed_mm'][:2]]}
     job['artifact_binding'] = {**_recipe_binding(job), 'source_sha256': source_sha, 'decisions_sha256': decision_sha,
                                'gcode_sha256': {a['binding_key']: file_sha256(a['gcode']) for a in artifacts}}
     job.update({'gcode': artifacts[0]['gcode'], 'gcode_verified': True,
@@ -1435,8 +1469,9 @@ def _slice_merged(job, job_path, src, manifest, decisions, view, verdict, st, br
         from ..core.color_geometry import export_single_color_plate
         derived = work / 'derived'; derived.mkdir(exist_ok=True)
         plate = derived / 'merged.3mf'
-        report = export_single_color_plate(src, plate, view, [p['key'] for p in manifest['parts']], bed=int(st['bed_mm'][0]),
+        report = export_single_color_plate(src, plate, view, [p['key'] for p in manifest['parts']],
                                            slot_colors=st.get('filament_slots') or {}, item_shifts=verdict['shifts'],
+                                           geometry=_export_geometry(st),
                                            **({'fit_by_object': fit_by_object} if fit_by_object else {}))
         if fit_by_object:
             # Re-read the derived plate: every turned object must have
@@ -1479,7 +1514,7 @@ def _slice_merged(job, job_path, src, manifest, decisions, view, verdict, st, br
         selected_object_ids = sorted({str(p['object_id']) for p in manifest['parts']}, key=str) if job.get('selected_plates') else None
         out, provenance, configs = slice_model(src, slice_dir, st, brim_override,
                                                color_decisions=view if manifest.get('painted') else decisions,
-                                               item_shifts=verdict['shifts'], **_support_kw(job), **_edit_kw(job),
+                                               adapter=_job_adapter(job), item_shifts=verdict['shifts'], **_support_kw(job), **_edit_kw(job),
                                                **({'object_ids': selected_object_ids} if selected_object_ids else {}),
                                                **({'fit_by_object': fit_by_object} if fit_by_object else {}))
         geometry = provenance.get('geometry') or {}
@@ -1583,7 +1618,7 @@ def _slice_merged_multi_tool(job, job_path, src, manifest, decisions, view, verd
     selected_object_ids = sorted({str(p['object_id']) for p in manifest['parts']}, key=str) if job.get('selected_plates') else None
     out, provenance, configs = slice_model(src, slice_dir, st, brim_override,
                                            color_decisions=view if manifest.get('painted') else decisions,
-                                           item_shifts=verdict['shifts'], **_support_kw(job), **_edit_kw(job),
+                                           adapter=adapter, item_shifts=verdict['shifts'], **_support_kw(job), **_edit_kw(job),
                                            **({'object_ids': selected_object_ids} if selected_object_ids else {}),
                                            **({'fit_by_object': fit_by_object} if fit_by_object else {}))
     mapping = {str(tool): int(slot) for tool, slot in (provenance.get('tool_mapping') or {}).items()}
@@ -1677,7 +1712,7 @@ def _slice_per_plate(job, job_path, src, manifest, decisions, view, plates, st, 
         try:
             if not st.get('filament_slots', {}).get(str(slot), {}).get('material'):
                 raise SliceRefusal(f'derived plate physical IFS slot {slot} has no verified material', plain=f'The spool material for slot {slot} is not set in Spoolman.', next_step=f'Set the material for the spool loaded in slot {slot} in Spoolman, then prepare the model again.')
-            report = export_single_color_plate(src, plate, view, keys, bed=int(st['bed_mm'][0]), slot_colors=st.get('filament_slots') or {}, **({'fit': current_fit} if current_fit is not None else {}))
+            report = export_single_color_plate(src, plate, view, keys, slot_colors=st.get('filament_slots') or {}, geometry=_export_geometry(st), **({'fit': current_fit} if current_fit is not None else {}))
             slice_dir = work / 'sliced' / 'orca' / uuid.uuid4().hex
             out, provenance, configs = slice_model(plate, slice_dir, st, brim_override, preserve_layout=True, filament_slot=slot, **_support_kw(job, supports), **_edit_kw(job))
             # A derived plate file: the source plate it prints is this one (#1525).
@@ -2210,7 +2245,7 @@ def _slice_full_size_split(job, job_path, src, manifest, decisions, st):
              else f'as-designed split at {plan_scale * 100:g}%, no part reoriented,')
     job['plate_merge'] = {'mode': 'split', 'reason': f"operator chose {sized} split into {len(artifacts)} plates",
                           'plates_in': len(artifacts), 'parts_in': len(expected), 'fits_bed': True,
-                          'bed_mm': int(st['bed_mm'][0]), 'full_size': plan_scale >= 1.0,
+                          'bed_mm': [float(v) for v in st['bed_mm'][:2]], 'full_size': plan_scale >= 1.0,
                           **({'scale': plan_scale} if plan_scale < 1.0 else {})}
     if multi_tool:
         job['tool_mapping'] = {str(slot - 1): slot}
@@ -2873,6 +2908,10 @@ def _slice_job(job_path, brim_override=None, copies=None, scale=None, recipe_sha
         source_sha = file_sha256(src)
         decision_sha = decisions_digest(decisions)
         fit, supports, brim_override = _job_fit(job, brim_override)
+        # The same job-bound X/Y/Z, clearance and exclusions every other export uses.
+        export_geometry = _resolved_printer_geometry(_job_adapter(job), _job_printer_id(job))
+        st = {**st, 'bed_mm': list(export_geometry['bed_mm'][:2]),
+              'max_print_height_mm': export_geometry['bed_mm'][2]}
         artifacts = []
         for group in groups:
             plate = derived / f"slot{group['slot']}.3mf"
@@ -2882,9 +2921,11 @@ def _slice_job(job_path, brim_override=None, copies=None, scale=None, recipe_sha
                 # multicolor bed: each slot plate is packed on its own bed
                 # (parts may turn 90 degrees) instead of keeping the
                 # author's layout, which is what overflowed the bed.
-                placement_kw = _rearranged_group_placement(src, manifest, group, int(st['bed_mm'][0]),
-                                                           brim=brim_override)
-            report = export_single_color_plate(src, plate, decisions, group['part_keys'], bed=int(st['bed_mm'][0]), slot_colors=st.get('filament_slots') or {}, **placement_kw)
+                placement_kw = _rearranged_group_placement(
+                    src, manifest, group, tuple(float(v) for v in st['bed_mm'][:2]), brim=brim_override,
+                    exclusions=[tuple(rect) for rect in export_geometry.get('exclusions_mm') or ()],
+                    geometry=export_geometry)
+            report = export_single_color_plate(src, plate, decisions, group['part_keys'], slot_colors=st.get('filament_slots') or {}, geometry=export_geometry, **placement_kw)
             slice_dir = work / 'sliced' / 'orca' / uuid.uuid4().hex
             # Chat edit settings (#903) ride onto every derived plate too:
             # the supports choice the edit made outranks the fit flow's

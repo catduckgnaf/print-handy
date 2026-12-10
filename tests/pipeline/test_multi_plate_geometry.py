@@ -23,7 +23,7 @@ def test_multi_plate_uses_bound_printer_geometry_when_state_has_none(tmp_path, m
     monkeypatch.setattr(jobs_slice, '_per_part_view', lambda *args: {})
     monkeypatch.setattr(jobs_slice, '_part_slots', lambda *args: {'1:2': 1})
     monkeypatch.setattr(jobs_slice, '_job_fit', lambda *args: (None, None, None))
-    monkeypatch.setattr(jobs_slice, '_merge_edge', lambda brim: 2)
+    monkeypatch.setattr(jobs_slice, '_merge_edge', lambda brim, geometry=None: 2)
     monkeypatch.setattr(jobs_slice, 'position_limit', lambda adapter: 4)
 
     def plan(src, manifest, plates, slots, st, **kwargs):
