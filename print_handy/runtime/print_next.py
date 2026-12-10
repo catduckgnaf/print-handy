@@ -404,6 +404,69 @@ def take_start_message_target(filename: str, now: float | None = None,
     return message_id, channel_id
 
 
+def _locate_start_row(rows: dict[str, Any], filename: str, pid: str | None):
+    """(map holding the row, its key, the row) for this printer's start card, or Nones."""
+    named = rows.get(START_MESSAGES_BY_PRINTER)
+    named = named if isinstance(named, dict) else {}
+    maps = ([named.get(str(pid))] if pid else []) + [rows]
+    if not pid:
+        maps += list(named.values())
+    for found in maps:
+        key = _start_message_key(found, filename) if isinstance(found, dict) else None
+        if key is not None:
+            return found, key, found[key]
+    return None, None, None
+
+
+def peek_start_message_target(filename: str, now: float | None = None,
+                              printer_id: str | None = None):
+    """The recorded start card's (message id, channel id, recorded ts), left in place.
+
+    The non-consuming counterpart of take_start_message_target (#2082): a caller whose
+    Discord edit can fail reads the card first and consumes it only once the edit landed,
+    so a failed edit can be retried. The ts, with the id, identifies this exact launch's
+    card; None, None, None when there is no fresh card.
+    """
+    from .. import instance
+    now = time.time() if now is None else now
+    pid = printer_id or instance.printer_id()
+    with state_file.locked(START_MESSAGES):
+        _map, _key, row = _locate_start_row(_read_start_messages(), filename, pid)
+    ts = _timestamp(row.get("ts") or 0) if isinstance(row, dict) else None
+    if ts is None or not 0 <= now - ts < START_MESSAGE_TTL_S:
+        return None, None, None
+    return (str(row.get("message_id") or "") or None, str(row.get("channel_id") or "") or None, ts)
+
+
+def consume_start_message(filename: str, message_id: str, ts: float,
+                          printer_id: str | None = None) -> bool:
+    """Drop this printer's start card only if it is still the one (message id, ts) that was read.
+
+    A newer launch of the same file records a new card under the same key; this then
+    leaves it alone and returns False, so a late settle of an old start can never consume
+    or release a newer one (#2082). The lock is held only for the file read and write,
+    never across the Discord edit.
+    """
+    from .. import instance
+    pid = printer_id or instance.printer_id()
+    with state_file.locked(START_MESSAGES):
+        rows = _read_start_messages()
+        holder, key, row = _locate_start_row(rows, filename, pid)
+        if not isinstance(row, dict) or str(row.get("message_id")) != str(message_id) \
+                or _timestamp(row.get("ts") or 0) != ts:
+            return False
+        del holder[key]
+        named = rows.get(START_MESSAGES_BY_PRINTER)
+        if isinstance(named, dict):
+            named = {k: v for k, v in named.items() if v}
+            if named:
+                rows[START_MESSAGES_BY_PRINTER] = named
+            else:
+                del rows[START_MESSAGES_BY_PRINTER]
+        state_file.write_atomic(START_MESSAGES, rows, indent=None)
+    return True
+
+
 def take_start_message(filename: str, now: float | None = None) -> str | None:
     """The recorded start message id for this file, consumed so a replay cannot edit it twice."""
     message_id, _channel_id = take_start_message_target(filename, now=now)
