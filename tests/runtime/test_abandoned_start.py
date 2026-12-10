@@ -592,6 +592,29 @@ def test_edit_in_flight_cannot_consume_a_card_recorded_during_the_edit(monkeypat
     assert print_next.peek_start_message_target(FILE)[:2] == ("222", "chan-B")
 
 
+def test_consume_failure_after_a_landed_edit_keeps_the_retry(monkeypatch, tmp_path):
+    """The edit landed but the store write failed: the card is still recorded, so retry."""
+    print_next, calls, _outcomes = _real_store(monkeypatch, tmp_path)
+    print_next.record_start_message(FILE, "111", now=time.time(), chat_id="chan-A", printer_id=AD5X_ID)
+    monkeypatch.setattr(instance, "printer_id", lambda: AD5X_ID)
+    real_consume = print_next.consume_start_message
+    failures = [OSError("disk full")]
+
+    def flaky(*args, **kwargs):
+        if failures:
+            raise failures.pop(0)
+        return real_consume(*args, **kwargs)
+
+    monkeypatch.setattr(print_next, "consume_start_message", flaky)
+    assert mel.announce_start_abandoned(FILE) is False
+    assert print_next.peek_start_message_target(FILE)[0] == "111"
+    assert list(mel._ABANDONED_CARD_RETRY) == [FILE]          # retry kept, target preserved
+    mel.retry_abandoned_cards()
+    assert print_next.peek_start_message_target(FILE) == (None, None, None)
+    assert mel._ABANDONED_CARD_RETRY == {}
+    assert [(m, c) for m, c, _t in calls] == [("111", "chan-A")] * 2
+
+
 def test_consume_start_message_requires_the_same_card(monkeypatch, tmp_path):
     print_next, _calls, _outcomes = _real_store(monkeypatch, tmp_path)
     print_next.record_start_message(FILE, "111", now=500.0, printer_id=AD5X_ID)

@@ -3204,7 +3204,10 @@ def _edit_abandoned_card(filename, message_id, channel_id, ts):
     try:
         print_next.consume_start_message(filename, message_id, ts)
     except Exception as exc:
-        warn(f"start message consume failed id={message_id}: {exc!r}")
+        # The edit landed but the card is still recorded (for example a state write failed):
+        # report failure so the retry stays queued and consumes it on a later poll.
+        warn(f"start message consume failed id={message_id}: {exc!r}; will retry")
+        return False
     return True
 
 
