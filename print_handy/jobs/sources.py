@@ -365,7 +365,7 @@ def printables_download(job, source, target):
     typ="gcode" if source["kind"] == "gcodes" else "stl"
     variables={"id":str(source["id"]),"printId":str(job["model_id"]),"source":"model_detail","fileType":typ}
     try:
-        body=gql(q,variables,token)
+        body=gql(q,variables,token) if token else gql(q,variables)
     except urllib.error.HTTPError as exc:
         if token and exc.code in (401, 403): raise _site_accounts.refused("printables") from None
         raise

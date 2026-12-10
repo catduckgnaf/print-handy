@@ -70,6 +70,7 @@ def test_every_login_site_has_its_walkthrough_and_a_masked_box(served):
     status, _, page = _call(served, "GET", "/sources")
     assert status == 200 and 'id="connect"' in page
     for acc in site_accounts.LOGIN_SITES.values():
+        assert f'<details class="disclosure wrap-anywhere" id="connect-{acc.site}"' in page
         section = page.split(f'id="connect-{acc.site}"', 1)[1].split("</details>", 1)[0]
         assert "Not connected" in section
         assert f'name="site" value="{acc.site}"' in section

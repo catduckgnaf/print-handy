@@ -98,7 +98,7 @@ def _connect_section(form_token, open_site=None):
         intro, steps = site_accounts.walkthrough(acc.site)
         opened = " open" if acc.site == open_site else ""
         parts.append(
-            f'<details id="connect-{_esc(acc.site)}"{opened}><summary><strong>{_esc(acc.label)}</strong>'
+            f'<details class="disclosure wrap-anywhere" id="connect-{_esc(acc.site)}"{opened}><summary><strong>{_esc(acc.label)}</strong>'
             f": {_esc(_STATE_TEXT.get(state, state))}</summary>"
             f"<p>{_inline(intro)}</p><ol>"
             + "".join(f"<li>{_inline(step)}</li>" for step in steps)
