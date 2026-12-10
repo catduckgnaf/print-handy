@@ -608,11 +608,26 @@ def test_consume_failure_after_a_landed_edit_keeps_the_retry(monkeypatch, tmp_pa
     monkeypatch.setattr(print_next, "consume_start_message", flaky)
     assert mel.announce_start_abandoned(FILE) is False
     assert print_next.peek_start_message_target(FILE)[0] == "111"
-    assert list(mel._ABANDONED_CARD_RETRY) == [FILE]          # retry kept, target preserved
+    assert list(mel._ABANDONED_CARD_RETRY) == [(AD5X_ID, FILE)]          # retry kept, target preserved
     mel.retry_abandoned_cards()
     assert print_next.peek_start_message_target(FILE) == (None, None, None)
     assert mel._ABANDONED_CARD_RETRY == {}
     assert [(m, c) for m, c, _t in calls] == [("111", "chan-A")] * 2
+
+
+def test_sibling_printer_poll_never_discards_another_printers_retry(monkeypatch, tmp_path):
+    """The AD5X's failed edit stays queued and is retried for the AD5X when the U1 polls first."""
+    print_next, calls, outcomes = _real_store(monkeypatch, tmp_path)
+    print_next.record_start_message(FILE, "111", now=time.time(), chat_id="chan-A", printer_id=AD5X_ID)
+    monkeypatch.setattr(instance, "printer_id", lambda: AD5X_ID)
+    outcomes.append(False)
+    assert mel.announce_start_abandoned(FILE) is False
+    assert list(mel._ABANDONED_CARD_RETRY) == [(AD5X_ID, FILE)]
+    monkeypatch.setattr(instance, "printer_id", lambda: U1_ID)    # the sibling polls first
+    mel.retry_abandoned_cards()
+    assert calls and all(mid == "111" and ch == "chan-A" for mid, ch, _t in calls)
+    assert mel._ABANDONED_CARD_RETRY == {}                        # settled by its owner's lookup
+    assert print_next.peek_start_message_target(FILE, printer_id=AD5X_ID) == (None, None, None)
 
 
 def test_consume_start_message_requires_the_same_card(monkeypatch, tmp_path):
