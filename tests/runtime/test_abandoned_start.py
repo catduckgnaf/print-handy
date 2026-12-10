@@ -606,13 +606,17 @@ def test_real_abandonment_poll_retries_a_failed_edit_for_the_owning_printer(monk
     """Owner-scoped end to end: the U1 listener never touches the AD5X card, the AD5X retries it."""
     print_next, calls, outcomes = _real_store(monkeypatch, tmp_path)
     now = time.time()
+    now_claim = now - 120
     print_next.record_start_message(FILE, "111", now=now, chat_id="chan-A", printer_id=AD5X_ID)
     monkeypatch.setattr(instance, "printer_id", lambda: AD5X_ID)
     outcomes.append(False)
     listener = mel.Listener()
-    listener.abandoned_watch.observe(FILE, "standby", 0.0, 0.0, now=now - 120)
+    listener.abandoned_watch.observe(FILE, "standby", 0.0, 0.0, now=now - 120, claimed_at=now_claim)
+    monkeypatch.setattr(mel, "_claim_scope", lambda: None)
     monkeypatch.setattr(mel, "claimed_start_filenames", lambda now=None: [FILE])
+    monkeypatch.setattr(mel, "start_claim_time", lambda filename, now=None: now_claim)
     monkeypatch.setattr(mel, "release_start_claim", lambda filename: None)
+    monkeypatch.setattr(mel.Listener, "_release_abandoned_lease", lambda self, filename: None)
     monkeypatch.setattr(mel.print_control, "_call", lambda path: {"result": {"status": {
         "print_stats": {"state": "standby", "filename": ""},
         "extruder": {"target": 0.0}, "heater_bed": {"target": 0.0}}}})
