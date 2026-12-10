@@ -225,6 +225,12 @@ class TrackerEvidenceTests(unittest.TestCase):
             else:
                 def test_in_empty_for_else_with_break():
                     pass
+            try:
+                for size in (1,):
+                    def test_in_name_target_for_in_caught_try():
+                        pass
+            except TypeError:
+                pass
             """), encoding="utf-8")
         body = ("- [x] For. tests/test_loops.py::test_in_for\n"
                 "- [x] For else. tests/test_loops.py::test_in_for_else\n"
@@ -247,10 +253,11 @@ class TrackerEvidenceTests(unittest.TestCase):
                 "- [x] For else dead if False break. tests/test_loops.py::test_in_for_else_after_dead_if_false_break\n"
                 "- [x] For else dead if True else break. tests/test_loops.py::test_in_for_else_after_dead_if_true_else_break\n"
                 "- [x] For else continue before break. tests/test_loops.py::test_in_for_else_after_continue_before_break\n"
-                "- [x] Empty for else with break. tests/test_loops.py::test_in_empty_for_else_with_break\n")
+                "- [x] Empty for else with break. tests/test_loops.py::test_in_empty_for_else_with_break\n"
+                "- [x] Name target for in caught try. tests/test_loops.py::test_in_name_target_for_in_caught_try\n")
         lines, counts = self.check(body)
         self.assertEqual([], lines)
-        self.assertEqual(22, counts["cited"])
+        self.assertEqual(23, counts["cited"])
 
     def test_tests_under_an_if_that_is_not_a_literal_constant_are_not_collectable(self):
         # #2084 review: if 1 == 2 never runs its body, and any non-literal condition may
@@ -327,11 +334,30 @@ class TrackerEvidenceTests(unittest.TestCase):
                     pass
             except Exception:
                 pass
+            try:
+                for a, b in (1,):
+                    def test_in_unpacking_for_in_caught_try():
+                        pass
+                else:
+                    def test_in_unpacking_for_else_in_caught_try():
+                        pass
+            except TypeError:
+                pass
+            class _Target:
+                attr = None
+            obj = _Target()
+            try:
+                for obj.attr in (1,):
+                    def test_in_attr_target_for_in_caught_try():
+                        pass
+            except Exception:
+                pass
             """), encoding="utf-8")
         names = ("test_in_except_star_after_pass", "test_in_except_after_def",
                  "test_in_except_after_import", "test_in_try_else",
                  "test_after_raise_in_caught_try", "test_in_nested_try_finally_under_except",
-                 "test_decorated_in_caught_try")
+                 "test_decorated_in_caught_try", "test_in_unpacking_for_in_caught_try",
+                 "test_in_unpacking_for_else_in_caught_try", "test_in_attr_target_for_in_caught_try")
         body = "".join(f"- [x] Case. tests/test_handlers.py::{name}\n" for name in names)
         lines, counts = self.check(body)
         self.assertEqual(len(names), len(lines), lines)

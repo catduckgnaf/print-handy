@@ -265,13 +265,17 @@ def _collect(statements, stop_on_loop_exit=False, stop_on_raise=False):
             if body_exits:
                 return found, True, False
         elif isinstance(node, ast.For):
+            items = _constant_items(node.iter)
             body_raises = False
-            if _constant_items(node.iter):
+            if items:
+                if stop_on_raise and not isinstance(node.target, ast.Name):
+                    # Unpacking or attribute/subscript target assignment can raise before the body runs.
+                    return found, False, True
                 # A nested loop's break/continue targets that loop; its else targets the outer one.
                 body_found, _, body_raises = _collect(
                     node.body, stop_on_loop_exit=True, stop_on_raise=stop_on_raise)
                 found.update(body_found)
-            if stop_on_raise and (_constant_items(node.iter) is None or body_raises):
+            if stop_on_raise and (items is None or body_raises):
                 return found, False, True
             if _else_runs(node):
                 else_found, else_exits, else_raises = _collect(node.orelse, stop_on_loop_exit, stop_on_raise)
