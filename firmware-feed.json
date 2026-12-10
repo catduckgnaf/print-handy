@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generated_at": "2026-12-09T20:02:16Z",
+ "generated_at": "2026-12-10T00:14:59Z",
  "source": "https://github.com/catduckgnaf/print-handy",
  "firmware": [
   {
@@ -100,16 +100,16 @@
    "stock_models": [],
    "update": "On a printer whose Moonraker lists a helixscreen component, run /print-firmware update helixscreen; otherwise use HelixScreen's own installer.",
    "latest": {
-    "version": "1.1.2",
-    "tag": "v1.1.2",
-    "published_at": "2026-12-04T03:21:02Z",
-    "url": "https://github.com/prestonbrown/helixscreen/releases/tag/v1.1.2"
+    "version": "1.1.3",
+    "tag": "v1.1.3",
+    "published_at": "2026-12-09T23:09:42Z",
+    "url": "https://github.com/prestonbrown/helixscreen/releases/tag/v1.1.3"
    },
    "latest_stable": {
-    "version": "1.1.2",
-    "tag": "v1.1.2",
-    "published_at": "2026-12-04T03:21:02Z",
-    "url": "https://github.com/prestonbrown/helixscreen/releases/tag/v1.1.2"
+    "version": "1.1.3",
+    "tag": "v1.1.3",
+    "published_at": "2026-12-09T23:09:42Z",
+    "url": "https://github.com/prestonbrown/helixscreen/releases/tag/v1.1.3"
    },
    "latest_prerelease": {
     "version": "1.2.0-alpha.8",
