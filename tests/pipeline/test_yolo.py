@@ -354,6 +354,22 @@ def test_yolo_gcode_still_preparing_off_discord_promises_no_later_edit(gcode_env
     assert recorded == []
 
 
+def test_yolo_preparing_without_remote_does_not_claim_printing(gcode_env, monkeypatch):
+    async def start(target):
+        return True, ('MAPPED START READBACK {"phase": "preparing", "outcome": "preparing", '
+                      '"started": true, "accepted": true}')
+    monkeypatch.setattr(print_next, 'start', start)
+    monkeypatch.setattr(print_next, 'started_file', lambda _tail: None)
+    recorded = []
+    monkeypatch.setattr(print_next, 'record_start_message', lambda *a, **kw: recorded.append(a))
+    event = _gcode_event(gcode_env.tmp, 'yolo')
+    adapter = Adapter([])
+    asyncio.run(prepared_intake.print_gcode_file(event, adapter, gcode_env.root, event.media_urls[0]))
+    assert adapter.sent[-1].startswith('Start sent:')
+    assert 'has not reported printing' in adapter.sent[-1]
+    assert recorded == []
+
+
 @pytest.mark.parametrize('pick, started', [(0, True), (1, False)])
 def test_plain_gcode_drop_asks_instead_of_being_ignored(gcode_env, pick, started):
     event = _gcode_event(gcode_env.tmp, '')

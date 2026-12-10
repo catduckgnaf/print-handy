@@ -1092,6 +1092,19 @@ def test_warming_start_on_telegram_posts_no_roast_and_records_no_edit(env, monke
     assert print_next.take_start_message('ghost_plate_1_abc.gcode') is None
 
 
+def test_warming_discord_start_without_remote_never_claims_printing(env, monkeypatch, tmp_path):
+    monkeypatch.setattr(print_next, 'START_MESSAGES', tmp_path / 'start_messages.json')
+
+    async def preparing(target):
+        return True, REAL_AWAITING
+    monkeypatch.setattr(print_next, 'start', preparing)
+    monkeypatch.setattr(print_next, 'started_file', lambda _tail: None)
+    adapter, _result, _receipt = run_flow(env, [2, 0, 0])
+    assert any(m.startswith('Start sent:') and 'has not reported printing' in m for m in adapter.sent)
+    assert not any(m.startswith('Print started') for m in adapter.sent)
+    assert not print_next.START_MESSAGES.exists()
+
+
 def test_start_refused_posts_no_roast(env, monkeypatch, tmp_path):
     """#374: refusals and failed starts never invoke the roast generator."""
     monkeypatch.setattr(print_next, 'START_MESSAGES', tmp_path / 'start_messages.json')
