@@ -335,6 +335,37 @@ def test_full_size_rearrangement_plans_with_the_bound_printer_clearance(tmp_path
     assert seen['edge'] == 7.0
 
 
+def test_full_size_fallback_geometry_reaches_real_single_color_export(tmp_path, monkeypatch, offline):
+    """Fit-check fallback and slicing independently resolve the job printer geometry."""
+    source = tmp_path / 'parts.3mf'
+    _source(source, {'1': (60, 40, 10), '2': (50, 40, 10)}, [['1'], ['2']])
+    geometry = _bind(monkeypatch, (180, 100, 150), exclusions=[(150, 0, 180, 100)], edge=2.0)
+    job_path = _job(tmp_path, source)
+    job = json.loads(job_path.read_text())
+    decisions = _decisions(source_colors.inventory(source))
+    job['color_decisions'] = decisions
+    state = _state((220, 220))
+    plan = jobs_slice.full_size_one_plate(source, state, decisions, job=job)
+    assert plan and plan['rearrange_plate']
+    assert 'printer_geometry' not in state
+    job['full_size_rearrange_plan'] = plan
+    job_path.write_text(json.dumps(job))
+    seen = []
+    real = color_geometry.export_single_color_plate
+
+    def spy(*args, **kwargs):
+        seen.append(kwargs.get('geometry'))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(color_geometry, 'export_single_color_plate', spy)
+    monkeypatch.setattr('print_handy.core.orca_adapter.slice_model', _fake_slice())
+    jobs_slice.slice_job(job_path)
+    saved = json.loads(job_path.read_text())
+    assert saved['plate_merge']['mode'] == 'merge'
+    assert seen == [geometry]
+    assert saved['gcode_verified'] is True
+
+
 def test_shelf_packer_checks_exclusions_against_the_placed_footprint_in_the_turned_row_pass():
     """Only the column-wise (swap) pass fits this set on a 36 x 38 bed. Orientation is kept, so an
     exclusion inside a placed part's real footprint must be refused and nothing may overlap."""
