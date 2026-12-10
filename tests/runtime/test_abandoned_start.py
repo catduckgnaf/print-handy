@@ -10,6 +10,8 @@ import asyncio
 import json
 import time
 
+import pytest
+
 from print_handy.runtime import moonraker_event_listener as mel
 
 FILE = "Replay-Part_plate_1_" + "ab" * 32 + ".gcode"
@@ -362,8 +364,9 @@ def test_an_idle_sibling_never_abandons_a_claim_with_no_recorded_printer(monkeyp
 AD5X, U1 = "flashforge-ad5x", "snapmaker-u1"
 
 
+@pytest.mark.parametrize("owner,sibling", [(AD5X, U1), (U1, AD5X)])
 def test_an_idle_u1_leaves_the_ad5x_card_and_lease_and_the_ad5x_settles_both_when_it_prints(
-        monkeypatch, tmp_path):
+        monkeypatch, tmp_path, owner, sibling):
     """#2082 incident: the AD5X's start was uncertain and still preparing, its card waiting.
     The idle U1 listener neither abandons nor edits that card, and cannot settle its lease or
     card when it reads the same name; the AD5X listener settles both once it reports printing."""
@@ -374,14 +377,14 @@ def test_an_idle_u1_leaves_the_ad5x_card_and_lease_and_the_ad5x_settles_both_whe
 
     now = time.time()
     claims = tmp_path / "claims.json"
-    claims.write_text(json.dumps({FILE: now - 125, start_claims.PRINTERS_KEY: {FILE: AD5X}}))
+    claims.write_text(json.dumps({FILE: now - 125, start_claims.PRINTERS_KEY: {FILE: owner}}))
     monkeypatch.setattr(mel, "START_CLAIMS", claims)
     monkeypatch.setattr(start_claims, "START_CLAIMS", claims)
     monkeypatch.setattr(mel, "START_CLAIM_TTL_S", 600)
     monkeypatch.setattr(print_next, "START_MESSAGES", tmp_path / "start_messages.json")
-    print_next.record_start_message(FILE, "ad5x-card", chat_id="chan-1", printer_id=AD5X)
+    print_next.record_start_message(FILE, "owner-card", chat_id="chan-1", printer_id=owner)
     monkeypatch.setattr(mel.settings, "default_printer_id", lambda: AD5X)
-    lease = launch_state.acquire(AD5X, job_json="/archive/a/JOB.json", gcode_sha256="a" * 64, remote=FILE)
+    lease = launch_state.acquire(owner, job_json="/archive/a/JOB.json", gcode_sha256="a" * 64, remote=FILE)
     lease.submitting()
     lease.uncertain("start response was lost; the printer is heating for this job")
     edits = []
@@ -394,25 +397,25 @@ def test_an_idle_u1_leaves_the_ad5x_card_and_lease_and_the_ad5x_settles_both_whe
         "print_stats": {"state": "standby", "filename": ""},
         "extruder": {"target": 0.0}, "heater_bed": {"target": 0.0}}}})
 
-    monkeypatch.setattr(instance, "_printer_id", U1)
-    u1 = mel.Listener()
-    u1.abandoned_watch.observe(FILE, "standby", 0.0, 0.0, now=now - 120, claimed_at=now - 125)
-    asyncio.run(u1.poll_abandoned_starts())
-    assert not mel.start_claimed(FILE)  # the U1 never takes the AD5X claim for its own
+    monkeypatch.setattr(instance, "_printer_id", sibling)
+    other = mel.Listener()
+    other.abandoned_watch.observe(FILE, "standby", 0.0, 0.0, now=now - 120, claimed_at=now - 125)
+    asyncio.run(other.poll_abandoned_starts())
+    assert not mel.start_claimed(FILE)
     assert mel.announce_warmup_done(FILE) is False
-    u1.filename = FILE
-    u1._settle_launch_lease()
+    other.filename = FILE
+    other._settle_launch_lease()
     assert edits == []
-    assert launch_state.pending(AD5X)[0]["phase"] == "uncertain"
+    assert launch_state.pending(owner)[0]["phase"] == "uncertain"
 
-    monkeypatch.setattr(instance, "_printer_id", AD5X)
+    monkeypatch.setattr(instance, "_printer_id", owner)
     assert mel.start_claimed(FILE)
-    ad5x = mel.Listener()
-    ad5x.filename = FILE
-    ad5x._settle_launch_lease()
+    owning_listener = mel.Listener()
+    owning_listener.filename = FILE
+    owning_listener._settle_launch_lease()
     assert mel.announce_warmup_done(FILE) is True
-    assert launch_state.pending(AD5X) == []
-    assert [mid for mid, _text in edits] == ["ad5x-card"]
+    assert launch_state.pending(owner) == []
+    assert [mid for mid, _text in edits] == ["owner-card"]
     assert edits[0][1].startswith("Print started: ")
 
 
