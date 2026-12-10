@@ -1757,6 +1757,7 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
         # decision stays single_color) and export every part onto the picked
         # toolhead; the per-toolhead profile assembly below does the rest.
         from .color_geometry import export_color_geometry
+        from .printer_geometry import resolve_printer_geometry
         from ..jobs.slice import _per_part_view
         input_path = folder / 'geometry.3mf'
         mapping, geometry = export_color_geometry(source, input_path,
@@ -1764,12 +1765,14 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
                                                   item_shifts=item_shifts, object_ids=object_ids,
                                                   scale=scale, fit_by_object=fit_by_object,
                                                   identity_tools=True, tower_mm=tower_mm,
+                                                  printer_geometry=resolve_printer_geometry(adapter=printer),
                                                   layer_mode='pause' if pause_single else None)
         author = project['author']
     elif pause_single:
         # One extruder, manual swaps: every part on the picked slot, and the
         # height color changes written as pauses at their heights (#870).
         from .color_geometry import export_color_geometry
+        from .printer_geometry import resolve_printer_geometry
         from ..jobs.slice import _per_part_view
         input_path = folder / 'geometry.3mf'
         mapping, geometry = export_color_geometry(source, input_path,
@@ -1777,6 +1780,7 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
                                                   item_shifts=item_shifts, object_ids=object_ids,
                                                   scale=scale, fit_by_object=fit_by_object,
                                                   identity_tools=False, tower_mm=tower_mm,
+                                                  printer_geometry=resolve_printer_geometry(adapter=printer),
                                                   layer_mode='pause')
         author = project['author']
     elif source.suffix.lower() == '.3mf' and not preserve_layout:
