@@ -67,9 +67,10 @@ script path, not through `/print-calibration`; see
 
 Eligibility mirrors firmware updates: the printer must connect
 over Moonraker and its firmware family must be `zmod` or vanilla
-`klipper`. Vendor Klipper forks (Elegoo, Creality, QIDI, Anycubic) are
-refused with a plain explanation; their calibration macros and save
-behavior are the vendor's own. Non-Moonraker printers have no
+`klipper`, or the printer must run Forge-X. Vendor Klipper forks (Elegoo,
+Creality, QIDI, Anycubic, Snapmaker) and Reforge are refused with a plain
+explanation; their calibration macros and save behavior are the vendor's
+own. Non-Moonraker printers have no
 calibration path.
 
 Eligibility is only the gate. A calibration is then offered **only when
@@ -248,8 +249,8 @@ One JSON file per printer, `calibration_records.json` under
 `<state dir>/printers/<printer id>/`, newest last, capped at 100. Each
 record holds the printer, the calibration name, the timestamp, the
 before values, the after values, the numeric differences, the outcome
-(`accepted`, `discarded`, `failed`, or `reported` for reports, guides
-and the belt check) and a short detail (for example the PID target).
+(`accepted`, `discarded`, `failed`, `unanswered` when the Accept/Discard
+prompt timed out, or `reported` for reports, guides and the belt check) and a short detail (for example the PID target).
 `/print-calibration records` lists the ten most recent, newest first.
 
 ## What is not covered

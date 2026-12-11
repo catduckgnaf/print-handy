@@ -49,8 +49,11 @@ every install.
 ## What Print Handy does with it
 
 - **Release notices in chat.** For every printer on your roster whose
-  model the feed covers, Print Handy posts one notice in that printer's
-  chat when a newer release appears: the firmware, the version, how it
+  model the feed covers, and whose firmware line is listed in
+  `[firmware] notice_firmwares` (default `zmod`, `opencreator`,
+  `forge-x`), Print Handy posts one notice in that printer's chat when a
+  newer release appears (other lines are shown on the Web UI Firmware
+  page only): the firmware, the version, how it
   is updated and a link to the release notes. Same switch and same
   interval as the ZMod alerts (`[firmware] update_alerts`,
   `[firmware] update_check_hours`, see [Settings](SETTINGS.md)).
@@ -164,7 +167,7 @@ closed. It is notify-only and never writes to the upstream trackers.
 The feed shows both side by side. A release newer than the audited
 version is one Print Handy has not been checked with yet, not one it is
 known to fail on. A firmware can be in the feed without an audited
-version (Forge-X, OpenCreator and HelixScreen are today).
+version (HelixScreen is today).
 
 ## Adding a firmware
 
@@ -199,7 +202,7 @@ which the feed reads with `tag_prefix`.
    | `kind` | Which group the Web UI Firmware page shows it in: `firmware` for community or open firmware (ZMod, Forge-X, OpenCreator, Klipper, Marlin), `stock` for the printer maker's own firmware (Prusa Buddy, QIDI), or `plugin` for an add-on that runs beside the firmware (HelixScreen, Moonraker, OctoPrint). Required; anything else fails the build. |
    | `name` | The name people use. If the firmware also has an audited baseline, use exactly the same name as in `docs/firmware-baselines.toml` so the audited version is published with it. |
    | `repo` | `owner/name` on GitHub. |
-   | `feed` | `releases`, or `tags` for a repository that publishes no usable releases (Klipper, Moonraker), or `assets` for versioned files attached to one release (stock Flashforge). |
+   | `feed` | `releases`, or `tags` for a repository that publishes no usable releases (Klipper, Moonraker), or `assets` for versioned files attached to one release. |
    | `release`, `asset` | Only with `feed = "assets"`: the release tag whose files are read, and the file-name prefix before the version. `AD5X-3.1.0-1.1.1-3.0.7-20260515.tgz` is asset `AD5X`, version 3.1.0; a file whose version does not follow the prefix directly (a recovery image such as `AD5X-factory-1.0.9.tgz`) is skipped. |
    | `stock_models` | Optional, `kind = "firmware"` only: the models on which this firmware is the maker's own (Marlin on `sovol_marlin.*`). Those printers list it under Stock firmware. |
    | `channel` | `stable` unless the line Print Handy supports is a prerelease. `prerelease` makes the newest release of any kind the latest. |

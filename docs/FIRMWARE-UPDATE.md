@@ -20,8 +20,8 @@ mocked Moonraker responses in `tests/test_firmware_update.py`.
   component's current version and the available update, if any. On any
   other printer it answers with that family's guidance below.
 - `/print-firmware update <component>`: apply exactly one component
-  update, ZMod and vanilla Klipper printers only (see the eligibility
-  rule). The component name is resolved against the live status just
+  update, ZMod and vanilla Klipper printers, plus Forge-X when `[firmware]
+  forgex_apply` is on (see the eligibility rule). The component name is resolved against the live status just
   read, a typed name is never sent on trust, and the confirmation
   shows `component: current -> available`. There is nothing to confirm
   when no update is available. The name can be typed in words, and the
@@ -91,8 +91,8 @@ the same one. Case, spaces and hyphens do not matter, so `helix screen`,
 | `zmod`, `z-mod` | ZMod's `Z-Mod` component | |
 | `helix`, `helix screen`, `helixscreen` | `helixscreen` | |
 | `guppy`, `guppy screen`, `guppyscreen` | `guppyscreen` where the printer lists one | On ZMod, see below |
-| `klipper`, `klippy` | `klipper`, or `klippy` on ZMod | |
-| `moonraker`, `moon` | `moonraker`, or `moon` on ZMod | |
+| `klipper`, `klippy` | `klipper`, or `klippy` on ZMod | Refused on ZMod: bundled, updates with ZMod |
+| `moonraker`, `moon` | `moonraker`, or `moon` on ZMod | Refused on ZMod: bundled, updates with ZMod |
 
 The table lives in one place (`COMPONENT_ALIASES` in
 `print_handy/firmware_update.py`). A name is only ever matched against the
@@ -128,7 +128,7 @@ alerts on; when a component's own channel still says `stable`,
 Moonraker never offers the prerelease, so there is no update to apply.
 `/print-firmware channel <component> <stable|beta|dev>` closes that
 gap, on the same printers the update path runs on (ZMod and vanilla
-Klipper):
+Klipper, plus Forge-X when `[firmware] forgex_apply` is on):
 
 - The component is resolved against the live update status, the
   channel value is checked against what Moonraker accepts for that
@@ -190,8 +190,9 @@ Telegram or Matrix).
   the roster), so an alert does not wait for someone to open the page. It
   runs in the Web UI process, so it announces each release once on its own
   (`firmware_update_alerts.webui.json`) and does not suppress, or get
-  suppressed by, the bot's alert; **Skip this version** on either one
-  silences the release on both. With `[webui] chat_enabled = false` the
+  suppressed by, the bot's alert; **Defer updates** on either one snoozes
+  that surface's reminders for seven days, and the other surface keeps its
+  own schedule. With `[webui] chat_enabled = false` the
   Web UI posts no alerts.
 - One alert per ZMod release, remembered in the printer's state folder
   (`firmware_update_alerts.json`), so a restart does not repeat it. Builds
@@ -218,9 +219,11 @@ Where the versions come from: Moonraker first. ZMod's Moonraker lists a
 `Z-Mod` component (git repo `ghzserg/z_ad5x`, on the branch of your ZMod
 base, for example `1.7`) with its installed and remote version; that is the
 update Fluidd's Software Update installs and the one the button applies.
-ZMod's GitHub releases (`ghzserg/zmod`, latest final release, read without
-a token, 10 second timeout, at most once an hour for the whole install) fill
-two gaps: Moonraker showing `?` as the latest version (usually the printer's
+The newest final ZMod release, read from the
+[firmware feed](FIRMWARE-FEED.md) first and from ZMod's GitHub releases
+(`ghzserg/zmod`, read without a token, 10 second timeout, at most once an
+hour for the whole install) only when the feed cannot be read, fills two
+gaps: Moonraker showing `?` as the latest version (usually the printer's
 own unauthenticated GitHub limit of 60 requests an hour), and a release on a
 new ZMod base, which Moonraker's branch-pinned remote never shows.
 
@@ -323,8 +326,10 @@ Print Handy follows the releases of the firmware its printers run through
 the [firmware feed](FIRMWARE-FEED.md): one public file, rebuilt by GitHub
 Actions once a day, with the newest release of each firmware and the
 printer models it belongs to. For each printer on the roster whose model
-the feed covers, Print Handy posts one notice in that printer's chat when
-a newer release appears:
+the feed covers, and whose firmware line is listed in `[firmware]
+notice_firmwares` (default `zmod`, `opencreator`, `forge-x`), Print Handy
+posts one notice in that printer's chat when a newer release appears.
+Other lines appear on the Web UI Firmware page only:
 
 > **New OpenCreator release for Shop Creator:** 0.0.7.4.
 > OpenCreator updates itself from its own updater, or from Fluidd or
@@ -338,7 +343,7 @@ a newer release appears:
   printer is out of date: for these firmware lines Print Handy has no
   trustworthy installed version to compare. `/print-firmware` shows what
   the printer itself reports.
-- **Which firmware.** Forge-X (AD5M, AD5M Pro), OpenCreator (Creator 5,
+- **Which firmware the feed follows.** Forge-X (AD5M, AD5M Pro), OpenCreator (Creator 5,
   Creator 5 Pro), Klipper and Moonraker (generic Klipper, Sovol SV06),
   OctoPrint and Marlin, Prusa Buddy per printer line, QIDI per model, and
   stock Flashforge per model (AD5X, AD5M, AD5M Pro, Creator 5 and
@@ -346,7 +351,7 @@ a newer release appears:
   The list is `docs/firmware-feed.toml`. Firmware published only through
   a vendor's cloud or download page (Bambu Lab, Creality
   and Anycubic stock firmware, Elegoo) has no release feed to follow and
-  gets no notice.
+  gets no notice. Only lines in `notice_firmwares` are announced in chat.
 - **One notice per release**, remembered in the printer's state folder so a
   restart does not repeat it. The first time a firmware line is seen its
   current release is recorded without a notice. A ZMod printer gets the
@@ -391,9 +396,10 @@ against ZMod's own update instructions and the 1.7.6 release):
   `klipper`, `moonraker`) because it cannot read those checkouts.
   For those components the apply path is unreachable in practice:
   Print Handy refuses them with the "latest version not reported"
-  reason rather than guess. The path does work for a component that
-  reports a real available version (the web-served Fluidd
-  component is the known case on that install) and on any install
+  reason rather than guess. The path does work for a non-bundled
+  component that reports a real available version (HelixScreen or a
+  separately installed plugin; Fluidd, Mainsail, Klipper and Moonraker
+  are bundled on ZMod and refused) and on any install
   whose Moonraker can read its checkouts. Whether a given install
   reports real versions is something only that install can show;
   the report states what it read either way.
@@ -403,7 +409,7 @@ against ZMod's own update instructions and the 1.7.6 release):
 - **Eligibility is a property of the printer profile**, from
   the printer registry (`print_handy/data/printers-registry/<vendor>.toml`): `firmware_family` is `zmod` or vanilla
   `klipper`, the connection is Moonraker, and the vendor is not a fork
-  vendor. Fork vendors, Elegoo, Creality, QIDI, Anycubic, are refused
+  vendor. Fork vendors (Elegoo, Creality, QIDI, Anycubic, Snapmaker) are refused
   by vendor, even though their printers speak Moonraker. A future model
   from a fork vendor is refused by the same rule until per-vendor
   evidence clears that vendor.
@@ -464,7 +470,7 @@ guides.
 
 | Family (registry keys) | What Print Handy can report | Apply? | How the update is actually done |
 |---|---|---|---|
-| **ZMod, AD5X, AD5M, AD5M Pro, Creator 5, Creator 5 Pro** (`flashforge.*`, Moonraker) | Every Update Manager component (`zmod`, `klipper`, `moonraker`, Fluidd/Mainsail, plugins incl. Print Handy's own), plus the OS↔`zmod` pairing check and Klipper 13 MCU currency | **Yes, components only**, guarded as above | Components: `/print-firmware update <component>`. Update channels: `/print-firmware channel <component> <channel>`. ZMod itself: Software Update in Fluidd/Mainsail, no USB, unless ZMod shows "Update Z-Mod via USB"; then the `ZFLASH` macro (downloads the release to the USB drive, verifies MD5, installs on reboot) or a manual USB install, `guide zmod`. Stock firmware underneath: touchscreen / USB, `guide stock` |
+| **ZMod, AD5X, AD5M, AD5M Pro, Creator 5, Creator 5 Pro** (`flashforge.*`, Moonraker) | Every non-bundled Update Manager component (`zmod`, HelixScreen, plugins incl. Print Handy's own); Klipper, Moonraker, Fluidd and Mainsail are bundled with ZMod and hidden unless `[firmware] hide_bundled_updates` is `false`, plus the OS↔`zmod` pairing check and Klipper 13 MCU currency | **Yes, non-bundled components only**, guarded as above | Components: `/print-firmware update <component>`. Update channels: `/print-firmware channel <component> <channel>`. ZMod itself: Software Update in Fluidd/Mainsail, no USB, unless ZMod shows "Update Z-Mod via USB"; then the `ZFLASH` macro (downloads the release to the USB drive, verifies MD5, installs on reboot) or a manual USB install, `guide zmod`. Stock firmware underneath: touchscreen / USB, `guide stock` |
 | **Generic Klipper + Sovol Klipper family** (`klipper.generic`, `sovol.*` over Moonraker) | Every Update Manager component, as the operator configured it in `moonraker.conf` | **Yes**, same guarded path, minus the ZMod layers | `/print-firmware update <component>`; what it updates is the operator's own Update Manager configuration. Update channels: `/print-firmware channel <component> <channel>`. Component updates also alert in chat (see Component update alerts above) |
 | **Elegoo Neptune 4 family** (`elegoo.neptune4*`, Moonraker, vendor fork) | The fork's component versions, information only | **No, hard excluded** | Elegoo's `ELEGOO_UPDATE_DIR` USB package via the touchscreen; touchscreen firmware separately via TF card. Elegoo warns that updating to official Klipper/Moonraker/Fluidd "will make the machine not work properly" |
 | **Creality Klipper, K1 family, Ender-3 V3 family** (`creality.*`, vendor fork) | The fork's component versions, information only | **No, hard excluded** | Creality touchscreen OTA / Creality Cloud, or Creality's USB package |

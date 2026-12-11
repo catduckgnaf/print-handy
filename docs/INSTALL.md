@@ -37,7 +37,7 @@ Defaults live in `config/home.yaml`. Put machine-specific overrides in the gitig
 - `paths.state_home` (the state folder), `archive`, `records_vault` and `cache`
 - `printer.model` and supported printer-specific overrides
 
-The guided setup (`python3 -m print_handy.bot setup`) writes these with you; see [guided setup and debugging](GUIDED-SETUP-DEBUGGING.md).
+The guided setup (`/print-handy setup` in chat, or the CLI wizard `python3 -m print_handy.setup_wizard`) writes these with you; see [guided setup and debugging](GUIDED-SETUP-DEBUGGING.md).
 
 ## 4. Install the services
 
@@ -72,7 +72,7 @@ scripts/home-update.sh          # fast-forward, run checks, roll back on failure
 
 Code is symlinked, so the pull is the update. Template changes do not touch files you already have. To restart the listener after an update, put `systemctl --user restart print-handy-listener.service` in `config/after-update.sh`.
 
-`home-update.sh` runs the full test suite and resets the checkout to the previous commit if it fails, so run it on a checkout you keep no local changes in.
+`home-update.sh` runs a short smoke check (the package imports, settings load, `python3 -m print_handy.bot check`) and resets the checkout to the previous commit if that or `config/after-update.sh` fails; it refuses to start while tracked files have local edits, so run it on a checkout you keep no local changes in.
 
 ## Coming from the old Hermes install
 

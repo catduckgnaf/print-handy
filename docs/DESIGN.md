@@ -265,8 +265,8 @@ keep printing:
 
 ## Designing in the Web UI
 
-The [Web UI](WEBUI.md) **Designs** page (`/designs`, behind the same
-access token as every other page) leads with a design conversation,
+The [Web UI](WEBUI.md) Chat page's **Design** view (`/chat?view=design`;
+`/designs` redirects there, behind the same access token as every other page) leads with a design conversation,
 the same shape as the Chat page and a Discord thread: one message box,
 your messages and the bot's replies in order, each turn's preview in the
 thread at the turn that made it, and the Slice it / Change it / Cancel

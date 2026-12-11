@@ -6,7 +6,7 @@ Print Handy ships third-party software in its container image and Compose file. 
 
 | Component | Pin | Where | Verification | License | Source |
 | --- | --- | --- | --- | --- | --- |
-| Base image | `debian:13-slim` (moving tag, rebuilt per release) | `Dockerfile` | Release image is inventoried by SBOM (below) | Mixed; each Debian package carries its own license in `/usr/share/doc/<package>/copyright` inside the image (unverified here) | <https://www.debian.org/legal/licenses/> |
+| Base image | `debian:13-slim`, pinned by digest (`sha256:a72b4433…`) | `Dockerfile` | Release image is inventoried by SBOM (below) | Mixed; each Debian package carries its own license in `/usr/share/doc/<package>/copyright` inside the image (unverified here) | <https://www.debian.org/legal/licenses/> |
 | OrcaSlicer | `2.5.3`, revision `40c05129…` | `docker/orca-prebuilt.sh` | SHA256 per architecture checked before extraction | AGPL-3.0 (upstream `LICENSE.txt`; the AppImage also bundles its own third-party libraries, unverified) | <https://github.com/OrcaSlicer/OrcaSlicer> |
 | go2rtc | `1.10.0`, revision `e220416` | `docker/go2rtc-prebuilt.sh` | SHA256 per architecture checked before install | MIT | <https://github.com/AlexxIT/go2rtc> |
 | BambuStudio | commit `23a33758…` (`BAMBU_REF`) | `Dockerfile` | Build fails unless `git rev-parse HEAD` equals the ref | AGPL-3.0 (upstream `LICENSE`). Built only with `WITH_BAMBU=true`; the published image leaves it out | <https://github.com/bambulab/BambuStudio> |
@@ -76,8 +76,10 @@ What the firmware watch covers (#1271, #1280):
 - **OctoPrint and Marlin**, by GitHub releases. Prereleases do not count, including OctoPrint's `2.0.0rc` line and Marlin betas published as full releases (`2.1.3-b3`). Marlin ships several maintenance lines at once; the watch follows the newest, so a backport to an older line opens no notice.
 - **Prusa Buddy**, by GitHub releases, per printer line Print Handy supports (MK4S, CORE One, XL, MINI+). One repository carries divergent version lines, so a release belongs to a line when its title lists that printer by exact name. One release covering several lines opens one notice (`Firmware release: Prusa Buddy 8.0.0`) listing each line's baseline, and it closes once every line it covers has its baseline moved.
 - **QIDI**, by GitHub releases, per model repository (Q1 Pro, X-Plus 3, X-Plus 4, X-Max 3, X-Smart 3), reading the version from the end of each model's tag (`Q1_Pro_V4.4.24`).
+- **Forge-X**, by GitHub releases, final releases only (baseline 1.4.1; a final 1.4.2 moves support off the beta).
+- **OpenCreator**, by GitHub releases, against the audited baseline recorded in `docs/firmware-baselines.toml`.
 
-None of the non-ZMod families has had a feature-by-feature firmware audit like ZMod's. Their recorded baselines are the newest final upstream version when Print Handy's adapter and contract tests for that family were written (October 2026), so a notice means a release Print Handy's code has not been checked against. A feed whose entries the watch cannot read (no tag parses as a version, or no release title names a watched printer line) fails the run rather than reporting a quiet week. Stock Flashforge, Bambu Lab, Sovol, Elegoo, Creality and Anycubic firmware has no reliable machine-readable feed and is not watched; no page scraping fills the gap.
+Apart from OpenCreator's audit, none of the non-ZMod families has had a feature-by-feature firmware audit like ZMod's. Their recorded baselines are the newest final upstream version when Print Handy's adapter and contract tests for that family were written (October 2026), so a notice means a release Print Handy's code has not been checked against. A feed whose entries the watch cannot read (no tag parses as a version, or no release title names a watched printer line) fails the run rather than reporting a quiet week. Stock Flashforge, Bambu Lab, Sovol, Elegoo, Creality and Anycubic firmware has no reliable machine-readable feed and is not watched; no page scraping fills the gap.
 
 ## Review cadence and exceptions
 

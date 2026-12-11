@@ -25,7 +25,10 @@ The ZMod profiles are covered in [ZMod printers](ZMOD.md). The Creator 5
 and Creator 5 Pro also run a second custom firmware, OpenCreator, with
 its own profiles (`flashforge_opencreator.creator5`,
 `flashforge_opencreator.creator5_pro`); see
-[OpenCreator printers](OPENCREATOR.md). The Adventurer 5M and
+[OpenCreator printers](OPENCREATOR.md). They also run a third, Reforge,
+with its own profiles (`flashforge_reforge.creator5`,
+`flashforge_reforge.creator5_pro`); see [Reforge printers](REFORGE.md).
+The Adventurer 5M and
 Adventurer 5M Pro also run a second custom firmware, Forge-X, with
 its own profiles (`flashforge_forgex.ad5m`,
 `flashforge_forgex.ad5m_pro`); see [Forge-X printers](FORGEX.md).
@@ -50,10 +53,11 @@ Nothing on this page claims stock-firmware support for a model without a stock p
   or color cannot be named is refused before anything is uploaded. Stock firmware does not speak
   Moonraker, and Print Handy sends it no Klipper macros, temperatures or
   fan commands; the slicer's G-code owns the print.
-- **No listener:** stock firmware has no event stream Print Handy can
-  subscribe to, so a monitor started by the print path itself polls
-  `/detail` for the prints Print Handy launched (below). Prints started
-  from the printer screen or another app are not watched.
+- **Polling listener:** stock firmware has no event stream Print Handy can
+  subscribe to, so a status-polling listener posts start, pause and
+  completion for prints started from the printer screen or another app,
+  and a monitor started by the print path itself polls `/detail` for the
+  prints Print Handy launched (below).
 
 ## Timelapse
 
