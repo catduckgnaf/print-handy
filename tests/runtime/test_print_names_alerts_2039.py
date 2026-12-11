@@ -6,17 +6,15 @@ from __future__ import annotations
 import asyncio
 import io
 import json
-from types import SimpleNamespace as S
 from unittest import mock
 
 from PIL import Image
 
 from corpus import fake_discord
 from print_handy.bot import runtime
-from print_handy.core import launch_state, print_name
+from print_handy.core import launch_state
 from print_handy.core import visual_watch as _vw
 from print_handy.runtime import bambu_watch, lane_data_sync, plan_timelapse, print_control, roast_chat, roast_post
-from print_handy.runtime import discord_print_summary as summary
 from print_handy.runtime import moonraker_discord_announcements as announcer
 from print_handy.runtime import moonraker_event_listener as mel
 from print_handy.runtime import print_alert_buttons as pab
