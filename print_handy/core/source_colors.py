@@ -434,6 +434,12 @@ def _annotate_parts(archive, names, parts, filaments=None):
                 continue
             comps = [c for c in obj.iter() if c.tag.split('}')[-1] == 'component']
             want = [c for c in comps if c.get('objectid') == part.get('part_id')] or comps
+            if len(want) > 1:
+                tail = str(part.get('instance_key') or '').split('/')
+                if (len(tail) == 2 and tail[1].isdigit()
+                        and 0 <= int(tail[1]) < len(comps)
+                        and comps[int(tail[1])].get('objectid') == part.get('part_id')):
+                    want = [comps[int(tail[1])]]
             item = items.get(part['object_id'])
             item_m = None
             if item is not None:
@@ -589,18 +595,25 @@ def _attach_part_settings(archive, names, parts, painted):
             return {m.get('key'): m.get('value') for m in node.findall('metadata')
                     if m.get('key') is not None and m.get('value') is not None}
 
-        lookup = {}
+        lookup_by_index = {}
+        lookup_by_id = {}
         for obj in root.findall('object'):
             # Object-level metadata is an override for every part of the object;
             # a part's own entry wins over it, exactly as Orca applies them.
             object_settings = {k: v for k, v in meta_of(obj).items() if k not in _STRUCTURAL_META}
-            for part in obj.findall('part') or [obj]:
+            for child_index, part in enumerate(obj.findall('part') or [obj]):
                 settings = {**object_settings,
                             **{k: v for k, v in meta_of(part).items() if k not in _STRUCTURAL_META}}
                 if settings:
-                    lookup[(obj.get('id'), part.get('id'))] = settings
+                    if part is not obj:
+                        lookup_by_index[(obj.get('id'), child_index)] = settings
+                    lookup_by_id[(obj.get('id'), part.get('id'))] = settings
         for part in parts:
-            settings = lookup.get((str(part.get('object_id')), str(part.get('part_id'))))
+            idx = part.get('_meta_part_index')
+            if idx is not None:
+                settings = lookup_by_index.get((str(part.get('object_id')), idx))
+            else:
+                settings = lookup_by_id.get((str(part.get('object_id')), str(part.get('part_id'))))
             if settings:
                 part['settings'] = settings
         return
@@ -711,6 +724,159 @@ def inventory(path):
     return copy.deepcopy(cache[key])
 
 
+def _object_plates_from_settings(root):
+    """Map each object_id string in model_settings.config to ordered plater_id strings."""
+    plates_by_object = {}
+    for plate in root.findall('plate'):
+        meta = {m.get('key'): m.get('value') for m in plate.findall('metadata')}
+        pid = (meta.get('plater_id') or '').strip()
+        if not pid:
+            continue
+        for inst in plate.findall('model_instance'):
+            im = {m.get('key'): m.get('value') for m in inst.findall('metadata')}
+            oid = im.get('object_id')
+            if oid:
+                bucket = plates_by_object.setdefault(str(oid), [])
+                if pid not in bucket:
+                    bucket.append(pid)
+    return plates_by_object
+
+
+def _format_duplicate_key_location(oid, pid, plate_labels):
+    plates = plate_labels.get(str(oid)) or []
+    if len(plates) == 1:
+        plate_desc = f'plate {plates[0]}'
+    elif len(plates) > 1:
+        plate_desc = f"plates {', '.join(plates)}"
+    else:
+        plate_desc = 'plate unassigned'
+    return f"key '{oid}:{pid}' (object {oid}, part {pid}, {plate_desc})"
+
+
+def _parse_3mf_transform_as_row_major_4x4(raw):
+    if not raw:
+        return [1.0, 0.0, 0.0, 0.0,
+                0.0, 1.0, 0.0, 0.0,
+                0.0, 0.0, 1.0, 0.0,
+                0.0, 0.0, 0.0, 1.0]
+    try:
+        m = [float(x) for x in raw.split()]
+    except ValueError:
+        return None
+    if len(m) != 12 or not all(math.isfinite(v) for v in m):
+        return None
+    return [m[0], m[3], m[6], m[9],
+            m[1], m[4], m[7], m[10],
+            m[2], m[5], m[8], m[11],
+            0.0, 0.0, 0.0, 1.0]
+
+
+def _parse_model_settings_matrix(raw):
+    if not raw:
+        return None
+    try:
+        m = [float(x) for x in raw.split()]
+    except ValueError:
+        return None
+    if len(m) != 16 or not all(math.isfinite(v) for v in m):
+        return None
+    if any(abs(m[12 + i] - expected) > 1e-3 for i, expected in enumerate((0.0, 0.0, 0.0, 1.0))):
+        return None
+    return m
+
+
+def _matrices_close(a, b, tol=1e-3):
+    return all(abs(x - y) <= tol for x, y in zip(a, b, strict=True))
+
+
+def _object_component_transforms(archive):
+    """Map {object_id: {component_index: row_major_4x4}} from 3D/3dmodel.model."""
+    root = ET.fromstring(_without_mesh_bodies(painted_geometry.read_member(archive, '3D/3dmodel.model')))
+    transforms = {}
+    for node in root.iter():
+        if node.tag.split('}')[-1] != 'object':
+            continue
+        oid = node.get('id')
+        if not oid:
+            continue
+        comps = [c for c in node.iter() if c.tag.split('}')[-1] == 'component']
+        if comps:
+            transforms[oid] = {
+                idx: _parse_3mf_transform_as_row_major_4x4(comp.get('transform'))
+                for idx, comp in enumerate(comps)
+            }
+    return transforms
+
+
+def _match_duplicate_metadata_parts(group, comp_indices, comp_transforms, loc):
+    """Match repeated <part> metadata rows 1-to-1 to repeated <component> slots."""
+    count = len(group)
+    if len(comp_indices) != count or len(comp_indices) <= 1:
+        raise RuntimeError(
+            f'duplicate 3MF metadata part selection key {loc}: '
+            f'metadata lists {count} entries for {len(comp_indices)} resolved build component(s)'
+        )
+    if any(entry.get('_matrix') is not None for entry in group):
+        part_mats = [_parse_model_settings_matrix(entry.get('_matrix')) for entry in group]
+        if any(mat is None for mat in part_mats):
+            raise RuntimeError(
+                f'duplicate 3MF metadata part selection key {loc}: '
+                'missing or invalid transform matrix among duplicate part entries'
+            )
+        candidates = []
+        for mat in part_mats:
+            cands = [
+                c_idx for c_idx in comp_indices
+                if comp_transforms.get(c_idx) is not None and _matrices_close(mat, comp_transforms[c_idx])
+            ]
+            if not cands:
+                raise RuntimeError(
+                    f'duplicate 3MF metadata part selection key {loc}: '
+                    'part matrix does not match any resolved build component'
+                )
+            candidates.append(cands)
+        for i in range(count):
+            for j in range(i + 1, count):
+                if (set(candidates[i]) & set(candidates[j])
+                        and group[i]['_meta_signature'] != group[j]['_meta_signature']):
+                    raise RuntimeError(
+                        f'duplicate 3MF metadata part selection key {loc}: '
+                        'entries matching the same component transform have conflicting metadata'
+                    )
+        order = sorted(range(count), key=lambda i: len(candidates[i]))
+        used = set()
+        assignment = {}
+
+        def _solve(pos):
+            if pos == count:
+                return True
+            row_idx = order[pos]
+            for c_idx in candidates[row_idx]:
+                if c_idx in used:
+                    continue
+                used.add(c_idx)
+                assignment[c_idx] = group[row_idx]
+                if _solve(pos + 1):
+                    return True
+                used.remove(c_idx)
+                del assignment[c_idx]
+            return False
+
+        if not _solve(0):
+            raise RuntimeError(
+                f'duplicate 3MF metadata part selection key {loc}: '
+                f'part matrices do not match the {len(comp_indices)} build components one-to-one'
+            )
+        return assignment
+
+    if len({entry['_meta_signature'] for entry in group}) > 1:
+        raise RuntimeError(
+            f'duplicate 3MF metadata part selection key {loc}: '
+            'duplicate entries differ without transform matrices to disambiguate them'
+        )
+    return dict(zip(comp_indices, group, strict=True))
+
+
 @painted_geometry.decode_scoped
 def _inventory(path):
     if path.suffix.lower() != '.3mf':
@@ -738,12 +904,25 @@ def _inventory(path):
             # separated by ';'. extruder_colour wins per extruder; an empty
             # entry falls back to that extruder's filament_colour.
             filaments = _prusa_palette(archive.read('Metadata/Slic3r_PE.config'))
+        plate_labels = {}
         if 'Metadata/model_settings.config' in names:
             root = ET.fromstring(archive.read('Metadata/model_settings.config'))
+            plate_labels = _object_plates_from_settings(root)
+            seen_objects = set()
             for obj in root.findall('object'):
+                oid = obj.get('id')
+                if oid in seen_objects:
+                    first_part = next(iter(obj.findall('part')), None)
+                    pid = first_part.get('id') if first_part is not None else oid
+                    loc = _format_duplicate_key_location(oid, pid, plate_labels)
+                    raise RuntimeError(
+                        f'duplicate 3MF metadata part selection key {loc}: '
+                        f'Metadata/model_settings.config defines object {oid} more than once'
+                    )
+                seen_objects.add(oid)
                 meta = {m.get('key'): m.get('value') for m in obj.findall('metadata')}
                 children = obj.findall('part') or [obj]
-                for part in children:
+                for child_index, part in enumerate(children):
                     pm = {m.get('key'): m.get('value') for m in part.findall('metadata')}
                     raw = pm.get('extruder', meta.get('extruder'))
                     if raw == '0' and part is not obj:
@@ -766,6 +945,18 @@ def _inventory(path):
                     if (part is not obj and row['subtype'] == 'modifier_part'
                             and own not in ('', '0') and own != (meta.get('extruder') or '').strip()):
                         row['modifier_extruder'] = int(own)
+                    row['_meta_part_index'] = child_index if part is not obj else None
+                    row['_matrix'] = pm.get('matrix')
+                    row['_meta_signature'] = (
+                        pm.get('name'),
+                        row['subtype'],
+                        row['source_extruder'],
+                        row.get('modifier_extruder'),
+                        tuple(sorted(
+                            (k, v) for k, v in pm.items()
+                            if k is not None and v is not None and k not in _STRUCTURAL_META
+                        )),
+                    )
                     parts.append(row)
         scope_cache = painted_geometry._SCOPE.get()
         filename = getattr(archive, 'filename', None)
@@ -791,28 +982,68 @@ def _inventory(path):
         if not parts:
             parts = resolved
         else:
-            keys = [part['key'] for part in parts]
-            if len(set(keys)) != len(keys):
-                raise RuntimeError('duplicate 3MF metadata part selection key')
-            mapped, covered = [], set()
+            grouped_parts = {}
             for part in parts:
-                oid, pid = part['object_id'], part['part_id']
+                grouped_parts.setdefault((part['object_id'], part['part_id']), []).append(part)
+            comp_transforms = (
+                _object_component_transforms(archive)
+                if any(len(group) > 1 for group in grouped_parts.values())
+                else {}
+            )
+            mapped, covered = [], set()
+            for (oid, pid), group in grouped_parts.items():
                 matches = [leaf for leaf in resolved
                            if ('3D/3dmodel.model', oid) in leaf['ancestry']
                            and leaf['object_id'] == pid]
                 identities = {(leaf['model_path'], leaf['object_id']) for leaf in matches}
                 if not oid or not pid or len(identities) != 1:
+                    if len(group) > 1:
+                        loc = _format_duplicate_key_location(oid, pid, plate_labels)
+                        raise RuntimeError(
+                            f'duplicate 3MF metadata part selection key {loc}: '
+                            'metadata parts contradict resolved build identities'
+                        )
                     raise RuntimeError('3MF metadata parts contradict resolved build identities')
+                if len(group) == 1:
+                    part = group[0]
+                    for leaf in matches:
+                        if leaf['key'] in covered:
+                            raise RuntimeError('duplicate 3MF metadata mapping to build part')
+                        covered.add(leaf['key'])
+                        mapped.append({**leaf, **part, 'key': part['key'] if len(matches) == 1
+                                       else f"{part['key']}@{leaf['key']}"})
+                    continue
+                loc = _format_duplicate_key_location(oid, pid, plate_labels)
+                by_build_item = {}
                 for leaf in matches:
-                    if leaf['key'] in covered:
-                        raise RuntimeError('duplicate 3MF metadata mapping to build part')
-                    covered.add(leaf['key'])
-                    mapped.append({**leaf, **part, 'key': part['key'] if len(matches) == 1
-                                   else f"{part['key']}@{leaf['key']}"})
+                    by_build_item.setdefault(leaf['instance_key'].split('/')[0], []).append(leaf)
+                oid_transforms = comp_transforms.get(oid, {})
+                for build_leaves in by_build_item.values():
+                    comp_indices = []
+                    for leaf in build_leaves:
+                        tokens = leaf['instance_key'].split('/')
+                        if (len(leaf['ancestry']) != 2
+                                or leaf['ancestry'][0] != ('3D/3dmodel.model', oid)
+                                or len(tokens) != 2 or not tokens[1].isdigit()):
+                            raise RuntimeError(
+                                f'duplicate 3MF metadata part selection key {loc}: '
+                                'resolved build components cannot be matched unambiguously'
+                            )
+                        comp_indices.append(int(tokens[1]))
+                    assigned = _match_duplicate_metadata_parts(group, comp_indices, oid_transforms, loc)
+                    for leaf, comp_idx in zip(build_leaves, comp_indices, strict=True):
+                        if leaf['key'] in covered:
+                            raise RuntimeError('duplicate 3MF metadata mapping to build part')
+                        covered.add(leaf['key'])
+                        part = assigned[comp_idx]
+                        mapped.append({**leaf, **part, 'key': f"{part['key']}@{leaf['key']}"})
             if covered != {leaf['key'] for leaf in resolved}:
                 raise RuntimeError('3MF metadata parts contradict resolved build inventory')
             parts = mapped
         _attach_part_settings(archive, names, parts, painted)
+        for part in parts:
+            for temp_key in ('_meta_part_index', '_matrix', '_meta_signature'):
+                part.pop(temp_key, None)
         # PrusaSlicer modifier, negative and support volumes are triangle
         # ranges of their object's one mesh (#1260): split them out so they
         # become cutter rows below, never printed plastic.
