@@ -187,7 +187,8 @@ def test_cost_page_dashboard_insults_and_pasta_reel_hide_private_paths():
         assert "Bag-Clip · Plate 1" in text
         assert "&lt;img src=x onerror=alert(1)&gt;" in page
         assert "<img src=x onerror=alert(1)>" not in page
-        for secret in ("/srv/private", "C:\\prints\\secret", "/srv/archive", SHA):
+        assert SHA not in text
+        for secret in ("/srv/private", "C:\\prints\\secret", "/srv/archive"):
             assert secret not in page
             assert secret not in text
     assert f'title="Bag-Clip_plate_1_{SHA}.gcode">Bag-Clip · Plate 1</span>' in cost_page

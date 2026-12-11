@@ -13,7 +13,7 @@ from corpus import fake_discord
 from print_handy.bot import runtime
 from print_handy.bot.handlers import print_pause, print_resume, print_stop as stop_handler
 from print_handy.bot.router import Router
-from print_handy.core import print_name, prompts
+from print_handy.core import launch_state, print_name, prompts
 from print_handy.runtime import discord_print_summary as summary
 from print_handy.runtime import print_alert_buttons as pab
 from print_handy.runtime import print_control as pc
@@ -234,6 +234,9 @@ def test_pause_resume_stop_and_alert_buttons_use_exact_identity_when_labels_coll
     control_calls = []
 
     class FakeControl:
+        def is_bambu_lan(self):
+            return True
+
         def pause(self, filename, **kw):
             control_calls.append(("pause", filename))
             return True, "Paused. Printer now reports paused."
@@ -252,7 +255,9 @@ def test_pause_resume_stop_and_alert_buttons_use_exact_identity_when_labels_coll
     with mock.patch("print_handy.printer_control.for_printer", return_value=FakeControl()):
         with mock.patch.object(print_stop, "status", return_value={"state": "printing", "filename": FILE_A}):
             run(print_pause.print_pause_dispatch(_event("/print-pause"), gateway))
-        with mock.patch.object(pc, "status", return_value={"state": "paused", "filename": FILE_A, "layer": 1, "total_layer": 10}):
+        with mock.patch.object(pc, "status", return_value={
+            "state": "paused", "klippy": "ready", "filename": FILE_A, "layer": 1, "total_layer": 10,
+        }):
             run(print_resume.print_resume_dispatch(_event("/print-resume"), gateway))
         with mock.patch.object(print_stop, "status", return_value={
             "state": "printing", "filename": FILE_B, "layer": 2, "total_layer": 10,
@@ -298,3 +303,37 @@ def test_pause_resume_stop_and_alert_buttons_use_exact_identity_when_labels_coll
     assert "different print" in out_cancel and "Nothing sent" in out_cancel
     fake_btn_ctrl.resume.assert_not_called()
     fake_btn_ctrl.cancel.assert_not_called()
+
+
+def test_pending_launch_notice_hides_paths_hashes_and_mentions(cfg, monkeypatch):
+    hostile_remote = f"3mf_print/@everyone_plate_2_{SHA_A}.gcode"
+    discord = fake_discord.FakeDiscord(
+        auto=False, chat_id=int(cfg["discord"]["chat_id"]),
+        operator_id=int(cfg["discord"]["allowed_user_ids"]),
+    )
+    core = runtime.BotCore(discord.client, cfg)
+    lease = launch_state.acquire("printer-a", remote=hostile_remote)
+    lease.submitting()
+    try:
+        run(core.announce_pending_launch())
+    finally:
+        lease.release()
+        launch_state.reset_submitted()
+
+    assert len(discord.sent) == 1
+    assert "@\u200beveryone · Plate 2" in discord.sent[0]
+    assert "@everyone" not in discord.sent[0]
+    assert SHA_A not in discord.sent[0]
+    assert "3mf_print/" not in discord.sent[0]
+
+    discord2 = fake_discord.FakeDiscord(
+        auto=False, chat_id=int(cfg["discord"]["chat_id"]),
+        operator_id=int(cfg["discord"]["allowed_user_ids"]),
+    )
+    core2 = runtime.BotCore(discord2.client, cfg)
+    monkeypatch.setattr(launch_state, "pending_for_roster",
+                        lambda *a, **k: [{"printer": "printer-a", "remote": "",
+                                          "job_json": "/srv/private/vault/Secret_Job_v2.json"}])
+    run(core2.announce_pending_launch())
+    assert "Secret Job v2" in discord2.sent[0]
+    assert "/srv/private" not in discord2.sent[0] and ".json" not in discord2.sent[0]

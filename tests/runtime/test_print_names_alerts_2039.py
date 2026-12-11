@@ -10,15 +10,12 @@ from unittest import mock
 
 from PIL import Image
 
-from corpus import fake_discord
-from print_handy.bot import runtime
-from print_handy.core import launch_state
 from print_handy.runtime import bambu_watch, lane_data_sync, plan_timelapse, print_control, roast_chat, roast_post
-from print_handy.runtime import visual_watch as _vw
 from print_handy.runtime import moonraker_discord_announcements as announcer
 from print_handy.runtime import moonraker_event_listener as mel
 from print_handy.runtime import print_alert_buttons as pab
 from print_handy.runtime import print_records
+from print_handy.runtime import visual_watch as _vw
 
 SHA = "5869735638d19cbd24e19e141476903f94d919f2b4f401dfe5e3b72af8b18965"
 RAW = f"3mf_print/@everyone_plate_2_{SHA}.gcode"
@@ -97,13 +94,13 @@ def test_bambu_watch_alerts_use_readable_chat_safe_names_and_keep_raw_identity(t
     )
     monitor._note_layerless_watch()
     monkeypatch.setattr(monitor._watch.failures, "recovered", lambda: True)
-    monitor._visual_check_once("periodic", 1)
+    monitor.visual_check("periodic", 1)
     monkeypatch.setattr(monitor._watch.failures, "recovered", lambda: False)
     frames[:] = [jpeg_a, jpeg_b]
     monitor._last_frame = None
-    monitor._visual_check_once("layer_progress", 1)
+    monitor.visual_check("layer_progress", 1)
     wall_t[0] += _vw.EVIDENCE_MIN_SPACING_S + 1.0
-    monitor._visual_check_once("layer_progress", 2)
+    monitor.visual_check("layer_progress", 2)
 
     assert auto_pauses == [(RAW, monitor._identity)]
     assert any(p.startswith(f"Camera watch: {WANT} reports no layer numbers") for p in posts)
@@ -127,7 +124,7 @@ def test_moonraker_listener_alerts_use_readable_chat_safe_names(tmp_path, monkey
 
     with mock.patch.object(mel.print_summary, "find_job",
                            return_value=({"title": "/srv/private/vault/@everyone_Bracket_v2.3mf"}, None)):
-        assert mel._cancel_title(RAW) == "@\u200beveryone Bracket v2"
+        assert mel._cancel_title(RAW) == "@\u200beveryone Bracket v2 · Plate 2"
     with mock.patch.object(mel.print_summary, "find_job", return_value=(None, None)):
         assert mel._cancel_title(RAW) == WANT
         assert mel._cancel_title("") == "the print"
@@ -207,7 +204,7 @@ def test_slot_agreement_warning_and_announcements_escape_and_clean_names(tmp_pat
         "job_key": RAW, "printing": True, "announced_completion": False,
         "record_written": False, "print_started_at": 100.0,
     }), encoding="utf-8")
-    monkeypatch.setattr(announcer, "STATE", state_path)
+    monkeypatch.setattr(announcer, "STATE_PATH", state_path)
     monkeypatch.setattr(announcer, "get_job", lambda: {
         "state": "Operational",
         "job": {"file": {"display": RAW, "path": RAW}},
@@ -242,7 +239,7 @@ def test_roast_post_and_roast_chat_use_resolved_display_names(tmp_path, monkeypa
     with mock.patch.object(roast_post.print_summary, "find_job",
                            return_value=({"title": "/srv/private/vault/Secret-Stand_v2.3mf"}, None)):
         assert roast_post.roast_for_print(RAW, "completed", printer_id="p1", key="k2") == "A dry roast."
-    assert seen_titles == ["benchy", "Print #14", "Secret-Stand v2"]
+    assert seen_titles == ["benchy", "Print #14", "Secret-Stand v2 · Plate 2"]
 
     prints = tmp_path / "Prints"
     prints.mkdir()
@@ -270,36 +267,7 @@ def test_roast_post_and_roast_chat_use_resolved_display_names(tmp_path, monkeypa
     assert SHA not in reply_hash
 
 
-def test_pending_launch_notice_and_alert_button_reposts_hide_paths_and_hashes(cfg, tmp_path, monkeypatch):
-    discord = fake_discord.FakeDiscord(
-        auto=False, chat_id=int(cfg["discord"]["chat_id"]),
-        operator_id=int(cfg["discord"]["allowed_user_ids"]),
-    )
-    core = runtime.BotCore(discord.client, cfg)
-    lease = launch_state.acquire("printer-a", remote=RAW)
-    lease.submitting()
-    try:
-        asyncio.run(core.announce_pending_launch())
-    finally:
-        lease.release()
-        launch_state.reset_submitted()
-
-    assert len(discord.sent) == 1
-    assert WANT in discord.sent[0]
-    assert "@everyone" not in discord.sent[0] and SHA not in discord.sent[0] and "3mf_print/" not in discord.sent[0]
-
-    discord2 = fake_discord.FakeDiscord(
-        auto=False, chat_id=int(cfg["discord"]["chat_id"]),
-        operator_id=int(cfg["discord"]["allowed_user_ids"]),
-    )
-    core2 = runtime.BotCore(discord2.client, cfg)
-    monkeypatch.setattr(launch_state, "pending_for_roster",
-                        lambda *a, **k: [{"printer": "printer-a", "remote": "",
-                                          "job_json": "/srv/private/vault/Secret_Job_v2.json"}])
-    asyncio.run(core2.announce_pending_launch())
-    assert "Secret Job v2" in discord2.sent[0]
-    assert "/srv/private" not in discord2.sent[0] and ".json" not in discord2.sent[0]
-
+def test_alert_button_reposts_hide_paths_and_hashes(tmp_path, monkeypatch):
     reposted = []
     alerts_state = tmp_path / "alerts.json"
     monkeypatch.setattr(pab, "STATE", alerts_state)
