@@ -9,7 +9,7 @@ slicer:
   flash_studio_path: /opt/flash-studio/FlashStudio
 ```
 
-Use the path to the executable itself, not its containing folder. `~` is expanded. The file must exist and be executable. This path is intended for Flashforge printers; it is rejected for other printer vendors. Keep machine-specific paths in a local config file rather than editing the tracked home defaults.
+Use the path to the executable itself, not its containing folder. `~` is expanded. The file must exist and be executable. This path is accepted only for the ZMod Flashforge profiles (`flashforge.*`) and stock Flashforge (`flashforge_stock.*`); every other profile, including Forge-X, OpenCreator and Reforge, is rejected. Keep machine-specific paths in a local config file rather than editing the tracked home defaults.
 
 When configured, Flash Studio is an exclusive primary slicer choice for the run: Print Handy does not try OrcaSlicer or Bambu Studio if the configured file is broken, the CLI check fails, slicing returns an error, no G-code is created, or the output does not identify itself as Flash Studio. The failure is reported rather than silently producing output with another slicer. Output still passes Print Handy's normal G-code/post-slice checks.
 

@@ -50,7 +50,7 @@ Use one bot token for one bot. Two live connections on one token both answer eve
 | `bot.sync_commands` | `true` | Register the slash commands with Discord at startup |
 | `logging.level` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. Use `DEBUG` while chasing a problem; environment: `PRINT_HANDY__LOGGING__LEVEL` |
 | `logging.format` | `text` | `text` is one readable line per event. `json` is one JSON object per line for a log shipper |
-| `logging.file` | empty | Also write a rotating log file (5 MiB, 3 backups) at this path. Empty logs to stderr only |
+| `logging.file` | empty | Also write one dated log file per day (`<name>-YYYY-MM-DD.log`) beside this path, keeping `logging.retention_days` days (default 14). Empty logs to stderr only |
 | `discord.bot_name` | `Print Handy` | Name used in bot replies and help, and a name the bot answers to when mentioned ("@Garage Printer spool list"). Left at the default, the bot uses its account's own name instead. Telegram and Matrix use it too unless their own section sets `bot_name`; environment: `PRINT_HANDY__DISCORD__BOT_NAME` |
 | `discord.chat_id` | empty | The print channel. The bot ignores every other channel (threads inside it work) |
 | `discord.allowed_user_ids` | empty | Optional whitelist of Discord user IDs, separated by commas or spaces. Empty lets everyone in the print channel use the bot |
@@ -63,7 +63,6 @@ Use one bot token for one bot. Two live connections on one token both answer eve
 | `llm.api_key_env` | `LLM_API_KEY` | Name of the environment variable that holds the endpoint's API key, if it needs one |
 | `llm.timeout_s` | `20` | AI request timeout |
 | `vision.roast_enabled` | `true` | The one-line roast: one per print on the completion post, the failure and cancel posts and a confirmed-spaghetti camera alert, plus on request in chat ("roast my last print"), on every platform. From the local roast corpus, no LLM or endpoint. `false` turns roasts off; camera checks are unaffected |
-| `vision.roast_model` | `luna-latest` | Legacy, unused since #1002 (roasts are local); kept so older configs load |
 
 Every key can come from the environment as `PRINT_HANDY__SECTION__KEY`, for example
 `PRINT_HANDY__DISCORD__ALLOWED_USER_IDS="111 222"`.

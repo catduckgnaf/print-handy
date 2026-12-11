@@ -4,7 +4,7 @@
 
 **One Print Handy instance serves a whole roster of printers**: a `[[printers]]` list in the config
 file, channel-per-printer routing, per-printer state and leases, and one listener per
-Moonraker printer, see [SETTINGS.md, Printers list](SETTINGS.md#printers-list) and the
+printer (every connection except `offline`), see [SETTINGS.md, Printers list](SETTINGS.md#printers-list) and the
 [Multi-printer design](history/MULTI-PRINTER-DESIGN.md). For most households that is the answer, and
 it is the only setup this page is *not* about.
 
@@ -37,9 +37,9 @@ Everything below follows from those two rules.
 | Chat | Its own Discord channel **and** approval user (below), or its own Telegram **bot token** and chat / Matrix room | Same |
 | Spoolman data | Shared, see the next section. Only one instance (or none) runs a bundled Spoolman against the shared inventory | Same |
 
-The default Compose stack publishes no host ports, so two stacks do not collide. If you
-publish a port yourself (for a shared Spoolman, below), each published port belongs to
-exactly one instance.
+The default Compose stack publishes the Web UI on host port 8088, so a second stack must change
+the host side of that mapping (or delete it). If you publish another port yourself (for a shared
+Spoolman, below), each published port also belongs to exactly one instance.
 
 ### Chat separation
 
@@ -132,12 +132,11 @@ one Discord server:
 | Channel | `#a1-prints` | `#ad5x-prints` |
 | Data | Its own `PRINT_HANDY_DATA` (for example `./data-a1`) | Its own `PRINT_HANDY_DATA` (for example `./data-ad5x`) |
 | Spoolman | Bundled disabled; URL = the shared standalone Spoolman | Bundled disabled; URL = the shared standalone Spoolman |
-| Container children | The bot only, **no Moonraker listener runs** for a Bambu connection, and the bundled Spoolman is disabled | The Moonraker listener and the bot (bundled Spoolman disabled) |
+| Container children | The Bambu listener and the bot (bundled Spoolman disabled) | The Moonraker listener and the bot (bundled Spoolman disabled) |
 
 The last row is the [Which processes run](DOCKER.md#which-processes-run) table applied: the
-supervisor starts the listener only where the configured connection is Moonraker,
-so instance A has no listener to keep healthy and instance B does, neither needs any
-per-instance process tuning. The two instances may use the same Discord bot token (see
+supervisor starts the listener that matches each configured connection, so each instance
+keeps its own listener healthy, and neither needs any per-instance process tuning. The two instances may use the same Discord bot token (see
 Chat separation): an approval tapped in `#a1-prints` can only ever start the A1, because
 instance B never reads that channel and instance A only acts there. Filament questions in
 either channel resolve against the one shared Spoolman inventory, so a spool moved from

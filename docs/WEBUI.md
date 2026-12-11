@@ -37,8 +37,8 @@ The YAML file remains the only source of truth. The Web UI does not keep a secon
 | `GET /favicon.ico` | The Print Handy icon (the catduck mascot from the branding set), served without a login so every page, the login page included, shows it in the browser tab |
 | `GET /static/icon-<size>.png` | The same icon at 16, 32, 64, 180, 192 and 512 px, also without a login; the page head names the 16 and 32 px sizes and the 180 px one as the apple-touch-icon. Any other name under `/static/` is a 404 |
 | `GET /readyz` | Per-component readiness as JSON: `spoolman`, `slicer` and one `printers.<id>` row each, plus `ready`. `200` when no component is known to be down, `503` when one is. Same access token as `/api/status` |
-| `GET /designs` | The design conversation (start and iterate on a design) over the catalog of AI design sessions on disk, newest first |
-| `GET /designs/state` | The design conversation's poll while a turn runs: the newest entry number and whether a reply is pending, no text |
+| `GET /designs` | Redirects (303) to `/chat?view=design`, the Chat page's Design view: the design conversation over the catalog of AI design sessions on disk, newest first |
+| `GET /chat/state?view=design` | The Design view's poll while a turn runs: the newest entry number and whether a reply is pending, no text |
 | `POST /designs` | The conversation's message box: the first message starts a design, later ones change it or answer its question, all through web chat |
 | `POST /designs/upload` | Upload a part (.stl, .3mf or .scad) to edit it in the design conversation: the file is saved to the inbox and submitted as a `/print-design` edit, with the form's optional change as its first turn |
 | `POST /chat/upload` | The Chat page's twin of `/designs/upload`: upload a part and start its design edit in the chat conversation |
@@ -79,7 +79,6 @@ The YAML file remains the only source of truth. The Web UI does not keep a secon
 | `POST /firmware/update` | Starts one confirmed component update as a background job (#1610): session + CSRF like every browser form POST, plus `[webui] controls_enabled`; re-validates against the live printer, then redirects to the job's status page |
 | `GET /firmware/update/status?job=<id>` | One update job's status page (#1610): elapsed time and the estimate while it runs (self-refreshing), the verified outcome when it finishes |
 | `POST /notifications/dismiss` | Dismisses one toast notification (#1610) and returns to the page it was dismissed from. A session form post with the form token (fields `id`, `back`), like every other change the Web UI makes |
-| `GET /theme?set=dark\|light&back=<path>` | Kept for compatibility only. The Web UI is dark only and has no theme toggle, so this route does not change how any page looks. It sets no cookie (a value other than `dark` or `light` is a 400) and redirects back to a local path |
 | `GET /manifest.webmanifest` (and `GET /manifest.json`) | The PWA web app manifest (#450 Phase 1): name, stable `id`, standalone display, theme colors and install icons. Public, like the login form, because a browser fetches it before any sign-in; it carries no state |
 | `GET /sw.js` | The PWA service worker: precaches only the install assets and the offline page, and never caches API responses, upload links, the login page, or any non-GET request |
 | `GET /offline` | The offline fallback page the service worker shows when a navigation cannot reach the server |
@@ -133,7 +132,7 @@ A file that cannot be read, a model that does not fit the bed, a missing materia
 
 ### Designs page
 
-The designs page leads with a design conversation, drawn like the [chat page](#chat-page): one message box, your messages and the bot's replies in order, each turn's preview in the thread at the turn that made it, and the Slice it / Change it / Cancel question inline with its buttons. The first message starts a design; later ones change it or answer the open question, typed answers ("slice it", "never mind", a choice number) included. An **Upload a part to edit** form (.stl, .3mf or .scad, with an optional change) starts the conversation as an edit instead: the uploaded file becomes the design's base part, the change (when given) runs as the first turn, and with no change the part is shown as it is, ready for the next message's change, the same edit a dropped file starts in chat. The thread holds the design only: print posts, alerts and other Chat page traffic stay on the Chat page, and design traffic stays off the Chat and Workflow pages. The conversation is saved with its design session (a `thread.json` beside its `session.json`), so it survives a reload and a restart; **New design** starts a fresh thread and leaves the previous design as it was, and a design whose first turn did not work offers **Try again**. It submits through web chat, so it is the same design flow as `/print-design` in chat (same engine, same hand-off into intake, same confirmations), and it needs web chat on; while design is disabled or no design model is configured, the page says why instead of showing a message box that cannot work. Below it, the catalog lists the AI design sessions kept on the machine (the same 14-day window the design engine keeps under the cache directory). Each row names the session (derived from the instruction it was started with), says whether it was created from a description or is an edit (and of what), its state (in progress, ready, handed off, cancelled), its turn count, its created/updated times, and its preview when one exists. A session's own page shows its conversation (for a session saved before conversations were kept, or started in another chat, its requests and previews), a **Continue this design** button when it is one of this browser's own live designs, the final `.scad` source and downloads for the source, the final STL and the preview PNG; files are served only from inside that session's own directory, and a turn's preview only for a turn the session record has. The catalog lists what is on disk whether or not `[design]` is currently enabled. See [AI design with OpenSCAD](DESIGN.md#designing-in-the-web-ui).
+The designs page is the Chat page's Design view (`/chat?view=design`; `GET /designs` redirects there). It leads with a design conversation, drawn like the [chat page](#chat-page): one message box, your messages and the bot's replies in order, each turn's preview in the thread at the turn that made it, and the Slice it / Change it / Cancel question inline with its buttons. The first message starts a design; later ones change it or answer the open question, typed answers ("slice it", "never mind", a choice number) included. An **Upload a part to edit** form (.stl, .3mf or .scad, with an optional change) starts the conversation as an edit instead: the uploaded file becomes the design's base part, the change (when given) runs as the first turn, and with no change the part is shown as it is, ready for the next message's change, the same edit a dropped file starts in chat. The thread holds the design only: print posts, alerts and other Chat page traffic stay on the Chat page, and design traffic stays off the Chat and Workflow pages. The conversation is saved with its design session (a `thread.json` beside its `session.json`), so it survives a reload and a restart; **New design** starts a fresh thread and leaves the previous design as it was, and a design whose first turn did not work offers **Try again**. It submits through web chat, so it is the same design flow as `/print-design` in chat (same engine, same hand-off into intake, same confirmations), and it needs web chat on; while design is disabled or no design model is configured, the page says why instead of showing a message box that cannot work. Below it, the catalog lists the AI design sessions kept on the machine (the same 14-day window the design engine keeps under the cache directory). Each row names the session (derived from the instruction it was started with), says whether it was created from a description or is an edit (and of what), its state (in progress, ready, handed off, cancelled), its turn count, its created/updated times, and its preview when one exists. A session's own page shows its conversation (for a session saved before conversations were kept, or started in another chat, its requests and previews), a **Continue this design** button when it is one of this browser's own live designs, the final `.scad` source and downloads for the source, the final STL and the preview PNG; files are served only from inside that session's own directory, and a turn's preview only for a turn the session record has. The catalog lists what is on disk whether or not `[design]` is currently enabled. See [AI design with OpenSCAD](DESIGN.md#designing-in-the-web-ui).
 
 ### Firmware page
 
@@ -149,7 +148,7 @@ With Web UI printer controls on (`[webui] controls_enabled = true`), the checked
 
 ### Sliced files page
 
-`/sliced` is where a slice becomes a file you take away (#1443): every sliced job in the archive, newest first, with a download link per plate file, plain `.gcode` and ZMod `.gcode.3mf` packages alike. This is the flow for printing by other means (a USB stick, an SD card, the printer's own screen), and the browser half of the link → slice → download flow: paste a model link into the **Slice a link** form on the Sources page (or drop it in chat), choose **Slice and Download**, and the finished file waits here. Files sliced from AI-made designs land here the same way. Downloads resolve only to files the job's own `JOB.json` names, inside that job's archive folder, and are served as attachments behind the same login. The page slices nothing, uploads nothing, and starts nothing.
+`/sliced` is where a slice becomes a file you take away (#1443): every sliced job in the archive, newest first, with a download link per plate file, plain `.gcode` and ZMod `.gcode.3mf` packages alike. This is the flow for printing by other means (a USB stick, an SD card, the printer's own screen), and the browser half of the link → slice → download flow: paste a model link into the **Start with a link** form on the Sources page (it opens the workflow page), or drop it in chat, choose **Slice and Download**, and the finished file waits here. Files sliced from AI-made designs land here the same way. Downloads resolve only to files the job's own `JOB.json` names, inside that job's archive folder, and are served as attachments behind the same login. The page slices nothing, uploads nothing, and starts nothing.
 
 A job that recorded conversion provenance also gets a **Settings report** link: a JSON download listing each recorded setting as **kept** (the slice used the project's own value) or **replaced**, naming the layer that replaced it (this job's request, an operator setting, the loaded material's profile, a compatibility rule, or the destination printer profile). Only decisions the provenance actually records are listed. A setting whose change has no recorded cause is left out, not reported as unchanged, and a job with no provenance has no link and its report URL answers 404. The idea comes from FF-3MF-Converter's settings report; no code was taken from it.
 
@@ -460,7 +459,7 @@ Public tunnels that publish the Web UI address to the internet are **not recomme
 
 The service worker enforces a narrow caching policy:
 
-- **Never cached:** API responses (`/api/*`), token upload links (`/u/*`), the login and theme routes, and every non-GET request (printer controls included). Cross-origin requests are never intercepted.
+- **Never cached:** API responses (`/api/*`), token upload links (`/u/*`), the login route, and every non-GET request (printer controls included). Cross-origin requests are never intercepted.
 - **Navigations are network-only:** a page is never stored, so stale printer state is never served as if it were live. When a navigation fails because the server is unreachable, the precached `/offline` page is shown instead.
 - **Cached:** only the manifest, the maskable icon, and the offline page are precached, under a versioned cache name; an updated worker deletes the old caches when it activates. The remaining install icons are cached at runtime when the browser fetches them from their own routes.
 
@@ -471,9 +470,10 @@ Open `/config`, or follow the **configuration page** link from the status page. 
 - Printers
 - Platform and chat
 - Spoolman
+- Print cost
 - AI and models
 - Camera, timelapse and images
-- Pasta Wrapped
+- Wrapped
 - Slicing and delivery
 - Home Assistant
 - Notifications
@@ -497,6 +497,7 @@ Every field shows its effective value and a provenance badge:
 | `model default` | Supplied by the selected printer model's defaults |
 | `home config` | Supplied by `config/home.yaml` |
 | `settings file` | Supplied by the selected settings file |
+| `your settings file` | Supplied by your own user settings file (`PRINT_HANDY_USER_CONFIG`) |
 | `environment override` | Supplied by an environment variable |
 | `default` | Supplied by settings validation when no layer names the key |
 
@@ -530,7 +531,7 @@ Legacy TOML settings files are refused since Print Handy 2.3.7. Convert them to 
 
 ## What the Web UI cannot do
 
-- It cannot control a printer: no print, pause, resume, cancel, movement, heating, macro, or job-management actions.
+- Printer control is off by default: with `[webui] controls_enabled` false it sends no pause, resume, cancel, heating, G-code or other control command (see [Printer controls](#printer-controls)). Prints start only behind the bot's own confirmations in web chat, the workflow page or Convert.
 - It cannot display, accept, or write secret values. Bot tokens, API keys, passwords, access codes and the Web UI token itself stay in the environment. Settings that merely name an environment variable, such as `webui.access_token_env`, are not picker fields.
 - It cannot edit the environment, the home configuration, or any layer other than the selected settings file.
 - It cannot edit settings outside the catalog. File-only tables and lists such as `material_temps`, `nozzle_temp_offsets` and the `printers:` roster remain YAML edits (or the setup wizard / guided setup for the roster); `delivery.methods` is in the catalog because it has a vendor-defined picker.

@@ -134,8 +134,8 @@ defaulting to `true`.
 - `vision.roast_model` is no longer used; older configs that set it load
   unchanged.
 - The roast is a post decoration, not the chat LLM: Telegram still
-  never consults `[llm]`, and unmatched text still gets the command
-  list.
+  never consults `[llm]`, and unmatched text still gets the short
+  “didn't understand” reply.
 
 ### On the printer's screen (HelixScreen)
 
@@ -216,8 +216,8 @@ With an endpoint configured, design is on automatically (set
 `design.enabled: false` to force it off). With none configured, the
 commands answer "design is not set up". This changes nothing about the
 pure-bot rule: design turns call only that design endpoint, ordinary chat
-still never consults `[llm]`, and unmatched text still gets the command
-list. The Slice it / Change it / Cancel choices are inline buttons, like
+still never consults `[llm]`, and unmatched text still gets the short
+“didn't understand” reply. The Slice it / Change it / Cancel choices are inline buttons, like
 every other Telegram prompt.
 
 ## Pairing with moonraker-telegram-bot (ZMod companion)
@@ -248,8 +248,10 @@ Boundaries, stated plainly:
   and status are not in it). That is a different safety model from
   Print Handy's, where a prepared job prints only after an explicit
   confirmation. Decide on purpose which bot may control your printer.
-- Print Handy's Telegram bot stays a prep bot: it has no live printer
-  control commands, and pairing changes nothing about that.
+- Print Handy's Telegram bot has its own controls (`/print-stop`,
+  `/print-resume` and `/print-reboot` behind a confirmation,
+  `/print-pause` at once) and alert buttons; pairing changes nothing
+  about them.
 
 ### Two bots, two tokens, never share one
 

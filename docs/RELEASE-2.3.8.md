@@ -9,7 +9,7 @@ Pasta Cam drops Obico for PrintGuard Standard, Roast Engine 2.0 brings over 1,40
 ## Upgrade and compatibility
 
 - **PrintGuard Standard replaces Obico for local camera failure detection.** No configuration migration is required: the bundled local detector continues to run offline inside the container. Live GPU inference (`ORT_FLAVOR=openvino`, `ORT_FLAVOR=cuda`) and a multi-session live printer-camera failure corpus were not measured in this release; see [Vision detector evaluation](VISION-DETECTOR-EVALUATION.md). (#1950)
-- **New setting: `vision.roast_intensity`** (`PRINT_HANDY__VISION__ROAST_INTENSITY`). Defaults to the existing roast behavior; use it to dial roast intensity up or down, or configure roast pack expiry. (#1955)
+- **New setting: `vision.roast_intensity`** (`PRINT_HANDY__VISION__ROAST_INTENSITY`): `mild`, `sharp` (the default) or `harsh`. Custom roast entries can also carry an `expires_on` date. (#1955)
 - **Bundled tools:** the Docker image now ships OrcaSlicer 2.5.3 (was 2.5.2), go2rtc 1.10.0, and Bambu Studio 02.09.02.62 HMS catalog counts. (#1974, #1975)
 
 ## What you can do

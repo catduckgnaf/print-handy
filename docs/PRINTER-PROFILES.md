@@ -200,11 +200,11 @@ print_handy/printers/
     ender3v2.py          MODEL   octoprint.ender3v2: the Ender-3 V2 preset (0.4 mm nozzle only)
     ender3v3se.py        MODEL   octoprint.ender3v3se: the Ender-3 V3 SE preset (Marlin firmware)
   bambulab/
-    __init__.py          VENDOR  Bambu Lab: opt-in read-only LAN MQTT status, Bambu start code, Orca or Bambu Studio,
+    __init__.py          VENDOR  Bambu Lab: opt-in LAN MQTT status, upload and print start, Bambu start code, Orca or Bambu Studio,
                                  .gcode.3mf handoff
-    a1.py                MODEL   bambulab.a1: 256 mm bed, 0.4 mm nozzle, single filament, slicing offline
+    a1.py                MODEL   bambulab.a1: 256 mm bed, 0.4 mm nozzle, 4-slot AMS Lite (multi_slot), slicing offline
                                  (adapter.py, guard.py, facts.py, profiles.py; see BAMBU-LAB.md)
-    p1s.py               MODEL   bambulab.p1s: 256 mm bed, 250 mm Orca height, 0.4 mm nozzle, single filament, slicing offline
+    p1s.py               MODEL   bambulab.p1s: 256 mm bed, 250 mm Orca height, 0.4 mm nozzle, 4-slot AMS (multi_slot), slicing offline
     a1mini.py, p1p.py, x1.py, x1c.py, x1e.py, p2s.py, h2s.py, a2l.py
                          MODEL   #127 Stage 1: the remaining single-nozzle models, same shape as the P1S
                                  (a2l.py joined with the move to OrcaSlicer's 2.5 profiles)
@@ -258,7 +258,7 @@ print_handy/printers/
     u1.py                MODEL   snapmaker.u1: 270 mm cube, 4 toolheads (tool changer, not IFS)
                                  (adapter.py, guard.py, facts.py; generic templates; see SNAPMAKER.md)
 templates/orca/<folder>/ machine.json, process.json, filament.json per printer; a model with
-                         generated_templates (the A1) ships none: <state>/orca-profiles/<folder>
+                         generated_templates (every Bambu Lab, Prusa, Creality, Qidi, Elegoo and Anycubic model) ships none: <state>/orca-profiles/<folder>
 ```
 
 The `[printer] model` key is `<vendor>.<printer>`, which is the package name and the module name. Existing keys did not change.
@@ -267,8 +267,8 @@ The `[printer] model` key is `<vendor>.<printer>`, which is the package name and
 
 | Vendor profile (`VENDOR = VendorProfile(...)`) | Printer profile (`MODEL = PrinterModel(...)`) |
 |---|---|
-| `connection`: `moonraker`, `octoprint`, `offline`, `bambulab_lan` or `flashforge_stock` | `bed_mm`, `max_print_height_mm` (printable area) |
-| `start_code`: `zmod`, `klipper_macro`, `marlin`, `bambu` or `flashforge_stock` | printable-area exclusions and motion envelope (in its Orca `machine.json` and adapter) |
+| `connection`: `moonraker`, `octoprint`, `offline`, `bambulab_lan`, `flashforge_stock`, `prusalink` or `elegoo_sdcp` | `bed_mm`, `max_print_height_mm` (printable area) |
+| `start_code`: `zmod`, `klipper_macro`, `marlin`, `bambu`, `flashforge_stock`, `prusa`, `elegoo_sdcp`, `elegoo_inline`, `qidi`, `creality` or `anycubic` | printable-area exclusions and motion envelope (in its Orca `machine.json` and adapter) |
 | `slicers`: allowed `[printer] slicer` values, first is default | `supported_nozzle_sizes`, `supported_nozzle_types`, `nozzle_diameter_mm` |
 | `fallback_slicer`: one isolated attempt after an Orca failure | `color_system` (see Color architectures), `filament_slots` / AMS / AMS Lite, multi-color support |
 | `file_formats`: what the printer takes, primary first | `adapter` class, Orca `templates` folder, protected-settings `baseline` |
@@ -296,7 +296,7 @@ registry), one of three classes:
 |---|---|---|
 | `single` | One extruder, one filament position. | Every model not listed below. |
 | `multi_slot` | One extruder fed by several filament slots: `[printer] filament_slots` is greater than 1. For the AD5X pair the feeder is an IFS whose slots are bound to spools in the hardware record, and slot mapping, spool-slot validation and native slot sync hang off this class. For the Bambu AMS models the feeder is the AMS: the class and the slot count are the same vocabulary, but the binding is the printer's own tray report (matched to a job's filament slots at print start), so the record-bound IFS slicing machinery does not engage for them. | `flashforge.ad5x` (ZMod), `flashforge_stock.ad5x`; the single-nozzle Bambu AMS models (`bambulab.a1`, `a1mini`, `a2l`, `p1p`, `p1s`, `p2s`, `x1`, `x1c`, `x1e`, `h2s`) |
-| `multi_tool` | Several independent toolheads, each with its own extruder and filament: `[printer] tool_count` is greater than 1 and `filament_slots` stays 1, so no IFS behavior switches on; slicer tool *i* always prints with toolhead *i*. | `flashforge.creator5`, `flashforge.creator5_pro`, `prusa.xl` |
+| `multi_tool` | Several independent toolheads, each with its own extruder and filament: `[printer] tool_count` is greater than 1 and `filament_slots` stays 1, so no IFS behavior switches on; slicer tool *i* always prints with toolhead *i*. | `flashforge.creator5`, `flashforge.creator5_pro`, `flashforge_opencreator.creator5`, `flashforge_opencreator.creator5_pro`, `flashforge_reforge.creator5`, `flashforge_reforge.creator5_pro`, `prusa.xl`, `snapmaker.u1` |
 
 The class is the authority: the adapter properties `multi_slot` / `multi_tool` and the
 settings validation for `filament_slots` / `tool_count` read it, instead of re-inferring the
@@ -442,7 +442,7 @@ delivery:
   methods: [printer, discord]  # a subset of the vendor's delivery options; default is the vendor default
 ```
 
-Combinations the vendor does not offer stop startup and name the setting. Examples are a vendor that disagrees with a full model key, `slicer: bambu_studio` on a Klipper printer, and `bambu_handoff` on a Flashforge printer. Every existing vendor defaults to `methods: [printer]`, so its print flow is exactly what it was. Add `discord` to get a "Send the files here" button in the post-slice print menu as well. Either way, choosing **Slice and Download** always offers "Send the files here" when the vendor offers `discord` at all: Slice and Download is a request for the file, including on a default Flashforge install (#1443).
+Combinations the vendor does not offer stop startup and name the setting. Examples are a vendor that disagrees with a full model key, `slicer: bambu_studio` on a Klipper printer, and `bambu_handoff` on a Flashforge printer. Every vendor except Bambu Lab (`[discord, bambu_handoff]`), Prusa and Elegoo SDCP (`[discord]`) defaults to `methods: [printer]`, so its print flow is exactly what it was. Add `discord` to get a "Send the files here" button in the post-slice print menu as well. Either way, choosing **Slice and Download** always offers "Send the files here" when the vendor offers `discord` at all: Slice and Download is a request for the file, including on a default Flashforge install (#1443).
 
 ## Adding a printer
 
@@ -473,7 +473,7 @@ A new vendor is a package with an `__init__.py` defining `VENDOR = VendorProfile
 
 ## After a slice
 
-The Discord flow is unchanged up to the slice: preview, colors, copies, then "Slice and print now" (pressing it confirms the bed is clear), "Slice and Download", "Scale the model" and "Cancel print request". "Scale the model" asks bigger or smaller, then 1%, 5% or 10%, and repeats the confirmation at the new size; a size that does not fit the bed is refused, and the bot offers the biggest size that does fit instead. The slice summary still shows per-plate artifacts, estimates and validation. A vendor without `printer` delivery (Bambu Lab) does not get the "Slice and print now" button.
+The Discord flow is unchanged up to the slice: preview, colors, copies, then "Slice and print now" (pressing it confirms the bed is clear), "Slice and Download", "Scale the model" and "Cancel print request". "Scale the model" asks bigger or smaller, then 1%, 5% or 10%, and repeats the confirmation at the new size; a size that does not fit the bed is refused, and the bot offers the biggest size that does fit instead. The slice summary still shows per-plate artifacts, estimates and validation. A printer whose configured `delivery.methods` omits `printer` (the default on Bambu Lab, Prusa and Elegoo SDCP) does not get the "Slice and print now" button.
 
 After **Slice and Download**: one menu with the options the profile enables, plus the download the Slice and Download choice itself asks for:
 
@@ -537,7 +537,7 @@ A job that records a plate selection (`selected_plates` in JOB.json) is a select
 
 **Split and merged plates.** A plate Print Handy derives from the source (a split, a merge, one color per plate) is a copy of the source package, so the source's `project_settings.config` travels with it. Before Orca reads that copy, every setting the job's own machine, process and filament profile sets is rewritten to the job's value. A machine, speed, acceleration, temperature or G-code setting the job leaves unset is removed, so Orca uses its default. The bed type becomes the job's (OrcaSlicer's default Cool Plate on Flashforge printers, never a Supertack or textured plate from the source). `inherits` and `different_settings_to_system` are cleared. Per-object and per-part overrides in `model_settings.config` and height-range overrides keep only the author-intent settings above, and a plate keeps no machine or bed setting. A PrusaSlicer plate carries its settings in `Slic3r_PE.config` and `Slic3r_PE_model.config` instead: on the copy Orca reads, the first is translated and adopted exactly like a `project_settings.config` (and seeded with the job's machine half), the second is converted to a `model_settings.config` with every volume on the plate's one filament, and both Prusa files are removed. The source file itself is never changed. The prime tower is kept inside the bed on every plate using the tower width the job actually builds (the configured size, raised for a larger nozzle), not the template's.
 
-**Protected settings.** Every Flashforge printer (AD5X, AD5M, AD5M Pro, Creator 5, Creator 5 Pro and the stock AD5X) ships an approved protected-settings baseline, so a slice whose start or end G-code differs from the approved one is refused instead of only warned about. The AD5X's came from a real slice. The other five were approved with the same `approve-baseline` command from each model's slice header rebuilt from its templates, the method that reproduces the AD5X's real approval exactly, and the real-slicer CI test checks each against Orca's own output.
+**Protected settings.** Every Flashforge printer (AD5X, AD5M, AD5M Pro, Creator 5, Creator 5 Pro and the stock AD5X) ships an approved protected-settings baseline, so a slice whose start or end G-code differs from the approved one is refused instead of only warned about. The AD5X's came from a real slice. The other five were approved with the same `approve-baseline` command from each model's slice header rebuilt from its templates, the method that reproduces the AD5X's real approval exactly, and the real-slicer CI test checks each against Orca's own output. The Forge-X, OpenCreator and Reforge models carry their own approved baselines too.
 
 **Height-based color changes.** A project can change color by layer height (`Metadata/custom_gcode_per_layer.xml`, ChromaCanvas-style prints and signs). Those tool changes are carried: each extruder they switch to is asked about like any other source color, and the changes are written into the sliced geometry with the extruders remapped to the slots or toolheads the operator picked, so the print changes tool at the recorded heights. On a single-extruder printer (AD5M, AD5M Pro, stock AD5X) the operator chooses instead: pause at each change height and swap the filament by hand, or print in one color; the question names the colors and heights that would be lost, and the choice is recorded on the job, never left silent. Pauses and custom G-code in the same file are reported in the inventory but not carried. On a derived single-color plate the file still travels byte for byte, and the post-slice guard refuses a plate whose G-code changes to a tool the plate does not have.
 
@@ -631,15 +631,15 @@ Two conversion-adjacent decisions are deliberately not registry rules, because t
 
 | Capability | Status |
 |---|---|
-| Vendor profile, settings, delivery options | Implemented. Printer profiles: A1, A1 mini, P1P, P1S, P2S, X1, X1 Carbon, X1E, H2S (every single-nozzle model); LAN status/upload/start are opt-in (see BAMBU-LAB.md) |
+| Vendor profile, settings, delivery options | Implemented. Printer profiles: A1, A1 mini, A2L, P1P, P1S, P2S, X1, X1 Carbon, X1E, H2S (single nozzle) and H2D, H2D Pro, X2D, H2C (dual nozzle); LAN status/upload/start are opt-in (see BAMBU-LAB.md) |
 | Start-code guard | Implemented. After slicing, and again before packaging, every G-code line for a Bambu printer must be a plain G, M or T code. Klipper or ZMod macros (`PRINT_START`, `START_PRINT ... MESH=`, `CHANGE_ZCOLOR`, `LOAD_ZOFFSET`, `BED_MESH_*`) block the slice or the package |
 | `.gcode.3mf` packaging | Implemented, offline and deterministic. Contents: `Metadata/plate_<n>.gcode`, its upper-case MD5 in `Metadata/plate_<n>.gcode.md5`, `Metadata/slice_info.config` with the plate index and nozzle, and an empty `3D/3dmodel.model`, plus the plate previews `Metadata/plate_<n>.png` (512 px) and `Metadata/plate_<n>_small.png` (128 px) from Orca's embedded thumbnail or an offline render of the sliced geometry, laid out the way Bambu Studio exports a sliced plate. **Not yet verified on Bambu hardware or in Bambu Studio.** `printer_model_id` is not written |
 | Discord delivery | Implemented. Bambu Lab's primary format is `.gcode.3mf`, so "Send the files here" sends the packages |
-| Bambu Studio as the primary slicer | Implemented, opt-in with `printer.slicer: bambu_studio`, allowed only by the Bambu Lab profile. Runs the configured `[bambu] command` (Flathub Bambu Studio with `--unshare=network`) with the same CLI flags as the existing fallback: `--datadir`, `--load-settings`, `--load-filaments`, `--arrange`/`--orient`, `--slice 0`, `--outputdir`. Orca is not run and there is no fallback. Every Print Handy guard still applies to its output. The real-slicer CI job covers OrcaSlicer only, so this path is tested with a mocked CLI |
+| Bambu Studio as the primary slicer | Implemented, the default for every Bambu Lab printer (`printer.slicer: orca` opts back into Orca), allowed only by the Bambu Lab profile. Runs the configured `[bambu] command` (Flathub Bambu Studio with `--unshare=network`) with the same CLI flags as the existing fallback: `--datadir`, `--load-settings`, `--load-filaments`, `--arrange`/`--orient`, `--slice 0`, `--outputdir`. Orca is not run and there is no fallback. Every Print Handy guard still applies to its output. The real-slicer CI job covers OrcaSlicer only, so this path is tested with a mocked CLI |
 | LAN upload | Implemented opt-in: FTPS upload with size readback, used by the gated LAN print path. Cloud upload is unsupported. Read-only LAN MQTT *status* is separate, see the telemetry row in [BAMBU-LAB](BAMBU-LAB.md) |
 | Starting a print | Opt-in: the Start button appears only when the operator adds `printer` to `[delivery] methods`, with LAN configured and the printer in Developer Mode; the start then runs every gate (readiness twice, bed-clear approval, verified upload, telemetry confirmation). Otherwise no Start button is offered, open the package in Bambu Studio or Bambu Handy, or copy it to the SD card |
-| Pausing or stopping a print | Commands exist on the LAN client; the external Discord print-control module does not call them yet |
-| Telemetry | Read-only and opt-in: with `[bambu] lan_host`/`lan_serial` configured, the health check reads one LAN MQTT status snapshot. No listener. **Not tested on a printer** |
+| Pausing or stopping a print | Pause, resume and stop go over LAN MQTT (`BambuAdapter.control`) from chat and from the pause-alert buttons |
+| Telemetry | Read-only and opt-in: with `[bambu] lan_host`/`lan_serial` configured, the health check reads one LAN MQTT status snapshot, and the Bambu listener holds a long-lived MQTT session (see BAMBU-LAB.md). **Not tested on a printer** |
 | AMS / AMS Lite multi-color | Unsupported, per the printer profile |
 | H3C tool changer | Initial support only: sourced facts and the `32X` HMS serial prefix are recorded (`facts.py`), and H3C fault texts resolve per model once the HMS table regenerated from Bambu Studio 02.09.01.70 is in. Not a selectable model; the pinned OrcaSlicer carries no H3C profiles, so no checked identity exists yet. Unverified on hardware; see [BAMBU-LAB.md](BAMBU-LAB.md) |
 
