@@ -847,6 +847,10 @@ def split_plan_100(source, bed=None, height=None, exclusions=None, brim_policy=N
     pack_edge = float((state or {}).get('merge_edge_margin_mm', plate_merge.EDGE_MARGIN_MM))
     if (state or {}).get('single_copy_edge_mm') is not None:
         pack_edge = max(pack_edge, float(state['single_copy_edge_mm']))
+    single_edge = float((state or {}).get(
+        'single_copy_edge_mm',
+        settings.current().get('layout', {}).get('single_copy_edge_mm', pack_edge),
+    ))
     manifest = inventory(source)
     if not manifest.get('parts'):
         return None
@@ -1037,8 +1041,11 @@ def split_plan_100(source, bed=None, height=None, exclusions=None, brim_policy=N
                     members = list(current['objects']) + [oid]
                     if current['kind'] == 'rect' and oid not in placement_by_object:
                         candidate = {**current['objects'], oid: extents[oid]}
-                        if plate_merge.pack(candidate, bed_xy_pair, edge=pack_edge) is not None:
+                        packed = plate_merge.pack(candidate, bed_xy_pair, edge=pack_edge,
+                                                  exclusions=exclusions_eff)
+                        if packed is not None:
                             current['objects'][oid] = extents[oid]
+                            current['corners'] = packed
                             placed = True
                             break
                     # Polygon fallback: rectangle packing could not bin this
@@ -1226,6 +1233,42 @@ def split_plan_100(source, bed=None, height=None, exclusions=None, brim_policy=N
                     # placements for these objects: never both.
                     for oid in bin_objects:
                         placement_by_object.pop(oid, None)
+                elif current['kind'] == 'rect' and len(bin_objects) > 1:
+                    min_x = min(boxes[oid][0][0] for oid in bin_objects)
+                    max_x = max(boxes[oid][0][1] for oid in bin_objects)
+                    min_y = min(boxes[oid][1][0] for oid in bin_objects)
+                    max_y = max(boxes[oid][1][1] for oid in bin_objects)
+                    min_z = min(boxes[oid][2][0] for oid in bin_objects)
+                    fits_as_authored = (
+                        not exclusions_eff
+                        and min_x >= single_edge
+                        and max_x <= bed_x - single_edge
+                        and min_y >= single_edge
+                        and max_y <= bed_y - single_edge
+                        and abs(min_z) < 1e-3
+                    )
+                    if fits_as_authored:
+                        shifts_by_plate.append(None)
+                    else:
+                        rect_edge = max(pack_edge, single_edge) + 0.000001
+                        corners = (
+                            plate_merge.pack(bin_objects, bed_xy_pair, edge=rect_edge,
+                                             exclusions=exclusions_eff)
+                            or current.get('corners')
+                        )
+                        if corners is None:
+                            return None
+                        shifts = {
+                            oid: [
+                                corners[oid][0] + feature - boxes[oid][0][0],
+                                corners[oid][1] + feature - boxes[oid][1][0],
+                                -boxes[oid][2][0],
+                            ]
+                            for oid in bin_objects
+                        }
+                        shifts_by_plate.append(shifts)
+                        for oid in bin_objects:
+                            placement_by_object.pop(oid, None)
                 else:
                     shifts_by_plate.append(None)
     if len(result) <= 1:
@@ -1258,10 +1301,6 @@ def split_plan_100(source, bed=None, height=None, exclusions=None, brim_policy=N
         if alternative:
             plan['designer_pose'] = alternative
     from .printer_geometry import validate_split_plan_placements
-    single_edge = float((state or {}).get(
-        'single_copy_edge_mm',
-        settings.current().get('layout', {}).get('single_copy_edge_mm', pack_edge),
-    ))
     try:
         validate_split_plan_placements(
             source,
