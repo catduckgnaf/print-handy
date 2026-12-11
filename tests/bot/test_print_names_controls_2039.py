@@ -366,3 +366,20 @@ def test_plate_question_escapes_plan_supplied_plate_labels_2039():
     assert any("@\u200beveryone lid" in label for label in labels)
     assert any("@\u200bhere base" in label for label in labels)
     assert ids == ["p1", "p2"]
+
+
+def test_plate_question_escaped_labels_stay_unique_and_within_limit_2039():
+    def part(pid, label):
+        return {"id": pid, "label": label, "quantity": 1, "completed_quantity": 0,
+                "run_id": 1, "plate_id": int(pid[1:]), "gcode_file": f"plate_{pid}.gcode",
+                "job_json": "/x/JOB.json", "gcode_path": f"/x/plate_{pid}.gcode"}
+
+    plan = {"plan_id": "plan-dupes", "title": "Desk Stand",
+            "parts": [part("p1", "@here base"), part("p2", "@here base"),
+                      part("p3", "@everyone " + "x" * 80)]}
+    question, labels, ids = print_next.plate_question(plan)
+    picks = labels[:-1]
+    assert len(set(picks)) == len(picks)
+    assert ids[picks.index(picks[1])] == "p2"
+    assert all(len(label) <= print_next.PLATE_LABEL_LIMIT for label in labels)
+    assert not any("@here" in label or "@everyone" in label for label in labels)

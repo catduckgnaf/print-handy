@@ -197,10 +197,14 @@ def plate_question(plan: Mapping[str, Any]) -> tuple[str, list[str], list[str]] 
     labels: list[str] = []
     ids: list[str] = []
     for part in shown:
-        label = plate_choice_label(part)[:PLATE_LABEL_LIMIT]
+        # Escape before cutting and comparing: the escape can add characters,
+        # so cutting first could push a label past the limit, and comparing a
+        # raw label with escaped ones misses a duplicate, which would make
+        # labels.index() map the second plate to the first plate's id.
+        label = print_name.chat_safe(plate_choice_label(part))[:PLATE_LABEL_LIMIT]
         if label in labels:
             label = f"{label[:PLATE_LABEL_LIMIT - len(str(part['id'])) - 3]} ({part['id']})"
-        labels.append(print_name.chat_safe(label))
+        labels.append(label)
         ids.append(str(part["id"]))
     title = print_name.chat_label(plan.get("title")) if plan.get("title") else "this project"
     more = (f" Showing {len(shown)} of {len(parts)}; name another with /print-next "
