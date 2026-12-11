@@ -143,7 +143,9 @@ def test_moonraker_listener_alerts_use_readable_chat_safe_names(tmp_path, monkey
 
     with mock.patch.object(mel.print_summary, "find_job",
                            return_value=({"title": "/srv/private/vault/@everyone_Bracket_v2.3mf"}, None)):
-        assert mel._cancel_title(RAW) == "@\u200beveryone Bracket v2 · Plate 2"
+        assert mel._cancel_title(RAW) == "@\u200beveryone Bracket v2"
+    with mock.patch.object(mel.print_summary, "find_job", return_value=({"title": HASH_ONLY}, None)):
+        assert mel._cancel_title(RAW) == WANT
     with mock.patch.object(mel.print_summary, "find_job", return_value=(None, None)):
         assert mel._cancel_title(RAW) == WANT
         assert mel._cancel_title("") == "the print"

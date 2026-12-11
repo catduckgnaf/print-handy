@@ -465,9 +465,10 @@ def _cancel_title(filename):
         title = (job or {}).get("title")
     except Exception:
         __import__("logging").getLogger(__name__).warning("Suppressed exception in best-effort runtime operation", exc_info=True)
-    if not title and not filename:
-        return "the print"
-    return print_name.chat_label(title, filename)
+    resolved_title = print_name.resolve(title)
+    if resolved_title.source != "neutral":
+        return print_name.chat_safe(resolved_title.label)
+    return print_name.chat_label(None, filename) if filename else "the print"
 
 
 SCREEN_CANCEL_NATIVE = {"cancel", "cancelled"}
