@@ -353,9 +353,11 @@ def test_plate_question_escapes_plan_supplied_plate_labels_2039():
         "title": "Desk Stand",
         "parts": [
             {"id": "p1", "label": "@everyone lid", "quantity": 1, "completed_quantity": 0,
-             "run_id": 1, "plate_id": 1, "gcode_file": "plate_1.gcode"},
+             "run_id": 1, "plate_id": 1, "gcode_file": "plate_1.gcode",
+             "job_json": "/x/JOB.json", "gcode_path": "/x/plate_1.gcode"},
             {"id": "p2", "label": "@here base", "quantity": 1, "completed_quantity": 0,
-             "run_id": 1, "plate_id": 2, "gcode_file": "plate_2.gcode"},
+             "run_id": 1, "plate_id": 2, "gcode_file": "plate_2.gcode",
+             "job_json": "/x/JOB.json", "gcode_path": "/x/plate_2.gcode"},
         ],
     }
     question, labels, ids = print_next.plate_question(plan)
