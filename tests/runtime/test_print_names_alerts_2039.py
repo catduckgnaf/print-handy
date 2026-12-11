@@ -225,7 +225,7 @@ def test_slot_agreement_warning_and_announcements_escape_and_clean_names(tmp_pat
     assert announcer.main() == 0
     saved = announcer.load_state()
     pending_roast = announcer.pending_roast_subject(saved)
-    assert pending_roast[0] == "Bracket v2"
+    assert pending_roast[0] == "Bracket v2 · Plate 2"
     assert "/srv/private" not in pending_roast[0]
 
 
