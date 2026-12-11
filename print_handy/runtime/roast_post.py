@@ -59,7 +59,9 @@ def roast_for_print(filename: str, status: str, *, printer_id: str | None,
         known.update(facts or {})
         if status == "cancelled":
             known.pop("grams", None)
-        title = print_name.label(job_title, filename, print_number=known.get("print_number"))
+        resolved_title = print_name.resolve(job_title)
+        title = (resolved_title.label if resolved_title.source != "neutral"
+                 else print_name.label(None, filename, print_number=known.get("print_number")))
         from . import moonraker_event_listener as mel
         return mel.generate_roast(title, facts=known, key=key, status=status,
                                   printer_id=printer_id) or ""

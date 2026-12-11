@@ -1086,10 +1086,11 @@ def main():
         try:
             roast_job, roast_plate = print_summary.find_job(filename)
             facts = roast_facts(roast_job, roast_plate, payload.get("stats") or {})
+            resolved_title = print_name.resolve((roast_job or {}).get("title"))
+            subject = (resolved_title.label if resolved_title.source != "neutral"
+                       else print_name.label(None, filename, print_number=facts.get("print_number")))
             set_pending_roast_subject(
-                previous,
-                print_name.label((roast_job or {}).get("title"), filename,
-                                 print_number=facts.get("print_number")),
+                previous, subject,
                 (roast_job or {}).get("summary") or "",
                 facts=facts,
                 key=f"{job_key}@{previous.get('print_started_at') or ''}")

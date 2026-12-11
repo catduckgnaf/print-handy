@@ -225,7 +225,7 @@ def test_slot_agreement_warning_and_announcements_escape_and_clean_names(tmp_pat
     assert announcer.main() == 0
     saved = announcer.load_state()
     pending_roast = announcer.pending_roast_subject(saved)
-    assert pending_roast[0] == "Bracket v2 · Plate 2"
+    assert pending_roast[0] == "Bracket v2"
     assert "/srv/private" not in pending_roast[0]
 
 
@@ -245,7 +245,7 @@ def test_roast_post_and_roast_chat_use_resolved_display_names(tmp_path, monkeypa
     with mock.patch.object(roast_post.print_summary, "find_job",
                            return_value=({"title": "/srv/private/vault/Secret-Stand_v2.3mf"}, None)):
         assert roast_post.roast_for_print(RAW, "completed", printer_id="p1", key="k2") == "A dry roast."
-    assert seen_titles == ["benchy", "Print #14", "Secret-Stand v2 · Plate 2"]
+    assert seen_titles == ["benchy", "Print #14", "Secret-Stand v2"]
 
     prints = tmp_path / "Prints"
     prints.mkdir()
