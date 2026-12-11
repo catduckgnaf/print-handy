@@ -200,7 +200,7 @@ def plate_question(plan: Mapping[str, Any]) -> tuple[str, list[str], list[str]] 
         label = plate_choice_label(part)[:PLATE_LABEL_LIMIT]
         if label in labels:
             label = f"{label[:PLATE_LABEL_LIMIT - len(str(part['id'])) - 3]} ({part['id']})"
-        labels.append(label)
+        labels.append(print_name.chat_safe(label))
         ids.append(str(part["id"]))
     title = print_name.chat_label(plan.get("title")) if plan.get("title") else "this project"
     more = (f" Showing {len(shown)} of {len(parts)}; name another with /print-next "

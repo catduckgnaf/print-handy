@@ -345,3 +345,22 @@ def test_pending_launch_notice_hides_paths_hashes_and_mentions(cfg, monkeypatch)
     run(core2.announce_pending_launch())
     assert "Secret Job v2" in discord2.sent[0]
     assert "/srv/private" not in discord2.sent[0] and ".json" not in discord2.sent[0]
+
+
+def test_plate_question_escapes_plan_supplied_plate_labels_2039():
+    plan = {
+        "plan_id": "plan-labels",
+        "title": "Desk Stand",
+        "parts": [
+            {"id": "p1", "label": "@everyone lid", "quantity": 1, "completed_quantity": 0,
+             "run_id": 1, "plate_id": 1, "gcode_file": "plate_1.gcode"},
+            {"id": "p2", "label": "@here base", "quantity": 1, "completed_quantity": 0,
+             "run_id": 1, "plate_id": 2, "gcode_file": "plate_2.gcode"},
+        ],
+    }
+    question, labels, ids = print_next.plate_question(plan)
+    shown = "\n".join([question, *labels])
+    assert "@everyone" not in shown and "@here" not in shown
+    assert any("@\u200beveryone lid" in label for label in labels)
+    assert any("@\u200bhere base" in label for label in labels)
+    assert ids == ["p1", "p2"]
