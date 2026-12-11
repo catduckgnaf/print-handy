@@ -175,6 +175,7 @@ def test_cost_page_dashboard_insults_and_pasta_reel_hide_private_paths():
             with mock.patch.object(server.status_module, "printer_status", return_value=overall):
                 status_code, status_page = get(httpd, "/")
             cost_code, cost_page = get(httpd, "/cost")
+            insults = dashboard.latest_insults({"paths": {"records_vault": f"{tmp}/vault"}}, limit=10)
         finally:
             httpd.shutdown()
             httpd.server_close()
@@ -193,7 +194,6 @@ def test_cost_page_dashboard_insults_and_pasta_reel_hide_private_paths():
             assert secret not in text
     assert f'title="Bag-Clip_plate_1_{SHA}.gcode">Bag-Clip · Plate 1</span>' in cost_page
 
-    insults = dashboard.latest_insults(cost_records, limit=10)
     insult_titles = [row["title"] for row in insults]
     assert "Secret-Bracket v2" in insult_titles
     assert "Hidden-Mount" in insult_titles

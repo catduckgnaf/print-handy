@@ -296,9 +296,11 @@ def test_pause_resume_stop_and_alert_buttons_use_exact_identity_when_labels_coll
     fake_btn_ctrl.send_pause.assert_not_called()
 
     with mock.patch("print_handy.printer_control.for_printer", return_value=fake_btn_ctrl), \
-            mock.patch.object(pc, "status", return_value={"klippy": "ready", "state": "paused", "filename": FILE_B}):
-        out_resume = pab.handle_click("resume", {"kind": "paused", "filename": FILE_A})
-        out_cancel = pab.handle_click("cancel", {"kind": "paused", "filename": FILE_A})
+            mock.patch.object(pc, "status", return_value={
+                "klippy": "ready", "state": "paused", "filename": FILE_B, "print_duration": 100,
+            }):
+        out_resume = pab.handle_click("resume", {"kind": "paused", "filename": FILE_A, "print_duration": 100})
+        out_cancel = pab.handle_click("cancel", {"kind": "paused", "filename": FILE_A, "print_duration": 100})
     assert "different print" in out_resume and "Nothing sent" in out_resume
     assert "different print" in out_cancel and "Nothing sent" in out_cancel
     fake_btn_ctrl.resume.assert_not_called()
@@ -331,8 +333,9 @@ def test_pending_launch_notice_hides_paths_hashes_and_mentions(cfg, monkeypatch)
         operator_id=int(cfg["discord"]["allowed_user_ids"]),
     )
     core2 = runtime.BotCore(discord2.client, cfg)
-    monkeypatch.setattr(launch_state, "pending_for_roster",
-                        lambda *a, **k: [{"printer": "printer-a", "remote": "",
+    monkeypatch.setattr(launch_state, "pending",
+                        lambda *a, **k: [{"printer": "printer-a", "phase": "submitting",
+                                          "remote": "",
                                           "job_json": "/srv/private/vault/Secret_Job_v2.json"}])
     run(core2.announce_pending_launch())
     assert "Secret Job v2" in discord2.sent[0]

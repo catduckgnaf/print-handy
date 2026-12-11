@@ -75,7 +75,7 @@ def test_bambu_watch_alerts_use_readable_chat_safe_names_and_keep_raw_identity(t
     cfg_data = {"visual_watch": {"enabled": True, "sensitivity": 3, "auto_pause_early": True,
                                  "early_layers": 10, "early_interval_s": 120}}
     monkeypatch.setattr(_vw._config, "cfg", lambda: cfg_data)
-    frames = [jpeg_a, jpeg_b]
+    frames = [jpeg_a, jpeg_b, jpeg_a, jpeg_b]
     verdicts = [("ok", "fine"), ("spaghetti", "tangled"), ("spaghetti", "tangled")]
     wall_t = [1000.0]
 
@@ -98,9 +98,9 @@ def test_bambu_watch_alerts_use_readable_chat_safe_names_and_keep_raw_identity(t
     monkeypatch.setattr(monitor._watch.failures, "recovered", lambda: False)
     frames[:] = [jpeg_a, jpeg_b]
     monitor._last_frame = None
-    monitor.visual_check("layer_progress", 1)
+    monitor.poll_active({"state": "printing", "filename": RAW, "layer": 1, "total_layer": 20})
     wall_t[0] += _vw.EVIDENCE_MIN_SPACING_S + 1.0
-    monitor.visual_check("layer_progress", 2)
+    monitor.poll_active({"state": "printing", "filename": RAW, "layer": 2, "total_layer": 20})
 
     assert auto_pauses == [(RAW, monitor._identity)]
     assert any(p.startswith(f"Camera watch: {WANT} reports no layer numbers") for p in posts)
@@ -114,21 +114,11 @@ def test_bambu_watch_alerts_use_readable_chat_safe_names_and_keep_raw_identity(t
         assert "3mf_print/" not in post_text
 
 
-def test_moonraker_listener_alerts_use_readable_chat_safe_names(tmp_path, monkeypatch):
+def test_screen_cancel_reboot_paths_2039(monkeypatch):
     posts = []
     retired = []
     monkeypatch.setattr(mel, "post", posts.append)
     monkeypatch.setattr(mel, "log", lambda line: None)
-    monkeypatch.setattr(mel, "warn", lambda line: None)
-    monkeypatch.setattr(mel, "capture_stop", lambda *a, **k: None)
-
-    with mock.patch.object(mel.print_summary, "find_job",
-                           return_value=({"title": "/srv/private/vault/@everyone_Bracket_v2.3mf"}, None)):
-        assert mel._cancel_title(RAW) == "@\u200beveryone Bracket v2 · Plate 2"
-    with mock.patch.object(mel.print_summary, "find_job", return_value=(None, None)):
-        assert mel._cancel_title(RAW) == WANT
-        assert mel._cancel_title("") == "the print"
-
     fake_ctrl = mock.Mock()
     fake_ctrl.force_reboot.return_value = (True, "Rebooted.")
     monkeypatch.setattr("print_handy.printer_control.for_printer", lambda *a: fake_ctrl)
@@ -141,6 +131,22 @@ def test_moonraker_listener_alerts_use_readable_chat_safe_names(tmp_path, monkey
     )
     assert ok and retired == [(RAW, "Cleared after the screen cancel; nothing to do.")]
     assert posts[0].startswith(f"Screen cancel on {WANT}. Force restarting")
+    assert SHA not in posts[0] and "@everyone" not in posts[0] and "3mf_print/" not in posts[0]
+
+
+def test_moonraker_listener_alerts_use_readable_chat_safe_names(tmp_path, monkeypatch):
+    posts = []
+    monkeypatch.setattr(mel, "post", posts.append)
+    monkeypatch.setattr(mel, "log", lambda line: None)
+    monkeypatch.setattr(mel, "warn", lambda line: None)
+    monkeypatch.setattr(mel, "capture_stop", lambda *a, **k: None)
+
+    with mock.patch.object(mel.print_summary, "find_job",
+                           return_value=({"title": "/srv/private/vault/@everyone_Bracket_v2.3mf"}, None)):
+        assert mel._cancel_title(RAW) == "@\u200beveryone Bracket v2 · Plate 2"
+    with mock.patch.object(mel.print_summary, "find_job", return_value=(None, None)):
+        assert mel._cancel_title(RAW) == WANT
+        assert mel._cancel_title("") == "the print"
 
     runout_generic = mel.manual_resume_tracking_message("job.gcode", slot=1)
     assert "Untitled print, IFS slot 1" in runout_generic
@@ -212,7 +218,7 @@ def test_slot_agreement_warning_and_announcements_escape_and_clean_names(tmp_pat
         "stats": {},
     })
     monkeypatch.setattr(announcer.print_summary, "find_job",
-                        lambda fn: ({"title": "/srv/private/vault/Bracket_v2.3mf"}, None))
+                        lambda *a, **k: ({"title": "/srv/private/vault/Bracket_v2.3mf"}, None))
     monkeypatch.setattr(announcer, "roast_facts", lambda *a, **k: {"print_number": 19})
     monkeypatch.setattr(announcer, "queue_completion_record", lambda *a, **k: None)
     monkeypatch.setattr(announcer, "load_context", lambda key: {})
@@ -283,8 +289,10 @@ def test_alert_button_reposts_hide_paths_and_hashes(tmp_path, monkeypatch):
             mock.patch.object(print_control, "status", return_value={"klippy": "ready", "state": "printing", "filename": RAW}):
         pab.handle_click("pause", {"kind": "visual", "filename": RAW}, pause_wait_s=0.01, pause_poll_s=0)
     with mock.patch("print_handy.printer_control.for_printer", return_value=fake_ctrl), \
-            mock.patch.object(print_control, "status", return_value={"klippy": "ready", "state": "paused", "filename": RAW}):
-        pab.handle_click("resume", {"kind": "paused", "filename": RAW})
+            mock.patch.object(print_control, "status", return_value={
+                "klippy": "ready", "state": "paused", "filename": RAW, "print_duration": 100,
+            }):
+        pab.handle_click("resume", {"kind": "paused", "filename": RAW, "print_duration": 100})
 
     assert len(reposted) == 2
     assert reposted[0][0].startswith(f"Camera check: {WANT} is still printing")
