@@ -1747,7 +1747,7 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
         mapping, geometry = export_per_part(source, input_path, color_decisions, item_shifts=item_shifts,
                                             object_ids=object_ids, scale=scale, fit_by_object=fit_by_object,
                                             identity_tools=multi_tool, tower_mm=tower_mm, slicer=route_slicer,
-                                            printer_geometry=job_geometry,
+                                            printer_geometry=job_geometry, preserve_layout=preserve_layout,
                                             **({'rotation': rotation} if rotation is not None else {}))
         if towerless and len(set((mapping or {}).values())) > 1:
             raise RuntimeError('a slice fit without a prime tower changes tools; refit it with a tower')
@@ -1766,6 +1766,7 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
                                                   scale=scale, fit_by_object=fit_by_object,
                                                   identity_tools=True, tower_mm=tower_mm,
                                                   printer_geometry=resolve_printer_geometry(adapter=printer),
+                                                  preserve_layout=preserve_layout,
                                                   layer_mode='pause' if pause_single else None)
         author = project['author']
     elif pause_single:
@@ -1781,6 +1782,7 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
                                                   scale=scale, fit_by_object=fit_by_object,
                                                   identity_tools=False, tower_mm=tower_mm,
                                                   printer_geometry=resolve_printer_geometry(adapter=printer),
+                                                  preserve_layout=preserve_layout,
                                                   layer_mode='pause')
         author = project['author']
     elif source.suffix.lower() == '.3mf' and not preserve_layout:

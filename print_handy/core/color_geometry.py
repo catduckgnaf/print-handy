@@ -390,7 +390,7 @@ def selection_tool_map(source, decisions, object_ids=None):
 @painted_geometry.decode_scoped
 def export_color_geometry(source, target, decisions, item_shifts=None, object_ids=None, scale=None, fit_by_object=None,
                           identity_tools=False, tower_mm=None, layer_mode=None, *, ranges_carried=False,
-                          rotation=None, printer_geometry=None):
+                          rotation=None, printer_geometry=None, preserve_layout=False):
     """object_ids limits export to those build objects (one authored plate);
     scale shrinks the selection uniformly before bed centering.
 
@@ -428,6 +428,12 @@ def export_color_geometry(source, target, decisions, item_shifts=None, object_id
     combined with item_shifts or fit_by_object, which place objects one
     by one.
 
+    preserve_layout keeps the source build items at their existing world
+    coordinates (zero rigid translation, skipping bed centering and
+    tower-lane sliding) while still validating placed bounds and exclusions
+    against ``printer_geometry``. Cannot be combined with item_shifts,
+    fit_by_object, rotation, or non-unit scale.
+
     ranges_carried (#1279) is for a measure-only call by the remap route
     (slice_route), which slices the source package with its height ranges
     remapped instead of this export: the height-range refusal below is then
@@ -435,6 +441,12 @@ def export_color_geometry(source, target, decisions, item_shifts=None, object_id
     """
     if layer_mode not in (None, 'pause'):
         raise RuntimeError("layer_mode must be None or 'pause'")
+    if preserve_layout and item_shifts is not None:
+        raise RuntimeError('preserve_layout cannot be combined with item_shifts')
+    if preserve_layout and fit_by_object is not None:
+        raise RuntimeError('preserve_layout cannot be combined with fit_by_object')
+    if preserve_layout and rotation is not None:
+        raise RuntimeError('preserve_layout cannot be combined with rotation')
     measure = target is None
     if ranges_carried and not measure:
         raise RuntimeError('only a measure-only export may leave height ranges to its caller')
@@ -448,6 +460,8 @@ def export_color_geometry(source, target, decisions, item_shifts=None, object_id
     scale = float(scale) if scale is not None else 1.0
     if not scale > 0:
         raise RuntimeError('painted export scale must be greater than 0')
+    if preserve_layout and scale != 1.0:
+        raise RuntimeError('preserve_layout cannot be combined with scale')
     if decisions.get('source_sha256') != manifest['source_sha256'] or decisions.get('mode') != 'per_part':
         raise RuntimeError('multicolor geometry requires exact-source per_part decisions')
     # Height ranges (Phase C, #1110 criterion 4): this rebuilt export renumbers
@@ -636,10 +650,13 @@ def export_color_geometry(source, target, decisions, item_shifts=None, object_id
                 any(not isinstance(v, (int, float)) or not math.isfinite(v) for v in r) or
                 r[0] >= r[2] or r[1] >= r[3] for r in exclusions):
             raise RuntimeError('printer geometry has invalid exclusions')
-    delta = [bed[a] / 2 - sum(bounds[a]) / 2 for a in (0, 1)] + [-bounds[2][0]]
-    if item_shifts is None:
-        delta = _tower_friendly_delta(bounds, delta, bed=bed if printer_geometry is not None else BED_MM,
-                                      tower=tower_mm, exclusions=exclusions)
+    if preserve_layout:
+        delta = [0.0, 0.0, 0.0]
+    else:
+        delta = [bed[a] / 2 - sum(bounds[a]) / 2 for a in (0, 1)] + [-bounds[2][0]]
+        if item_shifts is None:
+            delta = _tower_friendly_delta(bounds, delta, bed=bed if printer_geometry is not None else BED_MM,
+                                          tower=tower_mm, exclusions=exclusions)
     if item_shifts is not None and {str(k) for k in item_shifts} != {str(p['object_id']) for p in manifest['parts']}:
         raise RuntimeError('item shifts must name exactly the source objects')
     tag = lambda name: '{' + CORE + '}' + name

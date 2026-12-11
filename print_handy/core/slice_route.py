@@ -311,7 +311,7 @@ def rebuild_loses_filament_references(source):
 @painted_geometry.decode_scoped
 def export_per_part(source, target, decisions, *, item_shifts=None, object_ids=None, scale=None,
                     fit_by_object=None, identity_tools=False, tower_mm=None, layer_mode=None,
-                    slicer='orca', rotation=None, printer_geometry=None):
+                    slicer='orca', rotation=None, printer_geometry=None, preserve_layout=False):
     """(tool mapping, geometry report) for a per-part color slice; see the module docstring.
 
     The report is the rebuild's own shape (part records, bounds, translation,
@@ -332,6 +332,8 @@ def export_per_part(source, target, decisions, *, item_shifts=None, object_ids=N
     chosen = plan(source, decisions, slicer=slicer, **{k: v for k, v in kwargs.items() if k != 'tower_mm'})
     if printer_geometry is not None:
         kwargs['printer_geometry'] = printer_geometry
+    if preserve_layout:
+        kwargs['preserve_layout'] = True
 
     def rebuild(route):
         mapping, geometry = export_color_geometry(source, target, decisions, **kwargs)
