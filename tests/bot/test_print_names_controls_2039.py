@@ -297,10 +297,15 @@ def test_pause_resume_stop_and_alert_buttons_use_exact_identity_when_labels_coll
 
     with mock.patch("print_handy.printer_control.for_printer", return_value=fake_btn_ctrl), \
             mock.patch.object(pc, "status", return_value={
-                "klippy": "ready", "state": "paused", "filename": FILE_B, "print_duration": 100,
+                "klippy": "ready", "state": "paused", "filename": FILE_B,
+                "identity": "job-1", "print_duration": 100,
             }):
-        out_resume = pab.handle_click("resume", {"kind": "paused", "filename": FILE_A, "print_duration": 100})
-        out_cancel = pab.handle_click("cancel", {"kind": "paused", "filename": FILE_A, "print_duration": 100})
+        out_resume = pab.handle_click("resume", {
+            "kind": "paused", "filename": FILE_A, "identity": "job-1", "print_duration": 100,
+        })
+        out_cancel = pab.handle_click("cancel", {
+            "kind": "paused", "filename": FILE_A, "identity": "job-1", "print_duration": 100,
+        })
     assert "different print" in out_resume and "Nothing sent" in out_resume
     assert "different print" in out_cancel and "Nothing sent" in out_cancel
     fake_btn_ctrl.resume.assert_not_called()

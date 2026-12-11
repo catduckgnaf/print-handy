@@ -225,8 +225,8 @@ def test_slot_agreement_warning_and_announcements_escape_and_clean_names(tmp_pat
     assert announcer.main() == 0
     saved = announcer.load_state()
     pending_roast = announcer.pending_roast_subject(saved)
-    assert pending_roast["title"] == "Bracket v2"
-    assert "/srv/private" not in pending_roast["title"]
+    assert pending_roast[0] == "Bracket v2"
+    assert "/srv/private" not in pending_roast[0]
 
 
 def test_roast_post_and_roast_chat_use_resolved_display_names(tmp_path, monkeypatch):
@@ -290,9 +290,12 @@ def test_alert_button_reposts_hide_paths_and_hashes(tmp_path, monkeypatch):
         pab.handle_click("pause", {"kind": "visual", "filename": RAW}, pause_wait_s=0.01, pause_poll_s=0)
     with mock.patch("print_handy.printer_control.for_printer", return_value=fake_ctrl), \
             mock.patch.object(print_control, "status", return_value={
-                "klippy": "ready", "state": "paused", "filename": RAW, "print_duration": 100,
+                "klippy": "ready", "state": "paused", "filename": RAW,
+                "identity": "job-1", "print_duration": 100,
             }):
-        pab.handle_click("resume", {"kind": "paused", "filename": RAW, "print_duration": 100})
+        pab.handle_click("resume", {
+            "kind": "paused", "filename": RAW, "identity": "job-1", "print_duration": 100,
+        })
 
     assert len(reposted) == 2
     assert reposted[0][0].startswith(f"Camera check: {WANT} is still printing")
