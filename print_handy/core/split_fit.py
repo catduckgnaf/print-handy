@@ -1238,10 +1238,14 @@ def split_plan_100(source, bed=None, height=None, exclusions=None, brim_policy=N
                     max_x = max(boxes[oid][0][1] for oid in bin_objects)
                     min_y = min(boxes[oid][1][0] for oid in bin_objects)
                     max_y = max(boxes[oid][1][1] for oid in bin_objects)
+                    min_z = min(boxes[oid][2][0] for oid in bin_objects)
                     fits_as_authored = (
                         not exclusions_eff
-                        and (max_x - min_x) <= bed_x - 2 * single_edge - 1e-6
-                        and (max_y - min_y) <= bed_y - 2 * single_edge - 1e-6
+                        and min_x >= single_edge
+                        and max_x <= bed_x - single_edge
+                        and min_y >= single_edge
+                        and max_y <= bed_y - single_edge
+                        and abs(min_z) < 1e-3
                     )
                     if fits_as_authored:
                         shifts_by_plate.append(None)

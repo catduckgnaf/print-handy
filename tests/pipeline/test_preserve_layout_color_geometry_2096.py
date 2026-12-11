@@ -456,3 +456,61 @@ def test_split_plan_keeps_none_for_small_authored_plate_that_already_fits(tmp_pa
         ],
     )
     assert split_fit.split_plan_100(source, bed=(220.0, 220.0, 220.0)) is None
+
+
+def test_split_plan_records_shifts_for_small_span_rect_bin_authored_off_bed(tmp_path):
+    authored = {
+        '1': ((10.0, 10.0, 0.0), (170.0, 186.0, 10.0)),
+        '2': ((750.0, 10.0, 0.0), (50.0, 50.0, 10.0)),
+        '3': ((850.0, 10.0, 0.0), (50.0, 50.0, 10.0)),
+    }
+    source = _placed_box_3mf(
+        tmp_path / 'small-span-off-bed.3mf',
+        [(oid, origin, size, 1) for oid, (origin, size) in authored.items()],
+    )
+    bed_xyz = (220.0, 220.0, 220.0)
+    plan = split_fit.split_plan_100(source, bed=bed_xyz)
+    assert plan is not None
+    assert len(plan['plates']) == 2
+    manifest = source_colors.inventory(source)
+    key_to_oid = {p['key']: str(p['object_id']) for p in manifest['parts']}
+    shared_index = next(
+        idx for idx, plate_keys in enumerate(plan['plates'])
+        if {key_to_oid[k] for k in plate_keys} == {'2', '3'}
+    )
+    shifts_by_plate = plan.get('shifts_by_plate') or []
+    assert len(shifts_by_plate) == 2
+    shared_shifts = shifts_by_plate[shared_index]
+    assert isinstance(shared_shifts, dict)
+    assert set(shared_shifts) == {'2', '3'}
+
+    geometry = {
+        'printer_id': jobs_slice._job_printer_id({}),
+        'model': 'flashforge.ad5x',
+        'bed_mm': list(bed_xyz),
+        'single_copy_edge_mm': 1.0,
+        'merge_edge_margin_mm': 1.0,
+        'exclusions_mm': [],
+    }
+    printer_geometry.validate_split_plan_placements(source, plan, geometry, manifest=manifest)
+    for oid in ('2', '3'):
+        (x0, y0, _z0), (dx, dy, _dz) = authored[oid]
+        sx, sy, _sz = shared_shifts[oid]
+        assert 1.0 - 1e-6 <= x0 + sx and x0 + dx + sx <= 219.0 + 1e-6
+        assert 1.0 - 1e-6 <= y0 + sy and y0 + dy + sy <= 219.0 + 1e-6
+
+    off_bed_only = _placed_box_3mf(
+        tmp_path / 'small-span-off-bed-only.3mf',
+        [
+            ('1', (750.0, 10.0, 0.0), (50.0, 50.0, 10.0), 1),
+            ('2', (850.0, 10.0, 0.0), (50.0, 50.0, 10.0), 1),
+        ],
+    )
+    one_plate = split_fit.split_plan_100(off_bed_only, bed=bed_xyz)
+    assert one_plate is not None
+    assert len(one_plate['plates']) == 1
+    assert isinstance(one_plate.get('shifts_by_plate'), list)
+    assert set(one_plate['shifts_by_plate'][0]) == {'1', '2'}
+    printer_geometry.validate_split_plan_placements(
+        off_bed_only, one_plate, geometry, manifest=source_colors.inventory(off_bed_only),
+    )
