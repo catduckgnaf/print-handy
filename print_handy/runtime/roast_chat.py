@@ -362,7 +362,7 @@ def facts_for(row: dict[str, Any], tz=None) -> tuple[dict[str, Any], str]:
 
 def roast_reply(text: Any, *, rows=None, state_path=None, rng=None, tz=None) -> str | None:
     """The reply to a roast request, or None when ``text`` is not one."""
-    from ..core import roast as engine
+    from ..core import print_name, roast as engine
     from . import print_control as pc
 
     query = roast_request(text)
@@ -373,7 +373,8 @@ def roast_reply(text: Any, *, rows=None, state_path=None, rng=None, tz=None) -> 
     except RoastLookupError as exc:
         return str(exc)
     facts, status = facts_for(row, tz=tz)
-    ctx = engine.build_context(row["title"], **facts)
+    resolved = print_name.resolve(row.get("title"), print_number=row.get("index"))
+    ctx = engine.build_context(resolved.label, **facts)
     # The operator's custom bank (#1002 Phase 4) joins a requested roast
     # too, read from the live config the same way the listener reads it;
     # no config (or no bank named there) means the shipped corpus alone.
@@ -392,7 +393,9 @@ def roast_reply(text: Any, *, rows=None, state_path=None, rng=None, tz=None) -> 
                         custom_path=custom_path, intensity=intensity)
     if not line:
         return f"I could not find a roast that fits print #{row['index']} right now."
-    return f"Print #{row['index']}, {engine.scrub_title(row['title']) or 'that print'}: {line}"
+    shown = (print_name.chat_safe(engine.scrub_title(resolved.label))
+             if resolved.source != "neutral" else "")
+    return f"Print #{row['index']}, {shown or 'that print'}: {line}"
 
 
 __all__ = ["RoastLookupError", "facts_for", "history_facts", "resolve", "roast_reply", "roast_request"]

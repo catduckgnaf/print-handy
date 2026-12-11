@@ -13,6 +13,7 @@ from __future__ import annotations
 import html
 
 from ..core import cost as cost_module
+from ..core import print_name, print_stats
 from . import shell
 
 _esc = shell._esc
@@ -274,7 +275,13 @@ def history_cost_cells(records, limit=20):
     for record in priced[:limit]:
         frozen = record["cost"]
         cur = html.escape(str(frozen.get("currency_code") or "USD"))
-        title = html.escape(str(record.get("title") or record.get("gcode_file") or "print"))
+        label = print_stats.record_title(record)
+        raw_file = record.get("gcode_file") or record.get("job_key")
+        orig = print_name.original(raw_file) if raw_file else ""
+        if orig and orig != label:
+            title = f'<span title="{html.escape(orig, quote=True)}">{html.escape(label)}</span>'
+        else:
+            title = html.escape(label)
         status = html.escape(str(record.get("status") or frozen.get("outcome") or ""))
         pocket = frozen.get("out_of_pocket")
         pocket = float(frozen.get("cost_per_build") or 0) if pocket is None else float(pocket)

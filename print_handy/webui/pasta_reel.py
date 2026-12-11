@@ -238,8 +238,10 @@ def _fits(line):
 def roast_line(entry, year):
     """One local roast line for a failure, the same every time for this print."""
     record = entry.get("record") or {}
+    shown = (print_stats.display_title(record.get("title"), record.get("job_key"))
+             or f"Print #{entry.get('print_number')}")
     ctx = roast.build_context(
-        record.get("title") or record.get("job_key"), duration_s=_seconds(record),
+        shown, duration_s=_seconds(record),
         material=record.get("filament_material"), color=record.get("filament_color"),
         grams=_grams(record), printer=record.get("printer"),
         print_number=entry.get("print_number"))
@@ -265,8 +267,9 @@ def opening_card(year, count):
 
 def label_card(entry, year, tz=None):
     record = entry.get("record") or {}
-    title = (roast.scrub_title(record.get("title"))
-             or print_stats.display_title(record.get("title"), record.get("job_key"))
+    display = print_stats.display_title(record.get("title"), record.get("job_key"))
+    title = (roast.scrub_title(display)
+             or display
              or f"Print {entry['print_number']}")
     kind = "PASTA" if entry.get("kind") == "pasta" else "FAILED"
     return _card("label", f"{kind} · {_date_text(record, tz)}", title,

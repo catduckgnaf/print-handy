@@ -325,11 +325,11 @@ def slot_agreement_warning(*, job_slot=None, ffm_channel=None, ifs_chan=None,
     ) if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 4]
     if len({value for _label, value in known}) < 2:
         return None
-    from print_handy.core import filament_color
+    from print_handy.core import filament_color, print_name
 
     detail = "; ".join(f"{label} {filament_color.slot_display(value)}"
                        for label, value in known)
-    subject = f" for {filename}" if filename else ""
+    subject = f" for {print_name.chat_label(None, filename)}" if filename else ""
     return (f"**Slot check warning{subject}:** the slot sources disagree — {detail}. "
             "The filament may not be where the job expects it. Check the loaded slot "
             "at the printer before trusting slot-based alerts for this print. "

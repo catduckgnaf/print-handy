@@ -178,6 +178,7 @@ async def print_again_dispatch(event, gateway, **kwargs):
         if answer != pc.AGAIN_LABEL:
             message = 'Cancelled or expired. Nothing uploaded or started.'
         else:
+            from print_handy.core import print_name
             from print_handy.runtime import discord_print_summary as print_summary
             gcode_seconds, filament_g = print_summary.gcode_metadata(target['gcode'])
             # target['index'] is the print being repeated (the row the
@@ -190,8 +191,9 @@ async def print_again_dispatch(event, gateway, **kwargs):
             estimate = estimate[:1].upper() + estimate[1:]  # its own sentence now
             number_line = (f"A reprint of print #{previous}; it gets its own new print number when it starts. "
                            if previous else 'A reprint; it gets its own new print number when it starts. ')
+            shown = print_name.chat_label(target['title'], print_number=target.get('index'))
             await adapter.send(chat_id=source.chat_id, metadata=metadata,
-                               content=f"Preparing to start {target['title']}. {number_line}{estimate}.")
+                               content=f"Preparing to start {shown}. {number_line}{estimate}.")
             # A reprint of a project plate is a new logical run (#1008
             # acceptance item 5): name it before the start so the start
             # record carries the new run id and the original plan's counters

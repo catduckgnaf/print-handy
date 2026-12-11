@@ -61,14 +61,14 @@ def visible_text(page):
     return re.sub(r"<[^>]*>", " ", page)
 
 
-def serve(tmp):
+def serve(tmp, records=None):
     local = Path(tmp) / "local.yaml"
     local.write_text(f"paths:\n  state_home: {tmp}/hermes\n  records_vault: {tmp}/vault\n"
                      "webui:\n  enabled: true\n  port: 8765\n"
                      "timelapse:\n  wrapped_enabled: true\n")
     prints = Path(tmp) / "vault" / "Prints"
     prints.mkdir(parents=True)
-    for record in RECORDS:
+    for record in (RECORDS if records is None else records):
         (prints / f"print-{record['print_number']}.json").write_text(json.dumps(record))
     data = settings.load(local=local, environ={})
     httpd = server.make_server(data, environ={}, port=0, snapshot_func=lambda: SNAP,
@@ -137,3 +137,75 @@ def test_printers_page_resolves_an_idle_printers_last_job():
         roster, form_token="t",
         live_by_id={"workshop-ad5x": {"state": "idle", "last_job": "A/B bracket <v2>"}})
     assert "Last job: A/B bracket &lt;v2&gt;</p>" in page
+
+
+def test_cost_page_dashboard_insults_and_pasta_reel_hide_private_paths():
+    """#2039 criterion 3: private paths inside record['title'] and gcode_file never
+    reach /cost, dashboard insults, or pasta reel cards, and HTML is escaped."""
+    from print_handy.webui import dashboard, pasta_reel
+
+    cost_records = [
+        {"print_number": 10, "status": "completed",
+         "title": "/srv/private/vault/Secret-Bracket_v2.3mf",
+         "gcode_file": "/srv/private/vault/Secret-Bracket_v2.gcode",
+         "started_at": "2026-11-15T10:00:00Z", "completed_at": "2026-11-15T11:00:00Z",
+         "filament_material": "PLA", "filament_used_g": 20.0, "print_duration_seconds": 3600,
+         "cost": {"cost_per_build": 2.4, "out_of_pocket": 1.1, "currency_code": "USD"}},
+        {"print_number": 11, "status": "failed",
+         "title": "C:\\prints\\secret\\Hidden-Mount.stl",
+         "gcode_file": "Hidden-Mount.gcode",
+         "started_at": "2026-11-16T10:00:00Z", "completed_at": "2026-11-16T10:30:00Z",
+         "filament_material": "PETG", "filament_used_g": 15.0, "print_duration_seconds": 1800,
+         "cost": {"cost_per_build": 1.8, "out_of_pocket": 0.9, "currency_code": "USD"}},
+        {"print_number": 12, "status": "completed", "title": None,
+         "gcode_file": f"/srv/archive/job-11/Bag-Clip_plate_1_{SHA}.gcode",
+         "started_at": "2026-11-17T10:00:00Z", "completed_at": "2026-11-17T11:00:00Z",
+         "filament_material": "PLA", "filament_used_g": 12.0, "print_duration_seconds": 2400,
+         "cost": {"cost_per_build": 1.5, "out_of_pocket": 0.7, "currency_code": "USD"}},
+        {"print_number": 13, "status": "completed",
+         "title": "<img src=x onerror=alert(1)>",
+         "gcode_file": "hostile.gcode",
+         "started_at": "2026-11-18T10:00:00Z", "completed_at": "2026-11-18T11:00:00Z",
+         "cost": {"cost_per_build": 1.0, "out_of_pocket": 0.5, "currency_code": "USD"}},
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        httpd = serve(tmp, records=cost_records)
+        try:
+            overall = (200, {"ok": True, "id": "flashforge-ad5x", "status": dict(PRINTING)})
+            with mock.patch.object(server.status_module, "printer_status", return_value=overall):
+                status_code, status_page = get(httpd, "/")
+            cost_code, cost_page = get(httpd, "/cost")
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    assert (status_code, cost_code) == (200, 200)
+    for page in (status_page, cost_page):
+        text = visible_text(page)
+        assert "Secret-Bracket v2" in text
+        assert "Hidden-Mount" in text
+        assert "Bag-Clip · Plate 1" in text
+        assert "&lt;img src=x onerror=alert(1)&gt;" in page
+        assert "<img src=x onerror=alert(1)>" not in page
+        for secret in ("/srv/private", "C:\\prints\\secret", "/srv/archive", SHA):
+            assert secret not in page
+            assert secret not in text
+    assert f'title="Bag-Clip_plate_1_{SHA}.gcode">Bag-Clip · Plate 1</span>' in cost_page
+
+    insults = dashboard.latest_insults(cost_records, limit=10)
+    insult_titles = [row["title"] for row in insults]
+    assert "Secret-Bracket v2" in insult_titles
+    assert "Hidden-Mount" in insult_titles
+    assert "Bag-Clip · Plate 1" in insult_titles
+    for row in insults:
+        for secret in ("/srv/private", "C:\\prints\\secret", "/srv/archive", SHA):
+            assert secret not in row["title"]
+            assert secret not in row["line"]
+
+    for rec in cost_records[:3]:
+        entry = {"print_number": rec["print_number"], "kind": "pasta", "record": rec}
+        card = pasta_reel.label_card(entry, 2026)
+        roast_line = pasta_reel.roast_line(entry, 2026)
+        for secret in ("/srv/private", "C:\\prints\\secret", "/srv/archive", SHA):
+            assert secret not in card["hero"]
+            assert secret not in roast_line
