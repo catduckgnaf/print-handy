@@ -47,6 +47,7 @@ import time
 from pathlib import Path
 
 from .. import logs
+from ..core import print_name
 from . import _config
 from . import discord_print_summary as print_summary
 from . import local_vision
@@ -57,6 +58,11 @@ from . import visual_watch as _vw
 WATCH_PROMPT = _cw.WATCH_PROMPT
 
 logger = logging.getLogger(__name__)
+
+
+def _print_label(filename):
+    """Display-only chat-safe label for ``filename``; never used for lookup or control."""
+    return print_name.chat_label(None, filename)
 
 POLL_S = 30.0
 MAX_MONITOR_S = 48 * 3600.0
@@ -237,7 +243,7 @@ def deliver_visual_alert(filename, image, reason, *, post=None, token=None, chat
     listener's rule. Returns the saved frame path.
     """
     path = write_frame(filename, image)
-    text = f"Print camera check: {print_summary.safe_label(filename, 'print')}\n{reason}"
+    text = f"Print camera check: {_print_label(filename)}\n{reason}"
     default_post = post is None
     if post is None or token is None or chat_id is None or buttonless is None:
         from . import moonraker_discord_announcements as announcer
@@ -300,7 +306,7 @@ def deliver_dark_notice(filename, *, post=None, token=None, chat_id=None, button
     platforms; on Discord the same text with only the "Stop asking for
     this print" button. No image — the frame is black.
     """
-    text = (f"Camera check: {print_summary.safe_label(filename, 'print')} — the camera image is "
+    text = (f"Camera check: {_print_label(filename)} — the camera image is "
             "completely dark, so I can't check the print. Check the camera or its light. "
             "Monitoring continues; nothing was sent to the printer.")
     if post is None or token is None or chat_id is None or buttonless is None:
@@ -334,7 +340,7 @@ def deliver_visual_text_alert(filename, reason, *, post=None, token=None, chat_i
     buttons without an image upload, plain text on buttonless platforms
     and as the fallback when the button post fails.
     """
-    text = f"Print camera check: {print_summary.safe_label(filename, 'print')}\n{reason}"
+    text = f"Print camera check: {_print_label(filename)}\n{reason}"
     default_post = post is None
     if post is None or token is None or chat_id is None or buttonless is None:
         from . import moonraker_discord_announcements as announcer
@@ -734,7 +740,7 @@ class BambuPrintMonitor:
             return
         self._watch.layerless_noticed = True
         minutes = max(1, round(self._watch.profile["periodic_s"] / 60))
-        text = (f"Camera watch: {print_summary.safe_label(self.filename, 'print')} reports no layer "
+        text = (f"Camera watch: {_print_label(self.filename)} reports no layer "
                 f"numbers, so I'm checking the camera on a timer instead, about every {minutes} "
                 "minutes. Stall detection needs layer numbers and is off for this print.")
         log(f"bambu camera watch file={self.filename!r}: no layer numbers reported; checking on a timer")
@@ -915,7 +921,7 @@ class BambuPrintMonitor:
             # episode with failed snapshots and timeouts; any real
             # judgement ends the episode, with one notice if it alerted.
             if not watch_failed and watch.failures.recovered() and not self._visual_muted():
-                self._post(_vw.recovery_text(print_summary.safe_label(self.filename, "print")))
+                self._post(_vw.recovery_text(_print_label(self.filename)))
             # The opt-in early-layer auto-pause: the Moonraker rule, shared
             # (visual_watch.note_verdict and auto_pause_decision).
             early = watch.in_early_window(layer)
@@ -967,7 +973,7 @@ class BambuPrintMonitor:
                             f"streak={streak}: sending pause")
                         reply = self._auto_pause(self.filename, self._identity)
                         log(f"bambu auto-pause early layers file={self.filename!r}: {reply}")
-                        self._post(f"Auto-pause: {print_summary.safe_label(self.filename, 'print')}\n{reply}")
+                        self._post(f"Auto-pause: {_print_label(self.filename)}\n{reply}")
             elif _cw.weak_noted(verdict, detection, reason=reason, changed=changed):
                 # A weak local detection that has not persisted: logged
                 # above and recorded, never posted (camera_watch.weak_noted).
@@ -1116,7 +1122,7 @@ def _post_watch_not_running(filename, post):
         reason = _vw.watch_unavailable_reason() or "no vision route is ready"
         log(f"bambu camera watch not running for {filename!r}: {reason}")
         post(f"Camera watch is on but not running for "
-             f"{print_summary.safe_label(filename, 'print')}: {reason}. This print is not "
+             f"{_print_label(filename)}: {reason}. This print is not "
              "being watched; nothing was sent to the printer.")
     except Exception as exc:
         warn(f"bambu camera watch status notice failed: {exc!r}")

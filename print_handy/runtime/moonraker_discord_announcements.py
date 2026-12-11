@@ -15,7 +15,7 @@ import urllib.parse
 from pathlib import Path
 from typing import NamedTuple
 
-from ..core import spoolman_client
+from ..core import print_name, spoolman_client
 from . import _config
 from . import state_file
 from . import discord_print_summary as print_summary
@@ -402,7 +402,7 @@ def partial_timelapse_notice(plan_id, filename):
     if not plan_id or not plan_timelapse.clips(plan_id):
         return None
     print(f"{TIMELAPSE_PLAN_MARKER}{plan_id}:partial:0")
-    return f"Print stopped: {print_summary.safe_label(filename)}. Plan cancelled partway; partial timelapse of the plates finished so far."
+    return f"Print stopped: {print_name.chat_label(None, filename)}. Plan cancelled partway; partial timelapse of the plates finished so far."
 
 
 def _timelapse_marker(job_key):
@@ -1085,10 +1085,14 @@ def main():
             print(f"Multi-slot usage line unavailable: {exc}", file=sys.stderr)
         try:
             roast_job, roast_plate = print_summary.find_job(filename)
+            facts = roast_facts(roast_job, roast_plate, payload.get("stats") or {})
+            resolved_title = print_name.resolve((roast_job or {}).get("title"))
+            subject = (resolved_title.label if resolved_title.source != "neutral"
+                       else print_name.label(None, filename, print_number=facts.get("print_number")))
             set_pending_roast_subject(
-                previous, (roast_job or {}).get("title") or Path(str(filename or "")).stem,
+                previous, subject,
                 (roast_job or {}).get("summary") or "",
-                facts=roast_facts(roast_job, roast_plate, payload.get("stats") or {}),
+                facts=facts,
                 key=f"{job_key}@{previous.get('print_started_at') or ''}")
         except Exception as exc:
             print(f"Completion roast subject unavailable: {exc}", file=sys.stderr)

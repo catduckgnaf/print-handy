@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from print_handy.bot import rest
+from print_handy.core import print_name
 
 from . import _config
 from . import state_file
@@ -2123,7 +2124,7 @@ def handle_click(action: str, alert: dict[str, Any] | None, *,
                 # Only an actual printing readback earns the definitive
                 # "did not pause" wording and the still-printing alert.
                 repost("visual", filename, alert,
-                       f"Camera check: {filename} is still printing and the pause did not take. "
+                       f"Camera check: {print_name.chat_label(None, filename)} is still printing and the pause did not take. "
                        "Tap Pause to try again.")
                 if send_error is not None:
                     return (f"Pause not confirmed: sending the pause failed ({send_error}), "
@@ -2135,7 +2136,7 @@ def handle_click(action: str, alert: dict[str, Any] | None, *,
                         f"{again} Not retrying.")
             if state is None or state == "unknown":
                 repost("visual", filename, alert,
-                       f"Camera check: the pause for {filename} could not be confirmed — "
+                       f"Camera check: the pause for {print_name.chat_label(None, filename)} could not be confirmed — "
                        "the printer's status is unavailable. Check the printer screen; "
                        "tap Pause to try again.")
                 if send_error is not None:
@@ -2201,7 +2202,7 @@ def handle_click(action: str, alert: dict[str, Any] | None, *,
                 # #837: the claimed alert's buttons are gone; leave a
                 # fresh paused alert behind so Resume/Cancel survive.
                 _repost_alert("paused", filename, alert,
-                              f"Still paused: {filename}. Tap Resume or Cancel below.")
+                              f"Still paused: {print_name.chat_label(None, filename)}. Tap Resume or Cancel below.")
             return msg
         if action == "cancel":
             return control.cancel(filename, alert_connection=connection, **guard)[1]
@@ -2222,7 +2223,7 @@ def handle_click(action: str, alert: dict[str, Any] | None, *,
             # the claimed alert's buttons are gone — re-post the paused
             # alert so the operator still has Resume/Cancel in chat.
             _repost_alert("paused", filename, alert,
-                          f"Still paused: {filename}. Tap Resume or Cancel below.")
+                          f"Still paused: {print_name.chat_label(None, filename)}. Tap Resume or Cancel below.")
         return msg
     # cancel
     notes = []

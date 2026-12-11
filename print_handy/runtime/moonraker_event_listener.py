@@ -35,7 +35,7 @@ from pathlib import Path
 import websockets
 
 from .. import __version__, ai_routes, camera_url, debug_mode, go2rtc, healthcheck, logs, printers, settings
-from ..core import delivery, filament_color, job_correlation, launch_state, printer_clock, spool_canon, spoolman_client
+from ..core import delivery, filament_color, job_correlation, launch_state, print_name, printer_clock, spool_canon, spoolman_client
 from . import _config
 from . import state_file
 from . import moonraker_discord_announcements as announcer
@@ -459,13 +459,16 @@ def post_cancel_report(filename, reason=None, *, operator_cancel=False, identity
 
 def _cancel_title(filename):
     """The job's own title for a cancel post, else the file's label. Never raises."""
+    title = None
     try:
         job, _plate = print_summary.find_job(filename)
-        if (job or {}).get("title"):
-            return job["title"]
+        title = (job or {}).get("title")
     except Exception:
         __import__("logging").getLogger(__name__).warning("Suppressed exception in best-effort runtime operation", exc_info=True)
-    return print_summary.safe_label(filename) if filename else "the print"
+    resolved_title = print_name.resolve(title)
+    if resolved_title.source != "neutral":
+        return print_name.chat_safe(resolved_title.label)
+    return print_name.chat_label(None, filename) if filename else "the print"
 
 
 SCREEN_CANCEL_NATIVE = {"cancel", "cancelled"}
@@ -488,7 +491,7 @@ def screen_cancel_reboot(filename, *, status_reader=None, rebooter=None, clearer
     if st.get("state") == "printing":
         log("screen cancel reboot skipped: printer is printing again")
         return False, "skipped"
-    label = print_summary.safe_label(filename) if filename else "the print"
+    label = print_name.chat_label(None, filename) if filename else "the print"
     if st.get("klippy") == "shutdown":
         # The cancel report was just posted; one result line after the restart is enough.
         ok, msg = (clearer or control.clear_shutdown)()
@@ -1484,7 +1487,7 @@ def manual_resume_tracking_message(filename, slot=None, compatible_spools=None):
                 item.get("name"), item.get("material"), item["id"], item.get("remaining_weight")))
     offer = (" Compatible same-color PLA/PLA+ spool found: " + ", ".join(choices) + ". You may choose its number; I will not select it automatically." if choices else "")
     return (
-        f"Filament runout recovery for {print_summary.safe_label(filename)}, {slot_text}. "
+        f"Filament runout recovery for {print_name.chat_label(None, filename)}, {slot_text}. "
         "Choose how to continue tracking: A) existing Spoolman spool, or B) new spool."
         + offer +
         " If existing, reply with its spool number or confirm the offered number. I will update assignment/tracking only. "
@@ -1880,7 +1883,7 @@ def _short_meta(job_key):
         except Exception:
             elapsed = None
     return {
-        "title": context.get("title") or clean(job_key or "print"),
+        "title": print_name.label(context.get("title"), job_key),
         "printer": printer_name,
         "material": material,
         "elapsed_s": elapsed,
@@ -2674,7 +2677,7 @@ def _record_transition_markers(old, new_state, filename, stats):
 
 
 def clean(filename):
-    return print_summary.safe_label(filename, "print")
+    return print_name.chat_label(None, filename)
 
 
 # Start claims stay shared on purpose: print-now writes them and every
@@ -4703,7 +4706,7 @@ class Listener:
         job_slot, ffm_channel, ifs_chan, helix_slot = self._slot_sources() if sources is None else sources
         return lane_data_sync.slot_agreement_warning(
             job_slot=job_slot, ffm_channel=ffm_channel, ifs_chan=ifs_chan,
-            helix_slot=helix_slot, filename=clean(self.filename or "this print"))
+            helix_slot=helix_slot, filename=self.filename or "this print")
 
     @staticmethod
     def _post_inconclusive_slot_check(filename):
@@ -5229,7 +5232,7 @@ class Listener:
                 return
             try:
                 await asyncio.to_thread(
-                    post, f"Printer now reports {now}: {print_summary.safe_label(self.filename)}. "
+                    post, f"Printer now reports {now}: {print_name.chat_label(None, self.filename)}. "
                           "The full alert could not be built. Check the printer screen.")
             except Exception:
                 logger.exception("fallback status alert failed")
@@ -6833,7 +6836,7 @@ class Listener:
                     warn(f"printer alert handling failed file={self.filename!r}: {exc!r}")
                 if no_mesh_line(line):
                     log(f"no bed mesh at print start: {self.filename!r}")
-                    await asyncio.to_thread(post, f"{NO_MESH_ALERT}\nPrint: {print_summary.safe_label(self.filename)}")
+                    await asyncio.to_thread(post, f"{NO_MESH_ALERT}\nPrint: {print_name.chat_label(None, self.filename)}")
         elif method in ("notify_klippy_disconnected", "notify_klippy_shutdown"):
             self.ifs_monitor.reset_baseline(warmup=True)
             log(f"{method} while state={self.state}")

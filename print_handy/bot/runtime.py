@@ -1243,8 +1243,10 @@ class BotCore(_RoutedAdapter):
                 and not r.get("removed_from_roster")]
         if not rows or not self.chat_id:
             return
+        from ..core import print_name
         row = rows[0]
-        file_name = row.get("remote") or row.get("job_json") or "a print file"
+        raw_name = row.get("remote") or row.get("job_json")
+        file_name = print_name.chat_label(None, raw_name) if raw_name else "a print file"
         extra = f" ({len(rows)} launches are held)" if len(rows) > 1 else ""
         try:
             await self.adapter.send(

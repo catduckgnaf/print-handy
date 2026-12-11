@@ -328,8 +328,9 @@ def latest_insults(data, limit=_INSULT_LIMIT, *, records_vault=None):
             break
         duration = record.get("print_duration_seconds")
         grams = record.get("filament_used_g")
+        shown_title = print_stats.record_title(record)
         ctx = roast_module.build_context(
-            record.get("title") or record.get("job_key"),
+            shown_title,
             duration_s=float(duration) if isinstance(duration, (int, float))
             and not isinstance(duration, bool) else None,
             material=record.get("filament_material"),
@@ -344,7 +345,7 @@ def latest_insults(data, limit=_INSULT_LIMIT, *, records_vault=None):
         if not line:
             continue
         rows.append({
-            "title": print_stats.record_title(record),
+            "title": shown_title,
             "when": when or None, "status": status, "line": line})
     return rows
 

@@ -401,8 +401,8 @@ def start_label(filename: str) -> str:
         from . import discord_print_summary as summary
         return summary.format_event("started", filename, emit=False).splitlines()[0].split(": ", 1)[-1]
     except Exception:
-        from pathlib import PurePosixPath
-        return PurePosixPath(filename).name
+        from ..core import print_name
+        return print_name.chat_label(None, filename)
 
 
 def nothing_to_stop_text(st: dict[str, Any], start: dict[str, Any] | None = None) -> str:

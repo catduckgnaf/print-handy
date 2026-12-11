@@ -93,8 +93,10 @@ async def print_stop_dispatch(event, gateway, **kwargs):
         if st.get('camera_image_path'):
             # Bambu camera parity (#294): show the camera image alongside the status.
             try:
+                from print_handy.core import print_name
+                shown = print_name.chat_label(None, st['filename']) if st.get('filename') else 'current print'
                 await adapter.send(chat_id=source.chat_id, metadata=metadata,
-                                   content=f"Camera now — {st['filename'] or 'current print'}:\nMEDIA:{st['camera_image_path']}")
+                                   content=f"Camera now — {shown}:\nMEDIA:{st['camera_image_path']}")
             except Exception:
                 logger.debug("optional camera notification failed", exc_info=True)
         start = (await asyncio.to_thread(print_stop.start_in_flight, pid, st)

@@ -28,6 +28,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Mapping
 
+from ..core import print_name
 from . import discord_print_summary as print_summary
 from . import moonraker_discord_announcements as announcer
 
@@ -48,16 +49,19 @@ def roast_for_print(filename: str, status: str, *, printer_id: str | None,
     they were never used.
     """
     try:
-        title, known = print_summary.safe_label(filename), {}
+        job_title, known = None, {}
         try:
             job, plate = print_summary.find_job(filename)
-            title = (job or {}).get("title") or title
+            job_title = (job or {}).get("title")
             known = dict(announcer.roast_facts(job, plate, {}) or {})
         except Exception as exc:
             logger.info("%s roast facts unavailable: %r", status, exc)
         known.update(facts or {})
         if status == "cancelled":
             known.pop("grams", None)
+        resolved_title = print_name.resolve(job_title)
+        title = (resolved_title.label if resolved_title.source != "neutral"
+                 else print_name.label(None, filename, print_number=known.get("print_number")))
         from . import moonraker_event_listener as mel
         return mel.generate_roast(title, facts=known, key=key, status=status,
                                   printer_id=printer_id) or ""

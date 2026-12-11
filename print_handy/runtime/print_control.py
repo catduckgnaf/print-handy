@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import moonraker, settings
-from ..core import fuzzy, projects
+from ..core import fuzzy, print_name, projects
 from . import _config
 from . import state_file
 from ._suppress import repeated_failure
@@ -724,6 +724,11 @@ def fuzzy_printed(query: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]
     return [row for _score_value, _pos, row in scored]
 
 
+def _shown(title: Any, *, print_number: int | None = None) -> str:
+    """Display-only chat-safe label; never used for lookup, matching, or identity."""
+    return print_name.chat_label(title, print_number=print_number)
+
+
 def printed_list_text(rows: list[dict[str, Any]], limit: int = AGAIN_LIST_LIMIT,
                       plans_dir: Path | None = None) -> str:
     """The /print-again list, newest first, with project plates grouped (#1008 item 6).
@@ -760,13 +765,13 @@ def printed_list_text(rows: list[dict[str, Any]], limit: int = AGAIN_LIST_LIMIT,
     for entry in entries[:limit]:
         if "row" in entry:
             r = entry["row"]
-            lines.append(f"{r['index']}. {r['title']} ({_et(r['launched_at'])})")
+            lines.append(f"{r['index']}. {_shown(r['title'], print_number=r['index'])} ({_et(r['launched_at'])})")
             continue
         info = entry["info"]
         plates = info["plates"]
         done = sum(1 for p in plates if p["completed_quantity"] >= p["quantity"])
         head = f"Project {info['project_number']}" if info["project_number"] else "Project"
-        lines.append(f"{head}: {info['title']}, {len(plates)} plates, {done} of {len(plates)} finished")
+        lines.append(f"{head}: {_shown(info['title'])}, {len(plates)} plates, {done} of {len(plates)} finished")
         for r in entry["children"]:
             plate = None
             try:
@@ -776,7 +781,8 @@ def printed_list_text(rows: list[dict[str, Any]], limit: int = AGAIN_LIST_LIMIT,
             except Exception:
                 plate = None
             ref = (plate or {}).get("ref") or (plate or {}).get("suffix")
-            label = f"plate {ref} ({plate['label']})" if plate and ref else r["title"]
+            label = (f"plate {ref} ({print_name.chat_safe(plate['label'])})"
+                     if plate and ref else _shown(r["title"], print_number=r["index"]))
             lines.append(f"  {r['index']}. {label} ({_et(r['launched_at'])})")
     more = (f"\n…and {len(entries) - limit} older. Search by name: /print-again <name>"
             if len(entries) > limit else "")
@@ -830,13 +836,17 @@ def resolve_print(query: str = "", archive: Path | None = None) -> dict[str, Any
     if not hits:
         near = fuzzy_printed(query, rows)
         if near:
-            options = "\n".join(f"{r['index']}. {r['title']} ({_et(r['launched_at'])})" for r in near[:AGAIN_LIST_LIMIT])
+            options = "\n".join(
+                f"{r['index']}. {_shown(r['title'], print_number=r['index'])} ({_et(r['launched_at'])})"
+                for r in near[:AGAIN_LIST_LIMIT])
             raise NextPlateError(
                 f"no printed job matches \"{query}\" exactly. Did you mean one of these?\n{options}\n"
                 "Pick one with /print-again <number>")
         raise NextPlateError(f"no printed job matches \"{query}\". Type /print-again list")
     if len(hits) > 1:
-        options = "\n".join(f"{r['index']}. {r['title']} ({_et(r['launched_at'])})" for r in hits[:AGAIN_LIST_LIMIT])
+        options = "\n".join(
+            f"{r['index']}. {_shown(r['title'], print_number=r['index'])} ({_et(r['launched_at'])})"
+            for r in hits[:AGAIN_LIST_LIMIT])
         raise NextPlateError(f"\"{query}\" matches {len(hits)} printed jobs:\n{options}\nPick one with /print-again <number>")
     return _target_from_record(hits[0]["record"], archive)
 
@@ -1089,7 +1099,7 @@ def scope_question(target: dict[str, Any], info: dict[str, Any]) -> str:
     plate = project_plate_for_target(info, target)
     ref = (plate or {}).get("ref") or (plate or {}).get("suffix") or "one plate"
     number = info["project_number"]
-    head = f"Project {number} — {info['title']}" if number else f"Project — {info['title']}"
+    head = f"Project {number} — {_shown(info['title'])}" if number else f"Project — {_shown(info['title'])}"
     return (f"{head} has {len(info['plates'])} plates, and you picked plate {ref}. "
             "Print just this plate, the entire project, or only the plates that are not finished yet?")
 
@@ -1097,14 +1107,14 @@ def scope_question(target: dict[str, Any], info: dict[str, Any]) -> str:
 def project_plate_list_text(info: dict[str, Any]) -> str:
     """The 'Choose a plate' answer: every plate with its exact alias."""
     number = info["project_number"]
-    head = f"Project {number} — {info['title']}:" if number else f"Project — {info['title']}:"
+    head = f"Project {number} — {_shown(info['title'])}:" if number else f"Project — {_shown(info['title'])}:"
     lines = [head]
     for plate in info["plates"]:
         state = ("printed" if plate["completed_quantity"] >= plate["quantity"]
                  else "not finished")
         ref = plate["ref"]
         pick = f"/print-again {ref}" if ref else "its print number from /print-again list"
-        lines.append(f"{ref or plate['suffix']}: {plate['label']} — {state}. Reprint it with {pick}.")
+        lines.append(f"{ref or plate['suffix']}: {print_name.chat_safe(plate['label'])} — {state}. Reprint it with {pick}.")
     lines.append("Nothing started.")
     return "\n".join(lines)
 
@@ -1328,21 +1338,21 @@ def again_question(target: dict[str, Any]) -> str:
         per, totals = _per_copy_clause(seconds, grams), _totals_clause(seconds, grams, copies, f"All {copies} copies")
         if per and totals:
             figures = f" Each copy: {per}. {totals}."
-    return f"Print {target['title']} again from the start?{note}{many}{figures}\nConfirm the bed is clear."
+    return f"Print {_shown(target['title'], print_number=target.get('index'))} again from the start?{note}{many}{figures}\nConfirm the bed is clear."
 
 
 def next_copy_question(target: dict[str, Any]) -> str:
     """Confirmation for `/print-again next`: this copy's figures plus the remaining totals (#438)."""
     if target.get("project_sequence"):
         ref = target.get("project_plate_ref") or target.get("project_plate_suffix") or "next"
-        question = (f"Print plate {ref} ({target['title']}) of project "
+        question = (f"Print plate {ref} ({_shown(target['title'])}) of project "
                     f"{target.get('project_number')}?")
         per = _per_copy_clause(*_copy_figures(target.get("gcode")))
         if per:
             question += f"\nThis plate: {per}."
         return question + "\nConfirm the bed is clear."
     n, total = int(target["copy_number"]), int(target["copies"])
-    question = f"Print copy {n} of {total} of {target['title']}?"
+    question = f"Print copy {n} of {total} of {_shown(target['title'])}?"
     seconds, grams = _copy_figures(target.get("gcode"))
     left = total - n + 1
     sentences = []
@@ -1619,12 +1629,12 @@ def next_copy_prompt(finished_filename: str, path: Path | None = None,
         if not done.get("gcode_sha256") or done["gcode_sha256"] not in str(finished_filename or ""):
             return None
         ref = done.get("plate_ref") or done.get("plate_suffix") or ""
-        head = f"Plate {ref} of project {q.get('project_number')} ({q.get('title')}) is done."
+        head = f"Plate {ref} of project {q.get('project_number')} ({_shown(q.get('title'))}) is done."
         if started < len(entries):
             nxt = entries[started]
             nref = nxt.get("plate_ref") or nxt.get("plate_suffix") or ""
             return (f"{head} Clear the bed, then type `/print-again next` for plate "
-                    f"{nref} ({nxt['title']}). `/print-again stop` drops the remaining plates.")
+                    f"{nref} ({_shown(nxt['title'])}). `/print-again stop` drops the remaining plates.")
         return f"{head} That was the last plate of the queued project run."
     if not q.get("gcode_sha256") or q["gcode_sha256"] not in str(finished_filename or ""):
         return None
@@ -1643,7 +1653,7 @@ def next_copy_prompt(finished_filename: str, path: Path | None = None,
             bits.append(f"~{grams * left:g} g filament")
         if bits:
             rest = f" Still to print: {left} {'copy' if left == 1 else 'copies'} ({', '.join(bits)})."
-    return (f"Copy {started} of {total} of {q['title']} is done.{rest} "
+    return (f"Copy {started} of {total} of {_shown(q['title'])} is done.{rest} "
             f"Clear the bed, then type `/print-again next` for copy {started + 1}. "
             "`/print-again stop` drops the remaining copies.")
 

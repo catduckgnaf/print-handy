@@ -79,7 +79,7 @@ class FilamentInsertionMonitorTests(unittest.TestCase):
             "job.gcode", slot=1, compatible_spools=[{"id": 23, "remaining_weight": 412,
                                                      "name": "Matte White", "material": "PLA+"}]
         )
-        self.assertIn("job, IFS slot 1", prompt)
+        self.assertIn("Untitled print, IFS slot 1", prompt)
         self.assertIn("A) existing Spoolman spool, or B) new spool", prompt)
         self.assertIn("White Matte, PLA+ · #23 · 412 g left", prompt)
         self.assertIn("will not select it automatically", prompt)

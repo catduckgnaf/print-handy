@@ -32,8 +32,9 @@ def test_pending_launch_posts_one_notice_naming_file_and_command(cfg):
     finally:
         lease.release()
         launch_state.reset_submitted()  # submitting() sets a process global; do not leak it
-    notices = [text for text in discord.sent if "widget_abc123.gcode" in text]
+    notices = [text for text in discord.sent if "widget abc123" in text]
     assert len(notices) == 1
+    assert ".gcode" not in notices[0]
     assert "New prints wait until it is settled" in notices[0]
     assert "reconcile-launch" not in notices[0] and "python3 -m" not in notices[0]  # chat users have no shell
 
@@ -62,7 +63,7 @@ def test_a_removed_printers_held_start_is_left_out_of_the_notice(cfg, tmp_path, 
     discord, core = make(cfg)
     run(core.announce_pending_launch())
     [notice] = discord.sent
-    assert "garage-ad5x_part.gcode" in notice and "back-ad5x_part.gcode" not in notice
+    assert "garage-ad5x part" in notice and "back-ad5x part" not in notice and ".gcode" not in notice
     assert "launches are held" not in notice
 
 
