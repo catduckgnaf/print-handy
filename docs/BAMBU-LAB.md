@@ -10,7 +10,7 @@ Select the P1S with `printer.model: bambulab.p1s`. Like every Bambu Lab printer 
 
 ## All models
 
-Every current Bambu Lab printer, single or dual nozzle, is a model on the same vendor, with the same LAN configuration (`[bambu] lan_*` keys are per-installation, not per-model), the same delivery options, and profiles generated the same way (`--printer <name>`). None has been tested on hardware.
+Every current Bambu Lab printer, single or dual nozzle, is a model on the same vendor, with the same LAN configuration (`[bambu] lan_*` keys are per-installation, not per-model), the same delivery options, and profiles generated the same way (`--printer <name>`). The A1 has been confirmed on hardware (one full print over the LAN, recorded at [From the image to a first A1 print](BAMBU-A1-DOCKER.md)); every other model below is configured and profiled the same way but awaits its own hardware confirmation.
 
 | Model | Key | Bed (mm) | Orca height | Bed exclusion | Notes |
 |---|---|---|---|---|---|
