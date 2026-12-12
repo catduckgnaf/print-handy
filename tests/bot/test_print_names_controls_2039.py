@@ -445,3 +445,20 @@ def test_print_again_failed_start_uses_sanitized_title_2039(cfg, tmp_path, monke
     assert "/srv/private" not in all_text
     assert "@everyone" not in all_text
     assert "Bracket" in all_text
+
+
+def test_plate_question_duplicate_suffix_escapes_the_plan_supplied_id_2039():
+    def part(pid, label):
+        return {"id": pid, "label": label, "quantity": 1, "completed_quantity": 0,
+                "run_id": 1, "plate_id": 1, "gcode_file": "p.gcode",
+                "job_json": "/x/JOB.json", "gcode_path": "/x/p.gcode"}
+
+    hostile = "@everyone\nINJECT " + "z" * 80
+    plan = {"plan_id": "plan-id-escape", "title": "Desk Stand",
+            "parts": [part("p1", "lid"), part(hostile, "lid")]}
+    question, labels, ids = print_next.plate_question(plan)
+    picks = labels[:-1]
+    assert len(set(picks)) == len(picks)
+    assert ids == ["p1", hostile]
+    assert "@everyone" not in "\n".join(picks) and "\n" not in "".join(picks)
+    assert all(len(label) <= print_next.PLATE_LABEL_LIMIT for label in labels)

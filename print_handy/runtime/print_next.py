@@ -206,13 +206,16 @@ def plate_question(plan: Mapping[str, Any]) -> tuple[str, list[str], list[str]] 
             # The id suffix can itself collide with an earlier label (a plate
             # already titled "Plate (p2)"), so keep widening it until the label
             # is unique against every label already collected.
-            base, suffix, count = label, f" ({part['id']})", 1
+            # The id is plan data: escape it for chat, flatten line breaks and cap it so the
+            # suffix always fits. The raw id stays in `ids` for selection.
+            shown_id = print_name.chat_safe(" ".join(str(part["id"]).split()))[:24]
+            base, suffix, count = label, f" ({shown_id})", 1
             while True:
                 label = base[:PLATE_LABEL_LIMIT - len(suffix)] + suffix
                 if label not in labels and label != PLATE_LATER_LABEL:
                     break
                 count += 1
-                suffix = f" ({part['id']} #{count})"
+                suffix = f" ({shown_id} #{count})"
         labels.append(label)
         ids.append(str(part["id"]))
     title = print_name.chat_label(plan.get("title")) if plan.get("title") else "this project"
