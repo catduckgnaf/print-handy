@@ -399,7 +399,7 @@ def test_plate_question_id_suffix_never_collides_with_an_earlier_label_2039(monk
     picks = labels[:-1]
     assert ids == ["pa", "pb", "p2"]
     assert len(set(picks)) == len(picks)
-    assert all(ids[picks.index(label)] == pid for label, pid in zip(picks, ids))
+    assert all(ids[picks.index(label)] == pid for label, pid in zip(picks, ids, strict=True))
 
 
 def test_print_again_failed_start_uses_sanitized_title_2039(cfg, tmp_path, monkeypatch):
