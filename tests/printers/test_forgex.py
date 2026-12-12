@@ -10,6 +10,7 @@ ZMod AD5M direction, which passed readiness silently before #1506.
 """
 
 import json
+import tomllib
 
 import pytest
 
@@ -293,6 +294,9 @@ def test_docs_record_the_stable_142_target_and_audit():
     forge_x = baseline.split('name = "Forge-X"', 1)[1].split('[[firmware]]', 1)[0]
     assert 'baseline = "1.4.2"' in forge_x
     assert "shipped printer configs are unchanged from beta-4" in forge_x
+    feed = tomllib.loads((settings.ROOT / "docs" / "firmware-feed.toml").read_text())
+    forge_x_feed = next(item for item in feed["firmware"] if item["id"] == "forge-x")
+    assert forge_x_feed["channel"] == "stable"
 
 
 def test_model_is_in_the_web_ui_printer_picker():
