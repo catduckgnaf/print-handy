@@ -207,13 +207,23 @@ def _startable(plan_id: str, plan: dict[str, Any], plate_id: str) -> tuple[dict[
 
 
 def _source_claim(plan: Mapping[str, Any], part: Mapping[str, Any]) -> Path | None:
-    """The next-plate start claim for this plate's own G-code, when one is held."""
+    """The next-plate start claim for this plate's own G-code, when one is held.
+
+    A plate prepared for the printer it was laid out for starts its own
+    G-code, so its distribution start takes this same claim. That claim is
+    the distribution's own, recorded with the plate's start, and is left to
+    print_next.start, which refuses it with its own words on how to allow one
+    new try.
+    """
     gcode = Path(str(part.get("gcode_path") or ""))
     if not gcode.is_file():
         return None
+    sha = print_next._sha256(gcode)
+    if ((part.get(ASSIGNMENT_KEY) or {}).get("start") or {}).get("gcode_sha256") == sha:
+        return None
     done = int(part.get("completed_quantity") or 0)
     claim = print_next.claim_path({"plan_id": plan.get("plan_id"), "part_id": part.get("id"),
-                                   "copy": done + 1, "gcode_sha256": print_next._sha256(gcode)})
+                                   "copy": done + 1, "gcode_sha256": sha})
     return claim if claim.exists() else None
 
 

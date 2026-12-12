@@ -243,6 +243,28 @@ def test_a_moved_plate_credits_only_its_own_plate_once_and_a_failed_print_needs_
     assert os.environ["FAKE_PRINT_NOW_EXIT"] == "0"
 
 
+def test_a_failed_print_on_its_own_printer_gets_one_new_try_only_after_its_start_claim_is_cleared(
+        world, printer, monkeypatch, capsys):
+    # Plate 1 was laid out for AD5X A and stays there, so its distribution start used its own G-code.
+    _prepared(world, monkeypatch, capsys, "ad5x-a", "u1-a")
+    sha = _sha("plate1")
+    code, _out = _start(monkeypatch, capsys, "plate1", sha)
+    assert code is None
+    print_records.update_multipart_plan({"multipart_plan_id": PLAN_ID, "part_id": "plate1", "success": False,
+                                         "started_at": "2026-12-12T21:00:00Z"})
+    _run(monkeypatch, capsys, "--prepare")
+    assert _sha("plate1") == sha and _assigned()["plate1"]["state"] == "prepared"
+    # Its own start claim is not mistaken for a next-plate button; print-next's one-try claim answers.
+    code, out = _start(monkeypatch, capsys, "plate1", sha)
+    detail = json.loads(out)["detail"]
+    assert code == 1 and "already started from a button" in detail and "to allow one new try" in detail
+    assert _assigned()["plate1"]["state"] == "prepared" and len(printer.sent()) == 1
+    for claim in printer.claims.glob("*.json"):
+        claim.unlink()
+    code, _out = _start(monkeypatch, capsys, "plate1", sha)
+    assert code is None and _assigned()["plate1"]["state"] == "started" and len(printer.sent()) == 2
+
+
 def test_a_completion_that_names_its_plate_credits_that_plate_alone(world, monkeypatch, capsys):
     # Regression: every plate of a full-size split is named plate_1.gcode in its own folder, and a
     # completion that named plate2 also credited plate1 and plate3 through the shared file name.
