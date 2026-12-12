@@ -10,6 +10,7 @@ note per plate. No camera verdict means no message.
 from __future__ import annotations
 
 import json
+import logging
 import time
 
 from . import _config
@@ -67,26 +68,30 @@ _BY_PRINTER = "printers"
 _FIELDS = ("plan_id", "said", "checked_at")
 
 
+def _default_id():
+    """The default printer's id, or None (logged) when no roster resolves."""
+    from .. import settings
+    try:
+        return str(settings.default_printer_id())
+    except Exception:
+        logging.getLogger(__name__).warning("next-plate offer: no default printer", exc_info=True)
+        return None
+
+
 def _owner(printer_id=None):
     """The printer an offer belongs to: the given one, this process's, else the default."""
     if printer_id:
         return str(printer_id)
-    from .. import instance, settings
+    from .. import instance
     own = instance.printer_id()
     if own:
         return str(own)
-    try:
-        return str(settings.default_printer_id())
-    except Exception:
-        return None
+    return _default_id()
 
 
 def _is_default(owner):
-    from .. import settings
-    try:
-        return owner == str(settings.default_printer_id())
-    except Exception:
-        return True
+    default = _default_id()
+    return default is None or owner == default
 
 
 def _load_all() -> dict:
@@ -160,11 +165,7 @@ def clear(plan_id=None, printer_id=None) -> None:
         owners = [owner for owner, row in named.items()
                   if isinstance(row, dict) and str(row.get("plan_id") or "") == str(plan_id)]
     if str(data.get("plan_id") or "") == str(plan_id):
-        from .. import settings
-        try:
-            owners.append(str(settings.default_printer_id()))
-        except Exception:
-            owners.append(None)
+        owners.append(_default_id())
     for owner in dict.fromkeys(owners):
         _save({}, owner)
 
