@@ -383,3 +383,48 @@ def test_plate_question_escaped_labels_stay_unique_and_within_limit_2039():
     assert ids[picks.index(picks[1])] == "p2"
     assert all(len(label) <= print_next.PLATE_LABEL_LIMIT for label in labels)
     assert not any("@here" in label or "@everyone" in label for label in labels)
+
+
+def test_print_again_failed_start_uses_sanitized_title_2039(cfg, tmp_path, monkeypatch):
+    # #2039 criterion 4: a failed /print-again start must not post the raw
+    # target['title'] (a private path plus an @mention), only the chat-safe
+    # label shown in the preparation notice above it (#2101 review finding).
+    archive = tmp_path / "archive"
+    monkeypatch.setattr(pc, "ARCHIVE", archive)
+    monkeypatch.setattr(summary, "ARCHIVE", archive)
+    monkeypatch.setattr(pc, "PRINT_NUMBERS", tmp_path / "print_numbers.json")
+    monkeypatch.setattr(pc, "REPRINT_RUNS", tmp_path / "reprint_runs.json")
+    monkeypatch.setenv("REPRINT_QUEUE_STATE", str(tmp_path / "reprint_queue.json"))
+
+    hostile = "/srv/private/vault/@everyone_Bracket_v2.3mf"
+    _job, gcode, sha = _make_archived_job(archive, "hostile--1", hostile, "hostile", 100)
+    assert sha != SHA_A
+
+    started_targets = []
+
+    async def fake_start(target):
+        started_targets.append(dict(target))
+        return False, ""  # ok=False -> the failed-start message branch
+
+    def send_command(text):
+        discord = fake_discord.FakeDiscord(
+            auto=False, chat_id=int(cfg["discord"]["chat_id"]),
+            operator_id=int(cfg["discord"]["allowed_user_ids"]),
+        )
+        core = runtime.BotCore(discord.client, cfg, router=Router())
+        confirm = mock.AsyncMock(return_value=pc.AGAIN_LABEL)
+        with mock.patch.object(handler_plugin, "_confirm", confirm), \
+                mock.patch.object(print_next, "start", side_effect=fake_start), \
+                mock.patch.object(summary, "_print_number", return_value=9):
+            run(core.handle_message(discord.message(text)))
+        return discord
+
+    disc = send_command("/print-again 1")
+    all_text = "\n".join(disc.sent)
+    assert len(started_targets) == 1
+    expected = print_name.chat_label(hostile, print_number=None)
+    assert expected in all_text
+    assert "Did not start" in all_text
+    assert "/srv/private" not in all_text
+    assert "@everyone" not in all_text
+    assert "Bracket" in all_text

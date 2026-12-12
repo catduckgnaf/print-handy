@@ -226,7 +226,7 @@ async def print_again_dispatch(event, gateway, **kwargs):
                     target, detail,
                     chat_id=str(source.chat_id), thread_id=str(source.thread_id) if source.thread_id else None)
             message = (None if ok
-                       else f"Did not start {target['title']}. Not retrying.\n"
+                       else f"Did not start {shown}. Not retrying.\n"
                             + intake_plain_start_failure(detail))
             if not ok and _start_refused_needs_restart(detail):
                 message += '\n' + await _offer_force_restart(adapter, source, metadata, pc, detail,
