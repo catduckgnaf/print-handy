@@ -80,6 +80,30 @@ def test_not_started_releases_only_this_plate_and_a_new_start_claim_is_possible(
     assert code is None and _assigned()["plate2"]["state"] == "started"
 
 
+def test_not_started_interrupted_before_plan_write_can_be_repeated(world, printer, monkeypatch, capsys):
+    claim = _uncertain(world, printer, monkeypatch, capsys)
+    before = _plan()
+    real_write = distribution_settle._write
+
+    def interrupted(*_args, **_kwargs):
+        raise RuntimeError("interrupted before the plan write")
+
+    monkeypatch.setattr(distribution_settle, "_write", interrupted)
+    with pytest.raises(RuntimeError, match="interrupted before the plan write"):
+        distribution_settle.command(PLAN_ID, "plate2", "not-started")
+    # Never prepared-with-a-claim: the plate is still unresolved and can be settled again.
+    assert _plan() == before and _assigned()["plate2"]["state"] == "start_uncertain"
+    assert not claim.exists()
+
+    monkeypatch.setattr(distribution_settle, "_write", real_write)
+    result = json.loads(distribution_settle.command(PLAN_ID, "plate2", "not-started", as_json=True))
+    assert result["state"] == "prepared" and result["claim_released"] is False
+    assert _assigned()["plate2"]["state"] == "prepared" and not claim.exists()
+    printer.says(start_tests.OK_LINE)
+    code, _out = _start(monkeypatch, capsys, "plate2", _sha("plate2"))
+    assert code is None and _assigned()["plate2"]["state"] == "started"
+
+
 def test_started_keeps_claim_and_later_print_record_credits_plate_once(world, printer, monkeypatch, capsys):
     claim = _uncertain(world, printer, monkeypatch, capsys)
     before = _assigned()
@@ -167,5 +191,5 @@ def test_unknown_plan_plate_and_resolved_state_are_refused_by_name(world, printe
     stale = _plan()
     stale["parts"][0][ASSIGNED]["printer_id"] = "no-such-printer"
     (print_records.PLANS_DIR / f"{PLAN_ID}.json").write_text(json.dumps(stale))
-    with pytest.raises(SystemExit, match=f"plan {PLAN_ID} changed since proposal was recorded"):
+    with pytest.raises(SystemExit, match=f"plan {PLAN_ID} changed since the proposal was recorded"):
         _run(monkeypatch, capsys, "--settle", "plate2")

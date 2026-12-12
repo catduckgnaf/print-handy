@@ -52,9 +52,13 @@ def command(plan_id: str, plate_id: str, answer: str | None = None, *, as_json: 
                         "state": "prepared", "approval": "pending",
                         "last_start": {**start, "settled_by": "operator", "settled_at": now,
                                        "outcome": "not-started", "detail": output}}
-                _write(path, plan)
+                # Release the verified claim before the plan write, with both locks held.
+                # An interruption between the two leaves the plate still unresolved and
+                # the claim gone, so the same --settle answer can be repeated safely.
+                # The reverse order could leave a prepared plate behind a stale claim.
                 if claim is not None and claim_released:
                     claim.unlink(missing_ok=True)
+                _write(path, plan)
     if as_json:
         return json.dumps({"plan_id": plan_id, "plate_id": plate_id,
                            "printer_id": printer_id, "previous_state": state,
