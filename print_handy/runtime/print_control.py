@@ -729,6 +729,15 @@ def _shown(title: Any, *, print_number: int | None = None) -> str:
     return print_name.chat_label(title, print_number=print_number)
 
 
+def _shown_ref(ref: Any) -> str:
+    """Display-only plate ref: flattened to one line and made inert for chat.
+
+    A plate ref comes from a plan, so it is never trusted. Lookup keeps the raw
+    value; only what is shown goes through here.
+    """
+    return print_name.chat_safe(" ".join(str(ref or "").split()))
+
+
 def printed_list_text(rows: list[dict[str, Any]], limit: int = AGAIN_LIST_LIMIT,
                       plans_dir: Path | None = None) -> str:
     """The /print-again list, newest first, with project plates grouped (#1008 item 6).
@@ -1081,7 +1090,7 @@ def project_scope_targets(target: dict[str, Any], scope: str,
     label = (f"entire project {info['project_number']}" if scope == "entire"
              else f"the remaining plates of project {info['project_number']}")
     for pos, t in enumerate(targets):
-        ref = t.get("project_plate_ref") or t.get("project_plate_suffix")
+        ref = _shown_ref(t.get("project_plate_ref") or t.get("project_plate_suffix"))
         t["scope_note"] = (f"Scope: {label} — {len(targets)} "
                            f"{'plate' if len(targets) == 1 else 'plates'}. "
                            f"This is plate {ref}, {pos + 1} of {len(targets)}; "
@@ -1097,7 +1106,7 @@ def scope_question(target: dict[str, Any], info: dict[str, Any]) -> str:
     later plate asks again via /print-again next.
     """
     plate = project_plate_for_target(info, target)
-    ref = (plate or {}).get("ref") or (plate or {}).get("suffix") or "one plate"
+    ref = _shown_ref((plate or {}).get("ref") or (plate or {}).get("suffix")) or "one plate"
     number = info["project_number"]
     head = f"Project {number} — {_shown(info['title'])}" if number else f"Project — {_shown(info['title'])}"
     return (f"{head} has {len(info['plates'])} plates, and you picked plate {ref}. "
@@ -1119,7 +1128,7 @@ def project_plate_list_text(info: dict[str, Any]) -> str:
         # flattened so it cannot mention anyone or inject extra lines.
         safe_ref = ref if isinstance(ref, str) and re.fullmatch(r"\d+[A-Z]+", ref) else None
         pick = f"/print-again {safe_ref}" if safe_ref else "its print number from /print-again list"
-        shown_ref = print_name.chat_safe(" ".join(str(ref or plate["suffix"]).split()))
+        shown_ref = _shown_ref(ref or plate["suffix"])
         lines.append(f"{shown_ref}: {print_name.chat_safe(plate['label'])} — {state}. Reprint it with {pick}.")
     lines.append("Nothing started.")
     return "\n".join(lines)

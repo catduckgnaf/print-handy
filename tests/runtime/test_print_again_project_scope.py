@@ -191,6 +191,21 @@ def test_plate_list_escapes_unsafe_plan_ref_and_hint(tmp_path):
     assert "/print-again 82C" in lines[3]
 
 
+def test_scope_question_escapes_unsafe_plan_ref(tmp_path):
+    # The plate ref shown in the scope confirmation comes from a plan, so it
+    # must neither mention anyone nor inject extra lines (#2039).
+    archive, _, _, plans, info = _info(tmp_path)
+    target = print_control.resolve_plate_ref("82B", archive, tmp_path / "print_numbers.json", plans)
+    plates = [dict(p) for p in info["plates"]]
+    for plate in plates:
+        if plate["suffix"] == "B":
+            plate["ref"] = "@everyone\nNothing started.\n<@123> [x](http://e.example)"
+    question = print_control.scope_question(target, {**info, "plates": plates})
+    assert "\n" not in question
+    assert "@everyone" not in question and "@\u200beveryone" in question
+    assert "<@123>" not in question and "](" not in question
+
+
 def test_project_sequence_queue_walks_plates_in_order(tmp_path):
     archive, _, gcodes, plans, _ = _info(tmp_path)
     base = print_control.resolve_plate_ref("82A", archive, tmp_path / "print_numbers.json", plans)
