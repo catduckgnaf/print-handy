@@ -17,7 +17,7 @@ DIAGNOSIS = {'island_scan', 'overhang_scan', 'bodies', 'watertight', 'nonmanifol
 # Slices through the slicer the caller gives the session; tested on its own below.
 PROBE = {'slice_probe'}
 REPAIR = {'trim_below_plane', 'gusset_45', 'fill_under_lip', 'straight_base',
-          'extend_underside', 'sink', 'repair_mesh'}
+          'extend_underside', 'sink', 'reorient', 'repair_mesh'}
 
 
 @pytest.fixture
@@ -475,3 +475,78 @@ def test_union_refuses_a_repair_solid_that_does_not_join_the_part(monkeypatch, t
     outputs.append(np.concatenate((part, other, floating)))  # two in, three out
     merged, err = tools._union_added_solid(np.concatenate((part, other)), floating)
     assert merged is None and 'did not connect' in err
+
+
+# ---------------------------------------------------------------- reorient (#1777)
+
+def _tris(session, rel):
+    from print_handy.core import mesh_repair
+    return np.asarray(mesh_repair.load_triangles(session.path(rel)), dtype=float).reshape(-1, 3)
+
+
+def _single_box(tmp_path, dims=(20, 10, 4)):
+    folder = tmp_path / 'job'
+    (folder / 'source').mkdir(parents=True)
+    support_clearance._write_binary_stl(folder / 'source' / 'plate.stl', box(5, 5, 0, 5 + dims[0], 5 + dims[1], dims[2]))
+    return folder
+
+
+def test_reorient_stands_a_flat_plate_on_its_edge_and_keeps_it_on_the_bed(tmp_path):
+    folder = _single_box(tmp_path)
+    session = print_repair.Session(folder)
+    reply = session.run('reorient', {'mesh': 'source/plate.stl', 'axis': 'x', 'degrees': 90})
+    assert reply['ok'], reply
+    result = reply['result']
+    assert result['new_mesh'] == 'source/plate-reoriented.stl'
+    assert result['volume_change_mm3'] == 0.0
+    assert result['size_before_mm'] == [20.0, 10.0, 4.0]
+    assert result['size_after_mm'] == [20.0, 4.0, 10.0]
+    assert result['rotation'] == [1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 1.0, 0.0]
+    points = _tris(session, result['new_mesh'])
+    lo, hi = points.min(axis=0), points.max(axis=0)
+    assert lo[2] == pytest.approx(0.0, abs=1e-4)
+    assert hi[2] == pytest.approx(10.0, abs=1e-4)
+    # The XY center stays where the original's was (15, 10).
+    assert (lo[0] + hi[0]) / 2 == pytest.approx(15.0, abs=1e-4)
+    assert (lo[1] + hi[1]) / 2 == pytest.approx(10.0, abs=1e-4)
+    # Still one closed body of the same volume.
+    assert session.run('watertight', {'mesh': result['new_mesh']})['result']['watertight'] is True
+    assert session.run('bodies', {'mesh': result['new_mesh']})['result']['count'] == 1
+
+
+def test_reorient_at_an_angle_tilts_the_model(tmp_path):
+    folder = _single_box(tmp_path)
+    session = print_repair.Session(folder)
+    reply = session.run('reorient', {'mesh': 'source/plate.stl', 'axis': 'y', 'degrees': 45})
+    assert reply['ok'], reply
+    height = reply['result']['size_after_mm'][2]
+    assert height == pytest.approx((20 + 4) / 2 ** 0.5, abs=1e-3)
+    assert _tris(session, reply['result']['new_mesh'])[:, 2].min() == pytest.approx(0.0, abs=1e-4)
+
+
+def test_reorient_never_writes_the_source(tmp_path):
+    folder = _single_box(tmp_path)
+    src = folder / 'source' / 'plate.stl'
+    before = src.read_bytes()
+    print_repair.Session(folder).run('reorient', {'mesh': 'source/plate.stl', 'axis': 'z', 'degrees': 90})
+    assert src.read_bytes() == before
+
+
+def test_a_full_turn_is_no_change_and_leaves_no_copy(tmp_path):
+    folder = _single_box(tmp_path)
+    reply = print_repair.Session(folder).run('reorient', {'mesh': 'source/plate.stl', 'axis': 'x',
+                                                          'degrees': 360})
+    assert reply['ok'] is False
+    assert 'did not change the mesh' in reply['error']
+    assert sorted(p.name for p in (folder / 'source').iterdir()) == ['plate.stl']
+
+
+@pytest.mark.parametrize('arguments,message', [
+    ({'axis': 'w', 'degrees': 90}, 'axis must be one of x, y, z'),
+    ({'axis': 'x', 'degrees': 400}, 'degrees must be at most 360'),
+    ({'axis': 'x'}, 'degrees'),
+])
+def test_reorient_refuses_bad_arguments(tmp_path, arguments, message):
+    folder = _single_box(tmp_path)
+    reply = print_repair.Session(folder).run('reorient', {'mesh': 'source/plate.stl', **arguments})
+    assert reply['ok'] is False and message in reply['error']

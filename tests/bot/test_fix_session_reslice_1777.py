@@ -331,3 +331,18 @@ def test_the_probe_slicer_turns_a_slicer_failure_into_a_readable_tool_error(tmp_
     assert str(caught.value).startswith('the slicer could not slice this file: orca exited 1 for')
     assert str(tmp_path) not in str(caught.value)
     assert not list((folder / 'source').glob('probe-*'))
+
+
+def test_a_reoriented_copy_is_checked_like_any_repair(tmp_path):
+    """reorient (#1777) goes through the same session, copy and check as the other repairs."""
+    _folder, _job, stl, session = _session(tmp_path)
+    original = stl.read_bytes()
+    session.skill_session.slicer = _Slicer({'part.stl': _probe([FLOAT], time_s=3600, grams=40),
+                                            'part-reoriented.stl': _probe(time_s=3000, grams=38)})
+    turn = {'name': 'reorient', 'arguments': {'mesh': 'source/part.stl', 'axis': 'y', 'degrees': 45}}
+    complete, _seen = _plan({'content': 'Tilting it 45 degrees.', 'tool_calls': [turn]})
+    out = fix_session.process_turn(session, 'try it tilted', ai_complete=complete)
+    assert out['reply'].startswith('Tilting it 45 degrees. The repaired file is '
+                                   'source/part-reoriented.stl. Check after the repair: passed.')
+    assert out['reply'].endswith('The slicer estimates 50 min and 38 g, was 1 h 0 min and 40 g.')
+    assert stl.read_bytes() == original
