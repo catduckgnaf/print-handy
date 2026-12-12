@@ -41,9 +41,9 @@ def test_settle_without_answer_reports_current_facts_and_changes_nothing(world, 
     sent = printer.sent()
     out = json.loads(_run(monkeypatch, capsys, "--settle", "plate2", "--json"))
     assert out["state"] == "start_uncertain" and out["printer_id"] == "u1-a"
-    assert out["print_now_output"] == "Check the printer."
+    assert out["print_now_output"] == "UNCERTAIN: print-now timed out. Check the printer."
     assert _plan() == before and claim.is_file() and printer.sent() == sent
-    assert "Reconcile with --settle <plate> --started" in _run(monkeypatch, capsys, "--recorded")
+    assert "Reconcile with --settle <plate> after checking the printer" in _run(monkeypatch, capsys, "--recorded")
     pending = _plan()
     part = next(row for row in pending["parts"] if row["id"] == "plate2")
     part[ASSIGNED]["state"] = "starting"
@@ -131,7 +131,7 @@ def test_settled_not_started_plate_can_be_reassigned(world, printer, down, monke
     assert code is None
     moved = _assigned()["plate3"]
     assert moved["state"] == "proposed" and moved["approval"] == "fresh_required"
-    assert moved["printer_id"] == "u1-a" and moved["reassigned_from"] == "u1-b"
+    assert moved["printer_id"] == "ad5x-a" and moved["reassigned_from"] == "u1-b"
     assert "artifact" not in moved and "start" not in moved
 
 
@@ -155,7 +155,8 @@ def test_two_answers_at_once_leave_one_outcome(world, printer, monkeypatch, caps
 def test_unknown_plan_plate_and_resolved_state_are_refused_by_name(world, printer, monkeypatch, capsys):
     _prepared(world, monkeypatch, capsys, "ad5x-a", "u1-a", "u1-b")
     with pytest.raises(SystemExit, match="no plan named missing-plan"):
-        _run(monkeypatch, capsys, "--settle", "plate2")
+        monkeypatch.setattr(sys, "argv", ["model_job", "distribution-plan", "missing-plan", "--settle", "plate2"])
+        jobs_cli.main()
     with pytest.raises(SystemExit, match="plate plate9 is not part of plan"):
         _run(monkeypatch, capsys, "--settle", "plate9")
     with pytest.raises(SystemExit, match="plate plate2 is prepared, not starting or start_uncertain"):
