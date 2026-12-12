@@ -124,7 +124,10 @@ def _complete(session, message, tools):
               + '\nReturn ONLY a JSON object with keys "content" (string) and '
                 '"tool_calls" (array of {"name": string, "arguments": object}). '
                 'Call only the listed tools. Do not claim changes unless a tool '
-                'succeeds. Never start a print.\n'
+                'succeeds. Never start a print. When you call only diagnosis tools, '
+                'Print Handy sends their results back and asks you again: use the '
+                'measured Z, areas and regions for any repair, and say in "content" '
+                'what the scans found.\n'
               + 'Allowed tools: ' + json.dumps(tools) + '\n'
               + 'Current mesh path: ' + json.dumps(relative))
     messages = [{'role': 'system', 'content': prompt}]
@@ -136,7 +139,19 @@ def _complete(session, message, tools):
     for item in past[-12:]:
         if item.get('role') in ('user', 'assistant'):
             messages.append({'role': item['role'], 'content': str(item.get('content') or '')[:3000]})
+        elif item.get('role') == 'tool':
+            # Scan results from an earlier turn, measured by Print Handy.
+            messages.append({'role': 'user', 'content': 'Earlier tool results from Print Handy: '
+                             + str(item.get('content') or '')[:3000]})
     messages.append({'role': 'user', 'content': message})
+    # This turn's earlier rounds: the plan the model returned, then what its
+    # diagnosis calls measured (#1777).
+    for plan, results in getattr(session, 'rounds', None) or []:
+        messages.append({'role': 'assistant', 'content': plan})
+        messages.append({'role': 'user', 'content': 'Tool results from Print Handy: ' + results
+                         + '\nPlan the next step from these results. Current mesh path: '
+                         + json.dumps(session.current_file.relative_to(
+                             session.skill_session.workspace).as_posix())})
     answer, _served_by = ai_routes.call('heavy', messages, max_tokens=900)
     return _parse_plan(answer)
 

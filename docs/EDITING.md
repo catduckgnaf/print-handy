@@ -267,6 +267,32 @@ Rules the repair keeps:
   and Bambu Studio write it) names a different printer is refused, never
   rewritten.
 
+## Working on a file with AI (`/fix`)
+
+A repair session is a conversation about one uploaded model. Start it with
+`/fix` and an STL or 3MF attached, with a repair request sent beside one
+model file ("fix this", "fix this file", "fix this model", "fix this so it
+prints without supports"), or with "Work on this with AI" after an
+uploaded model fails to slice. A question ("How do I fix this so it prints
+without supports?") and a request about the printer ("fix my printer") never
+start one. Without a model attached, "fix this" is the job repair above.
+
+- **Scoped to you and the thread.** The session copies the model into its
+  own folder and listens to the user who started it, in that thread,
+  without a mention. Other people's messages and other commands pass
+  through. It ends on `accept`, `cancel` or 30 minutes idle, and says so.
+- **Scans before repairs.** The heavy AI tier plans each step with the
+  print repair skill's tools. When a step only runs read-only scans (island
+  and overhang scans, bodies, watertight, underside profile, clearance),
+  Print Handy sends what they measured back to the model, which then plans
+  the repair from those numbers. A turn makes at most 4 model calls and
+  counts once against `edit_requests_per_hour`. A step with a repair, or
+  with nothing to run, ends the turn.
+- **Copies only.** Every repair writes a new file; the upload is never
+  changed. `accept` runs the repaired copy through the normal intake, with
+  every slice gate and the confirmation to print, before the job points at
+  it.
+
 ## Edit corpus tests
 
 The edit pipeline is covered by a dedicated 3-shard test suite in `tests/corpus/edit/` and weekly external corpus sweeps in `tests/corpus/run_external_edit_corpus.py`. See [Discord flow corpus in PROJECT-REFERENCE.md](PROJECT-REFERENCE.md#edit-corpus-journeys) for runner details and case authoring conventions.

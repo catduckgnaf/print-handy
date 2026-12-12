@@ -846,6 +846,12 @@ TOOLS: dict[str, Tool] = {tool.name: tool for tool in (
 )}
 
 
+# Read-only tools: they measure the model and never write a file. A fix
+# session sends their results back to the model so it can pick a repair from
+# what was found (#1777, #1778).
+DIAGNOSIS_TOOLS = frozenset(('island_scan', 'overhang_scan', 'bodies', 'watertight',
+                             'nonmanifold_edges', 'underside_profile', 'clearance_report'))
+
 # These repair implementations are still under construction. They may be called
 # explicitly (and safely return unavailable), but must not be advertised to
 # the model as executable geometry edits.

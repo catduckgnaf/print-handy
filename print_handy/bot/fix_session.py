@@ -40,6 +40,14 @@ BUSY_REPLY = ('A repair step is still running. Send your message again when it '
 
 DEFAULT_IDLE_TIMEOUT_S = 30 * 60
 
+# Model calls in one user turn. A round that only ran read-only diagnosis tools
+# sends their results back to the model for another round, so it can choose a
+# repair from what the scans found; a round with a repair, or with no tool
+# calls, ends the turn. The bound keeps a turn from looping on the endpoint.
+MAX_TOOL_ROUNDS = 4
+# Characters of tool results sent back to the model per round.
+MAX_RESULT_CHARS = 6000
+
 _SESSIONS: dict[tuple, 'FixSession'] = {}
 # One notice per expired session, taken by the next message from that user.
 _TIMEOUT_NOTICES: dict[tuple, str] = {}
@@ -59,6 +67,9 @@ class FixSession:
     cancelled: bool = False
     history: list[dict] = field(default_factory=list)
     skill_session: Any = None  # print_repair.Session once loaded
+    # This turn's earlier rounds: (the model's plan, the tool results sent back).
+    # Cleared at the start of every turn; read by the model call (#1777).
+    rounds: list[tuple[str, str]] = field(default_factory=list)
     # One turn or acceptance at a time: acceptance must not repoint the job while a
     # turn can still change current_file (#1778 review).
     lock: Any = field(default_factory=threading.Lock, repr=False, compare=False)
@@ -140,16 +151,37 @@ def offer_label(ai_ready: bool) -> str | None:
     return WORK_WITH_AI_LABEL if ai_ready else None
 
 
+# A repair request about the attached file in the owner's own words, beyond
+# the #978 phrases: "fix this file", "fix this model so it prints without
+# supports" (the 2026-11-21 messages that became plain print intakes). A
+# session starts on it only with a model file attached (handlers/fix.py).
+_FILE_FIX_RE = re.compile(
+    r"^\s*(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:fix|repair|mend)\s+"
+    r"(?:this|it|that|the|my)"
+    r"(?:\s+(?:file|model|mesh|part|stl|3mf|print))?"
+    r"(?:\s+(?:for\s+(?:me|my\s+printer)|up))?"
+    r"(?:\s+so(?:\s+that)?\s+\S.*?)?"
+    r"(?:\s+please)?\s*[.!?]*\s*$",
+    re.IGNORECASE | re.DOTALL)
+
+
 def is_fix_instruction(text: str) -> bool:
     """Whether ``text`` is a model repair request that may start a session.
 
-    Only the shared #978 repair reading counts, so the #985 guards hold: a
-    question about a defect ("How do I fix this layer shift?") and a request
-    about the printer itself ("fix this printer") are never repair requests.
+    The shared #978 repair reading counts, and so does a request about the
+    file itself ("fix this file", "fix this so it prints without supports").
+    The #985 guards hold for both: a question about a defect ("How do I fix
+    this layer shift?") and a request about the printer itself ("fix this
+    printer") are never repair requests.
     """
     from print_handy.core import ai_fix
     is_repair, _ = ai_fix.split_repair_request(text)
-    return bool(is_repair)
+    if is_repair:
+        return True
+    text = str(text or '').strip()
+    if ai_fix._QUESTION_RE.match(text) or ai_fix._PRINTER_OBJECT_RE.search(text):
+        return False
+    return bool(_FILE_FIX_RE.match(text))
 
 
 # Only an explicit "accept" ends the session with the fixed file. "yes" and
@@ -210,17 +242,46 @@ def _remember(session: FixSession, reply: str, *, accepted: bool = False,
     return {'reply': reply, 'accepted': accepted, 'cancelled': cancelled}
 
 
-def _run_tool_calls(session: FixSession, calls) -> tuple[str | None, list[str]]:
+def _diagnosis_tools() -> frozenset:
+    from print_handy.skills.print_repair.tools import DIAGNOSIS_TOOLS
+    return DIAGNOSIS_TOOLS
+
+
+def _only_diagnosis(calls) -> bool:
+    """True when every call names a read-only diagnosis tool."""
+    names = _diagnosis_tools()
+    return bool(calls) and all(isinstance(call, dict) and call.get('name') in names
+                               for call in calls)
+
+
+def _feedback_text(feedback: list[dict]) -> str:
+    """The round's tool results as JSON for the model, clipped to ``MAX_RESULT_CHARS``."""
+    text = json.dumps(feedback, default=str)
+    if len(text) > MAX_RESULT_CHARS:
+        text = text[:MAX_RESULT_CHARS] + ' ...(cut)'
+    return text
+
+
+def _run_tool_calls(session: FixSession, calls,
+                    feedback: list | None = None) -> tuple[str | None, list[str]]:
     """Execute tool calls. Returns the last new mesh (workspace-relative) and errors.
 
     ``current_file`` moves only to a workspace file whose bytes differ from
     the file the session is already holding. The original is never overwritten.
+    When ``feedback`` is a list, each call's outcome is appended to it for the
+    model's next round: a diagnosis result, a new file, or the error.
     """
     changed = None
     errors = []
+
+    def note(name, **entry):
+        if feedback is not None:
+            feedback.append({'tool': name, **entry})
+
     for call in calls:
         if not isinstance(call, dict) or not isinstance(call.get('name'), str) or not call['name']:
             errors.append('a tool call had no name')
+            note(None, ok=False, error='a tool call had no name')
             continue
         name = call['name']
         try:
@@ -228,12 +289,16 @@ def _run_tool_calls(session: FixSession, calls) -> tuple[str | None, list[str]]:
         except Exception:
             logger.exception('repair tool %s failed', name)
             errors.append(f'{safe_text(name, 60)} failed.')
+            note(name, ok=False, error='the tool failed')
             continue
         failure = _tool_failure(outcome)
         if failure:
             errors.append(failure)
+            note(name, ok=False, error=failure)
             continue
         result = outcome.get('result') if isinstance(outcome, dict) else None
+        if name in _diagnosis_tools():
+            note(name, ok=True, result=result)
         new_mesh = result.get('new_mesh') if isinstance(result, dict) else None
         if not new_mesh:
             continue
@@ -254,6 +319,7 @@ def _run_tool_calls(session: FixSession, calls) -> tuple[str | None, list[str]]:
             continue
         session.current_file = path
         changed = str(new_mesh).replace(chr(92), "/")
+        note(name, ok=True, new_mesh=changed)
     return changed, errors
 
 
@@ -355,7 +421,14 @@ def process_turn(session: FixSession, user_message: str, *, ai_complete,
     A tool result that is not ok is reported as a repair that did not change
     the file. A result that is ok and carries ``new_mesh`` becomes
     ``current_file`` (resolved inside the skill workspace) and is named in
-    the reply. If ``ai_complete`` raises, the reply says the repair step
+    the reply.
+
+    A turn may take up to ``MAX_TOOL_ROUNDS`` model calls. When every call of
+    a round names a read-only diagnosis tool, the plan and the tool results
+    are kept on ``session.rounds`` and the model is called again, so it plans
+    a repair from what the scans measured (#1777). A round with a repair, or
+    with no tool calls, ends the turn. The results are then kept in
+    ``session.history`` with the role ``tool`` for later turns. If ``ai_complete`` raises, the reply says the repair step
     failed and the original file is unchanged.
 
     Accept (``accept`` only) repoints the job only when ``current_file`` is a
@@ -400,17 +473,34 @@ def _process_turn_locked(session: FixSession, user_message: str, *, ai_complete,
         reply = 'Skill tools unavailable. Session can only accept or cancel.'
         return _remember(session, reply)
 
+    session.rounds = []
+    changed, errors, content = None, [], ''
     try:
         schemas = _tool_schemas(session)
-        completion = ai_complete(session, user_message, schemas)
-        content, calls = _completion(completion)
+        for _round in range(MAX_TOOL_ROUNDS):
+            completion = ai_complete(session, user_message, schemas)
+            content, calls = _completion(completion)
+            feedback: list[dict] = []
+            round_changed, errors = _run_tool_calls(session, calls, feedback)
+            changed = round_changed or changed
+            if not _only_diagnosis(calls):
+                break
+            # Only scans ran: the model reads what they found and plans again.
+            session.rounds.append((json.dumps({'content': content, 'tool_calls': calls},
+                                              default=str), _feedback_text(feedback)))
     except Exception:
         logger.exception('AI fix step failed')
+        session.rounds = []
         reply = 'The repair step failed and the original file is unchanged.'
         return _remember(session, reply)
+    # What the scans found stays in the conversation for later turns ("add the
+    # gusset under that shelf"). It is recorded after the user's message, so
+    # the model call above saw this turn's message last.
+    for _plan, results in session.rounds:
+        session.history.append({'role': 'tool', 'content': results, 'ts': time.time()})
+    session.rounds = []
 
     content = safe_text(content)
-    changed, errors = _run_tool_calls(session, calls)
     if errors and _same_path(session.current_file, session.original_file):
         reply = 'The repair did not change the file. ' + ' '.join(errors)
     elif errors and changed:
