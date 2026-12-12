@@ -354,7 +354,9 @@ def check_repair(session: FixSession) -> str:
     warning that the original did not already have. The original and the copy
     are both sliced with the printer's current profile, so the reply can also
     say what the repair did to the slicer's time and filament estimate. A
-    check that cannot run is a failure, never a pass.
+    check that cannot run is a failure, never a pass. When the original
+    cannot be sliced there is no baseline: every warning on the copy counts
+    as new, and a clean copy is reported as not compared, never as passed.
     """
     skill = session.skill_session
     copy = _relative(session, session.current_file)
@@ -382,6 +384,7 @@ def check_repair(session: FixSession) -> str:
         problems.append('the clearance check still flags an underside')
 
     estimate = None
+    no_baseline = None
     if getattr(skill, 'slicer', None) is None:
         sliced_note = 'It was not resliced here; normal intake slices it when you accept.'
     else:
@@ -391,6 +394,10 @@ def check_repair(session: FixSession) -> str:
             problems.append(f'the slicer could not slice the copy ({failure.rstrip(".")})')
         else:
             before, before_failure = result('slice_probe', _relative(session, session.original_file))
+            if before_failure:
+                # Nothing to compare against: the copy cannot pass, and every
+                # warning it has counts as new (#2106 review).
+                no_baseline = before_failure.rstrip('.')
             known = set((before or {}).get('warnings') or [])
             new = [w for w in after.get('warnings') or [] if w not in known]
             if new:
@@ -406,6 +413,10 @@ def check_repair(session: FixSession) -> str:
                 estimate = f'The slicer estimates {now}.'
     if problems:
         lead = 'Check after the repair: not passed, because ' + ', and '.join(problems) + '.'
+    elif no_baseline:
+        lead = ('Check after the repair: not compared. The copy is one watertight body, has no '
+                'risky clearance and slices with no warnings, but the original could not be '
+                f'sliced ({no_baseline}), so there is nothing to compare it with.')
     elif sliced_note:
         lead = ('Check after the repair: one watertight body and no risky clearance. '
                 + sliced_note)

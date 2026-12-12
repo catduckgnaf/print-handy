@@ -294,7 +294,9 @@ start one. Without a model attached, "fix this" is the job repair above.
   Both files are sliced with the current profile of the printer this chat
   routes to, so the reply also gives the slicer's time and filament for the
   copy and the original. The reply says "passed" or "not passed" and why.
-  A check that cannot run is "not passed". The scan tools include
+  A check that cannot run is "not passed". When the original itself
+  cannot be sliced, every warning on the copy counts as new, and a copy
+  that slices cleanly is "not compared", never "passed". The scan tools include
   `slice_probe`, the same slice, so the model can confirm a slicer warning
   before it repairs.
 - **Copies only.** Every repair writes a new file; the upload is never

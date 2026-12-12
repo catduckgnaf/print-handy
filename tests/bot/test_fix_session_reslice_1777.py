@@ -186,6 +186,31 @@ def test_a_copy_the_slicer_cannot_slice_fails_the_check(tmp_path):
             '(the slicer could not slice this file: empty layers).') in out['reply']
 
 
+def test_an_original_that_cannot_be_sliced_never_lets_the_copy_pass(tmp_path):
+    """No baseline: a clean copy is "not compared", never "passed" (#2106 review)."""
+    _folder, _job, _stl, session = _session(tmp_path)
+    session.skill_session.slicer = _Slicer({
+        'part.stl': tools.ToolError('the slicer could not slice this file: floating regions'),
+        'part-sunk.stl': _probe(time_s=3600, grams=40)})
+    complete, _seen = _plan({'content': '', 'tool_calls': [SINK]})
+    out = fix_session.process_turn(session, 'sink it', ai_complete=complete)
+    assert ('Check after the repair: not compared. The copy is one watertight body, has no risky '
+            'clearance and slices with no warnings, but the original could not be sliced (the '
+            'slicer could not slice this file: floating regions), so there is nothing to compare '
+            'it with. The slicer estimates 1 h 0 min and 40 g.') in out['reply']
+    assert 'passed' not in out['reply']
+
+
+def test_without_a_baseline_every_warning_on_the_copy_fails_the_check(tmp_path):
+    _folder, _job, _stl, session = _session(tmp_path)
+    session.skill_session.slicer = _Slicer({
+        'part.stl': tools.ToolError('the slicer could not slice this file'),
+        'part-sunk.stl': _probe([FLOAT])})
+    complete, _seen = _plan({'content': '', 'tool_calls': [SINK]})
+    out = fix_session.process_turn(session, 'sink it', ai_complete=complete)
+    assert f'not passed, because the slicer has a new warning: {FLOAT}' in out['reply']
+
+
 def test_a_copy_with_two_bodies_fails_the_check(tmp_path, monkeypatch):
     _folder, _job, _stl, session = _session(tmp_path)
     real = session.skill_session.run
