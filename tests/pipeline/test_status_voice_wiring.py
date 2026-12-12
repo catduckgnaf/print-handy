@@ -243,3 +243,31 @@ def test_start_notes_carry_one_print_start_quip(tmp_path, monkeypatch, fast_star
         assert adapter.sent == [UPLOADED, ACCEPTED]
     assert [stage for stage, _kwargs in calls] == ['print_start']
     assert [kwargs['event_key'] for _stage, kwargs in calls] == [f'{tmp_path.name}:print_start']
+
+
+def test_foreground_slice_after_a_voiced_background_wait_does_not_repeat_the_slice_quip(env, monkeypatch):
+    """#2038: the wait and the fallback slice share one key, so only the wait carries the quip.
+
+    When the background slice ends with nothing usable for the chosen
+    binding, the intake slices again in the foreground. Both progress
+    prompts are keyed ``<intake>:slice``, and the status voice replays the
+    stored line for a key it has seen, so the second prompt repeated the
+    first one's joke. The fallback keeps its facts and its Stop instruction.
+    """
+    seed(monkeypatch)
+    texts, _ = record_progress(monkeypatch)
+    real_wait = prepared_intake._await_background_slice
+    waits = []
+
+    async def nothing_usable(runner, binding):
+        await real_wait(runner, binding)
+        waits.append(binding)
+        return None  # e.g. the background slice ran for a different binding
+
+    setattr_bound(monkeypatch, prepared_intake, '_await_background_slice', nothing_usable)
+    run_flow(env, [2, 0, 0], mid='background-fallback-quip')
+    assert len(waits) == 1
+    wait = 'Waiting for the background slice to finish. [slice quip] Press Stop to cancel.'
+    assert wait in texts
+    assert 'Slicing. Press Stop to cancel.' in texts  # the fallback still posts, plain
+    assert [text for text in texts if text and '[slice quip]' in text] == [wait]

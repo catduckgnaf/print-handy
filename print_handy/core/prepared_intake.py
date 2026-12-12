@@ -5257,6 +5257,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                                                {'copies': chosen_quantity} if chosen_quantity and chosen_quantity > 1 else {})),
                                            allow_stop=True)
             else:
+                slice_voiced = False
                 if early.running():
                     # Still slicing: the wait goes through the same progress/Stop
                     # flow as a foreground slice (P2-58). A bare take() here gave
@@ -5267,19 +5268,27 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                                                    'slice', source, iid),
                                            _await_background_slice(early, binding),
                                            allow_stop=True)
+                    slice_voiced = True
                 else:
                     out = await early.take(binding)  # finished while the question was up
                 if out is None and early.error is not None:
                     raise early.error
                 if out is None:
+                    # #2038: the wait above already carried this intake's slice
+                    # quip under the same key, and the status voice replays a
+                    # seen key's line, so the fallback slice posts its facts
+                    # plain (the #2032 rule for slice retries).
+                    slicing = "Slicing. Press Stop to cancel."
+                    if not slice_voiced:
+                        slicing = _voiced(slicing, 'slice', source, iid)
                     if chosen_quantity and chosen_quantity > 1:
                         out = await _with_stop(adapter, source, key, metadata,
-                                               _voiced("Slicing. Press Stop to cancel.", 'slice', source, iid),
+                                               slicing,
                                                _heavy(jobs_slice.slice_job, str(jp), copies=chosen_quantity, recipe_sha256=recipe_sha),
                                                allow_stop=True)  # nothing uploaded yet, so Stop is safe
                     else:
                         out = await _with_stop(adapter, source, key, metadata,
-                                               _voiced("Slicing. Press Stop to cancel.", 'slice', source, iid),
+                                               slicing,
                                                _heavy(jobs_slice.slice_job, str(jp), recipe_sha256=recipe_sha),
                                                allow_stop=True)
         except mj.FilamentWarningPending as pending:

@@ -36,7 +36,7 @@ which is sent only when there is a quip to send.
 | `rotation` | wired | `prepared_intake._prepare_link`: "Reoriented: laid the largest face flat. ..." |
 | `split` | wired | `prepared_intake.FitStatus.run`, phase "trying a split onto separate plates at 100%" (both split checks) |
 | `supports` | wired | `prepared_intake._prepare_link`: "Slicing with supports." and "Re-slicing with supports." |
-| `slice` | wired | `prepared_intake._prepare_link`: "Slicing." and "Waiting for the background slice to finish." (never the slice retry, the re-slice after accepting filament warnings, or an AI fix) |
+| `slice` | wired | `prepared_intake._prepare_link`: "Slicing." and "Waiting for the background slice to finish." (never the slice retry, the foreground slice that follows a background wait, the re-slice after accepting filament warnings, or an AI fix) |
 | `gcode_validation` | unwired | the G-code checks run inside print-now and only speak when they refuse |
 | `approval` | unwired | the lines sent before the start question are slicer findings, refused-plate notices and the estimate with thermal facts, which the operator reads to decide; nothing informational follows the answer except the Stop prompt |
 | `upload` | unwired | the upload posts nothing while it runs; the "Uploaded to the printer" note is sent after it is over, while the start is sent, so it carries a `print_start` line |
