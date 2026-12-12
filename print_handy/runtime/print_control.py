@@ -1113,8 +1113,14 @@ def project_plate_list_text(info: dict[str, Any]) -> str:
         state = ("printed" if plate["completed_quantity"] >= plate["quantity"]
                  else "not finished")
         ref = plate["ref"]
-        pick = f"/print-again {ref}" if ref else "its print number from /print-again list"
-        lines.append(f"{ref or plate['suffix']}: {print_name.chat_safe(plate['label'])} — {state}. Reprint it with {pick}.")
+        # The ref is normally built as <number><A-Z suffix>, but this function
+        # takes a plain dict, so never trust it: only a well-formed alias goes
+        # into the command hint, and whatever is displayed is escaped and
+        # flattened so it cannot mention anyone or inject extra lines.
+        safe_ref = ref if isinstance(ref, str) and re.fullmatch(r"\d+[A-Z]+", ref) else None
+        pick = f"/print-again {safe_ref}" if safe_ref else "its print number from /print-again list"
+        shown_ref = print_name.chat_safe(" ".join(str(ref or plate["suffix"]).split()))
+        lines.append(f"{shown_ref}: {print_name.chat_safe(plate['label'])} — {state}. Reprint it with {pick}.")
     lines.append("Nothing started.")
     return "\n".join(lines)
 

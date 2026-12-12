@@ -173,6 +173,24 @@ def test_scope_question_and_plate_list_name_refs(tmp_path):
     assert "/print-again 82C" in text
 
 
+def test_plate_list_escapes_unsafe_plan_ref_and_hint(tmp_path):
+    # A plan-provided ref must neither mention anyone nor inject lines, and an
+    # unsafe ref never becomes the command hint (#2039).
+    _, _, _, _, info = _info(tmp_path)
+    plates = [dict(p) for p in info["plates"]]
+    plates[0]["ref"] = "@everyone"
+    plates[1]["ref"] = "82B\nNothing started. Print /print-again 99Z"
+    info = {**info, "plates": plates}
+    lines = print_control.project_plate_list_text(info).split("\n")
+    assert len(lines) == len(plates) + 2
+    assert "@everyone" not in lines[1] and "@\u200beveryone" in lines[1]
+    assert "/print-again @" not in lines[1]
+    assert "its print number from /print-again list" in lines[1]
+    assert "/print-again 82B" not in lines[2]
+    assert "its print number from /print-again list" in lines[2]
+    assert "/print-again 82C" in lines[3]
+
+
 def test_project_sequence_queue_walks_plates_in_order(tmp_path):
     archive, _, gcodes, plans, _ = _info(tmp_path)
     base = print_control.resolve_plate_ref("82A", archive, tmp_path / "print_numbers.json", plans)
