@@ -21,7 +21,7 @@ import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
-from .common import _adapter_for, _is_print_discord_event, _confirm
+from .common import _adapter_for, _is_print_discord_event, _confirm, _pkw, _routed_printer_id
 from .. import fix_session
 from ... import ai_routes, settings
 
@@ -110,6 +110,47 @@ def _new_session(event):
     except BaseException:
         shutil.rmtree(workspace, ignore_errors=True)
         raise
+
+
+def _probe_slicer(printer_id):
+    """``slicer(path)`` for the session's ``slice_probe``: one slice with the printer's current profile.
+
+    It slices into a scratch folder inside the session workspace and removes
+    it again; only the warnings, time and grams are kept (#1777). The
+    printer is the one this chat routes to, the same one ``accept`` hands
+    the repaired copy to.
+    """
+    def slicer(path):
+        from print_handy.core import cost_parse, printer_state
+        from print_handy.core.orca_adapter import slice_model
+        from print_handy.jobs.store import _job_adapter
+        from print_handy.skills.print_repair.tools import ToolError, probe_result
+        from print_handy.webui.convert import public_detail
+        path = Path(path)
+        folder = Path(tempfile.mkdtemp(prefix='probe-', dir=path.parent))
+        try:
+            state = printer_state.load(**_pkw(printer_id))
+            adapter = _job_adapter({'printer_id': printer_id} if printer_id else {})
+            output, meta, _configs = slice_model(path, folder / 'sliced', state, adapter=adapter)
+            usage = cost_parse.usage_from_file(output) if output else None
+            return probe_result(meta, usage)
+        except ToolError:
+            raise
+        except Exception as exc:
+            logger.info('slice probe failed for a repair session: %r', exc)
+            detail = public_detail(exc)
+            raise ToolError('the slicer could not slice this file'
+                            + (f': {detail}' if detail else '')) from None
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+    return slicer
+
+
+def _attach_slicer(session, source, gateway):
+    """Let the session's repair tools slice, on the printer this chat routes to."""
+    skill = getattr(session, 'skill_session', None)
+    if skill is not None and getattr(skill, 'slicer', None) is None:
+        skill.slicer = _probe_slicer(_routed_printer_id(source, gateway))
 
 
 def _complete(session, message, tools):
@@ -253,6 +294,7 @@ async def offer_failed_intake(event, gateway, adapter):
         await _send(adapter, source, 'The original upload is no longer available. '
                     'Reattach the STL or 3MF with /fix to start a repair. Nothing changed.')
         return {'action': 'skip', 'reason': 'repair original unavailable'}
+    _attach_slicer(session, source, gateway)
     await _send(adapter, source, fix_session.SESSION_START
                 + ' Describe what needs fixing; accept or cancel when ready.')
     return {'action': 'skip', 'reason': 'repair session started after slice refusal'}
@@ -346,6 +388,7 @@ async def _maybe_start(event, gateway, source, text):
         await _send(adapter, source, 'Attach one STL or 3MF file with /fix to start '
                     'a private repair session.')
         return {'action': 'skip', 'reason': 'repair needs a model'}
+    _attach_slicer(session, source, gateway)
     await _send(adapter, source, fix_session.SESSION_START
                 + ' Describe the repair, then type accept or cancel.')
     # The request that started the session ("fix this", "/fix sink it 1 mm")

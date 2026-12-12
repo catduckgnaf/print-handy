@@ -14,6 +14,8 @@ from tests.core.test_layer_scan import box
 
 DIAGNOSIS = {'island_scan', 'overhang_scan', 'bodies', 'watertight', 'nonmanifold_edges',
              'underside_profile', 'clearance_report'}
+# Slices through the slicer the caller gives the session; tested on its own below.
+PROBE = {'slice_probe'}
 REPAIR = {'trim_below_plane', 'gusset_45', 'fill_under_lip', 'straight_base',
           'extend_underside', 'sink', 'repair_mesh'}
 
@@ -59,9 +61,9 @@ def test_schemas_are_openai_function_tools():
     schemas = tools.openai_tools()
     assert print_repair.load().tools == schemas
     names = [s['function']['name'] for s in schemas]
-    assert set(names) == DIAGNOSIS | (REPAIR - tools.UNAVAILABLE_REPAIRS)
+    assert set(names) == DIAGNOSIS | PROBE | (REPAIR - tools.UNAVAILABLE_REPAIRS)
     assert len(names) == len(set(names))
-    assert set(tools.TOOLS) == DIAGNOSIS | REPAIR
+    assert set(tools.TOOLS) == DIAGNOSIS | PROBE | REPAIR
     assert tools.UNAVAILABLE_REPAIRS.isdisjoint(names)
     for schema in schemas:
         assert schema['type'] == 'function'

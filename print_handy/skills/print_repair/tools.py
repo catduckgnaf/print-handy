@@ -9,8 +9,10 @@ before any work. Every mesh is loaded and welded once per session.
 
 Diagnosis tools are read-only. A repair tool writes a new mesh only when the
 geometry actually changes, and reports that volume change. A repair that
-cannot be done returns an error and does not leave a copy behind. The
-verification loop re-slices after a repair.
+cannot be done returns an error and does not leave a copy behind.
+``slice_probe`` slices a file with the printer's current profile through the
+slicer the caller gives the session; the fix session runs it on the original
+and on each repaired copy to check the repair (#1777).
 """
 from __future__ import annotations
 
@@ -131,6 +133,48 @@ def _clearance_report(session, mesh, first_layer_mm=None):
     out.update(_clip(findings, 'findings'))
     out.update(_clip(regions, 'regions'))
     return out
+
+
+def probe_result(meta, usage) -> dict:
+    """What ``slice_probe`` reports from one slice: the slicer's warnings, time and grams.
+
+    ``meta`` is the provenance ``orca_adapter.slice_model`` returns and
+    ``usage`` the ``cost_parse.ParsedUsage`` of its output. Warnings are the
+    slicer's own texts (support and other notices from result.json) and the
+    post-slice guard's, each once, in that order.
+    """
+    meta = meta if isinstance(meta, dict) else {}
+    parsed = meta.get('slice_warnings') if isinstance(meta.get('slice_warnings'), dict) else {}
+    guard = meta.get('slice_guard') if isinstance(meta.get('slice_guard'), dict) else {}
+    warnings = []
+    for text in (list(parsed.get('support_texts') or []) + list(parsed.get('info') or [])
+                 + list(guard.get('warnings') or [])):
+        text = str(text).strip()
+        if text and text not in warnings:
+            warnings.append(text)
+    time_s = getattr(usage, 'time_seconds', None)
+    grams = getattr(usage, 'total_grams', None)
+    out = {'sliced': True,
+           'support_needed': bool(parsed.get('support_needed')),
+           'supports_on': bool(meta.get('supports_on')),
+           'time_s': None if time_s is None else round(float(time_s)),
+           'grams': None if grams is None else round(float(grams), 1)}
+    out.update(_clip(warnings, 'warnings'))
+    return out
+
+
+def _slice_probe(session, mesh):
+    path = session.path(mesh)
+    if session.slicer is None:
+        raise ToolError('slicing is not available in this session')
+    stat = path.stat()
+    key = (str(path), stat.st_size, stat.st_mtime_ns)
+    if key not in session._probes:
+        result = session.slicer(path)
+        if not isinstance(result, dict):
+            raise ToolError('the slicer returned no result')
+        session._probes[key] = result
+    return dict(session._probes[key])
 
 
 # ---------------------------------------------------------------- repair tools
@@ -798,6 +842,11 @@ TOOLS: dict[str, Tool] = {tool.name: tool for tool in (
          'Print Handy\'s support clearance check: undersides too close to the plate or a part '
          'below for slicer supports to fit, below-bed geometry, ineffective modeled supports.',
          _params({'mesh': _MESH, 'first_layer_mm': _FIRST}), _clearance_report),
+    Tool('slice_probe',
+         'Slice the model with the printer\'s current profile and report the slicer\'s warnings '
+         '(floating regions, missing support), the estimated print time in seconds and the '
+         'filament in grams. Slow: use it to confirm a problem or compare a repaired copy.',
+         _params({'mesh': _MESH}), _slice_probe),
     # Repair tools
     Tool('trim_below_plane',
          'Remove geometry sagging below a face plane in the given region. Writes a new copy '
@@ -850,7 +899,8 @@ TOOLS: dict[str, Tool] = {tool.name: tool for tool in (
 # session sends their results back to the model so it can pick a repair from
 # what was found (#1777, #1778).
 DIAGNOSIS_TOOLS = frozenset(('island_scan', 'overhang_scan', 'bodies', 'watertight',
-                             'nonmanifold_edges', 'underside_profile', 'clearance_report'))
+                             'nonmanifold_edges', 'underside_profile', 'clearance_report',
+                             'slice_probe'))
 
 # These repair implementations are still under construction. They may be called
 # explicitly (and safely return unavailable), but must not be advertised to
@@ -911,11 +961,16 @@ def _arguments(tool, arguments):
 class Session:
     """One repair conversation's tool runner over one workspace (the job folder)."""
 
-    def __init__(self, workspace):
+    def __init__(self, workspace, slicer=None):
         self.workspace = Path(workspace).resolve()
         if not self.workspace.is_dir():
             raise ToolError('the workspace folder does not exist')
         self._meshes: dict[Any, layer_scan.Mesh] = {}
+        # ``slicer(path) -> probe_result(...)`` for ``slice_probe``; it raises
+        # ToolError with a sentence the model and the user can read. None
+        # means the session cannot slice. Results are kept per file version.
+        self.slicer = slicer
+        self._probes: dict[Any, dict] = {}
 
     def path(self, relative) -> Path:
         """A model file inside the workspace, or ToolError."""

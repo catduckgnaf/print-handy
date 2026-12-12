@@ -14,8 +14,12 @@ from tests.core.test_layer_scan import box
 
 
 @pytest.fixture(autouse=True)
-def _clear_sessions():
+def _clear_sessions(monkeypatch):
+    from print_handy.bot.handlers import fix as handler
     from print_handy.core import ai_fix
+    # Chat-started sessions get no real slicer here: a unit test never runs
+    # Orca (the reslice check has its own tests with a fake slicer).
+    monkeypatch.setattr(handler, '_attach_slicer', lambda *_a: None)
     fix_session._SESSIONS.clear()
     if hasattr(fix_session, '_TIMEOUT_NOTICES'):
         fix_session._TIMEOUT_NOTICES.clear()

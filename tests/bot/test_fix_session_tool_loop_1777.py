@@ -50,7 +50,8 @@ def test_scan_results_go_back_to_the_model_before_it_repairs(tmp_path):
     measured = json.loads(results)
     assert measured[0]['tool'] == 'bodies' and measured[0]['ok'] is True
     assert 'result' in measured[0]
-    assert out['reply'] == 'One solid, so sinking it 1 mm. The repaired file is source/part-sunk.stl.'
+    assert out['reply'].startswith('One solid, so sinking it 1 mm. '
+                                    'The repaired file is source/part-sunk.stl. Check after the repair:')
     assert stl.read_bytes() == original
     # The measurements stay for the next turn; this turn's rounds are cleared.
     assert [item['role'] for item in session.history] == ['user', 'tool', 'assistant']
@@ -88,7 +89,7 @@ def test_a_bad_scan_call_goes_back_to_the_model_and_is_not_reported_once_correct
                           'error': sent_back[0]['error']}]
     assert 'must be a number' in sent_back[0]['error']
     assert 'must be a number' not in out['reply']
-    assert out['reply'].endswith('The repaired file is source/part-sunk.stl.')
+    assert 'The repaired file is source/part-sunk.stl.' in out['reply']
 
 
 def test_a_model_failure_in_a_later_round_leaves_the_original(tmp_path):

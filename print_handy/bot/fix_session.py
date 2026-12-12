@@ -11,7 +11,9 @@ work normally.
 
 Each turn is tool-driven and verified: the AI proposes steps from the closed
 vocabulary plus the geometry tools from #1777; Print Handy runs them
-deterministically, re-slices with the job's profile, and reports the result.
+deterministically, checks each repaired copy (one watertight body, no risky
+clearance, and no new slicer warnings when sliced with the printer's current
+profile), and reports the result with the slicer's time and filament estimate.
 Accepting the fixed file repoints the job at the copy and re-enters normal
 intake with every gate and confirm-before-print. The original file is never
 overwritten.
@@ -323,6 +325,97 @@ def _run_tool_calls(session: FixSession, calls,
     return changed, errors
 
 
+def _duration(seconds) -> str:
+    """'2 h 10 min' or '45 min' for a slicer estimate in seconds."""
+    minutes = max(0, int(round(float(seconds) / 60.0)))
+    hours, minutes = divmod(minutes, 60)
+    return f'{hours} h {minutes} min' if hours else f'{minutes} min'
+
+
+def _estimate(probe) -> str | None:
+    """'2 h 10 min and 48 g' from a slice_probe result, or None without either number."""
+    parts = []
+    if probe.get('time_s') is not None:
+        parts.append(_duration(probe['time_s']))
+    if probe.get('grams') is not None:
+        parts.append(f"{float(probe['grams']):.0f} g")
+    return ' and '.join(parts) or None
+
+
+def _relative(session: FixSession, path: Path) -> str:
+    return Path(path).resolve().relative_to(session.skill_session.workspace).as_posix()
+
+
+def check_repair(session: FixSession) -> str:
+    """Check the session's current copy after a repair, in code (#1777, #1778).
+
+    The copy passes when it is one watertight body, the clearance check finds
+    no risky underside and, when the session can slice, the slicer has no
+    warning that the original did not already have. The original and the copy
+    are both sliced with the printer's current profile, so the reply can also
+    say what the repair did to the slicer's time and filament estimate. A
+    check that cannot run is a failure, never a pass.
+    """
+    skill = session.skill_session
+    copy = _relative(session, session.current_file)
+    problems: list[str] = []
+
+    def result(name, mesh):
+        outcome = skill.run(name, {'mesh': mesh})
+        failure = _tool_failure(outcome)
+        return (None, failure) if failure else (outcome.get('result') or {}, None)
+
+    bodies, failure = result('bodies', copy)
+    if failure:
+        problems.append('the body count could not be measured')
+    elif bodies.get('count') != 1:
+        problems.append(f"the copy has {bodies.get('count')} separate bodies")
+    tight, failure = result('watertight', copy)
+    if failure:
+        problems.append('the watertight check could not run')
+    elif not tight.get('watertight'):
+        problems.append('the copy is not watertight')
+    clearance, failure = result('clearance_report', copy)
+    if failure:
+        problems.append('the clearance check could not run')
+    elif clearance.get('risky'):
+        problems.append('the clearance check still flags an underside')
+
+    estimate = None
+    if getattr(skill, 'slicer', None) is None:
+        sliced_note = 'It was not resliced here; normal intake slices it when you accept.'
+    else:
+        sliced_note = ''
+        after, failure = result('slice_probe', copy)
+        if failure:
+            problems.append(f'the slicer could not slice the copy ({failure.rstrip(".")})')
+        else:
+            before, before_failure = result('slice_probe', _relative(session, session.original_file))
+            known = set((before or {}).get('warnings') or [])
+            new = [w for w in after.get('warnings') or [] if w not in known]
+            if new:
+                shown = '; '.join(safe_text(w, 200).rstrip('.') for w in new[:2])
+                more = f' and {len(new) - 2} more' if len(new) > 2 else ''
+                label = 'a new warning' if len(new) == 1 else 'new warnings'
+                problems.append(f'the slicer has {label}: {shown}{more}')
+            now = _estimate(after)
+            was = None if before_failure else _estimate(before)
+            if now and was and now != was:
+                estimate = f'The slicer estimates {now}, was {was}.'
+            elif now:
+                estimate = f'The slicer estimates {now}.'
+    if problems:
+        lead = 'Check after the repair: not passed, because ' + ', and '.join(problems) + '.'
+    elif sliced_note:
+        lead = ('Check after the repair: one watertight body and no risky clearance. '
+                + sliced_note)
+        sliced_note = ''
+    else:
+        lead = ('Check after the repair: passed. One watertight body, no new slicer warnings '
+                'and no risky clearance.')
+    return ' '.join(part for part in (lead, estimate, sliced_note) if part)
+
+
 def _atomic_json(path: Path, job: dict) -> None:
     """Write JSON via a temp file in the same directory, then ``os.replace``."""
     payload = json.dumps(job, indent=2) + '\n'
@@ -501,6 +594,13 @@ def _process_turn_locked(session: FixSession, user_message: str, *, ai_complete,
     session.rounds = []
 
     content = safe_text(content)
+    check = ''
+    if changed:
+        try:
+            check = check_repair(session)
+        except Exception:
+            logger.exception('the check after a repair failed')
+            check = 'Check after the repair: not passed, because the check could not run.'
     if errors and _same_path(session.current_file, session.original_file):
         reply = 'The repair did not change the file. ' + ' '.join(errors)
     elif errors and changed:
@@ -512,4 +612,6 @@ def _process_turn_locked(session: FixSession, user_message: str, *, ai_complete,
         reply = f'{content.strip()} The original file is unchanged.'
     else:
         reply = 'No repair was applied. The original file is unchanged.'
+    if check:
+        reply = f'{reply} {check}'
     return _remember(session, reply)

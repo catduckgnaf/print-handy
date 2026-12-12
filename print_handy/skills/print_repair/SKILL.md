@@ -21,9 +21,12 @@ whether it can print without them.
    fill or supports, and the owner chooses.
 5. Propose the smallest change that removes the problem, and say what it
    costs: volume added or removed, and where.
-6. A repair is reported as fixed only when Print Handy's verification
-   passes: re-sliced with the job's exact profile, one watertight body, no
-   new slicer warnings and no risky clearance findings.
+6. A repair is reported as fixed only when Print Handy's check after the
+   repair passes: one watertight body, no risky clearance findings and,
+   resliced with the printer's current profile, no slicer warning the
+   original did not have. Print Handy runs that check itself after every
+   repair and adds it to the reply; `slice_probe` gives you the same slice
+   (warnings, time and grams) when you need it to confirm a problem.
 
 ## Rules
 

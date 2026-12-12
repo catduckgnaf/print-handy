@@ -288,6 +288,15 @@ start one. Without a model attached, "fix this" is the job repair above.
   the repair from those numbers. A turn makes at most 4 model calls and
   counts once against `edit_requests_per_hour`. A step with a repair, or
   with nothing to run, ends the turn.
+- **Checked after every repair.** When a step writes a changed copy, Print
+  Handy checks it in code before the reply: one watertight body, no risky
+  clearance finding, and no slicer warning that the original did not have.
+  Both files are sliced with the current profile of the printer this chat
+  routes to, so the reply also gives the slicer's time and filament for the
+  copy and the original. The reply says "passed" or "not passed" and why.
+  A check that cannot run is "not passed". The scan tools include
+  `slice_probe`, the same slice, so the model can confirm a slicer warning
+  before it repairs.
 - **Copies only.** Every repair writes a new file; the upload is never
   changed. `accept` runs the repaired copy through the normal intake, with
   every slice gate and the confirmation to print, before the job points at
