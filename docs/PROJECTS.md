@@ -222,6 +222,19 @@ print needs `--prepare` and a new confirmation before it can start again.
 A finished plate credits only its own plate on the plan, even when every
 split plate's G-code is named `plate_1.gcode`.
 
+If the process crashes during a start or `print-now` returns an uncertain
+outcome, check the destination printer before deciding. Show the recorded
+printer and output with `model_job distribution-plan <plan id> --settle
+<plate>`. If you saw the print reach the printer, record
+`model_job distribution-plan <plan id> --settle <plate> --started`; the plate remains started and its claim is kept.
+If you verified it never started, record
+`model_job distribution-plan <plan id> --settle <plate> --not-started`;
+that one plate returns to prepared with approval pending, and its start claim
+is released. A new start needs a fresh bed-clear confirmation; it may instead
+be moved with `--reassign`. These commands record only the operator's answer
+and never contact a printer. A late answer after a print record, or a second
+answer, is refused.
+
 When a printer goes offline or a plate's print fails,
 `model_job distribution-plan <plan id> --reassign <plate>` moves that one
 plate to another printer that can take it now. Its earlier preparation and

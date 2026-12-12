@@ -187,6 +187,10 @@ def _main():
     dp_mode.add_argument("--prepare",action="store_true",help="check each plate of the recorded proposal against its printer and slice it with that printer's profile, disk only; never uploads, starts or approves")
     dp_mode.add_argument("--start",metavar="PLATE_ID",help="approve and start one prepared plate on its own printer; needs --bed-clear-sha256 for that plate's prepared G-code")
     dp_mode.add_argument("--reassign",metavar="PLATE_ID",help="move one plate of the recorded proposal to another printer that can take it now; it needs --prepare and a fresh bed-clear confirmation, and nothing is sliced, uploaded or started")
+    dp_mode.add_argument("--settle", metavar="PLATE_ID", help="show and, with an answer, settle an uncertain distributed start; never contacts a printer")
+    dp_answer=dp.add_mutually_exclusive_group()
+    dp_answer.add_argument("--started", action="store_true", help="with --settle: record that the operator saw the plate reach the printer")
+    dp_answer.add_argument("--not-started", action="store_true", help="with --settle: record that the operator saw the printer never start the plate; release only its start claim")
     dp.add_argument("--bed-clear-sha256",help="with --start: the operator's bed-clear confirmation, the SHA256 of the plate's prepared G-code")
     dp.add_argument("--json",dest="as_json",action="store_true",help="print the proposal as JSON")
     r=sub.add_parser("record-start",help="after a confirmed print start: write the JSON print record"); r.add_argument("gcode"); r.add_argument("--moonraker-name"); r.add_argument("--started-at",help="ISO UTC, default now")
@@ -260,6 +264,19 @@ def _main():
         print(json.dumps(plate_manifest(a.source_3mf),indent=2)); return
     if a.cmd=="distribution-plan":
         from ..runtime import plan_distribution
+        if a.started or a.not_started:
+            if not a.settle:
+                raise SystemExit("REFUSED: --started and --not-started require --settle. Nothing changed.")
+        if a.settle:
+            if a.bed_clear_sha256:
+                raise SystemExit("REFUSED: --bed-clear-sha256 only goes with --start. Nothing changed.")
+            from ..runtime import distribution_settle
+            answer = "started" if a.started else "not-started" if a.not_started else None
+            try:
+                print(distribution_settle.command(a.plan_id, a.settle, answer, as_json=a.as_json))
+            except plan_distribution.DistributionError as exc:
+                raise SystemExit(f"REFUSED: {exc}. Nothing was started or uploaded.")
+            return
         if a.bed_clear_sha256 and not a.start:
             raise SystemExit("REFUSED: --bed-clear-sha256 only goes with --start. Nothing recorded, uploaded or started.")
         if a.reassign:

@@ -633,36 +633,38 @@ def claim_path(target: Mapping[str, Any], claims_dir: Path | None = None) -> Pat
 
 def _take_claim(path: Path, target: Mapping[str, Any]) -> str | None:
     """Atomically create the claim. Returns an error string if it already exists."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-    except FileExistsError:
+    with state_file.locked(path, raise_on_timeout=True):
+        path.parent.mkdir(parents=True, exist_ok=True)
         try:
-            when = json.loads(path.read_text(encoding="utf-8")).get("claimed_at", "earlier")
-        except (OSError, json.JSONDecodeError):
-            when = "earlier"
-        return (f"REFUSED: this exact plate (copy {target['copy']}) was already started from a button at {when}. "
-                f"Nothing uploaded or started. If that start really failed, check the printer, then delete {path} to allow one new try.")
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        json.dump({"claimed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "outcome": "pending",
-                   **{k: target[k] for k in ("plan_id", "part_id", "copy", "gcode", "gcode_sha256")}}, handle)
-        handle.flush()
-        os.fsync(handle.fileno())
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        except FileExistsError:
+            try:
+                when = json.loads(path.read_text(encoding="utf-8")).get("claimed_at", "earlier")
+            except (OSError, json.JSONDecodeError):
+                when = "earlier"
+            return (f"REFUSED: this exact plate (copy {target['copy']}) was already started from a button at {when}. "
+                    f"Nothing uploaded or started. If that start really failed, check the printer, then delete {path} to allow one new try.")
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump({"claimed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "outcome": "pending",
+                       **{k: target[k] for k in ("plan_id", "part_id", "copy", "gcode", "gcode_sha256")}}, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
     return None
 
 
 def _settle_claim(path: Path, outcome: str, release: bool) -> None:
-    if release:
-        path.unlink(missing_ok=True)
-        return
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        data = {}
-    data["outcome"] = outcome
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data), encoding="utf-8")
-    os.replace(tmp, path)
+    with state_file.locked(path, raise_on_timeout=True):
+        if release:
+            path.unlink(missing_ok=True)
+            return
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            data = {}
+        data["outcome"] = outcome
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data), encoding="utf-8")
+        os.replace(tmp, path)
 
 
 async def _stop_and_reap(proc, communication=None) -> bool:

@@ -42,9 +42,11 @@ RECORD_SCHEMA = "plan_distribution_record_v1"
 ASSIGNMENT_KEY = "distribution_assignment"
 FIT_RULE = "destination_bed_holds_source_bed"
 # How the recorded view words each start state (runtime.distribution_start).
-START_WORDS = {"starting": "Start requested; its outcome was not recorded. It may have started: check the printer.",
+START_WORDS = {"starting": "Start requested; its outcome was not recorded. It may have started: check the printer. "
+                           "Reconcile with --settle <plate> --started or --settle <plate> --not-started.",
                "started": "Sent to start.",
-               "start_uncertain": "May have started: check the printer. It is not started again from here."}
+               "start_uncertain": "May have started: check the printer. It is not started again from here. "
+                                 "Reconcile with --settle <plate> --started or --settle <plate> --not-started."}
 STARTED_STATES = tuple(START_WORDS)
 _NOT_IDLE = "printer is not idle"
 
