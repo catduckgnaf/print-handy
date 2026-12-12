@@ -18,6 +18,13 @@ For the proposal a plate counts as fitting a printer only when that
 printer's bed and height hold the bed the plate was laid out on. A smaller
 bed is never assumed to fit. The plate's exact fit on its destination's own
 geometry is checked when the plates are prepared (runtime.distribution_prepare).
+
+``--reassign`` moves one plate of the recorded proposal off its printer onto
+another that can take it now (core.distribution_plan.reassign_plate). Only
+that plate changes: its earlier preparation and any start approval are
+dropped and it needs a fresh one. Every other plate keeps its printer, its
+prepared G-code and its start record. A plate already sent to start is
+never moved.
 """
 from __future__ import annotations
 
@@ -38,6 +45,7 @@ FIT_RULE = "destination_bed_holds_source_bed"
 START_WORDS = {"starting": "Start requested; its outcome was not recorded. It may have started: check the printer.",
                "started": "Sent to start.",
                "start_uncertain": "May have started: check the printer. It is not started again from here."}
+STARTED_STATES = tuple(START_WORDS)
 _NOT_IDLE = "printer is not idle"
 
 
@@ -238,6 +246,153 @@ def record(plan_id: str, fresh: Mapping[str, Any]) -> dict[str, Any]:
     return plan
 
 
+def assigns_plates(proposal: Mapping[str, Any]) -> bool:
+    """True when a recorded proposal places its plates on printers.
+
+    An offered proposal does. So does a reassignment that found a printer for
+    the plate it moved, even when the planner would not offer the result as a
+    new proposal, for instance because a plate that is printing keeps its
+    busy printer or every plate now shares one printer.
+    """
+    if proposal.get("offered"):
+        return True
+    return bool(proposal.get("replaces_digest")) and bool(proposal.get("assignments")) and not proposal.get(
+        "unassigned")
+
+
+def unsettled_change(plan_id: str, plan: Mapping[str, Any], block: Mapping[str, Any], when: str) -> str | None:
+    """Why the plan's remaining plates no longer match the recorded proposal, or None.
+
+    A plate this distribution sent to start that has since completed is
+    progress, not a change. Any other plate that completed or appeared since
+    the proposal was recorded is.
+    """
+    proposed = {str(p.get("id")) for p in block.get("plates") or ()}
+    left = {str(part.get("id")) for part, _done in print_next.remaining_parts(plan)}
+    parts = {str(p.get("id")): p for p in plan.get("parts") or () if isinstance(p, dict)}
+    settled = {pid for pid in proposed - left
+               if ((parts.get(pid) or {}).get(ASSIGNMENT_KEY) or {}).get("state") in STARTED_STATES}
+    if left - proposed or (proposed - left) - settled:
+        return _changed(plan_id, proposed, left | settled).replace(" while the proposal was made", when)
+    return None
+
+
+def reassign(plan_id: str, plate_id: str, read: Callable[[str], Mapping[str, Any]] | None = None) -> dict[str, Any]:
+    """Move one plate of the recorded proposal to another printer that can take it now. Returns the updated plan.
+
+    The printers are read fresh, without the plan lock, the same way a
+    proposal is made. Under the lock the plan must still hold the proposal the
+    move was made from, or nothing is written. Nothing is sliced, uploaded,
+    started or approved: the moved plate needs --prepare and its own fresh
+    bed-clear confirmation on its new printer.
+    """
+    plate_id = str(plate_id)
+    plan = _load(plan_id)
+    block = _movable(plan_id, plan, plate_id, " since the proposal was recorded")
+    proposal = block["proposal"]
+    snapshots = printer_snapshots(read)
+    try:
+        new = distribution_plan.reassign_plate(proposal, plate_id, plates=list(block.get("plates") or ()),
+                                               printers=snapshots, fit=fits)
+    except (ValueError, RuntimeError) as exc:
+        raise DistributionError(f"{plate_id} cannot be moved: {_one_line(exc)}") from exc
+    if new.get("unassigned"):
+        reasons = "; ".join(new["unassigned"][0].get("reasons") or ())
+        raise DistributionError(f"{plate_id} cannot move: no other available printer can take it ({reasons}); "
+                                "its assignment is unchanged")
+    path = _plan_path(plan_id)
+    with state_file.locked(path, raise_on_timeout=True):
+        latest = _load(plan_id)
+        latest_block = _movable(plan_id, latest, plate_id, " while the printers were read")
+        if latest_block["proposal"].get("assignment_digest") != proposal.get("assignment_digest"):
+            raise DistributionError(f"plan {plan_id} got a new proposal or move while the printers were read; "
+                                    "nothing was moved")
+        stamp = print_records.utc_now()
+        old_digest, digest = proposal["assignment_digest"], new["assignment_digest"]
+        rows = {a["plate_id"]: a for a in new["assignments"]}
+        for part in latest.get("parts") or ():
+            pid = str(part.get("id")) if isinstance(part, dict) else ""
+            kept = part.get(ASSIGNMENT_KEY) if pid in rows else None
+            if not isinstance(kept, dict):
+                continue
+            if pid == plate_id:
+                row = rows[pid]
+                part[ASSIGNMENT_KEY] = {
+                    **{key: row.get(key) for key in ("printer_id", "printer_model", "profile", "material",
+                                                     "color", "tool", "scale", "part_keys")},
+                    "approval": "fresh_required", "state": "proposed", "assignment_digest": digest,
+                    "reassigned_from": row.get("reassigned_from"), "reassigned_at": stamp,
+                    "replaced": {key: kept[key] for key in ("printer_id", "state", "failure", "print_failure")
+                                 if kept.get(key)}}
+                continue
+            # Its printer and tool are unchanged, so its preparation and start record carry over to the new revision.
+            carried = {**kept, "assignment_digest": digest}
+            artifact = kept.get("artifact")
+            if isinstance(artifact, dict) and artifact.get("assignment_digest") == old_digest:
+                carried["artifact"] = {**artifact, "assignment_digest": digest}
+            part[ASSIGNMENT_KEY] = carried
+        latest["distribution"] = {**latest_block, "status": "reassigned", "reassigned_at": stamp, "proposal": new}
+        print_records._atomic_write(path, json.dumps(latest, ensure_ascii=False, indent=2) + "\n")
+    return latest
+
+
+def reassign_command(plan_id: str, plate_id: str, *, as_json: bool = False) -> str:
+    """The ``model_job distribution-plan <plan_id> --reassign <plate>`` answer."""
+    plan = reassign(plan_id, plate_id)
+    part = next(p for p in plan.get("parts") or () if isinstance(p, dict) and str(p.get("id")) == str(plate_id))
+    row = part[ASSIGNMENT_KEY]
+    if as_json:
+        return json.dumps({"plan_id": plan.get("plan_id"), "moved": str(plate_id), "assignment": row,
+                           "distribution": plan["distribution"]}, indent=2)
+    names = {r.get("printer_id"): r.get("name") or r.get("printer_id")
+             for r in plan["distribution"]["proposal"].get("printers") or ()}
+    return (f"Moved {plate_id} of plan {plan.get('plan_id')} from {names.get(row['reassigned_from'], row['reassigned_from'])} "
+            f"to {names.get(row['printer_id'], row['printer_id'])}. Nothing is sliced, uploaded or started. "
+            f"It needs --prepare and then its own --start with a fresh bed-clear confirmation.\n"
+            + describe(plan, plan["distribution"]))
+
+
+def _load(plan_id: str) -> dict[str, Any]:
+    try:
+        return print_next.load_plan(plan_id)
+    except print_next.NextPlateError as exc:
+        raise DistributionError(str(exc)) from exc
+
+
+def _movable(plan_id: str, plan: Mapping[str, Any], plate_id: str, when: str) -> dict[str, Any]:
+    """The recorded block, refused unless the plate may be moved now."""
+    block, problems = recorded(plan)
+    if block is None:
+        raise DistributionError(f"plan {plan_id} has no recorded distribution proposal")
+    if problems:
+        raise DistributionError(f"plan {plan_id} changed{when}: {'; '.join(problems)}; ask for a fresh proposal")
+    proposal = block.get("proposal") or {}
+    if not assigns_plates(proposal):
+        raise DistributionError(f"the recorded proposal for plan {plan_id} assigns no plates: {proposal.get('reason')}")
+    change = unsettled_change(plan_id, plan, block, when)
+    if change:
+        raise DistributionError(change)
+    if plate_id not in {a.get("plate_id") for a in proposal.get("assignments") or ()}:
+        raise DistributionError(f"{plate_id} is not a plate of the recorded proposal for plan {plan_id}")
+    if plate_id not in {str(part.get("id")) for part, _done in print_next.remaining_parts(plan)}:
+        raise DistributionError(f"{plate_id} is already complete")
+    part = next(p for p in plan.get("parts") or () if isinstance(p, dict) and str(p.get("id")) == plate_id)
+    kept = part.get(ASSIGNMENT_KEY) or {}
+    if kept.get("assignment_digest") != proposal.get("assignment_digest"):
+        raise DistributionError(f"{plate_id}'s recorded assignment does not match the proposal; "
+                                "ask for a fresh proposal")
+    if kept.get("state") in STARTED_STATES:
+        raise DistributionError(f"{plate_id} was already sent to start on {kept.get('printer_id')} "
+                                f"(state {kept.get('state')}); a plate sent to start is never moved. "
+                                "If its print fails it can be moved then")
+    from .distribution_start import _source_claim
+    claim = _source_claim(plan, part)
+    if claim is not None:
+        raise DistributionError(f"{plate_id} was already started from a next-plate button; it is not moved "
+                                f"to another printer (claim {claim.name})")
+    return block
+
+
 def recorded(plan: Mapping[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
     """The proposal kept on the plan and any problems with it. Reads no printer."""
     block = plan.get("distribution")
@@ -300,7 +455,7 @@ def describe(plan: Mapping[str, Any], block: Mapping[str, Any], problems: list[s
               if sliced else "Proposal only: nothing is sliced, uploaded or started, and no approval is given.")]
     for problem in problems or ():
         lines.append(f"Warning: {problem}.")
-    if proposal.get("offered"):
+    if assigns_plates(proposal):
         lines.append(f"Plates across {len({a['printer_id'] for a in proposal['assignments']})} printers:")
         for a in proposal.get("assignments") or ():
             plate = plates.get(a["plate_id"], {})
@@ -311,6 +466,10 @@ def describe(plan: Mapping[str, Any], block: Mapping[str, Any], problems: list[s
                          f"tool {a['tool']}, profile {a['profile']}. "
                          f"Plate {status.get(a['plate_id'], 'planned')}, approval {a.get('approval')}.")
             row = kept.get(a["plate_id"]) or {}
+            if row.get("reassigned_from") and row.get("state") not in (*START_WORDS, "print_failed"):
+                lines.append(f"  Moved here from {names.get(row['reassigned_from'], row['reassigned_from'])} at "
+                             f"{row.get('reassigned_at')}: its earlier preparation and approval do not carry "
+                             "over, so it needs a fresh bed-clear confirmation for this printer.")
             if row.get("state") == "prepared":
                 artifact = row.get("artifact") or {}
                 how = "sliced for" if artifact.get("sliced") else "its own slice, laid out for"
@@ -340,6 +499,13 @@ def describe(plan: Mapping[str, Any], block: Mapping[str, Any], problems: list[s
                   if c["plate_id"] == plate_id and c["ok"]]
             lines.append(f"- {_plate_name(plate_id, plate)}: "
                          + ("can go to " + ", ".join(ok) if ok else "no available printer can take it") + ".")
+    if block.get("recorded_at") and assigns_plates(proposal):
+        waiting = {str(part.get("id")) for part, _done in print_next.remaining_parts(plan)}
+        for row in proposal.get("needs_attention") or ():
+            if row.get("plate_id") in waiting and (kept.get(row["plate_id"]) or {}).get("state") not in START_WORDS:
+                lines.append(f"Warning: {row['plate_id']} is on {names.get(row['printer_id'], row['printer_id'])}, "
+                             f"which cannot take it now ({row.get('reason')}). Move it with --reassign "
+                             f"{row['plate_id']}.")
     for row in proposal.get("unassigned") or ():
         lines.append(f"{row['plate_id']} has no printer: " + "; ".join(row["reasons"]) + ".")
     lines.append("Printers:")
