@@ -790,7 +790,7 @@ def printed_list_text(rows: list[dict[str, Any]], limit: int = AGAIN_LIST_LIMIT,
             except Exception:
                 plate = None
             ref = (plate or {}).get("ref") or (plate or {}).get("suffix")
-            label = (f"plate {ref} ({print_name.chat_safe(plate['label'])})"
+            label = (f"plate {_shown_ref(ref)} ({print_name.chat_safe(plate['label'])})"
                      if plate and ref else _shown(r["title"], print_number=r["index"]))
             lines.append(f"  {r['index']}. {label} ({_et(r['launched_at'])})")
     more = (f"\n…and {len(entries) - limit} older. Search by name: /print-again <name>"
@@ -1360,7 +1360,7 @@ def next_copy_question(target: dict[str, Any]) -> str:
     """Confirmation for `/print-again next`: this copy's figures plus the remaining totals (#438)."""
     if target.get("project_sequence"):
         ref = target.get("project_plate_ref") or target.get("project_plate_suffix") or "next"
-        question = (f"Print plate {ref} ({_shown(target['title'])}) of project "
+        question = (f"Print plate {_shown_ref(ref)} ({_shown(target['title'])}) of project "
                     f"{target.get('project_number')}?")
         per = _per_copy_clause(*_copy_figures(target.get("gcode")))
         if per:
@@ -1644,12 +1644,12 @@ def next_copy_prompt(finished_filename: str, path: Path | None = None,
         if not done.get("gcode_sha256") or done["gcode_sha256"] not in str(finished_filename or ""):
             return None
         ref = done.get("plate_ref") or done.get("plate_suffix") or ""
-        head = f"Plate {ref} of project {q.get('project_number')} ({_shown(q.get('title'))}) is done."
+        head = f"Plate {_shown_ref(ref)} of project {q.get('project_number')} ({_shown(q.get('title'))}) is done."
         if started < len(entries):
             nxt = entries[started]
             nref = nxt.get("plate_ref") or nxt.get("plate_suffix") or ""
             return (f"{head} Clear the bed, then type `/print-again next` for plate "
-                    f"{nref} ({_shown(nxt['title'])}). `/print-again stop` drops the remaining plates.")
+                    f"{_shown_ref(nref)} ({_shown(nxt['title'])}). `/print-again stop` drops the remaining plates.")
         return f"{head} That was the last plate of the queued project run."
     if not q.get("gcode_sha256") or q["gcode_sha256"] not in str(finished_filename or ""):
         return None

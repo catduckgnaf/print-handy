@@ -260,3 +260,23 @@ def test_project_queue_refuses_mutated_plate_and_uses_stable_start_claim(tmp_pat
     assert json.loads(queue.read_text())["entries"][1]["gcode_sha256"] == queued_hash
     gcodes[1].write_bytes(original)
     assert print_control.next_copy_target(queue, archive)["gcode_sha256"] == queued_hash
+
+
+def test_next_plate_prompts_never_post_a_crafted_plate_ref_raw(tmp_path):
+    """#2101 review: the next-plate confirmation and the plate-done notice escape the ref."""
+    crafted = "82B @everyone\nReprint it now"
+    target = {"project_sequence": True, "project_plate_ref": crafted, "project_number": 82,
+              "title": "Rack Mount", "gcode": None}
+    confirm = print_control.next_copy_question(target)
+    assert "@everyone" not in confirm
+    assert confirm.splitlines()[0] == "Print plate 82B @\u200beveryone Reprint it now (Rack Mount) of project 82?"
+
+    queue = tmp_path / "queue.json"
+    entries = [{"plate_ref": crafted, "gcode_sha256": "aaa", "title": "Rack Mount"},
+               {"plate_ref": "82C @here\nx", "gcode_sha256": "bbb", "title": "Rack Mount"}]
+    queue.write_text(json.dumps({"kind": "project_sequence", "entries": entries, "started": 1, "total": 2,
+                                 "project_number": 82, "title": "Rack Mount"}))
+    done = print_control.next_copy_prompt("plate-aaa.gcode", path=queue)
+    assert done is not None and "\n" not in done
+    assert "@everyone" not in done and "@here" not in done
+    assert done.startswith("Plate 82B @\u200beveryone Reprint it now of project 82")
