@@ -15,7 +15,7 @@ the details.
 | --- | --- |
 | FlashForge | AD5X<br>**Stock factory firmware** over Factory LAN HTTP API: [Stock FlashForge](./FLASHFORGE-STOCK.md) |
 | FlashForge | AD5X, AD5M, AD5M Pro, Creator 5, Creator 5 Pro<br>**ZMod** over Moonraker: [ZMod](./ZMOD.md) · [AD5X best practices](./DEVICE-AD5X.md) |
-| FlashForge | AD5M, AD5M Pro<br>**Forge-X (1.4.2 beta)** over Moonraker: [Forge-X](./FORGEX.md) |
+| FlashForge | AD5M, AD5M Pro<br>**Forge-X (stable 1.4.2)** over Moonraker: [Forge-X](./FORGEX.md) |
 | FlashForge | Creator 5, Creator 5 Pro<br>**OpenCreator** over Kalico / Moonraker: [OpenCreator](./OPENCREATOR.md) |
 | FlashForge | Creator 5, Creator 5 Pro<br>**Reforge** over Klipper / Moonraker: [Reforge](./REFORGE.md) |
 | Creality | Ender-3 V3, Ender-3 V3 KE, Ender-3 V3 Plus, K1, K1C, K1 Max<br>**Model-specific Klipper firmware** over Moonraker: [Creality](./CREALITY.md) |
@@ -89,8 +89,8 @@ yours.
 - `flashforge.ad5x`: Flashforge AD5X, ZMod over Moonraker
 - `flashforge.creator5`: Flashforge Creator 5, ZMod over Moonraker
 - `flashforge.creator5_pro`: Flashforge Creator 5 Pro, ZMod over Moonraker
-- `flashforge_forgex.ad5m`: Flashforge AD5M, Forge-X (1.4.2 beta) over Moonraker
-- `flashforge_forgex.ad5m_pro`: Flashforge AD5M Pro, Forge-X (1.4.2 beta) over Moonraker
+- `flashforge_forgex.ad5m`: Flashforge AD5M, Forge-X stable 1.4.2 over Moonraker
+- `flashforge_forgex.ad5m_pro`: Flashforge AD5M Pro, Forge-X stable 1.4.2 over Moonraker
 - `flashforge_opencreator.creator5`: Flashforge Creator 5, OpenCreator over Moonraker
 - `flashforge_opencreator.creator5_pro`: Flashforge Creator 5 Pro, OpenCreator over Moonraker
 - `flashforge_reforge.creator5`: Flashforge Creator 5, Reforge over Moonraker

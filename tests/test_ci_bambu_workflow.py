@@ -108,8 +108,8 @@ class BambuFallbackGenerationVerdict(unittest.TestCase):
 
     This leg runs the Flathub Bambu Studio build recorded below; the
     shipped BAMBU_REF pin (and the HMS table generated from it) can be
-    a different Bambu generation - PR #990 moves the pin to
-    02.09.01.70 while this leg stays on the 2.8.2.61 Flathub build.
+    a different Bambu generation - the pin currently tracks
+    02.09.02.65 while this leg stays on the 2.8.2.61 Flathub build.
     That divergence is deliberate (the leg proves the fallback slicer
     path, not the HMS data), but it must never be silent: when the
     generations differ, an exception naming the exact generation pair
