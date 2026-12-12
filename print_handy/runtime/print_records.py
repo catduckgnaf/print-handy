@@ -984,6 +984,8 @@ def update_multipart_plan(data: Mapping[str, Any]) -> tuple[str | None, bool]:
     # A cancelled/failed/unknown physical outcome is never a completed
     # component. Real print records carry success=True/False/None.
     if "success" in data and data.get("success") is not True:
+        if data.get("multipart_plan_id") and data.get("part_id"):
+            _note_distribution_print_failed(json_path, str(data["part_id"]), data)
         return plan_id, plan_is_complete(plan_id)
     if is_reprint_run(data.get("project_run_id")):
         # A reprint run (#1008 acceptance item 5) is its own logical run: its
@@ -1011,7 +1013,13 @@ def update_multipart_plan(data: Mapping[str, Any]) -> tuple[str | None, bool]:
     if isinstance(completed_units, bool) or not isinstance(completed_units, int) or completed_units < 1:
         completed_units = 1
     matched = False
-    for part in parts:
+    # A start record that names its plate is credited to that plate alone (#2037): plates of a
+    # full-size split, and plates prepared for another printer, can share a G-code file name.
+    exact = [part for part in parts if data.get("part_id") and str(part.get("id")) == str(data["part_id"])]
+    if len(exact) == 1:
+        _credit_multipart_part(exact[0], data, completed_units)
+        matched = True
+    for part in ([] if matched else parts):
         matches_id = str(part.get("id")) == current_id or str(part.get("label")) == current_id
         artifact_names = {str(part.get(key) or "") for key in ("gcode_file", "last_gcode_file")}
         artifact_names |= {Path(name).name for name in tuple(artifact_names) if name}
@@ -1059,6 +1067,21 @@ def update_multipart_plan(data: Mapping[str, Any]) -> tuple[str | None, bool]:
         payload["distribution"] = existing["distribution"]
     _atomic_write(json_path, json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
     return plan_id, bool(parts) and all(part.get("status") == "completed" for part in parts)
+
+
+def _note_distribution_print_failed(json_path: Path, part_id: str, data: Mapping[str, Any]) -> None:
+    """A failed or cancelled print of a distributed plate (#2037): mark it so a new start needs a new approval."""
+    if not json_path.is_file():
+        return
+    from . import distribution_start, state_file
+
+    with state_file.locked(json_path):
+        try:
+            plan = json.loads(json_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return
+        if isinstance(plan, dict) and distribution_start.note_print_failed(plan, part_id, data):
+            _atomic_write(json_path, json.dumps(plan, ensure_ascii=False, indent=2) + "\n")
 
 
 def plan_is_complete(plan_id: str) -> bool:

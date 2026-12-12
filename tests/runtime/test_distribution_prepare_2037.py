@@ -213,8 +213,11 @@ def test_a_plate_that_fails_its_destination_is_failed_and_the_others_are_prepare
     assert lines[0] == "Prepared the recorded distribution of plan intake-shelf: 2 prepared, 1 failed."
     assert lines[3] == ("Prepared plates are sliced on disk only: nothing is uploaded or started, "
                         "and no approval is given.")
-    assert lines[6] == "  Prepared: plate_1.gcode, its own slice, laid out for AD5X A."
-    assert lines[8] == "  Prepared: plate_1.gcode, sliced for U1 A."
+    sha = {pid: row["artifact"]["gcode_sha256"] for pid, row in assigned.items() if "artifact" in row}
+    assert lines[6] == ("  Prepared: plate_1.gcode, its own slice, laid out for AD5X A. Start it with "
+                        f"--start plate1 --bed-clear-sha256 {sha['plate1']} once its bed is clear.")
+    assert lines[8] == ("  Prepared: plate_1.gcode, sliced for U1 A. Start it with "
+                        f"--start plate2 --bed-clear-sha256 {sha['plate2']} once its bed is clear.")
     assert lines[10] == "  Failed: it does not fit U1 B: height 20.000000 exceeds 15 mm."
 
     assert _run(monkeypatch, capsys, "--recorded").splitlines() == lines[1:]
@@ -373,8 +376,8 @@ def test_concurrent_prepare_runs_use_isolated_folders_and_preserve_bound_artifac
     assert all((folder.parents[2] / "JOB.json").is_file() and (folder / "plate_1.gcode").is_file() for folder in folders)
     outcomes = [outcome for _, outcome in results]
     assert sorted(outcomes, key=lambda o: len(o["prepared"])) == [
-        {"prepared": [], "kept": ["plate1", "plate2", "plate3"], "failed": []},
-        {"prepared": ["plate1", "plate2", "plate3"], "kept": [], "failed": []},
+        {"prepared": [], "kept": ["plate1", "plate2", "plate3"], "failed": [], "started": []},
+        {"prepared": ["plate1", "plate2", "plate3"], "kept": [], "failed": [], "started": []},
     ]
     art = _assigned()["plate2"]["artifact"]
     assert store.unverified_artifact(json.loads(Path(art["job_json"]).read_text())) is None

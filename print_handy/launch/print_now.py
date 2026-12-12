@@ -562,17 +562,23 @@ def _record_start_with_context(gcode_path, moonraker_name=None, started_at=None,
                    project_plate_id='plate1', project_plate_suffix='A',
                    project_component_ids=[str(p['component_id']) for p in project.get('components') or []
                                           if isinstance(p, dict) and p.get('component_id')])
-    for part in plan.get('parts') or []:
-        if part.get('gcode_path') and Path(part['gcode_path']).resolve() == g:
-            # Split plates advance the same plan that /print-next reads.
-            ctx.update(multipart_plan_id=plan['plan_id'], part_id=part['id'], required_parts=plan['parts'])
-            if project_id:
-                ctx.update(project_plate_id=part.get('project_plate_id') or part['id'],
-                           project_plate_suffix=part.get('project_plate_suffix') or 'A',
-                           project_part_keys=part.get('component_keys') or [])
-                # Source component IDs and slicer part keys are distinct.
-                ctx.pop('project_component_ids', None)
-            break
+    linked = next(((plan, part) for part in plan.get('parts') or []
+                   if part.get('gcode_path') and Path(part['gcode_path']).resolve() == g), None)
+    if linked is None and isinstance(job, dict) and job.get('distribution_prepare'):
+        # A plate prepared for another printer (#2037) has a job of its own; the plan's
+        # recorded assignment binds this exact G-code to its plate.
+        from ..runtime import distribution_start
+        linked = distribution_start.plan_link(job, g)
+    if linked is not None:
+        plan, part = linked
+        # Split plates advance the same plan that /print-next reads.
+        ctx.update(multipart_plan_id=plan['plan_id'], part_id=part['id'], required_parts=plan['parts'])
+        if project_id:
+            ctx.update(project_plate_id=part.get('project_plate_id') or part['id'],
+                       project_plate_suffix=part.get('project_plate_suffix') or 'A',
+                       project_part_keys=part.get('component_keys') or [])
+            # Source component IDs and slicer part keys are distinct.
+            ctx.pop('project_component_ids', None)
     if project_id:
         # One project number for every plate, reprint and re-slice of this
         # job: the first plate to start claims it in JOB.json with its own

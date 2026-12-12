@@ -110,6 +110,14 @@ def resolve_next(plan: Mapping[str, Any], archive: Path | None = None, part_id: 
             raise NextPlateError(f"plate {part_id} is already complete or is not part of this plan")
         raise NextPlateError("every required part is already complete")
     part, done = found
+    own = next((p for p in plan.get("parts") or () if isinstance(p, dict) and str(p.get("id")) == str(part.get("id"))),
+               part)
+    sent = own.get("distribution_assignment")
+    if isinstance(sent, dict) and sent.get("state") in ("starting", "started", "start_uncertain"):
+        # #2037: this plate was sent to start on its distribution printer; a next-plate start here
+        # would print it a second time.
+        raise NextPlateError(f"{part['label']} was already sent to start on printer {sent.get('printer_id')} "
+                             "through its distribution; it is not started again here")
     if not has_exact_start_target(part):
         raise NextPlateError(f"the plan does not record the exact sliced file for {part['label']}")
     job_path = Path(str(part["job_json"])).expanduser().resolve()

@@ -34,6 +34,8 @@ from . import plan_distribution, print_next, print_records, state_file
 from .plan_distribution import ASSIGNMENT_KEY, DistributionError
 
 CHECK_RULE = "split_plan_placements_on_destination_geometry"
+# Mirrors distribution_start.STARTED_STATES (which imports this module): a plate that may be on a printer.
+STARTED_STATES = ("starting", "started", "start_uncertain")
 JOBS_DIR = "distribution"
 # The slicing inputs a destination job takes from the plate's own job (the fields the
 # slice recipe reads); the printer, the filament choice and the split binding are its own.
@@ -58,9 +60,13 @@ def prepare(plan_id: str, slice_job: Callable[[Path], Any] | None = None) -> tup
     rows = [{**row, "assignment_digest": digest} for row in block["proposal"]["assignments"]]
     parts = {str(p.get("id")): p for p in plan.get("parts") or () if isinstance(p, dict)}
     results: dict[str, dict[str, Any]] = {}
-    outcome: dict[str, list] = {"prepared": [], "kept": [], "failed": []}
+    outcome: dict[str, list] = {"prepared": [], "kept": [], "failed": [], "started": []}
     for row in rows:
         pid, kept = row["plate_id"], parts[row["plate_id"]][ASSIGNMENT_KEY]
+        if kept.get("state") in STARTED_STATES:
+            # May already be on its printer: never sliced or bound again (distribution_start).
+            outcome["started"].append(pid)
+            continue
         if _still_prepared(kept, row) is None:
             outcome["kept"].append(pid)
             continue
@@ -88,6 +94,13 @@ def prepare(plan_id: str, slice_job: Callable[[Path], Any] | None = None) -> tup
         for part in latest.get("parts") or ():
             pid = str(part.get("id")) if isinstance(part, dict) else ""
             result = results.get(pid)
+            if result and part[ASSIGNMENT_KEY].get("state") in STARTED_STATES:
+                # Started while this run sliced: its start record stands and nothing is bound over it.
+                for key in ("prepared", "failed"):
+                    if pid in outcome[key]:
+                        outcome[key].remove(pid)
+                outcome["started"].append(pid)
+                continue
             if result:
                 if _still_prepared(part[ASSIGNMENT_KEY], rows_by_id[pid]) is None:
                     # Another concurrent run bound a verified artifact for this proposal while we sliced.
@@ -109,7 +122,8 @@ def command(plan_id: str, *, as_json: bool = False) -> str:
         return json.dumps({"plan_id": plan.get("plan_id"), **outcome, "distribution": plan["distribution"],
                            "assignments": {str(p["id"]): p[ASSIGNMENT_KEY] for p in plan.get("parts") or ()
                                            if isinstance(p, dict) and ASSIGNMENT_KEY in p}}, indent=2)
-    words = {"prepared": "prepared", "kept": "already prepared and not sliced again", "failed": "failed"}
+    words = {"prepared": "prepared", "kept": "already prepared and not sliced again", "failed": "failed",
+             "started": "already sent to start and left alone"}
     counts = ", ".join(f"{len(ids)} {words[key]}" for key, ids in outcome.items() if ids)
     return (f"Prepared the recorded distribution of plan {plan.get('plan_id')}: {counts}.\n"
             + plan_distribution.describe(plan, plan["distribution"]))

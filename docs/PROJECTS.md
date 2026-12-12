@@ -193,6 +193,35 @@ label any platform keeps whole, so every platform shows the same labels.
 Picking a plate is not an approval: the picked plate still asks for its
 own bed-clear confirmation, and Later starts nothing.
 
+## Spreading a split project across printers
+
+A plan with two or more plates left can be spread across compatible
+printers from the command line. Every step is opt-in and nothing starts
+on its own:
+
+1. `model_job distribution-plan <plan id> --record` keeps a proposal of
+   which printer takes each plate. One-plate plans are never spread, and
+   every plate stays pending approval.
+2. `model_job distribution-plan <plan id> --prepare` checks each plate
+   against its printer's build volume and slices it with that printer's
+   profile, on disk only. A plate that fails its printer is marked failed
+   and is never moved to another printer.
+3. `model_job distribution-plan <plan id> --start <plate> --bed-clear-sha256 <sha>`
+   starts one prepared plate on its own printer. The SHA256 is that
+   plate's bed-clear confirmation, shown on the `--recorded` view; a
+   confirmation for another plate or another file is refused. Each
+   printer gets its own confirmation, and approving one plate approves
+   nothing else.
+
+`--recorded` shows each plate as prepared, pending, started, uncertain or
+failed. A plate already sent to start is never started again, not by a
+second `--start` and not by `/print-next`. When a start cannot confirm
+the outcome, the plate shows as uncertain and is left for the operator to
+check on the printer. A refused start goes back to pending, and a failed
+print needs `--prepare` and a new confirmation before it can start again.
+A finished plate credits only its own plate on the plan, even when every
+split plate's G-code is named `plate_1.gcode`.
+
 ## Reprinting a project
 
 `/print-again` understands the plate labels. `/print-again 82B` reprints
