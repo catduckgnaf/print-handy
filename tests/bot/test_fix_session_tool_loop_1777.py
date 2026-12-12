@@ -32,7 +32,8 @@ def test_the_diagnosis_set_is_the_read_only_tools():
     assert tools.DIAGNOSIS_TOOLS <= set(tools.TOOLS)
     assert {'island_scan', 'overhang_scan', 'underside_profile'} <= tools.DIAGNOSIS_TOOLS
     assert not tools.DIAGNOSIS_TOOLS & {'trim_below_plane', 'gusset_45', 'fill_under_lip',
-                                        'straight_base', 'extend_underside', 'sink', 'repair_mesh'}
+                                        'straight_base', 'extend_underside', 'sink', 'reorient',
+                                        'repair_mesh'}
 
 
 def test_scan_results_go_back_to_the_model_before_it_repairs(tmp_path):

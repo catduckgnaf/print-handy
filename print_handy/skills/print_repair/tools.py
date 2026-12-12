@@ -786,6 +786,61 @@ def _sink(session, mesh, mm):
     return _ok_if_changed(src, dest, rel, volume_key='volume_removed_mm3', volume=removed)
 
 
+def _rotation_matrix(axis: str, degrees: float) -> np.ndarray:
+    """The 3x3 rotation about X, Y or Z by ``degrees`` (right-handed), with exact quarter turns."""
+    turns = float(degrees) / 90.0
+    if abs(turns - round(turns)) < 1e-9:
+        c, s = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)][int(round(turns)) % 4]
+    else:
+        rad = math.radians(float(degrees))
+        c, s = math.cos(rad), math.sin(rad)
+    if axis == 'x':
+        return np.array([[1.0, 0.0, 0.0], [0.0, c, -s], [0.0, s, c]])
+    if axis == 'y':
+        return np.array([[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]])
+    return np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+
+
+def _reorient(session, mesh, axis, degrees):
+    """Turn the model about one axis, keep its XY center and set it back on the plate.
+
+    Rotation never changes the volume, so the copy is a repair only when the
+    triangles move (a full turn is refused as no change). The result gives
+    the rotation as a row-major 3x3 matrix and the size before and after, so
+    the model can compare candidates with the scans and ``slice_probe``.
+    """
+    src = session.path(mesh)
+    try:
+        tris = mesh_repair.load_triangles(src)
+    except mesh_repair.FixError as exc:
+        return _fail(None, str(exc))
+    except Exception as exc:
+        return _fail(None, f'could not read the mesh: {exc}')
+    if len(tris) == 0:
+        return _fail(None, 'the mesh has no triangles, so nothing was changed')
+    points = np.asarray(tris, dtype=float).reshape(-1, 3)
+    lo, hi = points.min(axis=0), points.max(axis=0)
+    center = (lo + hi) / 2.0
+    matrix = _rotation_matrix(axis, degrees)
+    turned = (points - center) @ matrix.T
+    new_lo, new_hi = turned.min(axis=0), turned.max(axis=0)
+    offset = np.array([center[0] - (new_lo[0] + new_hi[0]) / 2.0,
+                       center[1] - (new_lo[1] + new_hi[1]) / 2.0,
+                       -new_lo[2]])
+    turned = turned + offset
+    dest, rel = _dest(session, mesh, '-reoriented', stl=True)
+    try:
+        support_clearance._write_binary_stl(dest, turned.reshape(-1, 3, 3))
+    except Exception as exc:
+        return _fail(dest, f'could not write the reoriented copy: {exc}')
+    out = _ok_if_changed(src, dest, rel, volume_key='volume_change_mm3', volume=0.0)
+    if out.get('ok'):
+        out['rotation'] = [round(float(v), 6) + 0.0 for v in matrix.reshape(-1)]
+        out['size_before_mm'] = [round(float(v), 3) for v in (hi - lo)]
+        out['size_after_mm'] = [round(float(v), 3) for v in (new_hi - new_lo)]
+    return out
+
+
 def _repair_mesh(session, mesh):
     """Run ``mesh_repair.repair`` (not ``repair_mesh``). Failure writes nothing."""
     src = session.path(mesh)
@@ -888,6 +943,19 @@ TOOLS: dict[str, Tool] = {tool.name: tool for tool in (
                          'description': 'How far to sink the model, millimeters (at most 5).'}},
                  required=('mesh', 'mm')),
          _sink),
+    Tool('reorient',
+         'Turn the model about the X, Y or Z axis by the given degrees, keep its XY center and '
+         'set it back on the plate. Writes a new copy and reports the rotation matrix and the '
+         'size before and after. Compare the copy with overhang_scan, clearance_report and '
+         'slice_probe before recommending it.',
+         _params({'mesh': _MESH,
+                  'axis': {'type': 'string', 'enum': ['x', 'y', 'z'],
+                           'description': 'Axis to turn about, in the model file\'s frame.'},
+                  'degrees': {'type': 'number', 'minimum': -360, 'maximum': 360,
+                              'description': 'Angle in degrees, right-handed about the axis '
+                                             '(90 turns +Y toward +Z about X).'}},
+                 required=('mesh', 'axis', 'degrees')),
+         _reorient),
     Tool('repair_mesh',
          'Deterministic mesh repair (holes, inverted normals, non-manifold). Writes a new copy.',
          _params({'mesh': _MESH}),
@@ -918,9 +986,13 @@ def _check_type(name, key, value, schema):
     kind = schema.get('type')
     if kind == 'string' and not isinstance(value, str):
         raise ToolError(f'{name}: {key} must be a string')
+    if 'enum' in schema and value not in schema['enum']:
+        raise ToolError(f'{name}: {key} must be one of ' + ', '.join(map(str, schema['enum'])))
     if kind == 'number':
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise ToolError(f'{name}: {key} must be a number')
+        if not math.isfinite(value):
+            raise ToolError(f'{name}: {key} must be a finite number')
         if 'exclusiveMinimum' in schema and not value > schema['exclusiveMinimum']:
             raise ToolError(f'{name}: {key} must be above {schema["exclusiveMinimum"]}')
         if 'minimum' in schema and not value >= schema['minimum']:
