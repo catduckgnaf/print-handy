@@ -165,7 +165,7 @@ def _startable(plan_id: str, plan: dict[str, Any], plate_id: str) -> tuple[dict[
         raise DistributionError(f"plan {plan_id} changed since the proposal was recorded: "
                                 f"{'; '.join(problems)}; ask for a fresh proposal")
     proposal = block["proposal"]
-    if not proposal.get("offered"):
+    if not plan_distribution.assigns_plates(proposal):
         raise DistributionError(f"the recorded proposal for plan {plan_id} assigns no plates: "
                                 f"{proposal.get('reason')}")
     proposed = {str(p.get("id")) for p in block.get("plates") or ()}

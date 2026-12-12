@@ -222,6 +222,17 @@ print needs `--prepare` and a new confirmation before it can start again.
 A finished plate credits only its own plate on the plan, even when every
 split plate's G-code is named `plate_1.gcode`.
 
+When a printer goes offline or a plate's print fails,
+`model_job distribution-plan <plan id> --reassign <plate>` moves that one
+plate to another printer that can take it now. Its earlier preparation and
+confirmation do not carry over: it needs `--prepare` again and its own
+`--start` with a fresh bed-clear confirmation for the new printer. Every
+other plate keeps its printer, its prepared G-code and its start record, so
+plates already printing are not touched. A plate already sent to start is
+never moved, and Print Handy never moves a plate on its own. When another
+plate is still on a printer that cannot take it, `--recorded` names it so
+it can be moved the same way.
+
 ## Reprinting a project
 
 `/print-again` understands the plate labels. `/print-again 82B` reprints

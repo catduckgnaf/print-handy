@@ -138,13 +138,11 @@ def _current(plan_id: str, plan: Mapping[str, Any], while_preparing: bool = Fals
     if problems:
         raise DistributionError(f"plan {plan_id} changed{when}: {'; '.join(problems)}; ask for a fresh proposal")
     proposal = block["proposal"]
-    if not proposal.get("offered"):
+    if not plan_distribution.assigns_plates(proposal):
         raise DistributionError(f"the recorded proposal for plan {plan_id} assigns no plates: {proposal.get('reason')}")
-    proposed = {str(p.get("id")) for p in block.get("plates") or ()}
-    left = {str(part.get("id")) for part, _done in print_next.remaining_parts(plan)}
-    if proposed != left:
-        raise DistributionError(plan_distribution._changed(plan_id, proposed, left).replace(
-            " while the proposal was made", when))
+    change = plan_distribution.unsettled_change(plan_id, plan, block, when)
+    if change:
+        raise DistributionError(change)
     parts = {str(p.get("id")): p for p in plan.get("parts") or () if isinstance(p, dict)}
     for row in proposal["assignments"]:
         kept = (parts.get(row["plate_id"]) or {}).get(ASSIGNMENT_KEY) or {}
