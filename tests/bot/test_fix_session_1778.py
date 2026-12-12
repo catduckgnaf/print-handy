@@ -983,3 +983,79 @@ def test_each_turn_sends_the_users_message_to_the_model_once(tmp_path, monkeypat
     assert [m['content'] for m in sent[0]] == ['sink it']
     assert [m['role'] for m in sent[1]] == ['user', 'assistant', 'user']
     assert [m['content'] for m in sent[1] if m['role'] == 'user'] == ['sink it', 'now trim it']
+
+
+# ------------------------------------------------------------ #1778 follow-ups and parity
+
+_PLATFORM_THREADS = [('discord', 'thread-9'), ('telegram', None), ('matrix', '$thread-9'), ('webui', None)]
+
+
+@pytest.mark.parametrize('platform,thread', _PLATFORM_THREADS)
+def test_followups_reach_the_session_a_stranger_does_not_and_print_status_still_answers(
+        tmp_path, monkeypatch, platform, thread):
+    """Acceptance for #1778 through the real handler order, the same on every chat platform.
+
+    The owner's /fix opens a session; three follow-ups with no mention reach it;
+    another user's message in the same thread does not; /print-status is still
+    answered by its own handler and leaves the session open.
+    """
+    from print_handy.bot.handlers import fix as handler
+    from print_handy.bot.handlers import print_status
+    from print_handy.bot.router import Router
+    from print_handy.runtime import print_stop
+
+    _folder, job_path, stl = _workspace(tmp_path)
+    original = stl.read_bytes()
+    owner = SimpleNamespace(user_id='owner', chat_id='chat-1', thread_id=thread,
+                            platform=SimpleNamespace(value=platform), is_bot=False)
+    stranger = SimpleNamespace(user_id='stranger', chat_id='chat-1', thread_id=thread,
+                               platform=SimpleNamespace(value=platform), is_bot=False)
+    adapter = _Recorder()
+    gateway = _gateway(adapter)
+    seen = []
+
+    def complete(_bound, message, _schemas):
+        seen.append(message)
+        if len(seen) == 1:
+            return _sink_plan()
+        return {'content': f'Noted: {message}', 'tool_calls': []}
+
+    monkeypatch.setattr(handler.ai_routes, 'ready', lambda _tier: True)
+    monkeypatch.setattr(handler, '_new_session', lambda _event: fix_session.start_session(
+        'owner', 'chat-1', thread, job_path, stl))
+    monkeypatch.setattr(handler, '_complete', complete)
+    monkeypatch.setattr(print_stop, 'status', lambda **_kw: {'state': 'idle'})
+    monkeypatch.setattr(print_status, '_routed_printer_id', lambda *_a: None)
+    monkeypatch.setattr(print_status, '_enrich', lambda st, _pid: st)
+    monkeypatch.setattr(print_status, '_camera_frame', lambda *_a: None)
+    monkeypatch.setattr(print_status, '_label_for', lambda *_a: 'Printer')
+    router = Router()
+
+    def send(text, source=owner):
+        event = SimpleNamespace(source=source, text=text, media_urls=[], internal=False)
+        return asyncio.run(router.dispatch(event, gateway))
+
+    assert send('/fix')['reason'] == 'repair session started'
+    session = fix_session.get_session('owner', 'chat-1', thread)
+    assert session is not None
+
+    for text in ('sink it 1 mm', 'how tall is it now', 'keep that version'):
+        assert send(text)['reason'] == 'repair session handled'
+    assert seen == ['sink it 1 mm', 'how tall is it now', 'keep that version']
+    assert session.current_file != stl and session.current_file.is_file()
+
+    asked = len(seen)
+    stray = SimpleNamespace(source=stranger, text='accept', media_urls=[], internal=False)
+    assert asyncio.run(handler.fix_dispatch(stray, gateway)) is None
+    stray.text = 'make it taller'
+    assert asyncio.run(handler.fix_dispatch(stray, gateway)) is None
+    assert len(seen) == asked and not session.accepted and session.active()
+
+    before = len(adapter.messages)
+    assert send('/print-status') == {'action': 'skip', 'reason': 'print status shown'}
+    assert len(adapter.messages) == before + 1
+    assert fix_session.get_session('owner', 'chat-1', thread) is session and session.active()
+
+    assert send('one more change')['reason'] == 'repair session handled'
+    assert seen[-1] == 'one more change'
+    assert stl.read_bytes() == original

@@ -475,3 +475,19 @@ def test_union_refuses_a_repair_solid_that_does_not_join_the_part(monkeypatch, t
     outputs.append(np.concatenate((part, other, floating)))  # two in, three out
     merged, err = tools._union_added_solid(np.concatenate((part, other)), floating)
     assert merged is None and 'did not connect' in err
+
+
+def test_nonmanifold_edges_counts_an_edge_shared_by_three_faces(tmp_path):
+    """A closed box has none; a fin on one bottom edge makes that edge non-manifold."""
+    (tmp_path / 'source').mkdir()
+    closed = box(0, 0, 0, 10, 10, 10)
+    fin = np.array([[[0, 0, 0], [10, 0, 0], [5, -5, 5]]], dtype=float)
+    support_clearance._write_binary_stl(tmp_path / 'source' / 'closed.stl', closed)
+    support_clearance._write_binary_stl(tmp_path / 'source' / 'fin.stl', np.concatenate((closed, fin)))
+    session = tools.Session(tmp_path)
+    assert session.run('nonmanifold_edges', {'mesh': 'source/closed.stl'}) == {
+        'ok': True, 'result': {'non_manifold_edges': 0, 'non_manifold_edge_midpoints': []}}
+    fins = session.run('nonmanifold_edges', {'mesh': 'source/fin.stl'})
+    assert fins['ok'] is True
+    assert fins['result']['non_manifold_edges'] == 1
+    assert fins['result']['non_manifold_edge_midpoints'] == [[5.0, 0.0, 0.0]]
