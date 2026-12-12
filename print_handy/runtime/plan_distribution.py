@@ -34,6 +34,10 @@ from . import print_next, print_records, state_file
 RECORD_SCHEMA = "plan_distribution_record_v1"
 ASSIGNMENT_KEY = "distribution_assignment"
 FIT_RULE = "destination_bed_holds_source_bed"
+# How the recorded view words each start state (runtime.distribution_start).
+START_WORDS = {"starting": "Start requested; its outcome was not recorded. It may have started: check the printer.",
+               "started": "Sent to start.",
+               "start_uncertain": "May have started: check the printer. It is not started again from here."}
 _NOT_IDLE = "printer is not idle"
 
 
@@ -209,6 +213,12 @@ def record(plan_id: str, fresh: Mapping[str, Any]) -> dict[str, Any]:
         left = {str(part.get("id")) for part, _done in print_next.remaining_parts(plan)}
         if proposed != left:
             raise DistributionError(_changed(plan_id, proposed, left))
+        from .distribution_start import started_plates
+        sent = started_plates(plan)
+        if sent:
+            # A new proposal would drop their start records and could send them to a second printer.
+            raise DistributionError(f"{', '.join(sent)} {'was' if len(sent) == 1 else 'were'} already sent to "
+                                    "start; a new proposal waits until each completes or its print fails")
         for part in plan.get("parts") or []:
             if not isinstance(part, dict):
                 continue
@@ -280,10 +290,13 @@ def describe(plan: Mapping[str, Any], block: Mapping[str, Any], problems: list[s
     kept = {str(p.get("id")): p.get(ASSIGNMENT_KEY) or {} for p in plan.get("parts") or ()
             if isinstance(p, dict) and block.get("recorded_at")}
     sliced = any(row.get("state") in ("prepared", "failed") for row in kept.values())
+    sent = any(row.get("state") in (*START_WORDS, "print_failed") for row in kept.values())
     lines = [f"Distribution proposal for {plan.get('title') or 'this project'} (plan {plan.get('plan_id')})",
              (f"Recorded on the plan at {block['recorded_at']}." if block.get("recorded_at")
               else "Not recorded. Add --record to keep it on the plan."),
-             ("Prepared plates are sliced on disk only: nothing is uploaded or started, and no approval is given."
+             ("Each plate starts only on its own --start with a bed-clear confirmation for its printer; "
+              "nothing else is uploaded or started." if sent else
+              "Prepared plates are sliced on disk only: nothing is uploaded or started, and no approval is given."
               if sliced else "Proposal only: nothing is sliced, uploaded or started, and no approval is given.")]
     for problem in problems or ():
         lines.append(f"Warning: {problem}.")
@@ -302,9 +315,22 @@ def describe(plan: Mapping[str, Any], block: Mapping[str, Any], problems: list[s
                 artifact = row.get("artifact") or {}
                 how = "sliced for" if artifact.get("sliced") else "its own slice, laid out for"
                 lines.append(f"  Prepared: {Path(str(artifact.get('gcode'))).name}, {how} "
-                             f"{names.get(row.get('printer_id'), row.get('printer_id'))}.")
+                             f"{names.get(row.get('printer_id'), row.get('printer_id'))}. "
+                             f"Start it with --start {a['plate_id']} --bed-clear-sha256 "
+                             f"{artifact.get('gcode_sha256')} once its bed is clear.")
+                last = row.get("last_start") or {}
+                if last:
+                    lines.append(f"  Last start refused, nothing uploaded or started: {last.get('detail')}")
             elif row.get("state") == "failed":
                 lines.append(f"  Failed: {row.get('failure')}.")
+            elif row.get("state") in START_WORDS:
+                began = row.get("start") or {}
+                lines.append(f"  {START_WORDS[row['state']]}"
+                             + (f" Approved at {began['approved_at']}." if began.get("approved_at") else "")
+                             + (f" Last word: {began['detail']}" if began.get("detail") else ""))
+            elif row.get("state") == "print_failed":
+                lines.append("  Print failed: its print record came back failed or cancelled. "
+                             "A new start needs --prepare and a new bed-clear confirmation.")
             elif row.get("state"):
                 lines.append(f"  {str(row['state']).capitalize()}: not prepared yet.")
     else:
