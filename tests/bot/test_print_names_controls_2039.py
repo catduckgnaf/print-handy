@@ -385,6 +385,23 @@ def test_plate_question_escaped_labels_stay_unique_and_within_limit_2039():
     assert not any("@here" in label or "@everyone" in label for label in labels)
 
 
+def test_plate_question_id_suffix_never_collides_with_an_earlier_label_2039(monkeypatch):
+    def part(pid):
+        return {"id": pid, "label": pid, "quantity": 1, "completed_quantity": 0,
+                "run_id": 1, "plate_id": 1, "gcode_file": f"{pid}.gcode",
+                "job_json": "/x/JOB.json", "gcode_path": f"/x/{pid}.gcode"}
+
+    titles = {"pa": "Plate", "pb": "Plate (p2)", "p2": "Plate"}
+    monkeypatch.setattr(print_next, "plate_choice_label", lambda p, number=None: titles[p["id"]])
+    plan = {"plan_id": "plan-suffix", "title": "Desk Stand",
+            "parts": [part("pa"), part("pb"), part("p2")]}
+    question, labels, ids = print_next.plate_question(plan)
+    picks = labels[:-1]
+    assert ids == ["pa", "pb", "p2"]
+    assert len(set(picks)) == len(picks)
+    assert all(ids[picks.index(label)] == pid for label, pid in zip(picks, ids))
+
+
 def test_print_again_failed_start_uses_sanitized_title_2039(cfg, tmp_path, monkeypatch):
     # #2039 criterion 4: a failed /print-again start must not post the raw
     # target['title'] (a private path plus an @mention), only the chat-safe
