@@ -2,7 +2,7 @@
 
 No printer, network or slicer. The Forge-X contracts pinned here are
 documented and config verified, not hardware verified: the documented
-single-line start form targeting the 1.4.2 beta, the fatal deprecated
+single-line start form targeting stable 1.4.2, the fatal deprecated
 parameters' absence, readiness failing closed without any ZMod object,
 plain .gcode delivery, the report-only firmware-update posture, and
 the firmware-mismatch warnings in both directions — including the
@@ -10,6 +10,7 @@ ZMod AD5M direction, which passed readiness silently before #1506.
 """
 
 import json
+import tomllib
 
 import pytest
 
@@ -54,9 +55,8 @@ def test_model_is_a_single_extruder_on_its_own_vendor(key):
     for fact in facts.AD5M.values():
         assert fact.verified is False
         assert fact.source == "FORGEX"
-    # Ceilings: extruder 350 C is beta-config-sourced, bed 130 C is
-    # sourced from the beta config; no chamber ceiling exists to record,
-    # because neither model has a chamber heater on Forge-X.
+    # Ceilings: extruder 350 C and bed 130 C are sourced from the
+    # stable 1.4.2 shipped configs; neither model has a chamber heater.
     assert facts.AD5M["max_hotend_c"].value == 350.0
     assert facts.AD5M["max_bed_c"].value == 130.0
     assert "max_chamber_c" not in facts.AD5M
@@ -93,7 +93,7 @@ def test_moonraker_objects_are_the_standard_single_extruder_set(key):
 
 
 @pytest.mark.parametrize("key", KEYS)
-def test_start_contract_is_the_documented_beta_form(key):
+def test_start_contract_is_the_documented_stable_form(key):
     adapter = adapter_for(key)
     machine = json.loads((adapter.templates_dir() / "machine.json").read_text())
     assert machine["machine_start_gcode"] == DOCUMENTED_START
@@ -132,14 +132,14 @@ def test_templates_carry_the_forgex_deltas(key):
     assert machine["host_type"] == "moonraker"
     assert machine["printer_agent"] == "moonraker"
     assert machine["use_3mf"] == "0"
-    # Beta slicer guidance: 512x512 thumbnails for the Feather preview.
+    # Stable 1.4.2 slicer guidance: 512x512 thumbnails for Feather.
     assert machine["thumbnails"] == ["512x512/PNG"]
     assert machine["gcode_flavor"] == "klipper"
     # KAMP needs labeled objects and exclude objects (ff5m docs).
     assert process["gcode_label_objects"] == "1"
     assert process["exclude_object"] == "1"
     assert process["enable_arc_fitting"] == "0"
-    # The beta's native timelapse handles frames itself: the layer
+    # Stable 1.4.2 native timelapse handles frames itself: the layer
     # change carries the layer statistics and no frame call, anywhere.
     assert machine["layer_change_gcode"] == (
         ";AFTER_LAYER_CHANGE\n;[layer_z]\n"
@@ -280,16 +280,23 @@ def test_firmware_updates_are_reporting_only_for_forgex_models():
         assert "Software Update" in guidance.manual_steps
 
 
-def test_docs_state_the_beta_only_targeting():
-    """#1506's targeting decision, pinned in the user docs (catduck's
-    final word): the 1.4.2 beta only now, stable 1.4.1 not supported,
-    and the recorded promotion to stable when 1.4.2 ships stable."""
+def test_docs_record_the_stable_142_target_and_audit():
+    """The beta target moves to stable 1.4.2 after the documented audit."""
     doc = (settings.ROOT / "docs" / "FORGEX.md").read_text()
-    assert "1.4.2 beta only" in doc
-    assert "1.4.1 is not supported by these models" in doc.replace("**", "")
-    assert "moves" in doc and "stays" in doc  # the promotion path
-    assert "same common contract" not in doc
-    assert "beta-primary" not in doc
+    assert "Supported Forge-X line: stable 1.4.2" in doc
+    assert "stable 1.4.2" in doc
+    assert "daa334babe10005cdba9eeecfbf3fce5f7fd69ec" in doc
+    assert "95d1771d8161df5e93eacdf3ec501861e607e202" in doc
+    assert "not hardware verified" in doc
+    assert "1.4.2 beta only" not in doc
+    baseline = (settings.ROOT / "docs" / "firmware-baselines.toml").read_text()
+    assert 'name = "Forge-X"' in baseline
+    forge_x = baseline.split('name = "Forge-X"', 1)[1].split('[[firmware]]', 1)[0]
+    assert 'baseline = "1.4.2"' in forge_x
+    assert "shipped printer configs are unchanged from beta-4" in forge_x
+    feed = tomllib.loads((settings.ROOT / "docs" / "firmware-feed.toml").read_text())
+    forge_x_feed = next(item for item in feed["firmware"] if item["id"] == "forge-x")
+    assert forge_x_feed["channel"] == "stable"
 
 
 def test_model_is_in_the_web_ui_printer_picker():

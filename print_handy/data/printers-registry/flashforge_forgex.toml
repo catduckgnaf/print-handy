@@ -6,9 +6,9 @@
 # each entry against the code profile in
 # print_handy/printers/flashforge_forgex/ so this file cannot silently
 # drift from the code. Thermal facts are from the Forge-X documentation
-# and the shipped config tree of the 1.4.2 beta branch (checked
-# 2026-11-15, #1506): documented and config verified, not hardware
-# verified.
+# and the shipped config tree of the stable 1.4.2 release (checked
+# 2026-12-12 against upstream tag daa334babe10005cdba9eeecfbf3fce5f7fd69ec, #1506):
+# documented and config verified, not hardware verified.
 #
 # firmware_family is "none" on purpose (#1506): Forge-X firmware
 # reporting is reporting only in this tranche. The stage 2 apply gate

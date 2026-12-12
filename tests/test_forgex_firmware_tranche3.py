@@ -6,7 +6,7 @@
   Forge-X apply; on, only the forge-x component, only within its version
   line (both versions readable, same major.minor), behind the existing
   confirmation, both idle checks and the verified re-read.
-- The weekly watch follows Forge-X's final releases from 1.4.1.
+- The weekly watch follows Forge-X's final releases from the audited 1.4.2.
 """
 import asyncio
 import importlib.util
@@ -142,8 +142,8 @@ def test_setting_defaults_off_and_must_be_a_bool():
 
 # ------------------------------------------------------------------ watch entry
 
-def test_the_weekly_watch_follows_forge_x_finals_from_1_4_1():
+def test_the_weekly_watch_follows_forge_x_finals_from_1_4_2():
     watched = {w.name: w for w in _watch().read_baselines(ROOT)}
     forgex = watched["Forge-X"]
-    assert (forgex.repo, forgex.feed, forgex.baseline) == ("DrA1ex/ff5m", "releases", "1.4.1")
+    assert (forgex.repo, forgex.feed, forgex.baseline) == ("DrA1ex/ff5m", "releases", "1.4.2")
     assert "#1506" in forgex.baseline_source

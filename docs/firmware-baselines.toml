@@ -158,17 +158,16 @@ feed = "releases"
 baseline = "4.1.13"
 basis = "Smart_V4.1.13 (2024-01-15) was the newest X-Smart 3 release when QIDI support was written (#463, merged 2026-10-27)"
 
-# Forge-X (DrA1ex/ff5m): releases. Print Handy's Forge-X models target the
-# 1.4.2 beta line (docs/FORGEX.md); the watch counts final releases only,
-# so the newest final, 1.4.1, is the baseline, and the first final 1.4.2
-# opens the notice that moves support from the beta to stable (#1506).
+# Forge-X (DrA1ex/ff5m): releases. Stable 1.4.2 was audited against the
+# 1.4.2 beta-4 contracts before support moved to stable (docs/FORGEX.md).
+# The watch counts final releases only.
 
 [[firmware]]
 name = "Forge-X"
 repo = "DrA1ex/ff5m"
 feed = "releases"
-baseline = "1.4.1"
-basis = "1.4.1 (2026-02-18) is the newest final Forge-X release; Print Handy's Forge-X models were written against the 1.4.2 beta line on top of it (#1506), so a final 1.4.2 is the release that moves support to stable"
+baseline = "1.4.2"
+basis = "1.4.2 (2026-12-08) audited against Print Handy's Forge-X contracts (#1506, #2070) and the final release docs/configs; AD5M and AD5M Pro shipped printer configs are unchanged from beta-4, and the documented start, calibration, timelapse and plain-G-code contracts remain applicable; live printer behavior remains unverified (docs/FORGEX.md)"
 
 # OpenCreator (FlashForge-C5-Modding-Group/OpenCreator): releases. Every
 # OpenCreator release so far is a final release on its main branch, and

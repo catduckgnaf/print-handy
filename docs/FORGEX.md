@@ -19,63 +19,52 @@ Handy model.
 The research behind these profiles is
 [#1506](https://github.com/catduckgnaf/print-handy/issues/1506).
 
-## Which Forge-X line these profiles target: the 1.4.2 beta only
+## Supported Forge-X line: stable 1.4.2
 
-These profiles support the **Forge-X 1.4.2 beta only**: the
-`1.4.2` branch, or a 1.4.2 prerelease from beta-2 onward. **Stable
-1.4.1 is not supported by these models.** That is a deliberate
-choice, not an oversight: the beta is where Forge-X is moving (it
-changes the default screen to Feather, adds the native timelapse and
-accepts `.gcode.3mf` packages), it is the line the research in #1506
-verified contract by contract, and supporting one line keeps every
-contract in these profiles single and testable. Upstream's own
-README calls 1.4.2 a major update that is already considered stable
-enough for regular use, but it is still a beta, and beta software can
-change the contracts below before it ships.
+These profiles target the final Forge-X **1.4.2** release. Support
+moved from the 1.4.2 beta line to stable 1.4.2 and stays on stable;
+Print Handy does not maintain a parallel beta channel.
 
-The promotion path is recorded here so nobody has to re-decide it
-later: when upstream ships 1.4.2 as a stable release on its `main`
-branch, support **moves** to that stable release and **stays** on
-stable, the way Print Handy's OrcaSlicer support moved to one stable
-channel. The beta targeting is dropped at that point, not kept as a
-second channel, and no dual-line machinery is built in the meantime.
+The final release was audited against the previously recorded beta
+contracts before moving the baseline. The audit compared the final
+release notes, upstream slicing, printing, calibration, macro and
+configuration documentation, and both AD5M shipped printer configs
+with the 1.4.2 beta-4 inputs used for the prior contract review. The
+AD5M and AD5M Pro printer config files are unchanged between beta-4
+and the final tag. The user-facing behavior relied on here remains:
+Feather, Guppy and Headless use the documented single-line
+`START_PRINT` form; Stock remains a separately documented form;
+`MESH=` and the deprecated `Z_OFFSET` / `SKIP_ZOFFSET` parameters are
+not safe to pass; plain G-code remains supported; the native
+Moonraker timelapse does not need slicer frame commands; and the
+printer's own calibration macros remain the safe calibration path.
 
-What the beta line means in practice:
-
-- **Default screen: Feather.** The beta makes Feather the default
-  screen and turns it into a full interactive screen. The other beta
-  screen modes (the stock screen, Guppy, headless) exist, but screen
-  mode changes mesh profile naming, Z-offset handling and
-  filament-runout behavior. Print Handy slices the Feather, Guppy and
-  Headless start form and refuses a Stock or unreadable screen (see
-  "Print start by screen mode" below).
-- **Delivery:** the beta accepts plain G-code and Orca's
-  `.gcode.3mf` packages, but whether it accepts Print Handy's own
-  ZMod-shaped package is not proven, so these profiles deliver plain
-  G-code (see Delivery below).
-- **Timelapse:** the beta adds a native Moonraker timelapse that
-  handles frames itself, which is why the templates never write
-  `TIMELAPSE_TAKE_FRAME` into a file.
-- **Power-loss recovery** is on by default in the beta (on the
-  non-stock screens).
-- **Updates:** the `forge-x` update component on a beta install
-  tracks the `1.4.2` branch. See the firmware-update posture below.
+The final release adds or changes substantial firmware features,
+including Feather workflows, `.gcode.3mf` import, adaptive pressure
+advance, revised calibration and recovery, and Klipper reliability
+fixes. Those changes do not establish that Print Handy's ZMod-shaped
+`.gcode.3mf` package is accepted, nor do they prove live Moonraker
+object shapes or update behavior. Print Handy therefore continues to
+deliver plain G-code, treats the profiles as documented and config
+verified rather than hardware verified, and leaves firmware install
+opt-in. The final release also documents USB full-image flashing via
+`FLASH_FIRMWARE`; Print Handy does not drive that flow.
 
 ## Verification status: documented and config verified, not hardware verified
 
-Every Forge-X contract in this page and in the profiles was checked
-against the Forge-X documentation and the shipped config trees of
-the `1.4.2` branch of the upstream
-repository on 2026-11-15. No Forge-X printer has printed through
+The final 1.4.2 release audit was completed against upstream tag
+[`1.4.2`](https://github.com/DrA1ex/ff5m/releases/tag/1.4.2), commit
+`daa334babe10005cdba9eeecfbf3fce5f7fd69ec`. Contract checks compared
+the release documentation and shipped configs to beta-4 commit
+`95d1771d8161df5e93eacdf3ec501861e607e202`. The complete final-tag
+contracts remain documented here; printer-specific behavior still
+requires live verification. No Forge-X printer has printed through
 Print Handy, and nobody on this side has a Forge-X install to query.
-Contracts that only a live printer can settle are named as open in
-the research issue: the exact live shapes of the `mod_params`,
-`timelapse_state` and power-loss objects, whether a USB-installed
-printer's `forge-x` update component reports a readable version, and
-the beta's `.gcode.3mf` acceptance of Print Handy's package. Treat
-these profiles the way the ZMod profiles were treated before their
-first live checks: the slicing path is tested offline, the printer
-path is not yet proven.
+The exact live shapes of `mod_params`, `timelapse_state` and
+power-loss objects, whether a USB-installed printer's `forge-x`
+update component reports a readable version, and acceptance of Print
+Handy's package format remain unverified. The slicing path is tested
+offline; the printer path is not yet proven.
 
 ## Install boundaries and warnings
 
@@ -131,16 +120,15 @@ know:
 ## Slicer differences from the ZMod AD5M profiles
 
 Print Handy's Forge-X templates are the AD5M pair's templates with
-these deltas, each from the Forge-X slicer documentation for the
-1.4.2 beta:
+these deltas, each from the final Forge-X 1.4.2 slicing documentation:
 
 | Setting | ZMod AD5M profiles | Forge-X profiles | Why |
 | --- | --- | --- | --- |
 | Machine start G-code | `START_PRINT ... MESH=auto` with adapter-added heating lines | The documented form (next section) | Both firmwares name the macro `START_PRINT`, but the parameters, their order and the fatal deprecated parameters differ |
 | Label objects | Off | On (`gcode_label_objects`) | KAMP adaptive meshing needs labeled objects |
-| Exclude objects | Off | On (`exclude_object`) | KAMP and the beta's exclude-object screen page need it |
-| Layer-change G-code | Layer statistics plus `TIMELAPSE_TAKE_FRAME` | Layer statistics only | The beta's native timelapse handles frames itself; its slicer documentation says not to emit the frame call |
-| G-code thumbnails | 140x110 | 512x512/PNG | The beta's Feather screen shows the slicer preview at that size |
+| Exclude objects | Off | On (`exclude_object`) | KAMP and the final release's exclude-object workflow need it |
+| Layer-change G-code | Layer statistics plus `TIMELAPSE_TAKE_FRAME` | Layer statistics only | The final release's native timelapse handles frames itself; its slicer documentation says not to emit the frame call |
+| G-code thumbnails | 140x110 | 512x512/PNG | The final release's Feather screen shows the slicer preview at that size |
 | Use 3MF instead of G-code | On in the template | Off (`use_3mf`) | Delivery is plain G-code (next section) |
 | Host type and printer agent | Not set in the template | Moonraker | The documented connection form |
 
@@ -203,10 +191,10 @@ The ZMod delivery setting (`[printer] zmod_delivery_format`) belongs
 to the ZMod vendor only and does not exist on this vendor, so the
 ZMod version floor can never package a Forge-X job as `.gcode.3mf`.
 
-That is the only safe default today: while the beta accepts Orca's
-`.gcode.3mf` packages, its unpacking is undocumented and Print
-Handy's ZMod-shaped package (built for ZMod's parser) is not proven
-to be the same thing. Plain `.gcode` loses nothing on the beta.
+That is the only safe default today: stable 1.4.2 accepts Orca's
+`.gcode.3mf` packages, but its unpacking of Print Handy's ZMod-shaped
+package is not proven. Plain `.gcode` remains supported and avoids
+assuming package compatibility.
 
 One Forge-X delivery behavior to know: its MD5 gate is on by default.
 If a delivered file carries an MD5 checksum line, Forge-X verifies it
@@ -266,13 +254,11 @@ It is off by default because the `forge-x` component tracks a branch tip
 (its versions are git describe strings, not release numbers) and
 installing has not yet been verified on a real Forge-X printer.
 
-**Alerts.** New Forge-X releases reach chat through the firmware feed
-(`[firmware] notice_firmwares`, `forge-x` by default). While these
-models target the 1.4.2 beta, the feed follows prereleases, ordered by
-their build number (`1.4.2-beta-4` is older than `1.4.2-beta-10`). The
-weekly firmware watch also follows Forge-X's final releases from a 1.4.1
-baseline, so the first final 1.4.2 opens the notice that moves support
-from the beta to stable.
+The weekly firmware watch compares Forge-X final releases against the
+stable 1.4.2 audit baseline in `docs/firmware-baselines.toml`. The live
+`forge-x` component may still report prerelease builds within the
+installed line; Print Handy reports those releases but does not apply
+them.
 
 To update by hand: within a version line, use Software Update in
 Fluidd or Mainsail at the printer. Across lines, download the Forge-X
@@ -281,19 +267,19 @@ the printer.
 
 ## AD5M vs AD5M Pro on Forge-X
 
-Same extruder, same 220 mm cube, and in the beta's shipped defaults
+Same extruder, same 220 mm cube, and in the stable 1.4.2 shipped defaults
 the two models' printer configurations are identical. The Pro adds
 the enclosed frame, a camera and air filtration. Neither model has a
 chamber heater or a chamber temperature sensor on Forge-X: the Pro
 enclosure is passive, with circulation fans and a servo, so Print
 Handy records no chamber ceiling for either model. The recorded
 ceilings are the extruder maximum of 350 C and the bed maximum of
-130 C, both sourced from the beta branch's shipped default config.
+130 C, both sourced from the stable 1.4.2 shipped default config.
 
 ## Calibration
 
 `/print-calibration` on a Forge-X printer uses Forge-X's own macros,
-from the 1.4.2 beta's calibration guide and macro files. Each driven run
+from the final 1.4.2 calibration guide and macro files. Each driven run
 keeps Print Handy's usual pattern: current values first, a confirmation,
 the run only while the printer is idle, then the new values and an
 Accept or Discard before anything is saved.

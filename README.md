@@ -124,7 +124,7 @@ Start with the printer you own: its **brand**, then the **model**, then the **fi
 One brand, five firmware routes. A printer can appear under more than one route; pick the firmware yours actually runs.
 
 - **AD5X**: stock factory firmware (the printer's own LAN HTTP API) with the [stock FlashForge guide](docs/FLASHFORGE-STOCK.md), or [ZMod](docs/ZMOD.md) (Moonraker through ZMod).
-- **AD5M, AD5M Pro**: [ZMod](docs/ZMOD.md) (Moonraker), or [Forge-X](docs/FORGEX.md) 1.4.2 beta (Moonraker on Forge-X's patched stock Klipper; not ZMod, never both).
+- **AD5M, AD5M Pro**: [ZMod](docs/ZMOD.md) (Moonraker), or [Forge-X](docs/FORGEX.md) stable 1.4.2 (Moonraker on Forge-X's patched stock Klipper; not ZMod, never both).
 - **Creator 5, Creator 5 Pro**: [ZMod](docs/ZMOD.md) (Moonraker), [OpenCreator](docs/OPENCREATOR.md) (Kalico and Moonraker), or [Reforge](docs/REFORGE.md) (Klipper and Moonraker, builds with AFC). Three firmwares, three separate sets of profiles.
 
 A Creator 5 running OpenCreator is not running ZMod, a Creator 5 running Reforge is running neither, and a stock AD5X is not secretly a Moonraker printer. Same shell, different brains: pick the firmware yours actually runs, and Print Handy will say so if you guessed wrong.

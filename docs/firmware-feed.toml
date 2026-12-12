@@ -64,9 +64,8 @@ kind = "firmware"
 name = "Forge-X"
 repo = "DrA1ex/ff5m"
 feed = "releases"
-# The Forge-X models target the 1.4.2 beta line (docs/FORGEX.md). When
-# 1.4.2 ships as a stable release, change this to "stable".
-channel = "prerelease"
+# Forge-X support targets the audited stable 1.4.2 release (docs/FORGEX.md).
+channel = "stable"
 models = ["flashforge_forgex.*"]
 update = "Update from Fluidd or Mainsail (Settings, Software Update) within your Forge-X line; a new line installs from a USB image. Print Handy reports Forge-X updates and does not apply them."
 

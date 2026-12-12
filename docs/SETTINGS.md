@@ -597,7 +597,7 @@ Image build inputs (`docker build --build-arg NAME=value`), not runtime settings
 | `ORCA_BUILD_MEM_PER_JOB_MIB` | `2560` | Bambu Studio source build only: memory budgeted per job by `auto`, at least 256 |
 | `ORCA_CCACHE_MAXSIZE` | `5G` | Bambu Studio source build only: size cap of the compiler cache inside the build cache |
 | `WITH_BAMBU` | `false` | `true` builds Bambu Studio from pinned source into `/usr/bin/bambu-studio`; `false` omits it and Bambu Lab slicing fails closed |
-| `BAMBU_REF` | `23a33758933e712c6041e1f8f135f7d6b50004aa` | Pinned Bambu Studio 02.09.02.62 source commit |
+| `BAMBU_REF` | `7aff212e8ab491fb29065973e65de5e5fe0918b8` | Pinned Bambu Studio 02.09.02.65 source commit |
 | `BAMBU_BUILD_PROFILE` | `release-static-fhs` | Names the Bambu Studio build options; rename it to reset the build trees |
 | `IMAGE_TAG` | empty | The image tag the diagnostics bundle reports, exposed as `PRINT_HANDY_IMAGE_TAG`; the publish, develop and nightly workflows pass the version they label the image with (#1332), and a local build leaves it empty ("not recorded") |
 | `IMAGE_SHA` | empty | The source commit the diagnostics bundle reports, exposed as `PRINT_HANDY_IMAGE_SHA`; the same workflows pass the commit they label the image with |
