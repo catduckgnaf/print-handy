@@ -167,7 +167,7 @@ name = "Forge-X"
 repo = "DrA1ex/ff5m"
 feed = "releases"
 baseline = "1.4.2"
-basis = "1.4.2 (2026-12-08) audited against Print Handy's Forge-X contracts and the final release docs/configs; AD5M and AD5M Pro shipped printer configs are unchanged from beta-4, and the documented start, calibration, timelapse and plain-G-code contracts remain applicable; live printer behavior remains unverified (docs/FORGEX.md)"
+basis = "1.4.2 (2026-12-08) audited against Print Handy's Forge-X contracts (#1506, #2070) and the final release docs/configs; AD5M and AD5M Pro shipped printer configs are unchanged from beta-4, and the documented start, calibration, timelapse and plain-G-code contracts remain applicable; live printer behavior remains unverified (docs/FORGEX.md)"
 
 # OpenCreator (FlashForge-C5-Modding-Group/OpenCreator): releases. Every
 # OpenCreator release so far is a final release on its main branch, and

@@ -816,7 +816,7 @@ class ShippedBaselines(unittest.TestCase):
             "QIDI Q1 Pro": "6.1.3", "QIDI X-Plus 3": "4.2.15",
             "QIDI X-Plus 4": "2.1.3", "QIDI X-Max 3": "4.3.15",
             "QIDI X-Smart 3": "4.1.13",
-            "Forge-X": "1.4.1",
+            "Forge-X": "1.4.2",
             "OpenCreator": "0.1.9",
         }
         self.assertEqual(
@@ -1127,7 +1127,7 @@ class RecordedRunBehavior(unittest.TestCase):
             responses[("GET", f"/repos/QIDITECH/{repo}/releases")] = [gh_release(tag_name)]
         # Forge-X: the 1.4.2 betas are prereleases; the newest final is the baseline.
         responses[("GET", "/repos/DrA1ex/ff5m/releases")] = [
-            gh_release("1.4.2-beta-4", prerelease=True), gh_release("1.4.1")]
+            gh_release("1.4.2-beta-4", prerelease=True), gh_release("1.4.2"), gh_release("1.4.1")]
         # OpenCreator: final releases only, the audited release is the newest.
         responses[("GET", "/repos/FlashForge-C5-Modding-Group/OpenCreator/releases")] = [
             gh_release("0.0.7.4"), gh_release("0.0.7.3")]
