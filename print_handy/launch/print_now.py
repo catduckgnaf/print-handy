@@ -586,8 +586,19 @@ def _record_start_with_context(gcode_path, moonraker_name=None, started_at=None,
         if claimed:
             ctx['project_number'] = claimed
     mapped = None
-    current = _job_adapter(job) if local_job_path else printers.current()
-    if current.multi_slot:
+    # The adapter of the printer the job runs on (#2036): a job routed to a
+    # roster printer other than the default reads its own adapter, so a
+    # secondary multi-slot printer records its slot map even when the
+    # default printer is single slot, and the other way round.
+    try:
+        current = (_job_adapter(job) if local_job_path or _job_printer_id(job) != settings.default_printer_id()
+                   else printers.current())
+    except settings.SettingsError as exc:
+        # Removed from the roster since the launch: no other printer's adapter
+        # stands in for it, so no slot map is recorded.
+        logger.warning("start record: no adapter for this job's printer: %s", exc)
+        current = None
+    if current is not None and current.multi_slot:
         # Only a native adapter has an embedded mapping to lift; a multi_slot
         # adapter without the native contract (Bambu AMS, #671 — the stock
         # AD5X never had one either) records the plain start, as it did while

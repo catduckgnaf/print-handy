@@ -2432,7 +2432,9 @@ def alert_button_handlers(bot, adapter):
             return
         from print_handy.runtime import next_plate_offer
         try:
-            await asyncio.to_thread(next_plate_offer.clear)
+            # By plan (#2036): the bot serves no printer, and the offer is the
+            # finishing printer's; other printers' offers stay.
+            await asyncio.to_thread(next_plate_offer.clear, alert.get('plan_id') or None)
         except Exception:
             logger.debug('could not clear the next-plate offer', exc_info=True)
         await interaction.edit_original_response(content='Left the queue alone. Nothing started.', view=None)

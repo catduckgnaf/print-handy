@@ -1034,7 +1034,7 @@ class BambuPrintMonitor:
         """True when this print's watchdog posts were muted (#476). Never raises."""
         try:
             from . import print_alert_buttons as pab
-            return pab.visual_muted(self.filename, self._identity)
+            return pab.visual_muted(self.filename, self._identity, printer_id=self._printer_id)
         except Exception:
             return False
 

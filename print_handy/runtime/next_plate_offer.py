@@ -58,7 +58,38 @@ def decide(label, verdict, *, said, plan_id) -> dict:
     }
 
 
-def _load() -> dict:
+# Each printer keeps its own offer (#2036): {"printers": {printer_id: offer}}.
+# Every printer's listener looks at its own bed, so a plate one printer
+# finished is offered only on that printer's camera verdict, in its channel.
+# A file written before this (one offer at the top level) is the default
+# printer's: one store served the whole install then, read by every listener.
+_BY_PRINTER = "printers"
+_FIELDS = ("plan_id", "said", "checked_at")
+
+
+def _owner(printer_id=None):
+    """The printer an offer belongs to: the given one, this process's, else the default."""
+    if printer_id:
+        return str(printer_id)
+    from .. import instance, settings
+    own = instance.printer_id()
+    if own:
+        return str(own)
+    try:
+        return str(settings.default_printer_id())
+    except Exception:
+        return None
+
+
+def _is_default(owner):
+    from .. import settings
+    try:
+        return owner == str(settings.default_printer_id())
+    except Exception:
+        return True
+
+
+def _load_all() -> dict:
     try:
         data = json.loads(_state_path().read_text())
         return data if isinstance(data, dict) else {}
@@ -66,36 +97,89 @@ def _load() -> dict:
         return {}
 
 
-def _save(data: dict) -> None:
+def _load(printer_id=None) -> dict:
+    """One printer's offer record ({} when it has none)."""
+    data = _load_all()
+    owner = _owner(printer_id)
+    named = data.get(_BY_PRINTER)
+    if owner and isinstance(named, dict) and isinstance(named.get(owner), dict):
+        return dict(named[owner])
+    if (not owner or _is_default(owner)) and data.get("plan_id"):
+        return {key: data[key] for key in _FIELDS if key in data}
+    return {}
+
+
+def _save(record: dict, printer_id=None) -> None:
+    """Write one printer's offer record; other printers' records are kept."""
+    from . import state_file
     path = _state_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data))
+    owner = _owner(printer_id)
+    with state_file.locked(path):
+        data = _load_all()
+        named = data.get(_BY_PRINTER)
+        named = dict(named) if isinstance(named, dict) else {}
+        if not owner or _is_default(owner):
+            # The top-level offer is the default printer's: this write replaces it.
+            for key in _FIELDS:
+                data.pop(key, None)
+        if owner:
+            if record:
+                named[owner] = record
+            else:
+                named.pop(owner, None)
+            data[_BY_PRINTER] = named
+        else:
+            data.update(record)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        state_file.write_atomic(path, data)
 
 
-def remember(plan_id: str) -> None:
+def remember(plan_id: str, printer_id=None) -> None:
     """A multi-plate job finished a plate and still has another queued.
 
     Every finished plate starts a fresh look, so each plate gets its own offer.
+    The offer is this printer's (``printer_id``, else this process's printer).
     """
-    _save({"plan_id": plan_id, "said": [], "checked_at": 0})
+    _save({"plan_id": plan_id, "said": [], "checked_at": 0}, printer_id)
 
 
-def clear() -> None:
-    """Stop looking for the bed. Dismissing an offer ends the checks for this plate."""
-    _save({})
+def clear(plan_id=None, printer_id=None) -> None:
+    """Stop looking for the bed. Dismissing an offer ends the checks for this plate.
+
+    With ``plan_id``, every printer's offer for that plan ends and other
+    plans' offers stay (the bot, which serves no printer, dismisses by plan).
+    Otherwise the given printer's offer, else this process's printer's.
+    """
+    if not plan_id:
+        _save({}, printer_id)
+        return
+    owners = []
+    data = _load_all()
+    named = data.get(_BY_PRINTER)
+    if isinstance(named, dict):
+        owners = [owner for owner, row in named.items()
+                  if isinstance(row, dict) and str(row.get("plan_id") or "") == str(plan_id)]
+    if str(data.get("plan_id") or "") == str(plan_id):
+        from .. import settings
+        try:
+            owners.append(str(settings.default_printer_id()))
+        except Exception:
+            owners.append(None)
+    for owner in dict.fromkeys(owners):
+        _save({}, owner)
 
 
-def due(now=None) -> bool:
-    data = _load()
+def due(now=None, printer_id=None) -> bool:
+    data = _load(printer_id)
     if not data.get("plan_id"):
         return False
     now = time.time() if now is None else now
     return now - float(data.get("checked_at") or 0) >= CHECK_S
 
 
-def observe(verdict, now=None) -> dict:
-    """Apply one camera verdict. Returns the offer choice. Starts nothing."""
-    data = _load()
+def observe(verdict, now=None, printer_id=None) -> dict:
+    """Apply one camera verdict to this printer's offer. Returns the offer choice. Starts nothing."""
+    data = _load(printer_id)
     plan_id = data.get("plan_id")
     now = time.time() if now is None else now
     empty = {"action": "none", "text": "", "plan_id": "", "part_id": ""}
@@ -122,5 +206,5 @@ def observe(verdict, now=None) -> dict:
     if choice["action"] != "none":
         said.add(choice["action"])
         data["said"] = sorted(said)
-    _save(data)
+    _save(data, printer_id)
     return choice

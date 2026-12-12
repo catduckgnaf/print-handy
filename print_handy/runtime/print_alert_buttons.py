@@ -299,17 +299,34 @@ def active_print_identity(printer_id: str | None = None) -> tuple[bool, str | No
     return True, None
 
 
-def _mute_key(filename: str, identity: Any = None) -> str:
+def _mute_key(filename: str, identity: Any = None, printer_id: str | None = None) -> str:
     identity = str(identity or "").strip()
     if identity:
-        return f"id:{identity}|{filename or ''}"
-    return f"file:{filename or ''}|day:{time.strftime('%Y-%m-%d')}"
+        key = f"id:{identity}|{filename or ''}"
+    else:
+        key = f"file:{filename or ''}|day:{time.strftime('%Y-%m-%d')}"
+    # Per printer (#2036): every printer's Moonraker numbers its own history,
+    # so two printers can run one file under one job id, and a print with no
+    # identity falls back to the file and day. A mute on one printer is that
+    # printer's alone.
+    return f"printer:{printer_id}|{key}" if printer_id else key
 
 
-def mute_visual(filename: str, identity: Any = None, now: float | None = None) -> str:
-    """Record the per-print watchdog mute; returns the store key used."""
+def _mute_printer(printer_id: str | None) -> str | None:
+    """The printer a mute is for: given, else this process's (the default without one)."""
+    try:
+        return _owner(printer_id)
+    except Exception:
+        logging.getLogger(__name__).warning("could not name the printer for a watchdog mute", exc_info=True)
+        return str(printer_id) if printer_id else None
+
+
+def mute_visual(filename: str, identity: Any = None, now: float | None = None,
+                printer_id: str | None = None) -> str:
+    """Record the per-print watchdog mute for this printer; returns the store key used."""
     now = time.time() if now is None else now
-    key = _mute_key(filename, identity)
+    pid = _mute_printer(printer_id)
+    key = _mute_key(filename, identity, pid)
     with _LOCK:
         data = _load()
         store = data.get(_MUTE_STORE)
@@ -317,18 +334,24 @@ def mute_visual(filename: str, identity: Any = None, now: float | None = None) -
             store = {}
         store = {k: v for k, v in store.items()
                  if isinstance(v, dict) and now - (_timestamp(v.get("at")) or 0) < _MUTE_KEEP_S}
-        store[key] = {"filename": str(filename or ""), "identity": str(identity or ""), "at": now}
+        store[key] = {"filename": str(filename or ""), "identity": str(identity or ""),
+                      "printer_id": pid or "", "at": now}
         data[_MUTE_STORE] = store
         _save(data)
     return key
 
 
-def visual_muted(filename: str, identity: Any = None) -> bool:
-    """True when the operator muted watchdog posts for this print (#476)."""
+def visual_muted(filename: str, identity: Any = None, printer_id: str | None = None) -> bool:
+    """True when the operator muted watchdog posts for this print on this printer (#476, #2036).
+
+    A mute recorded before mutes were per printer has no printer in its key
+    and still counts, so a print muted across an upgrade stays muted.
+    """
     store = _load().get(_MUTE_STORE)
     if not isinstance(store, dict):
         return False
-    return _mute_key(filename, identity) in store
+    pid = _mute_printer(printer_id)
+    return (bool(pid) and _mute_key(filename, identity, pid) in store) or _mute_key(filename, identity) in store
 
 
 MUTE_LABEL = "Stop asking for this print"
@@ -2056,7 +2079,7 @@ def handle_click(action: str, alert: dict[str, Any] | None, *,
         if action == "mute":
             # #476: mute this print's watchdog posts. Records only — the
             # printer is never read or touched for a mute.
-            mute_visual(filename, alert.get("identity"))
+            mute_visual(filename, alert.get("identity"), printer_id=alert.get("printer_id") or None)
             return ("Camera checks muted for the rest of this print. You'll get no more "
                     "camera alerts for it; the print itself is untouched.")
         if alert.get("kind") == "visual-dark":
