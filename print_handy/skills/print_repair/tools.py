@@ -991,6 +991,8 @@ def _check_type(name, key, value, schema):
     if kind == 'number':
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise ToolError(f'{name}: {key} must be a number')
+        if not math.isfinite(value):
+            raise ToolError(f'{name}: {key} must be a finite number')
         if 'exclusiveMinimum' in schema and not value > schema['exclusiveMinimum']:
             raise ToolError(f'{name}: {key} must be above {schema["exclusiveMinimum"]}')
         if 'minimum' in schema and not value >= schema['minimum']:

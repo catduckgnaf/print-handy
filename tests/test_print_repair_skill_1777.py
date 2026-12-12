@@ -546,6 +546,24 @@ def test_reorient_sets_a_floating_or_sunk_model_on_the_plate(tmp_path, z0):
     assert points[:, 2].max() == pytest.approx(10.0, abs=1e-6)
 
 
+@pytest.mark.parametrize('arguments', [
+    {'mesh': 'source/plate.stl', 'axis': 'x', 'degrees': float('nan')},
+    {'mesh': 'source/plate.stl', 'axis': 'x', 'degrees': float('inf')},
+    '{"mesh": "source/plate.stl", "axis": "x", "degrees": NaN}',
+])
+def test_reorient_refuses_an_angle_that_is_not_a_finite_number(tmp_path, arguments):
+    folder = _single_box(tmp_path)
+    reply = print_repair.Session(folder).run('reorient', arguments)
+    assert reply == {'ok': False, 'error': 'reorient: degrees must be a finite number'}
+    assert sorted(p.name for p in (folder / 'source').iterdir()) == ['plate.stl']
+
+
+def test_an_unbounded_number_is_refused_when_it_is_not_finite(workspace):
+    reply = print_repair.Session(workspace).run('underside_profile', {
+        'mesh': 'source/part.stl', 'region': [0, 0, float('nan'), 10]})
+    assert reply == {'ok': False, 'error': 'underside_profile: region must be a finite number'}
+
+
 def test_a_full_turn_is_no_change_and_leaves_no_copy(tmp_path):
     folder = _single_box(tmp_path)
     reply = print_repair.Session(folder).run('reorient', {'mesh': 'source/plate.stl', 'axis': 'x',
