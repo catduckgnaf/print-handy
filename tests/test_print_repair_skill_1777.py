@@ -532,6 +532,20 @@ def test_reorient_never_writes_the_source(tmp_path):
     assert src.read_bytes() == before
 
 
+@pytest.mark.parametrize('z0', [6.0, -2.0])
+def test_reorient_sets_a_floating_or_sunk_model_on_the_plate(tmp_path, z0):
+    """The copy rests at Z 0 whatever height the source started at."""
+    folder = tmp_path / 'job'
+    (folder / 'source').mkdir(parents=True)
+    support_clearance._write_binary_stl(folder / 'source' / 'plate.stl', box(5, 5, z0, 25, 15, z0 + 4))
+    session = print_repair.Session(folder)
+    reply = session.run('reorient', {'mesh': 'source/plate.stl', 'axis': 'x', 'degrees': 90})
+    assert reply['ok'] is True
+    points = _tris(session, reply['result']['new_mesh'])
+    assert points[:, 2].min() == pytest.approx(0.0, abs=1e-6)
+    assert points[:, 2].max() == pytest.approx(10.0, abs=1e-6)
+
+
 def test_a_full_turn_is_no_change_and_leaves_no_copy(tmp_path):
     folder = _single_box(tmp_path)
     reply = print_repair.Session(folder).run('reorient', {'mesh': 'source/plate.stl', 'axis': 'x',

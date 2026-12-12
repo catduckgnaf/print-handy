@@ -826,7 +826,7 @@ def _reorient(session, mesh, axis, degrees):
     new_lo, new_hi = turned.min(axis=0), turned.max(axis=0)
     offset = np.array([center[0] - (new_lo[0] + new_hi[0]) / 2.0,
                        center[1] - (new_lo[1] + new_hi[1]) / 2.0,
-                       lo[2] - new_lo[2]])
+                       -new_lo[2]])
     turned = turned + offset
     dest, rel = _dest(session, mesh, '-reoriented', stl=True)
     try:
