@@ -30,6 +30,7 @@
       ],
       "last_completed_stage_before_slice_attempt": "inspection_done",
       "first_slice_attempt_stage": "slice_start",
+      "last_completed_stage": "inventory_done",
       "last_recorded_stage": "intake_slice_requested",
       "gcode_verified": false,
       "slicer_version_recorded": false
@@ -46,6 +47,7 @@
       "saved_full_size_split_plan": null,
       "last_completed_stage_before_slice_attempt": "inspection_done",
       "first_slice_attempt_stage": null,
+      "last_completed_stage": "inspection_done",
       "last_recorded_stage": "first_question_posted",
       "gcode_verified": null,
       "slicer_version_recorded": false
@@ -62,6 +64,7 @@
       "saved_full_size_split_plan": null,
       "last_completed_stage_before_slice_attempt": "inspection_done",
       "first_slice_attempt_stage": null,
+      "last_completed_stage": "inspection_done",
       "last_recorded_stage": "first_question_posted",
       "gcode_verified": null,
       "slicer_version_recorded": false
@@ -90,6 +93,7 @@
       ],
       "last_completed_stage_before_slice_attempt": "inspection_done",
       "first_slice_attempt_stage": "slice_start",
+      "last_completed_stage": "inspection_done",
       "last_recorded_stage": "slice_start",
       "gcode_verified": false,
       "slicer_version_recorded": false
@@ -106,6 +110,7 @@
       "saved_full_size_split_plan": null,
       "last_completed_stage_before_slice_attempt": "inspection_done",
       "first_slice_attempt_stage": "slice_start",
+      "last_completed_stage": "inventory_done",
       "last_recorded_stage": "intake_slice_requested",
       "gcode_verified": false,
       "slicer_version_recorded": false
@@ -122,6 +127,7 @@
       "saved_full_size_split_plan": null,
       "last_completed_stage_before_slice_attempt": "inspection_done",
       "first_slice_attempt_stage": "slice_start",
+      "last_completed_stage": "inventory_done",
       "last_recorded_stage": "intake_slice_requested",
       "gcode_verified": false,
       "slicer_version_recorded": false
