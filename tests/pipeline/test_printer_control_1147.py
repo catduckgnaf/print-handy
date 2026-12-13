@@ -467,7 +467,7 @@ def test_item7_the_hardware_lock_is_never_held_across_a_spoolman_call(tmp_path, 
     monkeypatch.setattr(spool_sync, "repair_usage_spool", lambda **k: "Filament charging: checked")
     monkeypatch.setattr(spool_sync, "_printer_adapter", lambda pid: None)
     state_path = tmp_path / "hw.json"
-    record = {"filament_slots": {"1": {"spoolman_id": 7, "material": "PLA"}}}
+    record = {"nozzle": {"diameter_mm": 0.4}, "filament_slots": {"1": {"spoolman_id": 7, "material": "PLA"}}}
     state_path.write_text(json.dumps(record))
     rows = [{"id": 7, "filament": {"material": "PLA", "name": "PLA"},
              "extra": {spool_sync.PH_SLOT_FIELD: json.dumps(spool_sync.format_ph_slot("p1", 1))} if claimed else {}},
@@ -494,7 +494,7 @@ def test_item7_a_slow_spoolman_does_not_block_a_launch_waiting_for_the_record(tm
     monkeypatch.setattr(spool_sync, "repair_usage_spool", lambda **k: "ok")
     monkeypatch.setattr(spool_sync, "_printer_adapter", lambda pid: None)
     state_path = tmp_path / "hw.json"
-    state_path.write_text(json.dumps({"filament_slots": {}}))
+    state_path.write_text(json.dumps({"nozzle": {"diameter_mm": 0.4}, "filament_slots": {}}))
     in_spoolman, release = threading.Event(), threading.Event()
 
     def client(method, path, body=None):

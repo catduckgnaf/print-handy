@@ -92,7 +92,7 @@ def _mr(active=None):
 
 def _state_file(tmp_path, slots):
     path = tmp_path / "printer_hardware.json"
-    path.write_text(json.dumps({"spool": {}, "filament_slots": slots}))
+    path.write_text(json.dumps({"nozzle": {"diameter_mm": 0.4}, "spool": {}, "filament_slots": slots}))
     return path
 
 
@@ -553,7 +553,7 @@ def test_reconcile_does_not_resurrect_a_cleared_assignment(tmp_path):
     # The operator clears the slot: no claim in Spoolman and nothing in the
     # cache. With no marker kept, the empty cache must not seed it back.
     fake.spools[5]["extra"] = {}
-    state.write_text(json.dumps({"spool": {}, "filament_slots": {}}))
+    state.write_text(json.dumps({"nozzle": {"diameter_mm": 0.4}, "spool": {}, "filament_slots": {}}))
     fake.calls.clear()
     second = spool_sync.reconcile(PID, client=fake, mr=_mr(), state_path=state,
                                   pending_path=tmp_path / "pending.json")
@@ -582,6 +582,7 @@ def test_reconcile_carries_a_slot_replacement_into_the_active_spool(tmp_path):
     ])
     path = tmp_path / "printer_hardware.json"
     path.write_text(json.dumps({
+        "nozzle": {"diameter_mm": 0.4},
         "spool": {"spoolman_id": 11, "name": "Old"},
         "filament_slots": {"1": _record(11, name="Old PLA", color="old", hex_code="111111")},
     }))

@@ -26,7 +26,7 @@ def _offline(monkeypatch):
 
 def _record(tmp_path, slots):
     path = tmp_path / "printer_hardware.json"
-    path.write_text(json.dumps({"spool": {}, "filament_slots": {
+    path.write_text(json.dumps({"nozzle": {"diameter_mm": 0.4}, "spool": {}, "filament_slots": {
         str(slot): {"slot": slot, "spoolman_id": sid, "material": "PETG", "hex": "D2B48C",
                     "name": "Tan PETG"} for slot, sid in slots.items()}}))
     return path
@@ -106,7 +106,7 @@ def test_spool_sync_names_a_location_that_names_a_slot_the_spool_does_not_hold(t
     fake.spools[9]["location"] = "IFS Slot 2"  # spool 9 is not loaded anywhere
     fake.spools[7]["location"] = "IFS Slot 4"  # nothing is loaded in slot 4
     state = tmp_path / "printer_hardware.json"
-    state.write_text(json.dumps({"spool": {}, "filament_slots": {}}))
+    state.write_text(json.dumps({"nozzle": {"diameter_mm": 0.4}, "spool": {}, "filament_slots": {}}))
     code, out = spools.spool_action(enabled(str(tmp_path)), PRINTER, "sync", {},
                                     client=fake, mr=fake_mr(), state_path=state)
     assert code == 200, out
@@ -122,7 +122,7 @@ def test_spool_sync_names_a_loaded_spool_whose_location_names_another_slot(tmp_p
     fake = WebFakeSpoolman()
     fake.spools[3]["location"] = "IFS Slot 1"  # claims slot 2
     state = tmp_path / "printer_hardware.json"
-    state.write_text(json.dumps({"spool": {}, "filament_slots": {}}))
+    state.write_text(json.dumps({"nozzle": {"diameter_mm": 0.4}, "spool": {}, "filament_slots": {}}))
     result = spool_sync.sync_external_spoolman(PRINTER, client=fake, mr=fake_mr(), state_path=state,
                                                pending_path=tmp_path / "pending.json")
     assert result["stray_locations"] == [{"spool_id": 3, "slot": 1, "holder": None, "held_slot": 2}]
@@ -133,7 +133,7 @@ def test_spool_sync_names_a_loaded_spool_whose_location_names_another_slot(tmp_p
 def test_spool_sync_with_every_location_right_says_nothing_more(tmp_path):
     fake = WebFakeSpoolman()
     state = tmp_path / "printer_hardware.json"
-    state.write_text(json.dumps({"spool": {}, "filament_slots": {}}))
+    state.write_text(json.dumps({"nozzle": {"diameter_mm": 0.4}, "spool": {}, "filament_slots": {}}))
     result = spool_sync.sync_external_spoolman(PRINTER, client=fake, mr=fake_mr(), state_path=state,
                                                pending_path=tmp_path / "pending.json")
     assert result["stray_locations"] == []

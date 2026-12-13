@@ -167,7 +167,7 @@ def test_shelf_and_archive_use_native_fields_on_the_same_instance(
         local_extras, monkeypatch, tmp_path):
     fake = FieldRefusingSpoolman()
     state_path = tmp_path / "printer_hardware.json"
-    state_path.write_text(json.dumps({"filament_slots": {}, "spool": {}}))
+    state_path.write_text(json.dumps({"nozzle": {"diameter_mm": 0.4}, "filament_slots": {}, "spool": {}}))
     result = spool_sync.set_archived(7, True, client=fake, state_path=state_path)
     assert result["archived"] is True
     assert ("PATCH", "/api/v1/spool/7", {"archived": True}) in fake.writes
@@ -175,6 +175,7 @@ def test_shelf_and_archive_use_native_fields_on_the_same_instance(
     # Putting a loaded spool back on the shelf is a location write, a
     # native Spoolman field, so it works on the same refusing instance.
     state_path.write_text(json.dumps({
+        "nozzle": {"diameter_mm": 0.4},
         "filament_slots": {"1": {"spoolman_id": 7, "name": "Matte White"}},
         "spool": {}}))
     monkeypatch.setattr(spool_sync, "write_lane_side", lambda *a, **k: "skipped")
@@ -280,7 +281,7 @@ class SyncSpoolman:
 
 def test_sync_external_spoolman_applies_local_claims_and_reconciles(tmp_path):
     fake = SyncSpoolman()
-    state = {"printer_id": PID, "updated_at": "2026-11-15T00:00:00Z",
+    state = {"printer_id": PID, "nozzle": {"diameter_mm": 0.4}, "updated_at": "2026-11-15T00:00:00Z",
              "filament_slots": {"1": {"spoolman_id": 7, "remaining_grams": 400.0}}}
     state_path = tmp_path / "printer_hardware.json"
     state_path.write_text(json.dumps(state))

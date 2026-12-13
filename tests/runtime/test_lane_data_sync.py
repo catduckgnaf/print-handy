@@ -190,7 +190,7 @@ def test_bind_slot_writes_the_lane_record_beside_one_change_zcolor(tmp_path):
     fake = FakeSpoolman([spool(7, "Coffee", "PLA+", "6F4E37")])
     mr = FakeMoonraker(lanes={})
     state = tmp_path / "printer_hardware.json"
-    state.write_text(json.dumps({"spool": {}, "filament_slots": {}}))
+    state.write_text(json.dumps({"nozzle": {"diameter_mm": 0.4}, "spool": {}, "filament_slots": {}}))
     result = spool_sync.bind_slot(2, 7, client=fake, mr=mr, state_path=state)
     assert result["lane_data"] == "written"
     assert mr.lanes["lane2"]["spool_id"] == 7
@@ -209,7 +209,7 @@ def test_bind_slot_without_a_screen_update_writes_no_lane_record(tmp_path):
     fake = FakeSpoolman([spool(7, "Coffee", "PLA+", "6F4E37")])
     mr = FakeMoonraker(lanes={})
     state = tmp_path / "printer_hardware.json"
-    state.write_text(json.dumps({"spool": {}, "filament_slots": {}}))
+    state.write_text(json.dumps({"nozzle": {"diameter_mm": 0.4}, "spool": {}, "filament_slots": {}}))
     result = spool_sync.bind_slot(2, 7, client=fake, mr=mr, state_path=state,
                                   push_screen_update=False)
     assert result["lane_data"] == "not requested"
@@ -580,6 +580,7 @@ def test_feed_screen_runout_load_binds_resumes_and_clears_the_question(tmp_path,
     mr.active[0] = 18
     state = tmp_path / "printer_hardware.json"
     state.write_text(json.dumps({
+        "nozzle": {"diameter_mm": 0.4},
         "spool": {"spoolman_id": 18, "name": "Old PLA", "material": "PLA"},
         "filament_slots": {"2": {"spoolman_id": 18, "name": "Old PLA", "material": "PLA",
                                  "color": "old", "hex": "111111"}}}))
@@ -615,6 +616,7 @@ def test_apply_screen_assignment_writes_ph_slot_and_rebuilds_the_cache(tmp_path)
     mr = FakeMoonraker(lanes={})
     state = tmp_path / "printer_hardware.json"
     state.write_text(json.dumps({
+        "nozzle": {"diameter_mm": 0.4},
         "spool": {},
         "filament_slots": {"1": {"spoolman_id": 11, "name": "Black PLA", "material": "PLA",
                                  "color": "black", "hex": "161616"}}}))
@@ -638,6 +640,7 @@ def test_apply_screen_unload_clears_the_claim(tmp_path):
     mr = FakeMoonraker(lanes={})
     state = tmp_path / "printer_hardware.json"
     state.write_text(json.dumps({
+        "nozzle": {"diameter_mm": 0.4},
         "spool": {},
         "filament_slots": {"1": {"spoolman_id": 11, "name": "Black PLA", "material": "PLA",
                                  "color": "black", "hex": "161616"}}}))
@@ -746,7 +749,7 @@ def test_failed_assignment_write_keeps_the_old_claim_and_adopts_nothing(tmp_path
     ])
     state = tmp_path / "printer_hardware.json"
     state.write_text(json.dumps(
-        {"spool": {}, "filament_slots": {"1": {"spoolman_id": 11, "name": "Black PLA",
+        {"nozzle": {"diameter_mm": 0.4}, "spool": {}, "filament_slots": {"1": {"spoolman_id": 11, "name": "Black PLA",
                                                "material": "PLA", "color": "black",
                                                "hex": "161616"}}}))
     mr = FakeMoonraker(lanes={"lane1": lane(19, color="FFFFFF", name="White PLA")})
@@ -1265,7 +1268,7 @@ def _bind(tmp_path):
     fake = FakeSpoolman([spool(7, "Coffee", "PLA+", "6F4E37")])
     mr = FakeMoonraker(lanes={})
     state = tmp_path / "printer_hardware.json"
-    state.write_text(json.dumps({"spool": {}, "filament_slots": {}}))
+    state.write_text(json.dumps({"nozzle": {"diameter_mm": 0.4}, "spool": {}, "filament_slots": {}}))
     return fake, mr, spool_sync.bind_slot(2, 7, client=fake, mr=mr, state_path=state)
 
 
@@ -1458,7 +1461,7 @@ def _ifs_scenario(tmp_path, monkeypatch):
     white["location"], bronze["location"] = "IFS Slot 1", "IFS Slot 2"
     client = FakeSpoolman([white, bronze], fields=[{"key": "ph_slot"}])
     state = tmp_path / "printer_hardware.json"
-    state.write_text(json.dumps({"spool": {}, "filament_slots": {}}))
+    state.write_text(json.dumps({"nozzle": {"diameter_mm": 0.4}, "spool": {}, "filament_slots": {}}))
     mr = FakeMoonraker(lanes={})
     pushes = []
     monkeypatch.setattr(spool_sync, "_printer_adapter", lambda pid: None)
@@ -1614,7 +1617,7 @@ class RewritingScreen(FakeMoonraker):
 
 def _replay_state(tmp_path):
     state = tmp_path / "printer_hardware.json"
-    state.write_text(json.dumps({"spool": {}, "filament_slots": {}}))
+    state.write_text(json.dumps({"nozzle": {"diameter_mm": 0.4}, "spool": {}, "filament_slots": {}}))
     return state
 
 
