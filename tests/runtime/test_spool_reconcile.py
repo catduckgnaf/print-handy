@@ -614,3 +614,21 @@ def test_outside_spoolman_sync_never_writes_over_a_stranded_hardware_record(tmp_
     assert message in (result.get("error") or "")
     assert saved == []
     assert not state.exists()
+
+
+@pytest.mark.parametrize("record", [{}, {"filament_slots": {}}], ids=["empty", "slots-only"])
+def test_reconcile_refuses_a_readable_but_incomplete_hardware_record(tmp_path, record):
+    """Readable JSON is not a complete printer record unless nozzle facts are present."""
+    fake = FakeSpoolman([_spool(11, ph_slot=f"{PID}:1")])
+    state = tmp_path / "printer_hardware.json"
+    original = json.dumps(record)
+    state.write_text(original)
+
+    result = spool_sync.reconcile(PID, client=fake, mr=_mr(), state_path=state,
+                                  pending_path=tmp_path / "pending.json")
+
+    assert result["ok"] is False
+    assert "valid nozzle diameter" in result["error"]
+    assert "nothing was changed" in result["error"].lower()
+    assert json.loads(state.read_text()) == record
+    assert fake.spools[11]["extra"]["ph_slot"] == f'"{PID}:1"'
