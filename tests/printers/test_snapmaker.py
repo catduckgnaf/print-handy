@@ -242,3 +242,19 @@ def test_non_native_u1_file_keeps_the_old_guard_unchanged():
     # No bare PRINT_START and no SM_PRINT_* line: BED_MESH_CALIBRATE stays foreign and no native check runs.
     assert any("BED_MESH_CALIBRATE" in p for p in native_problems("BED_MESH_CALIBRATE\nG1 X1\n"))
     assert native_problems("PRINT_START BED=60 HOTEND=210\nG1 X1\n") == []
+
+
+# --- Real U1 output (Related #2118). Trimmed from files on the live U1 2026-12-13: every command kept up to
+# 40 moves into the print, then only tool, heater, SM_*, PRINT_* and mesh lines; the config block keeps the
+# nozzle, filament and temperature keys. The T1 Benchy printed on the U1 the same day. ---
+U1_NATIVE_FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures", "u1_native")
+
+
+@pytest.mark.parametrize("name", ["benchy_t1_orca251.gcode", "four_tool_pla_orca242.gcode",
+                                  "petg_t0_orca242.gcode"])
+def test_real_snapmaker_orca_output_passes_the_native_u1_checks(name):
+    with open(os.path.join(U1_NATIVE_FIXTURES, name), encoding="utf-8") as handle:
+        text = handle.read()
+    from print_handy.printers.snapmaker import startup
+    assert startup.is_native(text)
+    assert native_problems(text) == []
