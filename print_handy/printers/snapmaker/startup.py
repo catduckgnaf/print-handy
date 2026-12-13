@@ -90,7 +90,7 @@ def native_problems(text, adapter, state=None):
 
     # Tool indexes stay on the four heads.
     seen = set()
-    for number, line in cmds:
+    for _number, line in cmds:
         if re.fullmatch(r"T\d+", line):
             seen.add(int(line[1:]))
         for token in re.findall(r"\bT(\d+)\b", line) if re.match(r"M10[49]\b", line) else ():
