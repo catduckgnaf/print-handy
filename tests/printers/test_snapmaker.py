@@ -204,7 +204,7 @@ def test_native_u1_selected_tool_with_no_heater_command_is_refused():
     assert any("never heated to its first-layer" in p for p in native_problems(text))
 
 
-@pytest.mark.parametrize("arc", ["G2 X1 Y1 I1 J1 E1", "G3 X1 Y1 I1 J1 E1"])
+@pytest.mark.parametrize("arc", ["G2 X1 Y1 I1 J1 E1", "G3 X1 Y1 I1 J1 E1", "G1 E-1.5", "G1 E+.8", "G1 X5 E.4"])
 def test_native_u1_arc_extrusion_after_print_end_is_refused(arc):
     text = native_file().replace("PRINT_END\n", f"PRINT_END\n{arc}\n", 1)
     assert any("follows PRINT_END" in p for p in native_problems(text))

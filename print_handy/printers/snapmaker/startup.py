@@ -27,6 +27,8 @@ _BLOCK_END = re.compile(r"^; (?:EXECUTABLE_BLOCK_END|CONFIG_BLOCK_START)\b")
 _SPOOL_ONLY = re.compile(r"^(?:SET_PRINT_AUTO_BED_LEVELING|SET_TIME_LAPSE_CAMERA|EXCLUDE_OBJECT_DEFINE|"
                          r"M73|M106|M107|M82|M83|G90|G91|G21|M204)\b")
 _EARLY = re.compile(r"^(?:G0|G1|G2|G3|G28|G29|M104|M109|M140|M190|T\d+|BED_MESH_CALIBRATE|SM_\w+)\b")
+# Extrusion (any signed or decimal E), heating or a tool change: none may follow PRINT_END.
+_AFTER_END = re.compile(r"(?:G[0-3]\b.*\bE[-+]?\.?\d|M10[49]\b|M1[49]0\b|T\d)")
 _DEFAULT_START_LINE_TEMP = 250.0
 _PREHEAT_FLOOR_C = 140.0
 
@@ -94,7 +96,7 @@ def native_problems(text, adapter, state=None):
         problems.append(f"a {name} native file must end with one bare PRINT_END, found {len(ends)}")
     elif starts and ends[0][0] < starts[0][0]:
         problems.append("PRINT_END comes before PRINT_START")
-    elif any(re.match(r"(?:G[0-3]\b.*\bE\d|M10[49]\b|M1[49]0\b|T\d)", line) and n > ends[0][0] for n, line in cmds):
+    elif any(_AFTER_END.match(line) and n > ends[0][0] for n, line in cmds):
         problems.append("extrusion, heating or a tool change follows PRINT_END")
 
     # Tool indexes stay on the four heads.
