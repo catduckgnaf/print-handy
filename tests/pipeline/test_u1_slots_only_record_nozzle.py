@@ -15,7 +15,6 @@ from pathlib import Path
 import pytest
 
 from print_handy.core import model_job, orca_adapter
-from print_handy.core.printer_state import recorded_nozzle_diameter
 from print_handy.core.slice_refusal import SliceRefusal
 from print_handy.jobs import slice as jobs_slice
 from tests.pipeline.test_generic_runtime import use_model
@@ -45,11 +44,13 @@ def _slots_only_state():
     {'nozzle': 0.4},
 ])
 def test_recorded_nozzle_diameter_is_none_without_a_valid_recorded_value(state):
+    from print_handy.core.printer_state import recorded_nozzle_diameter
     assert recorded_nozzle_diameter(state) is None
 
 
 @pytest.mark.parametrize('value,expected', [(0.4, 0.4), (0.6, 0.6), ('0.4', 0.4), (1, 1.0)])
 def test_recorded_nozzle_diameter_reads_the_recorded_value_only(value, expected):
+    from print_handy.core.printer_state import recorded_nozzle_diameter
     assert recorded_nozzle_diameter({'nozzle': {'diameter_mm': value}}) == expected
 
 
