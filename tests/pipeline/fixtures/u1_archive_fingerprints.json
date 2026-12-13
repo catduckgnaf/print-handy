@@ -1,0 +1,136 @@
+{
+  "_doc": "Anonymized SHA-256 provenance for the six private baseline cases. Contains hashes and route metadata only; no archived job, model, user, spool, URL, or local path data.",
+  "baseline_commit": "2a1c74e0a2dd234bf0263d34f3e945c487307873",
+  "sha256s_full_file_count": 50,
+  "all_sha256s_full_entries_verified": true,
+  "sha256s_full_manifest_sha256": "d55b10c1b9e38598c2c5fe061f00c40cfc6b7839791e303a4f636f725d278be0",
+  "slicer_version_recorded_in_archives": false,
+  "cases": [
+    {
+      "case_id": "coffee-1",
+      "kind": "coffee_clip",
+      "source_3mf_sha256": "abb4c5fd18f51844cc292783173f9c101b5d94164fb26ae86d9d16893a72d6ba",
+      "layout_fingerprint_sha256": "5d26d0edfb75418c265d6b2ffbecb8ea6a0a89d77690dde9f9dd2fe76de7eb6e",
+      "job_json_sha256": "ba02b54090877249134931a25ef0dab54a4005a53214d6aed93beb2e1227c289",
+      "timing_jsonl_sha256": "1ab23fcf7ee01bb4ca659929248925af5d1b57c4687618a14a72dc954df61a57",
+      "source_part_count": 7,
+      "selected_tool_slot": 4,
+      "saved_full_size_split_plan": [
+        [
+          "build:1",
+          "build:2",
+          "build:3",
+          "build:0",
+          "build:6"
+        ],
+        [
+          "build:4",
+          "build:5"
+        ]
+      ],
+      "last_completed_stage_before_slice_attempt": "inspection_done",
+      "first_slice_attempt_stage": "slice_start",
+      "last_completed_stage": "inventory_done",
+      "last_recorded_stage": "intake_slice_requested",
+      "gcode_verified": false,
+      "slicer_version_recorded": false
+    },
+    {
+      "case_id": "coffee-2",
+      "kind": "coffee_clip",
+      "source_3mf_sha256": "e950da64c44482431f2e167c2c2c43ac05ffd1295619afa0d4df6539b6df3d24",
+      "layout_fingerprint_sha256": "0ff220951c4ea48200f20ba812c60bf8d5d9f8a19f168da9419e9a58fdf8c5dc",
+      "job_json_sha256": "c7b82d369d400bf20875daa71ce6e65bcd4cf98bb959bb09ca9ea772806d6a1e",
+      "timing_jsonl_sha256": "aff849786a710594e7ea52fca46f2af3663f954bb86dac8519b34cc0178e82ed",
+      "source_part_count": 7,
+      "selected_tool_slot": null,
+      "saved_full_size_split_plan": null,
+      "last_completed_stage_before_slice_attempt": "inspection_done",
+      "first_slice_attempt_stage": null,
+      "last_completed_stage": "inspection_done",
+      "last_recorded_stage": "first_question_posted",
+      "gcode_verified": null,
+      "slicer_version_recorded": false
+    },
+    {
+      "case_id": "coffee-3",
+      "kind": "coffee_clip",
+      "source_3mf_sha256": "219b6eaa5a2555a4893780f4d0794a56b8b2839d5a68f9fa290b5c34d5912ac2",
+      "layout_fingerprint_sha256": "0ff220951c4ea48200f20ba812c60bf8d5d9f8a19f168da9419e9a58fdf8c5dc",
+      "job_json_sha256": "ef86ecd391742277f18dee2118933c8e8bd74fc0d14905f86a9be5ed418d4b04",
+      "timing_jsonl_sha256": "e5b361d80c5daabda12a6b42c2067056196e2ef32169d31de6a41158fff8e776",
+      "source_part_count": 7,
+      "selected_tool_slot": null,
+      "saved_full_size_split_plan": null,
+      "last_completed_stage_before_slice_attempt": "inspection_done",
+      "first_slice_attempt_stage": null,
+      "last_completed_stage": "inspection_done",
+      "last_recorded_stage": "first_question_posted",
+      "gcode_verified": null,
+      "slicer_version_recorded": false
+    },
+    {
+      "case_id": "coffee-4",
+      "kind": "coffee_clip",
+      "source_3mf_sha256": "3d49f79194f6c796a4ba01b932a55a620e589cbf23e3a3bce51c9d093b31058e",
+      "layout_fingerprint_sha256": "5d26d0edfb75418c265d6b2ffbecb8ea6a0a89d77690dde9f9dd2fe76de7eb6e",
+      "job_json_sha256": "57add42611f51ac79e22318f7c3aa55b48acf7530193dcacf2e77a0d5b6b6f5a",
+      "timing_jsonl_sha256": "ef68854527d6db1797ce2c34c23412e448c6901214e015332af8bccd8ef0130f",
+      "source_part_count": 7,
+      "selected_tool_slot": 4,
+      "saved_full_size_split_plan": [
+        [
+          "build:1",
+          "build:2",
+          "build:3",
+          "build:0",
+          "build:6"
+        ],
+        [
+          "build:4",
+          "build:5"
+        ]
+      ],
+      "last_completed_stage_before_slice_attempt": "inspection_done",
+      "first_slice_attempt_stage": "slice_start",
+      "last_completed_stage": "inspection_done",
+      "last_recorded_stage": "slice_start",
+      "gcode_verified": false,
+      "slicer_version_recorded": false
+    },
+    {
+      "case_id": "coin-1",
+      "kind": "shopping_cart_coin",
+      "source_3mf_sha256": "fe86b70706d03cdce3f1c1c708e628169548a82b4fefda5f81f23d17fd0bfb28",
+      "layout_fingerprint_sha256": "310173a77a6df00709f57e57873e894661ac6c8336a0088a7dd62b980b4cdc3a",
+      "job_json_sha256": "e2f35db7316a4af2fd76be6d007ba5fe27b62076f4d713c5b644d0204da49345",
+      "timing_jsonl_sha256": "63cec7d1e25445d2ccf1210bfd4a4de1fdcd811c405ff072b1534fe5bba70c63",
+      "source_part_count": 1,
+      "selected_tool_slot": 4,
+      "saved_full_size_split_plan": null,
+      "last_completed_stage_before_slice_attempt": "inspection_done",
+      "first_slice_attempt_stage": "slice_start",
+      "last_completed_stage": "inventory_done",
+      "last_recorded_stage": "intake_slice_requested",
+      "gcode_verified": false,
+      "slicer_version_recorded": false
+    },
+    {
+      "case_id": "coin-2",
+      "kind": "shopping_cart_coin",
+      "source_3mf_sha256": "fe86b70706d03cdce3f1c1c708e628169548a82b4fefda5f81f23d17fd0bfb28",
+      "layout_fingerprint_sha256": "310173a77a6df00709f57e57873e894661ac6c8336a0088a7dd62b980b4cdc3a",
+      "job_json_sha256": "7b084be221e5eaa3c84a51f746b3e2fdbc7e9c88fffdefe52b403224b09a5be9",
+      "timing_jsonl_sha256": "91f656230f775560bc60ef584f8dd5c0f5c50a8b3a0fca8fc0057ebe70f684dd",
+      "source_part_count": 1,
+      "selected_tool_slot": 1,
+      "saved_full_size_split_plan": null,
+      "last_completed_stage_before_slice_attempt": "inspection_done",
+      "first_slice_attempt_stage": "slice_start",
+      "last_completed_stage": "inventory_done",
+      "last_recorded_stage": "intake_slice_requested",
+      "gcode_verified": false,
+      "slicer_version_recorded": false
+    }
+  ]
+}
