@@ -106,8 +106,7 @@ def test_coin_merged_route_reaches_real_orca_and_records_baseline_keyerror(
     """The merged U1 path reaches real slice_model; missing nozzle stops before submission."""
     adapter = use_model(monkeypatch, "snapmaker.u1")
     source = tmp_path / "sanitized-shopping-coin.3mf"
-    _source(source, {"1": (60, 40, 4), "2": (20, 20, 2), "3": (15, 15, 2)},
-            [["1", "2"], ["3"]], mesh_factory=_closed_box)
+    _source(source, {"1": (23.5, 49.5, 2.2)}, [["1"]], mesh_factory=_closed_box)
     job_path = _job(tmp_path, source)
     job = json.loads(job_path.read_text())
     job["printer_model"] = adapter.key
@@ -124,10 +123,18 @@ def test_coin_merged_route_reaches_real_orca_and_records_baseline_keyerror(
         submitted.append((args, kwargs))
         raise AssertionError("the missing-nozzle baseline must stop before a slicer submission")
     monkeypatch.setattr(orca_adapter.subprocess, "run", reject_submission)
+    merged_routes = []
+    real_merged_route = jobs_slice._slice_merged_multi_tool
+
+    def observe_merged_route(*args, **kwargs):
+        merged_routes.append(True)
+        return real_merged_route(*args, **kwargs)
+    monkeypatch.setattr(jobs_slice, "_slice_merged_multi_tool", observe_merged_route)
 
     with pytest.raises(KeyError, match="nozzle"):
         jobs_slice.slice_job(job_path)
 
+    assert merged_routes == [True]
     assert submitted == []
     saved = json.loads(job_path.read_text())
     assert saved["color_decisions"]["selection"]["slot"] == selected_slot
