@@ -29,7 +29,6 @@ import json
 import math
 import os
 from pathlib import Path
-from typing import Any
 
 from . import printer_state
 from .nozzle import NozzleError, normalize_nozzle_type, parse_nozzle_diameter
