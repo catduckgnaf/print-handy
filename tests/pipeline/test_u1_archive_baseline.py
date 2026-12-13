@@ -9,7 +9,6 @@ stage fingerprints in ``tests/pipeline/fixtures/u1_archive_fingerprints.json``.
 The tests characterize baseline behavior; they do not claim a physical print.
 """
 import json
-from pathlib import Path
 
 import pytest
 
@@ -82,12 +81,22 @@ def test_saved_coffee_split_stops_at_the_missing_hardware_guard(
         state["nozzle"] = {"diameter_mm": 0.4, "type": "brass"}
     if missing in ("nozzle", "both"):
         state["spool"] = {"material": "PLA", "spoolman_id": 99}
+    monkeypatch.setattr(model_job.printer_state, "load", lambda *a, **k: state)
+    monkeypatch.setattr(jobs_slice.printer_state, "load", lambda *a, **k: state)
+
+    submitted = []
+    def reject_submission(*args, **kwargs):
+        submitted.append((args, kwargs))
+        raise AssertionError("the full-size split guards must stop before a slicer submission")
+    monkeypatch.setattr(orca_adapter.subprocess, "run", reject_submission)
 
     with pytest.raises(SliceRefusal) as caught:
-        jobs_slice._slice_full_size_split(job, job_path, Path(job["downloaded_file"]),
-                                          manifest, decisions, state)
+        jobs_slice.slice_job(job_path)
 
     assert expected in str(caught.value)
+    assert submitted == []
+    saved = json.loads(job_path.read_text())
+    assert not saved.get("derived_plates") and not saved.get("gcode_verified")
     assert not (tmp_path / "derived").exists()
 
 
