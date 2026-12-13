@@ -1865,7 +1865,7 @@ def _slice_full_size_split(job, job_path, src, manifest, decisions, st):
     selection = None
     if multi_tool:
         missing_hardware = []
-        if not isinstance(st.get('nozzle'), dict) or not st['nozzle'].get('diameter_mm'):
+        if printer_state.recorded_nozzle_diameter(st) is None:
             missing_hardware.append('nozzle diameter')
         if not isinstance(st.get('spool'), dict) or not st['spool']:
             missing_hardware.append('active spool')

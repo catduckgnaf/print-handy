@@ -1613,6 +1613,25 @@ def _validate_slice_decisions(manifest, color_decisions, state, resolve, *, obje
     return validate_decisions(manifest, color_decisions, state, resolve)
 
 
+def _recorded_nozzle_or_refuse(state, printer):
+    """The installed nozzle diameter (mm) this printer's hardware record names; refuses when it names none.
+
+    A record can exist with no ``nozzle`` section: the slots-only record a spool reconcile writes when
+    the printer had no record yet (the printer was added by configuration, so nothing seeded one).
+    Slicing needs the installed diameter to pick the tuned profile, the tower width and the
+    G-code check, so it is the recorded one only: never the model's stock size or the configured one.
+    """
+    from .printer_state import recorded_nozzle_diameter
+    diameter = recorded_nozzle_diameter(state)
+    if diameter is None:
+        from .slice_refusal import SliceRefusal
+        raise SliceRefusal(
+            f'the {printer.label} hardware record has no valid nozzle diameter; refusing to assume one',
+            plain=f'The {printer.label} has no recorded nozzle diameter, so I stopped before slicing.',
+            next_step='Record the installed nozzle for this printer, then prepare the model again.')
+    return diameter
+
+
 @painted_geometry.decode_scoped
 @source_colors.inventory_scope()
 def slice_model(source, folder, state, brim=None, first_layer=False, color_decisions=None, preserve_layout=False, filament_slot=None, item_shifts=None, fit_by_object=None, copies=None, scale=None, rotation=None, supports=None, object_ids=None, adapter=None, brim_policy=None, edits=None, towerless=False):
@@ -1673,7 +1692,12 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
     _process_text = (templates / 'process.json').read_text()
     process, destination_process = json.loads(_process_text), json.loads(_process_text)
     template_nozzle_dia = float(machine.get('nozzle_diameter', [NOZZLE_MM])[0] if isinstance(machine.get('nozzle_diameter'), list) else machine.get('nozzle_diameter', NOZZLE_MM))
-    nozzle_dia = float(state['nozzle']['diameter_mm'])
+    nozzle_dia = _recorded_nozzle_or_refuse(state, printer)
+    if not isinstance(state.get('spool'), dict):
+        # A record with no active-spool section reads as the empty spool a fresh or unassigned record
+        # has. A job that maps its toolheads or slots takes its spool from them; any other job still
+        # stops on the missing-material refusal below instead of a KeyError.
+        state = {**state, 'spool': {}}
     from .nozzle import UntunedNozzleError, get_tuned_nozzle_profile
     tuned_profile = get_tuned_nozzle_profile(nozzle_dia)
     supported_sizes = getattr(printer.model, 'supported_nozzle_sizes', (NOZZLE_MM,))

@@ -22,7 +22,7 @@ marked verified just because a config number was readable.
 import logging
 
 logger = logging.getLogger(__name__)
-import argparse, contextlib, datetime, json, os, re, sys, threading
+import argparse, contextlib, datetime, json, math, os, re, sys, threading
 from pathlib import Path
 
 from .. import printers, settings
@@ -775,6 +775,24 @@ def with_artifact_spool(state, text, lines=None, slot=None):
         # instead of refusing as ambiguous (#1524 review).
         filled["job_spool_ids"] = [first["spoolman_id"]]
     return filled
+
+
+def recorded_nozzle_diameter(state):
+    """The installed nozzle diameter this hardware record names, in mm, or None.
+
+    None when the record carries no nozzle, or a diameter that is not a finite number above zero.
+    There is no fallback: neither the model's stock size nor the configured one stands in for a
+    nozzle nobody recorded, so a caller that needs the diameter refuses on None.
+    """
+    nozzle = (state or {}).get("nozzle")
+    value = nozzle.get("diameter_mm") if isinstance(nozzle, dict) else None
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        diameter = float(value)
+    except (TypeError, ValueError):
+        return None
+    return diameter if math.isfinite(diameter) and diameter > 0 else None
 
 
 def _material_temperature_contract(state):
