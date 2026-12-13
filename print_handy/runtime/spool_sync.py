@@ -163,6 +163,18 @@ def save_state(state: dict[str, Any], path: Path | None = None, *, printer_id: s
     printer_state.atomic_write_json(_hardware_path(path, printer_id), state)
 
 
+def _load_required_state(path: Path | None, printer_id: str | None) -> dict[str, Any]:
+    """A slot mutation may never invent the rest of a missing hardware record."""
+    from ..state_layout import StrandedStateError
+    try:
+        return load_state(path, printer_id=printer_id)
+    except StrandedStateError:
+        raise
+    except FileNotFoundError:
+        raise SpoolError("No printer hardware record is available. Restore or initialize it "
+                         "before changing slot assignments. Nothing changed") from None
+
+
 def _hw_locked(fn):
     """Run a hardware-record read-modify-write under the record's interprocess lock."""
     import functools
@@ -1327,10 +1339,7 @@ def unbind_slot(slot: int, *, client: Client = spoolman, mr: Client = moonraker,
     slot = int(slot)
     if slot not in SLOTS:
         raise SpoolError(f"slot {slot} is not 1-4")
-    try:
-        state = load_state(state_path, printer_id=printer_id)
-    except FileNotFoundError:
-        state = {"filament_slots": {}}
+    state = _load_required_state(state_path, printer_id)
     slots = state.setdefault("filament_slots", {})
     old = slots.get(str(slot)) or {}
     cached_id = old.get("spoolman_id")
@@ -1428,10 +1437,7 @@ def swap_slots(slot_a: int, slot_b: int, *, client: Client = spoolman, mr: Clien
             raise SpoolError(f"slot {slot} is not 1-4")
     if slot_a == slot_b:
         raise SpoolError(f"slot {slot_a} cannot be swapped with itself. Nothing changed")
-    try:
-        state = load_state(state_path, printer_id=printer_id)
-    except FileNotFoundError:
-        state = {"filament_slots": {}}
+    state = _load_required_state(state_path, printer_id)
     slots = state.setdefault("filament_slots", {})
     old_a = slots.get(str(slot_a)) or {}
     old_b = slots.get(str(slot_b)) or {}
@@ -1918,6 +1924,14 @@ def _reconcile_locked(pid: str, result: dict[str, Any], *, client: Client, mr: C
     except StrandedStateError as exc:
         result["error"] = f"Spool reconcile: nothing was changed. {exc}"
         return result
+    except FileNotFoundError:
+        result["error"] = ("Spool reconcile: no hardware record is available; nothing was changed. "
+                           "Restore or initialize the printer record before syncing slots")
+        return result
+    except (OSError, ValueError):
+        result["error"] = ("Spool reconcile: the local hardware record is unreadable; "
+                           "nothing was changed. Restore or repair it before syncing slots")
+        return result
     if assignments is None:
         # Spoolman holds no claim for this printer: the cache seeds it, with no lock held.
         assignments = _reconcile_seed(pid, result, client=client, by_id=by_id,
@@ -1937,20 +1951,13 @@ def _reconcile_record(pid: str, result: dict[str, Any], *, spools: list[dict[str
     printer and the cache names spools to seed it with (the cache is left in
     ``result["_old_slots"]`` for _reconcile_seed).
     """
-    from ..state_layout import StrandedStateError
-    try:
-        state = load_state(state_path, printer_id=pid)
-    except StrandedStateError:
-        # The real record is still at the pre-2.4 root (#1817 D). Rebuilding
-        # here would save a slots-only record at the per-printer path, which
-        # silences the refusal and makes the doctor call the real record stale.
-        raise
-    except FileNotFoundError:
-        state = {"filament_slots": {}}  # no cache yet: a rebuild from Spoolman, not a conflict
-    except Exception:
-        state = {"filament_slots": {}}
-        result["conflicts"].append("The local slot record could not be read; it was rebuilt from Spoolman")
-    old_slots = {str(key): dict(rec) for key, rec in (state.get("filament_slots") or {}).items()
+    state = load_state(state_path, printer_id=pid)
+    if not isinstance(state, dict):
+        raise ValueError("local hardware record must be a JSON object")
+    slots = state.get("filament_slots")
+    if slots is not None and not isinstance(slots, dict):
+        raise ValueError("local filament_slots field must be a JSON object")
+    old_slots = {str(key): dict(rec) for key, rec in (slots or {}).items()
                  if isinstance(rec, dict)}
     claims: dict[int, list[dict[str, Any]]] = {}
     for row in spools:
