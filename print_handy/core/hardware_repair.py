@@ -107,6 +107,16 @@ def _get(record, dotted):
     return node
 
 
+def _has(record, dotted):
+    """Whether the dotted fact is present at all, valid or not (a present null counts)."""
+    node = record
+    for part in dotted.split("."):
+        if not isinstance(node, dict) or part not in node:
+            return False
+        node = node[part]
+    return True
+
+
 def _put(record, dotted, value):
     parts = dotted.split(".")
     node = record
@@ -281,6 +291,7 @@ def plan(printer_id, supplied=None, *, view=None, adapter=None, replace=False,
     candidate = copy.deepcopy(base)
     for key, (value, source) in _supplied_facts(supplied, view).items():
         current = _get(base, key)
+        present = _has(base, key)            # presence is kept apart from validity for rollback
         recorded = fact_problem(base, key) is None
         if recorded and current == value:
             result["preserved"].append(key)
@@ -300,7 +311,8 @@ def plan(printer_id, supplied=None, *, view=None, adapter=None, replace=False,
         provenance[key] = {"source": source, "recorded_at": _now(), "value": value}
         candidate["fact_provenance"] = provenance
         result["changes"].append({"fact": key, "from": current if recorded else None, "to": value,
-                                  "source": source, "previous": current,
+                                  "source": source, "previous": copy.deepcopy(current),
+                                  "previous_present": present,
                                   "previous_provenance": previous_provenance,
                                   "overwritten_parents": overwritten_parents})
     candidate.setdefault("printer", (view or {}).get("printer", {}).get("name") or printer_id)
@@ -405,11 +417,14 @@ def _revert_facts(record_path, meta):
     provenance = state.setdefault("fact_provenance", {})
     for change in reversed(meta.get("changes", [])):
         fact = change["fact"]
+        if "to" not in change:
+            continue                             # a key migration, not a written fact: nothing to revert
         if _get(state, fact) != change["to"]:
             kept.append(fact)                    # changed again since the repair: leave it
             continue
         parents = change.get("overwritten_parents", [])
-        if change.get("previous") is None:
+        was_present = change.get("previous_present", change.get("previous") is not None)
+        if not was_present:
             _delete(state, fact, prune_empty=not parents)
         else:
             _put(state, fact, change["previous"])

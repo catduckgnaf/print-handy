@@ -211,6 +211,42 @@ def test_selective_rollback_restores_a_preexisting_malformed_nozzle_parent():
     assert not result.get("not_reverted")
 
 
+@pytest.mark.parametrize("prior", ["bad", None, -1])
+def test_selective_rollback_restores_a_preexisting_invalid_nozzle_leaf(prior):
+    path = _write(U1, {"nozzle": {"diameter_mm": prior, "type": "brass"},
+                       "filament_slots": json.loads(json.dumps(SLOTS))})
+    hr.apply(U1, OPERATOR, view=VIEW)
+    assert _read(path)["nozzle"]["diameter_mm"] == 0.4
+
+    def bind(state):
+        state["filament_slots"]["2"] = {"spoolman_id": 12, "name": "Pink PLA", "material": "PLA",
+                                        "hex": "FF69B4"}
+    printer_state.update(bind, U1)
+    result = hr.rollback(U1)
+    record = _read(path)
+
+    assert result["outcome"].startswith("reverted")
+    assert "diameter_mm" in record["nozzle"] and record["nozzle"]["diameter_mm"] == prior
+    assert record["nozzle"]["type"] == "brass"
+    assert set(record["filament_slots"]) == {"1", "2", "4"}
+
+
+def test_selective_rollback_after_a_legacy_key_migration_keeps_later_changes():
+    path = _write(U1, {"ifs_slots": json.loads(json.dumps(SLOTS))})
+    hr.apply(U1, OPERATOR, view=VIEW)
+
+    def bind(state):
+        state["filament_slots"]["2"] = {"spoolman_id": 12, "name": "Pink PLA", "material": "PLA",
+                                        "hex": "FF69B4"}
+    printer_state.update(bind, U1)
+    result = hr.rollback(U1)
+    record = _read(path)
+
+    assert result["outcome"].startswith("reverted")
+    assert "nozzle" not in record
+    assert set(record["filament_slots"]) == {"1", "2", "4"}
+
+
 def test_a_second_repair_rolls_back_to_the_first_repairs_values():
     path = _slots_only()
     hr.apply(U1, OPERATOR, view=VIEW)
@@ -266,7 +302,7 @@ def test_legacy_ifs_slots_key_is_migrated_with_the_assignments_kept():
     result = hr.apply(U1, OPERATOR, view=VIEW)
     record = _read(path)
     assert "ifs_slots" not in record and record["filament_slots"] == SLOTS
-    assert any(c["action"] == "rename legacy ifs_slots key" for c in result["changes"])
+    assert any(c.get("action") == "rename legacy slots key" for c in result["changes"])
 
 
 def test_an_unrelated_printer_record_is_not_touched():
