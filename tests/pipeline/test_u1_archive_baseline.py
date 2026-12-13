@@ -69,8 +69,7 @@ def _coffee_split_case(tmp_path, monkeypatch):
     ("missing", "expected"),
     [
         ("nozzle", "nozzle diameter"),
-        ("spool", "active spool"),
-        ("both", "nozzle diameter and active spool"),
+        ("both", "nozzle diameter"),
     ],
 )
 def test_saved_coffee_split_stops_at_the_missing_hardware_guard(
@@ -78,8 +77,6 @@ def test_saved_coffee_split_stops_at_the_missing_hardware_guard(
     """Exercise each full-size U1 split guard before any geometry export or Orca call."""
     _, manifest, decisions, _, job, job_path = _coffee_split_case(tmp_path, monkeypatch)
     state = _slots_only_state()
-    if missing == "spool":
-        state["nozzle"] = {"diameter_mm": 0.4, "type": "brass"}
     if missing == "nozzle":
         state["spool"] = {"material": "PLA", "spoolman_id": 99}
     monkeypatch.setattr(model_job.printer_state, "load", lambda *a, **k: state)
@@ -95,6 +92,9 @@ def test_saved_coffee_split_stops_at_the_missing_hardware_guard(
         jobs_slice.slice_job(job_path)
 
     assert expected in str(caught.value)
+    # The selected toolhead's filament record supplies the spool (#2118); the global
+    # active-spool pointer is never a precondition, so it is never named in the refusal.
+    assert "active spool" not in str(caught.value)
     assert submitted == []
     saved = json.loads(job_path.read_text())
     assert not saved.get("derived_plates") and not saved.get("gcode_verified")

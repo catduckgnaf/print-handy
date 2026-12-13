@@ -763,8 +763,8 @@ def _setup_per_plate_recipe_changed(tmp_path, monkeypatch):
 SITE_CASES = [
     ("_export_geometry", "SliceRefusal", "the job printer geometry (X/Y/Z, edge clearance, exclusions) was",
      None, None, "build volume", False, _setup_export_geometry_missing, False),
-    ("_slice_full_size_split", "SliceRefusal", "printer {} hardware record is missing {}",
-     None, None, "no recorded nozzle diameter and active spool", False, _setup_full_size_split_missing_hardware, False),
+    ("_slice_full_size_split", "SliceRefusal", "printer {} hardware record is missing nozzle diameter",
+     None, None, "no recorded nozzle diameter", False, _setup_full_size_split_missing_hardware, False),
     ("slice_multi_plate", "SliceRefusal", "part/color choices required; run color-plan and color-select bef",
      None, None, "needs color or part choices", False, _setup_slice_multi_plate_requires_choices, False),
     ("slice_multi_plate", "SliceRefusal", "selected plate(s) {} not found in 3MF; no slicing attempted",
