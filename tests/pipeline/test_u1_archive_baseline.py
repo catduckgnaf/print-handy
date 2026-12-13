@@ -102,9 +102,10 @@ def test_saved_coffee_split_stops_at_the_missing_hardware_guard(
 
 
 @pytest.mark.parametrize("selected_slot", [1, 4])
-def test_coin_merged_route_reaches_real_orca_and_records_baseline_keyerror(
+def test_coin_merged_route_reaches_real_orca_and_refuses_the_missing_nozzle(
         tmp_path, monkeypatch, selected_slot):
-    """The merged U1 path reaches real slice_model; missing nozzle stops before submission."""
+    """The merged U1 path reaches real slice_model; a record with no nozzle is refused by name
+    before any submission (it was a bare KeyError before the typed refusal)."""
     adapter = use_model(monkeypatch, "snapmaker.u1")
     source = tmp_path / "sanitized-shopping-coin.3mf"
     _source(source, {"1": (23.5, 49.5, 2.2)}, [["1"]], mesh_factory=_closed_box)
@@ -132,9 +133,10 @@ def test_coin_merged_route_reaches_real_orca_and_records_baseline_keyerror(
         return real_merged_route(*args, **kwargs)
     monkeypatch.setattr(jobs_slice, "_slice_merged_multi_tool", observe_merged_route)
 
-    with pytest.raises(KeyError, match="nozzle"):
+    with pytest.raises(SliceRefusal) as caught:
         jobs_slice.slice_job(job_path)
 
+    assert "no valid nozzle diameter" in str(caught.value)
     assert merged_routes == [True]
     assert submitted == []
     saved = json.loads(job_path.read_text())
