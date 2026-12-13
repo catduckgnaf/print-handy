@@ -32,7 +32,7 @@ def _coffee_split_case(tmp_path, monkeypatch):
             [[str(i) for i in range(1, 8)]], mesh_factory=_closed_box)
     manifest = source_colors.inventory(source)
     full_state = json.loads(STATE.read_text())
-    slot = 1
+    slot = 4
     selection = jobs_filament.resolve_filament_selection(
         full_state, dict(full_state["filament_slots"][str(slot)], slot=slot))
     decisions = {
@@ -89,8 +89,9 @@ def test_saved_coffee_split_stops_at_the_missing_hardware_guard(
     assert not (tmp_path / "derived").exists()
 
 
+@pytest.mark.parametrize("selected_slot", [1, 4])
 def test_coin_merged_route_reaches_real_orca_and_records_baseline_keyerror(
-        tmp_path, monkeypatch):
+        tmp_path, monkeypatch, selected_slot):
     """The merged U1 path reaches real slice_model; missing nozzle stops before submission."""
     adapter = use_model(monkeypatch, "snapmaker.u1")
     source = tmp_path / "sanitized-shopping-coin.3mf"
@@ -99,6 +100,9 @@ def test_coin_merged_route_reaches_real_orca_and_records_baseline_keyerror(
     job_path = _job(tmp_path, source)
     job = json.loads(job_path.read_text())
     job["printer_model"] = adapter.key
+    full_state = json.loads(STATE.read_text())
+    job["color_decisions"]["selection"] = jobs_filament.resolve_filament_selection(
+        full_state, dict(full_state["filament_slots"][str(selected_slot)], slot=selected_slot))
     job_path.write_text(json.dumps(job))
     state = _slots_only_state()
     monkeypatch.setattr(model_job.printer_state, "load", lambda *a, **k: state)
@@ -115,5 +119,6 @@ def test_coin_merged_route_reaches_real_orca_and_records_baseline_keyerror(
 
     assert submitted == []
     saved = json.loads(job_path.read_text())
+    assert saved["color_decisions"]["selection"]["slot"] == selected_slot
     assert saved.get("gcode_verified") is not True
     assert not saved.get("gcode")
