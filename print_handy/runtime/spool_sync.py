@@ -1924,6 +1924,9 @@ def _reconcile_locked(pid: str, result: dict[str, Any], *, client: Client, mr: C
     except StrandedStateError as exc:
         result["error"] = f"Spool reconcile: nothing was changed. {exc}"
         return result
+    except SpoolError as exc:
+        result["error"] = f"Spool reconcile refused: {exc}. Nothing was changed."
+        return result
     except FileNotFoundError:
         result["error"] = ("Spool reconcile: no hardware record is available; nothing was changed. "
                            "Restore or initialize the printer record before syncing slots")
@@ -1957,6 +1960,11 @@ def _reconcile_record(pid: str, result: dict[str, Any], *, spools: list[dict[str
     slots = state.get("filament_slots")
     if slots is not None and not isinstance(slots, dict):
         raise ValueError("local filament_slots field must be a JSON object")
+    # Slicing requires a recorded nozzle diameter; a slot map alone is not a
+    # usable hardware record and must not be rebuilt as if it were one.
+    from ..core import printer_state
+    if printer_state.recorded_nozzle_diameter(state) is None:
+        raise SpoolError("local hardware record is incomplete: a valid nozzle diameter is missing")
     old_slots = {str(key): dict(rec) for key, rec in (slots or {}).items()
                  if isinstance(rec, dict)}
     claims: dict[int, list[dict[str, Any]]] = {}
