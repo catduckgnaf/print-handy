@@ -58,7 +58,14 @@ def is_native(text):
 
 
 def _tool_values(text, key, count):
+    """Per-tool values of an Orca config key, or [] when the file does not resolve one per tool.
+
+    Orca writes one value per filament: four on a four-filament project, one on a single-filament
+    project, which then applies to whichever head prints it.
+    """
     values = job_checks._config_numbers(text, key)
+    if len(values) == 1:
+        return values * count
     return values if len(values) == count else []
 
 
@@ -121,6 +128,9 @@ def native_problems(text, adapter, state=None):
     first_tool = next((int(line[1:]) for _, line in cmds if re.fullmatch(r"T\d+", line)), None)
     if first_tool is None:
         problems.append("no T<n> line selects a toolhead; the file would print with whichever head is active")
+    if not (normal and initial):
+        problems.append("the file's nozzle_temperature and nozzle_temperature_initial_layer do not give one value "
+                        "per toolhead, so no head's heater target can be checked against its profile")
     for tool, values in targets.items():
         if tool is None or not 0 <= tool < count:
             problems.append("a heater command names no toolhead and none is selected yet")

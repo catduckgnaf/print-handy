@@ -251,10 +251,30 @@ U1_NATIVE_FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures", "u1_nat
 
 
 @pytest.mark.parametrize("name", ["benchy_t1_orca251.gcode", "four_tool_pla_orca242.gcode",
-                                  "petg_t0_orca242.gcode"])
+                                  "petg_t0_orca242.gcode", "single_filament_t0_orca251.gcode"])
 def test_real_snapmaker_orca_output_passes_the_native_u1_checks(name):
     with open(os.path.join(U1_NATIVE_FIXTURES, name), encoding="utf-8") as handle:
         text = handle.read()
     from print_handy.printers.snapmaker import startup
     assert startup.is_native(text)
     assert native_problems(text) == []
+
+
+def _with_config(text, normal, initial):
+    for key, value in (("nozzle_temperature", normal), ("nozzle_temperature_initial_layer", initial)):
+        old = next(line for line in text.splitlines() if line.startswith(f"; {key} = "))
+        text = text.replace(old + "\n", "" if value is None else f"; {key} = {value}\n", 1)
+    return text
+
+
+@pytest.mark.parametrize("normal,initial", [(None, None), ("220,220", "220,220"), ("220,220,220,220", None)])
+def test_native_u1_unresolved_profile_temperatures_are_refused(normal, initial):
+    problems = native_problems(_with_config(native_file(), normal, initial))
+    assert any("one value per toolhead" in p for p in problems), problems
+
+
+def test_native_u1_single_filament_temperatures_apply_to_the_printing_head():
+    single = _with_config(native_file(), "220", "220")
+    assert native_problems(single) == []
+    over = _with_config(native_file(heat=260), "220", "220")
+    assert any("profile prints at 220" in p for p in native_problems(over))
