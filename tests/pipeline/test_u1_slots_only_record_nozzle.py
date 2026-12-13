@@ -39,6 +39,7 @@ def _slots_only_state():
     {'nozzle': {'diameter_mm': -0.4}},
     {'nozzle': {'diameter_mm': True}},
     {'nozzle': {'diameter_mm': 'wide'}},
+    {'nozzle': {'diameter_mm': 10**1000}},
     {'nozzle': {'diameter_mm': float('nan')}},
     {'nozzle': {'diameter_mm': math.inf}},
     {'nozzle': 0.4},

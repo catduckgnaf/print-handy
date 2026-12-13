@@ -790,7 +790,7 @@ def recorded_nozzle_diameter(state):
         return None
     try:
         diameter = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return diameter if math.isfinite(diameter) and diameter > 0 else None
 
