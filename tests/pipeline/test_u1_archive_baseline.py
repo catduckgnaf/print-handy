@@ -78,9 +78,9 @@ def test_saved_coffee_split_stops_at_the_missing_hardware_guard(
     """Exercise each full-size U1 split guard before any geometry export or Orca call."""
     _, manifest, decisions, _, job, job_path = _coffee_split_case(tmp_path, monkeypatch)
     state = _slots_only_state()
-    if missing in ("spool", "both"):
+    if missing == "spool":
         state["nozzle"] = {"diameter_mm": 0.4, "type": "brass"}
-    if missing in ("nozzle", "both"):
+    if missing == "nozzle":
         state["spool"] = {"material": "PLA", "spoolman_id": 99}
     monkeypatch.setattr(model_job.printer_state, "load", lambda *a, **k: state)
     monkeypatch.setattr(jobs_slice.printer_state, "load", lambda *a, **k: state)
