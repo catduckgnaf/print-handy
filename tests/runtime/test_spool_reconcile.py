@@ -234,6 +234,21 @@ def test_reconcile_seeds_spoolman_from_the_cache_while_it_holds_no_claim(tmp_pat
     assert "ph_slot_migrated" not in json.loads(state.read_text())
 
 
+def test_reconcile_from_spoolman_creates_slots_only_record_when_hardware_file_is_absent(tmp_path):
+    """Characterize the route that can leave a configured printer without nozzle/spool facts."""
+    fake = FakeSpoolman([_spool(11, ph_slot=f"{PID}:1")])
+    state = tmp_path / "printer_hardware.json"
+    assert not state.exists()
+
+    result = spool_sync.reconcile(PID, client=fake, mr=_mr(), state_path=state,
+                                  pending_path=tmp_path / "pending.json")
+
+    saved = json.loads(state.read_text())
+    assert result["assignments"] == {1: 11}
+    assert set(saved) == {"filament_slots"}
+    assert saved["filament_slots"]["1"]["spoolman_id"] == 11
+
+
 def test_reconcile_seed_rolls_back_a_partial_spoolman_write(tmp_path):
     """A later slot write that fails must not leave the earlier claim behind."""
 
