@@ -114,6 +114,8 @@ def _verify_own_claim(path: Path, plan_id: str, plate_id: str, copy: int, sha: s
         return False
     except (OSError, json.JSONDecodeError) as exc:
         raise DistributionError(f"could not verify the start claim for {plate_id}; it was not removed") from exc
+    if not isinstance(claim, dict):
+        raise DistributionError(f"the start claim for {plate_id} is not a claim record; it was not removed")
     if (claim.get("plan_id"), str(claim.get("part_id")), claim.get("copy"), claim.get("gcode_sha256")) != (
             plan_id, str(plate_id), copy, sha):
         raise DistributionError(f"the start claim for {plate_id} does not match its plan record; it was not removed")

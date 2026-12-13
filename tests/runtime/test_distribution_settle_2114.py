@@ -104,6 +104,17 @@ def test_not_started_interrupted_before_plan_write_can_be_repeated(world, printe
     assert code is None and _assigned()["plate2"]["state"] == "started"
 
 
+@pytest.mark.parametrize("content", ["null", "[]", "\"text\"", "7"])
+def test_a_claim_that_is_not_a_record_is_refused_and_left_in_place(
+        world, printer, monkeypatch, capsys, content):
+    claim = _uncertain(world, printer, monkeypatch, capsys)
+    claim.write_text(content, encoding="utf-8")
+    before = _plan()
+    with pytest.raises(distribution_settle.DistributionError, match="not a claim record"):
+        distribution_settle.command(PLAN_ID, "plate2", "not-started")
+    assert _plan() == before and claim.read_text(encoding="utf-8") == content
+
+
 def test_started_keeps_claim_and_later_print_record_credits_plate_once(world, printer, monkeypatch, capsys):
     claim = _uncertain(world, printer, monkeypatch, capsys)
     before = _assigned()
