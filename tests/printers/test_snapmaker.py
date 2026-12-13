@@ -197,6 +197,24 @@ def test_native_u1_start_and_end_defects_are_refused(kwargs, needle):
     assert any(needle in line for line in problems), problems
 
 
+def test_native_u1_selected_tool_with_no_heater_command_is_refused():
+    text = native_file()
+    for heater in ("M104 T2 S140\n", "M104 T2 S220\n", "M109 T2 S220\n"):
+        text = text.replace(heater, "")
+    assert any("never heated to its first-layer" in p for p in native_problems(text))
+
+
+@pytest.mark.parametrize("arc", ["G2 X1 Y1 I1 J1 E1", "G3 X1 Y1 I1 J1 E1"])
+def test_native_u1_arc_extrusion_after_print_end_is_refused(arc):
+    text = native_file().replace("PRINT_END\n", f"PRINT_END\n{arc}\n", 1)
+    assert any("follows PRINT_END" in p for p in native_problems(text))
+
+
+def test_native_u1_print_end_before_print_start_is_refused():
+    text = "PRINT_END\n" + native_file(end="")
+    assert any("PRINT_END comes before PRINT_START" in p for p in native_problems(text))
+
+
 def test_native_u1_purge_at_the_first_layer_temperature_passes():
     assert native_problems(native_file(purge="SM_PRINT_START_LINE_EXTRUDER_2 TARGET_TEMP=220\n")) == []
 

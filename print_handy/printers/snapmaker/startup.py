@@ -85,7 +85,9 @@ def native_problems(text, adapter, state=None):
     ends = [(n, line) for n, line in cmds if re.match(r"PRINT_END\b", line)]
     if len(ends) != 1 or (ends and ends[0][1] != "PRINT_END"):
         problems.append(f"a {name} native file must end with one bare PRINT_END, found {len(ends)}")
-    elif any(re.match(r"(?:G[01]\b.*\bE\d|M10[49]\b|M1[49]0\b|T\d)", line) and n > ends[0][0] for n, line in cmds):
+    elif starts and ends[0][0] < starts[0][0]:
+        problems.append("PRINT_END comes before PRINT_START")
+    elif any(re.match(r"(?:G[0-3]\b.*\bE\d|M10[49]\b|M1[49]0\b|T\d)", line) and n > ends[0][0] for n, line in cmds):
         problems.append("extrusion, heating or a tool change follows PRINT_END")
 
     # Tool indexes stay on the four heads.
@@ -132,9 +134,9 @@ def native_problems(text, adapter, state=None):
                                 f"{max(normal[tool], initial[tool]):g} C")
     if first_tool is not None and not 0 <= first_tool < count:
         first_tool = None  # already reported above as an out-of-range tool
-    if first_tool is not None and normal and initial and first_tool in targets:
+    if first_tool is not None and normal and initial:
         wanted = initial[first_tool]
-        if not any(math.isclose(v, wanted, abs_tol=1e-3) for v in targets[first_tool]):
+        if not any(math.isclose(v, wanted, abs_tol=1e-3) for v in targets.get(first_tool, [])):
             problems.append(f"T{first_tool} is never heated to its first-layer {wanted:g} C")
 
     # Purge macros: the firmware default of 250 C is not a PLA temperature.
