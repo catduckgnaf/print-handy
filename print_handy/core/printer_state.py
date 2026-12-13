@@ -1553,6 +1553,10 @@ def _nozzle_arg(text):
 
 
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "repair":
+        # Preview or apply a safe record repair (#2117); see core/hardware_repair.py.
+        from . import hardware_repair
+        sys.exit(hardware_repair.main(sys.argv[2:]))
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("check"); sub.add_parser("show")

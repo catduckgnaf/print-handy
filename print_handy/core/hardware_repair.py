@@ -1,0 +1,410 @@
+"""Initialize and repair one printer's hardware record without losing its slots (#2117, phase 1).
+
+A record that holds only ``filament_slots`` is valid inventory but not proof that the printer can
+slice. This module classifies a record, says which mandatory facts are missing (with the command
+that supplies each), and repairs it from facts the operator supplies. It never invents a fact:
+a nozzle diameter or type is never taken from a model default, another printer or the configured
+size. Geometry (bed, height) comes from the same printer's own settings view and is labelled so.
+
+The repair is previewable (:func:`plan`), atomic and reversible (:func:`apply` writes a backup and
+a journal first, then one atomic replace; :func:`rollback` restores the backup), and safe to repeat
+(a second apply with the same facts changes nothing). Everything runs under the record's
+interprocess lock, the same one spool sync and the listener use, so a slot update cannot be lost.
+
+Provenance lives beside the facts in ``fact_provenance``: ``{"nozzle.diameter_mm": {"source":
+"operator", "recorded_at": "...", "value": 0.4}}``. A supplied value that disagrees with a recorded
+one is a conflict and is not applied unless the operator says ``replace``.
+
+Operator command (no JSON editing)::
+
+    python3 -m print_handy.core.printer_state repair --printer ID --nozzle 0.4 --nozzle-type brass
+    ... repair --printer ID --nozzle 0.4 --nozzle-type brass --apply
+    ... repair --printer ID --rollback
+"""
+from __future__ import annotations
+
+import copy
+import datetime
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+from . import printer_state
+from .nozzle import NozzleError, normalize_nozzle_type, parse_nozzle_diameter
+
+# Record states, from most to least healthy.
+READY = "ready"              # every mandatory slice fact is recorded
+INCOMPLETE = "incomplete"    # readable, some mandatory facts missing (a slots-only record is this)
+ABSENT = "absent"            # no record file
+CORRUPT = "corrupt"          # the file exists but is not a JSON object
+INTERRUPTED = "interrupted"  # a repair journal is left behind by a run that did not finish
+
+SOURCE_OPERATOR = "operator"
+SOURCE_SETTINGS = "settings"
+
+# Mandatory facts for slicing. Nozzle facts are never defaulted; geometry comes from this
+# printer's own settings view when the operator does not state it.
+MANDATORY = ("nozzle.diameter_mm", "nozzle.type", "bed_mm", "max_print_height_mm")
+
+_RECOVERY = {
+    "nozzle.diameter_mm": "--nozzle <mm>  (the diameter of the nozzle installed now, e.g. 0.4)",
+    "nozzle.type": "--nozzle-type <type>  (e.g. brass, hardened_steel; 'stock' does not say which)",
+    "bed_mm": "--bed <x> <y>  (printable bed size in mm)",
+    "max_print_height_mm": "--height <mm>  (maximum print height)",
+}
+
+
+class RepairError(RuntimeError):
+    """A repair that refuses before writing. Nothing changed when this is raised."""
+
+
+def _now():
+    return datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _paths(printer_id):
+    record = printer_state.state_path(printer_id)
+    return (record, record.with_name(record.name + ".repair-journal"),
+            record.with_name(record.name + ".pre-repair"))
+
+
+def _read(record_path):
+    """(state, raw_bytes). state is ABSENT/CORRUPT marker string or a dict."""
+    try:
+        raw = Path(record_path).read_bytes()
+    except FileNotFoundError:
+        return ABSENT, None
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return CORRUPT, raw
+    if not isinstance(data, dict):
+        return CORRUPT, raw
+    return data, raw
+
+
+def _get(record, dotted):
+    node = record
+    for part in dotted.split("."):
+        if not isinstance(node, dict) or part not in node:
+            return None
+        node = node[part]
+    return node
+
+
+def _put(record, dotted, value):
+    parts = dotted.split(".")
+    node = record
+    for part in parts[:-1]:
+        child = node.get(part)
+        if not isinstance(child, dict):
+            child = node[part] = {}
+        node = child
+    node[parts[-1]] = value
+
+
+def fact_problem(record, key):
+    """Why ``key`` is not a usable recorded fact, or None. Never raises."""
+    value = _get(record, key)
+    if value is None:
+        return "not recorded"
+    if key == "nozzle.diameter_mm":
+        return None if printer_state.recorded_nozzle_diameter(record) is not None else (
+            f"{value!r} is not a finite diameter above zero")
+    if key == "nozzle.type":
+        if not isinstance(value, str) or value.strip().lower() in ("", "stock"):
+            return "unconfirmed: 'stock' says a factory nozzle is fitted, not which one"
+        try:
+            normalize_nozzle_type(value)
+        except NozzleError as exc:
+            return str(exc)
+        return None
+    if key == "bed_mm":
+        ok = (isinstance(value, (list, tuple)) and len(value) >= 2
+              and all(isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 for v in value[:2]))
+        return None if ok else f"{value!r} is not two positive sizes"
+    if key == "max_print_height_mm":
+        ok = isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
+        return None if ok else f"{value!r} is not a positive height"
+    return None
+
+
+def classify(record_path):
+    """The state of the file at ``record_path``: ABSENT, CORRUPT, INCOMPLETE or READY."""
+    state, _ = _read(record_path)
+    if state in (ABSENT, CORRUPT):
+        return state
+    return INCOMPLETE if [k for k in MANDATORY if fact_problem(state, k)] else READY
+
+
+def readiness(record, *, adapter=None, expected=None):
+    """Per-fact readiness of a record: what is known, from where, and what blocks slicing.
+
+    ``expected`` maps a fact to the value the live printer or settings report, so a disagreement
+    shows as expected versus observed instead of being silently resolved. Calibration is listed
+    for adapters with a native screen (Z offset authority) and is never copied from another printer.
+    """
+    provenance = (record.get("fact_provenance") or {}) if isinstance(record, dict) else {}
+    facts, blocking = {}, []
+    for key in MANDATORY:
+        problem = fact_problem(record, key)
+        entry = {"value": _get(record, key), "status": "ok" if problem is None else "missing",
+                 "source": (provenance.get(key) or {}).get("source", "unrecorded"),
+                 "recorded_at": (provenance.get(key) or {}).get("recorded_at")}
+        if problem is not None:
+            entry["problem"] = problem
+            entry["recovery"] = _RECOVERY[key]
+            blocking.append(key)
+        if expected and key in expected and problem is None and expected[key] != entry["value"]:
+            entry.update(status="conflict", expected=expected[key], observed=entry["value"])
+        facts[key] = entry
+    calibration = None
+    if getattr(adapter, "has_native_screen", False):
+        verified = record.get("z_offset_verified") is True
+        calibration = {"requirement": "verified Z offset (native screen authority)",
+                       "status": "ok" if verified else "unknown",
+                       "expected": "z_offset_verified true", "observed": record.get("z_offset_verified"),
+                       "recovery": None if verified else
+                       "measure and record it with `printer_state set --z-offset <mm>` after calibrating; "
+                       "another printer's offset is never borrowed"}
+    return {"facts": facts, "blocking": blocking, "slice_ready": not blocking,
+            "calibration": calibration}
+
+
+def _supplied_facts(supplied, view):
+    """Normalize operator-supplied facts and add this printer's own geometry. Nozzle is never added."""
+    out = {}
+    supplied = dict(supplied or {})
+    if supplied.get("nozzle_diameter_mm") is not None:
+        value = parse_nozzle_diameter(supplied["nozzle_diameter_mm"])
+        if not value > 0:
+            raise RepairError(f"nozzle diameter must be above zero, got {value}")
+        out["nozzle.diameter_mm"] = (value, SOURCE_OPERATOR)
+    if supplied.get("nozzle_type") is not None:
+        raw = str(supplied["nozzle_type"])
+        if raw.strip().lower() == "stock":
+            raise RepairError("nozzle type 'stock' does not name a nozzle; give the real type")
+        try:
+            normalize_nozzle_type(raw)
+        except NozzleError as exc:
+            raise RepairError(str(exc)) from None
+        out["nozzle.type"] = (raw.strip(), SOURCE_OPERATOR)
+    if supplied.get("bed_mm") is not None:
+        out["bed_mm"] = ([float(v) for v in supplied["bed_mm"]], SOURCE_OPERATOR)
+    if supplied.get("max_print_height_mm") is not None:
+        out["max_print_height_mm"] = (float(supplied["max_print_height_mm"]), SOURCE_OPERATOR)
+    printer = (view or {}).get("printer") or {}
+    if "bed_mm" not in out and printer.get("bed_mm"):
+        out["bed_mm"] = ([float(v) for v in printer["bed_mm"]], SOURCE_SETTINGS)
+    if "max_print_height_mm" not in out and printer.get("max_print_height_mm"):
+        out["max_print_height_mm"] = (float(printer["max_print_height_mm"]), SOURCE_SETTINGS)
+    return out
+
+
+def plan(printer_id, supplied=None, *, view=None, adapter=None, replace=False,
+         accept_unreadable=False):
+    """Preview a repair. Reads only; never writes. The result says what apply() would do."""
+    record_path, journal, _backup = _paths(printer_id)
+    printer_state.refuse_stranded_record(record_path)
+    result = {"printer_id": printer_id, "path": str(record_path), "changes": [], "conflicts": [],
+              "preserved": [], "refusals": [], "candidate": None}
+    state, raw = _read(record_path)
+    result["state"] = state if state in (ABSENT, CORRUPT) else None
+    if journal.exists():
+        result["interrupted"] = True
+        result["refusals"].append(
+            "a previous repair did not finish: run `repair --rollback` to restore the saved record, "
+            "or repeat the same repair to complete it")
+    if state == CORRUPT and not accept_unreadable:
+        result["refusals"].append(
+            "the record is not readable JSON; the original bytes are kept as a backup before any "
+            "replacement. Re-run with --accept-unreadable to build a new record from the supplied facts")
+    base = {} if state in (ABSENT, CORRUPT) else copy.deepcopy(state)
+    migrated = "ifs_slots" in base
+    from .filament_color import adopt_renamed_slots_key
+    adopt_renamed_slots_key(base)
+    if migrated:
+        result["changes"].append({"fact": "filament_slots", "action": "rename legacy ifs_slots key",
+                                  "source": "migration"})
+    base.setdefault("filament_slots", {})
+    provenance = base.setdefault("fact_provenance", {})
+    candidate = copy.deepcopy(base)
+    for key, (value, source) in _supplied_facts(supplied, view).items():
+        current = _get(base, key)
+        recorded = fact_problem(base, key) is None
+        if recorded and current == value:
+            result["preserved"].append(key)
+            continue
+        if recorded and (provenance.get(key) or {}).get("source") != SOURCE_SETTINGS and not replace:
+            result["conflicts"].append({"fact": key, "recorded": current, "supplied": value,
+                                        "recorded_source": (provenance.get(key) or {}).get("source", "unrecorded"),
+                                        "supplied_source": source,
+                                        "recovery": "repeat with --replace to overwrite the recorded value"})
+            continue
+        if recorded and source == SOURCE_SETTINGS:
+            # A settings-derived geometry never overrides a fact already recorded.
+            result["preserved"].append(key)
+            continue
+        _put(candidate, key, value)
+        provenance[key] = {"source": source, "recorded_at": _now(), "value": value}
+        candidate["fact_provenance"] = provenance
+        result["changes"].append({"fact": key, "from": current if recorded else None, "to": value,
+                                  "source": source})
+    candidate.setdefault("printer", (view or {}).get("printer", {}).get("name") or printer_id)
+    candidate.setdefault("spool", {})
+    result["candidate"] = candidate
+    result["problems"] = [f"{k}: {fact_problem(candidate, k)}" for k in MANDATORY if fact_problem(candidate, k)]
+    result["readiness"] = readiness(candidate, adapter=adapter)
+    if state not in (ABSENT, CORRUPT):
+        old_slots = base.get("filament_slots")
+        if old_slots != candidate.get("filament_slots"):
+            result["refusals"].append("internal check: the repair would change filament_slots")
+        result["preserved_slots"] = sorted((old_slots or {}).keys())
+    return result
+
+
+def _slot_stamp():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+
+
+def apply(printer_id, supplied=None, *, view=None, adapter=None, replace=False,
+          accept_unreadable=False):
+    """Run the previewed repair. Returns the plan plus ``applied`` (False when nothing needed to change).
+
+    Under the record's lock: validate the candidate in memory (a refusal writes nothing), save the
+    original bytes beside the record, write a journal, replace the record in one atomic step, then
+    drop the journal. A crash or failure before the replace leaves the original untouched; one
+    after it leaves the journal so the next run says so and ``rollback`` can restore the backup.
+    """
+    record_path, journal, backup = _paths(printer_id)
+    with printer_state.hardware_lock(printer_id):
+        result = plan(printer_id, supplied, view=view, adapter=adapter, replace=replace,
+                      accept_unreadable=accept_unreadable)
+        result["applied"] = False
+        blocking = [r for r in result["refusals"] if not r.startswith("a previous repair")]
+        if blocking:
+            raise RepairError("; ".join(blocking) + ". Nothing changed")
+        if result.get("interrupted") and not result["changes"]:
+            # The interrupted run's replace already landed: finish by dropping the journal.
+            journal.unlink(missing_ok=True)
+            result["completed_interrupted_repair"] = True
+            return result
+        if not result["changes"]:
+            return result
+        candidate = result["candidate"]
+        state, raw = _read(record_path)
+        had_file = raw is not None
+        if had_file and not result.get("interrupted"):
+            _write_bytes(backup, raw)
+        printer_state.atomic_write_json(journal, {"stamp": _slot_stamp(), "had_record": had_file,
+                                                  "backup": backup.name if had_file else None,
+                                                  "state": "started"})
+        printer_state.atomic_write_json(record_path, candidate)
+        journal.unlink(missing_ok=True)
+        result["applied"] = True
+        result["backup"] = str(backup) if had_file else None
+        return result
+
+
+def _write_bytes(target, data):
+    import tempfile
+    target = Path(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=target.name + ".", suffix=".tmp", dir=str(target.parent))
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, target)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def rollback(printer_id):
+    """Restore the record saved before the last repair. Returns what was restored.
+
+    A repair that started from no record removes the record it created. Refuses when there is
+    nothing to roll back. Runs under the record's lock.
+    """
+    record_path, journal, backup = _paths(printer_id)
+    with printer_state.hardware_lock(printer_id):
+        info = None
+        if journal.exists():
+            try:
+                info = json.loads(journal.read_text())
+            except ValueError:
+                info = {}
+        if backup.exists():
+            _write_bytes(record_path, backup.read_bytes())
+            outcome = "restored"
+        elif info is not None and info.get("had_record") is False:
+            record_path.unlink(missing_ok=True)
+            outcome = "removed the record the repair created"
+        else:
+            raise RepairError("there is no saved record to roll back to. Nothing changed")
+        journal.unlink(missing_ok=True)
+        backup.unlink(missing_ok=True)
+        return {"printer_id": printer_id, "path": str(record_path), "outcome": outcome}
+
+
+def format_plan(result):
+    """The plan as the plain text the operator reads."""
+    lines = [f"Printer {result['printer_id']}: record is {result['state'] or 'readable'} at {result['path']}"]
+    for refusal in result["refusals"]:
+        lines.append(f"  refused: {refusal}")
+    for change in result["changes"]:
+        lines.append(f"  set {change['fact']} = {change.get('to', 'migrated')} ({change['source']})")
+    for conflict in result["conflicts"]:
+        lines.append(f"  conflict: {conflict['fact']} is {conflict['recorded']!r} "
+                     f"({conflict['recorded_source']}), supplied {conflict['supplied']!r}; "
+                     f"{conflict['recovery']}")
+    if result.get("preserved_slots"):
+        lines.append(f"  slot assignments kept: {', '.join(result['preserved_slots'])}")
+    for key in result["readiness"]["blocking"]:
+        fact = result["readiness"]["facts"][key]
+        lines.append(f"  still missing: {key} ({fact['problem']}); supply {fact['recovery']}")
+    calibration = result["readiness"]["calibration"]
+    if calibration and calibration["status"] != "ok":
+        lines.append(f"  calibration: {calibration['requirement']} unknown; {calibration['recovery']}")
+    lines.append("  slice ready" if result["readiness"]["slice_ready"] else "  not slice ready")
+    return "\n".join(lines)
+
+
+def main(argv=None):
+    import argparse
+    import sys
+    from .. import printers, settings
+    ap = argparse.ArgumentParser(prog="printer_state repair",
+                                 description="Preview or apply a safe hardware record repair. "
+                                             "Without --apply nothing is written.")
+    ap.add_argument("--printer", help="roster id (default: the default printer)")
+    ap.add_argument("--nozzle", help="installed nozzle diameter in mm: 0.4, 0,4 or 0.40mm")
+    ap.add_argument("--nozzle-type")
+    ap.add_argument("--bed", nargs=2, type=float, metavar=("X", "Y"))
+    ap.add_argument("--height", type=float)
+    ap.add_argument("--replace", action="store_true", help="overwrite a recorded value that conflicts")
+    ap.add_argument("--accept-unreadable", action="store_true")
+    ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--rollback", action="store_true", help="restore the record saved before the last repair")
+    a = ap.parse_args(argv)
+    pid = a.printer or printer_state.default_printer_id()
+    try:
+        if a.rollback:
+            print(json.dumps(rollback(pid)))
+            return 0
+        view = settings.view_for(pid)
+        adapter = printers.get(settings.by_id(pid)["model"], view)
+        kwargs = dict(view=view, adapter=adapter, replace=a.replace, accept_unreadable=a.accept_unreadable)
+        supplied = {"nozzle_diameter_mm": a.nozzle, "nozzle_type": a.nozzle_type,
+                    "bed_mm": a.bed, "max_print_height_mm": a.height}
+        result = apply(pid, supplied, **kwargs) if a.apply else plan(pid, supplied, **kwargs)
+        print(format_plan(result))
+        if not a.apply:
+            print("Preview only. Repeat with --apply to write.")
+        return 0 if result["readiness"]["slice_ready"] and not result["conflicts"] else 2
+    except (RepairError, NozzleError) as exc:
+        print(f"Refused: {exc}", file=sys.stderr)
+        return 2
