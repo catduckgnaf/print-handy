@@ -10,7 +10,7 @@ The Snapmaker U1 works through **Moonraker**. It runs Klipper-based firmware and
 
 Select it with `printer.model: snapmaker.u1`.
 
-`filament_slots` stays 1. `tool_count` is 4. Slicer tool 0 prints with toolhead 1, tool 1 with toolhead 2, and so on. A file that remaps a tool onto a different head is refused.
+`filament_slots` stays 1. `tool_count` is 4. Slicer tool 0 prints with toolhead 1, tool 1 with toolhead 2, and so on. A file that remaps a tool onto a different head is refused. In a selected-tool split, the bound toolhead's filament record supplies the spool; the global active-spool pointer is not required.
 
 ## Moonraker
 

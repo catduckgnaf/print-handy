@@ -91,14 +91,13 @@ def test_secondary_u1_filament_validation_uses_u1_not_default_ifs(tmp_path, monk
         'downloaded_file': str(source), 'audit': {'plates': 1},
         'color_decisions': decisions, 'full_size_split_plan': plan}))
     monkeypatch.setattr(model_job.printer_state, 'load', lambda *a, **k: state)
-    with pytest.raises(SliceRefusal, match='missing nozzle diameter and active spool'):
+    with pytest.raises(SliceRefusal, match='missing nozzle diameter'):
         jobs_slice.slice_job(job_path)
     saved = json.loads(job_path.read_text())
     assert not saved.get('derived_plates') and not saved.get('gcode_verified')
 
 
-@pytest.mark.parametrize('nozzle', [None, {'diameter_mm': 0.4}], ids=['no-nozzle-or-spool', 'no-spool'])
-def test_u1_split_refuses_missing_scoped_hardware_before_export(tmp_path, monkeypatch, nozzle):
+def test_u1_split_refuses_missing_nozzle_before_export(tmp_path, monkeypatch):
     from print_handy import settings
     from print_handy.core import color_geometry
     from print_handy.core.slice_refusal import SliceRefusal
@@ -119,8 +118,6 @@ def test_u1_split_refuses_missing_scoped_hardware_before_export(tmp_path, monkey
     config.write_text('printers:\n  - id: snapmaker-u1\n    model: snapmaker.u1\n    moonraker_url: http://second.test:7125\n')
     monkeypatch.setattr(settings, '_override', settings.load(local=config, user=False, environ={}))
     state = {'filament_slots': full_state['filament_slots']}
-    if nozzle is not None:
-        state['nozzle'] = nozzle
     _bind_test_plan(plan, manifest, decisions, {'printer_id': 'snapmaker-u1'})
     job_path = tmp_path / 'JOB.json'
     job_path.write_text(json.dumps({'printer_id': 'snapmaker-u1', 'printer_model': 'snapmaker.u1',
@@ -130,11 +127,8 @@ def test_u1_split_refuses_missing_scoped_hardware_before_export(tmp_path, monkey
     calls = []
     monkeypatch.setattr(color_geometry, 'export_single_color_plate', lambda *a, **k: calls.append('export'))
     monkeypatch.setattr(orca_adapter, 'slice_model', lambda *a, **k: calls.append('slice'))
-    with pytest.raises(SliceRefusal, match='hardware') as refused:
+    with pytest.raises(SliceRefusal, match='missing nozzle diameter'):
         jobs_slice.slice_job(job_path)
-    assert 'spool' in str(refused.value).lower()
-    if nozzle is None:
-        assert 'nozzle' in str(refused.value).lower()
     assert not calls
     saved = json.loads(job_path.read_text())
     assert not saved.get('derived_plates') and not saved.get('gcode_verified')
@@ -173,9 +167,9 @@ def test_printables_coffee_clip_u1_approved_split_reaches_slice_production(tmp_p
         cfg = settings.load(local=config, user=False, environ={})
         monkeypatch.setattr(settings, '_override', cfg)
         assert settings.view_for('snapmaker-u1')['printer']['bed_mm'][:2] == [270, 270]
-        # Synthetic complete physical evidence, but no geometry in the record.
-        state = {'filament_slots': state['filament_slots'],
-                 'nozzle': state['nozzle'], 'spool': state['spool']}
+        # Filament and nozzle are bound to the selected toolhead; a global
+        # active-spool pointer is irrelevant for this independent-tool printer.
+        state = {'filament_slots': state['filament_slots'], 'nozzle': state['nozzle']}
     _bind_test_plan(plan, manifest, decisions, {'printer_id': 'snapmaker-u1'} if production_record else {})
     job_path = tmp_path / "JOB.json"
     job_path.write_text(json.dumps({

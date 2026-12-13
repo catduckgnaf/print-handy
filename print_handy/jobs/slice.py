@@ -1864,17 +1864,11 @@ def _slice_full_size_split(job, job_path, src, manifest, decisions, st):
     multi_tool = bool(adapter.key == 'snapmaker.u1' and adapter.multi_tool)
     selection = None
     if multi_tool:
-        missing_hardware = []
         if printer_state.recorded_nozzle_diameter(st) is None:
-            missing_hardware.append('nozzle diameter')
-        if not isinstance(st.get('spool'), dict) or not st['spool']:
-            missing_hardware.append('active spool')
-        if missing_hardware:
             from ..core.slice_refusal import SliceRefusal
-            missing = ' and '.join(missing_hardware)
             raise SliceRefusal(
-                f'printer {printer_id!r} hardware record is missing {missing}',
-                plain=f'The selected printer has no recorded {missing}; this split cannot be sliced safely.',
+                f'printer {printer_id!r} hardware record is missing nozzle diameter',
+                plain='The selected printer has no recorded nozzle diameter; this split cannot be sliced safely.',
                 next_step='Verify and record the selected printer hardware, then prepare the model again.',
             )
         if not isinstance(decisions, dict) or decisions.get('mode') != 'single_color':
