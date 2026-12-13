@@ -54,6 +54,7 @@ def _coffee_split_case(tmp_path, monkeypatch):
         [part["key"] for part in manifest["parts"]], decisions)
     job = {
         "downloaded_file": str(source),
+        "audit": {"plates": 1},
         "printer_model": adapter.key,
         "color_decisions": decisions,
         "full_size_split_plan": plan,
