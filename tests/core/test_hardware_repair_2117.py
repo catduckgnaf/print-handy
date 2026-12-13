@@ -147,9 +147,32 @@ def test_rollback_of_a_repair_that_created_the_record_removes_it():
     path = printer_state.state_path(U1)
     hr.apply(U1, OPERATOR, view=VIEW)
     assert path.exists()
-    # A creating repair keeps no backup; the journal is gone after success, so no rollback is offered.
-    with pytest.raises(hr.RepairError):
-        hr.rollback(U1)
+    assert hr.rollback(U1)["outcome"] == "removed the record the repair created"
+    assert not path.exists()
+
+
+def test_rollback_after_later_slot_changes_keeps_them_and_reverts_only_the_repair():
+    path = _slots_only()
+    hr.apply(U1, OPERATOR, view=VIEW)
+
+    def bind(state):
+        state["filament_slots"]["2"] = {"spoolman_id": 12, "name": "Pink PLA", "material": "PLA",
+                                        "hex": "FF69B4"}
+    printer_state.update(bind, U1)
+    result = hr.rollback(U1)
+    record = _read(path)
+    assert result["outcome"].startswith("reverted")
+    assert "nozzle" not in record and "bed_mm" not in record and "fact_provenance" not in record
+    assert set(record["filament_slots"]) == {"1", "2", "4"}
+    assert record["filament_slots"]["1"] == SLOTS["1"]
+
+
+def test_a_second_repair_rolls_back_to_the_first_repairs_values():
+    path = _slots_only()
+    hr.apply(U1, OPERATOR, view=VIEW)
+    hr.apply(U1, {"nozzle_diameter_mm": 0.6}, view=VIEW, replace=True)
+    hr.rollback(U1)
+    assert _read(path)["nozzle"]["diameter_mm"] == 0.4
 
 
 def test_failure_during_the_final_replace_leaves_the_original_and_rollback_succeeds(monkeypatch):

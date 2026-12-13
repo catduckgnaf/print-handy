@@ -69,6 +69,20 @@ def _paths(printer_id):
             record.with_name(record.name + ".pre-repair"))
 
 
+def _meta_path(record_path):
+    return record_path.with_name(record_path.name + ".pre-repair.meta")
+
+
+def _sha(data):
+    import hashlib
+    return hashlib.sha256(data).hexdigest()
+
+
+def _serialized(record):
+    """The exact bytes printer_state.atomic_write_json writes for ``record``."""
+    return (json.dumps(record, indent=2) + "\n").encode()
+
+
 def _read(record_path):
     """(state, raw_bytes). state is ABSENT/CORRUPT marker string or a dict."""
     try:
@@ -246,11 +260,13 @@ def plan(printer_id, supplied=None, *, view=None, adapter=None, replace=False,
             # A settings-derived geometry never overrides a fact already recorded.
             result["preserved"].append(key)
             continue
+        previous_provenance = copy.deepcopy(provenance.get(key))
         _put(candidate, key, value)
         provenance[key] = {"source": source, "recorded_at": _now(), "value": value}
         candidate["fact_provenance"] = provenance
         result["changes"].append({"fact": key, "from": current if recorded else None, "to": value,
-                                  "source": source})
+                                  "source": source, "previous": current,
+                                  "previous_provenance": previous_provenance})
     candidate.setdefault("printer", (view or {}).get("printer", {}).get("name") or printer_id)
     candidate.setdefault("spool", {})
     result["candidate"] = candidate
@@ -300,6 +316,10 @@ def apply(printer_id, supplied=None, *, view=None, adapter=None, replace=False,
         printer_state.atomic_write_json(journal, {"stamp": _slot_stamp(), "had_record": had_file,
                                                   "backup": backup.name if had_file else None,
                                                   "state": "started"})
+        printer_state.atomic_write_json(_meta_path(record_path), {
+            "had_record": had_file, "applied_sha256": _sha(_serialized(candidate)),
+            "backup_sha256": _sha(raw) if had_file else None,
+            "changes": [c for c in result["changes"] if "to" in c]})
         printer_state.atomic_write_json(record_path, candidate)
         journal.unlink(missing_ok=True)
         result["applied"] = True
@@ -323,31 +343,95 @@ def _write_bytes(target, data):
         raise
 
 
-def rollback(printer_id):
-    """Restore the record saved before the last repair. Returns what was restored.
+def _delete(record, dotted):
+    parts = dotted.split(".")
+    chain = [record]
+    for part in parts[:-1]:
+        child = chain[-1].get(part)
+        if not isinstance(child, dict):
+            return
+        chain.append(child)
+    chain[-1].pop(parts[-1], None)
+    for depth in range(len(parts) - 1, 0, -1):   # drop a parent the revert emptied
+        if not chain[depth]:
+            chain[depth - 1].pop(parts[depth - 1], None)
 
-    A repair that started from no record removes the record it created. Refuses when there is
-    nothing to roll back. Runs under the record's lock.
+
+def _revert_facts(record_path, meta):
+    """Undo only the facts the repair wrote, and only where they still hold the repaired value."""
+    state, _ = _read(record_path)
+    if not isinstance(state, dict):
+        raise RepairError("the record is no longer readable JSON, so only a full restore is possible. "
+                          "Nothing changed")
+    reverted, kept = [], []
+    provenance = state.setdefault("fact_provenance", {})
+    for change in meta.get("changes", []):
+        fact = change["fact"]
+        if _get(state, fact) != change["to"]:
+            kept.append(fact)                    # changed again since the repair: leave it
+            continue
+        if change.get("previous") is None:
+            _delete(state, fact)
+        else:
+            _put(state, fact, change["previous"])
+        if change.get("previous_provenance") is None:
+            provenance.pop(fact, None)
+        else:
+            provenance[fact] = change["previous_provenance"]
+        reverted.append(fact)
+    if not provenance:
+        state.pop("fact_provenance", None)
+    printer_state.atomic_write_json(record_path, state)
+    return reverted, kept
+
+
+def rollback(printer_id):
+    """Undo the last repair. Returns what was restored.
+
+    When the record is exactly what the repair wrote (or still the saved original), the saved
+    original bytes are restored, or the record the repair created is removed. When the record
+    changed since (for example a slot assignment), only the repaired facts are reverted so those
+    later changes survive. Refuses when there is nothing to roll back. Runs under the record's lock.
     """
     record_path, journal, backup = _paths(printer_id)
+    meta_path = _meta_path(record_path)
     with printer_state.hardware_lock(printer_id):
+        meta = None
+        if meta_path.exists():
+            try:
+                meta = json.loads(meta_path.read_text())
+            except ValueError:
+                meta = None
         info = None
         if journal.exists():
             try:
                 info = json.loads(journal.read_text())
             except ValueError:
                 info = {}
-        if backup.exists():
+        if meta is None and info is None and not backup.exists():
+            raise RepairError("there is no saved record to roll back to. Nothing changed")
+        had_record = (meta or info or {}).get("had_record", backup.exists())
+        current = record_path.read_bytes() if record_path.exists() else None
+        unchanged = (meta is None or current is None or
+                     _sha(current) in (meta.get("applied_sha256"), meta.get("backup_sha256")))
+        kept = []
+        if not unchanged:
+            _reverted, kept = _revert_facts(record_path, meta)
+            outcome = "reverted the repaired facts and kept later changes"
+        elif had_record and backup.exists():
             _write_bytes(record_path, backup.read_bytes())
             outcome = "restored"
-        elif info is not None and info.get("had_record") is False:
+        elif not had_record:
             record_path.unlink(missing_ok=True)
             outcome = "removed the record the repair created"
         else:
-            raise RepairError("there is no saved record to roll back to. Nothing changed")
-        journal.unlink(missing_ok=True)
-        backup.unlink(missing_ok=True)
-        return {"printer_id": printer_id, "path": str(record_path), "outcome": outcome}
+            raise RepairError("the saved original is missing. Nothing changed")
+        for leftover in (journal, backup, meta_path):
+            leftover.unlink(missing_ok=True)
+        result = {"printer_id": printer_id, "path": str(record_path), "outcome": outcome}
+        if kept:
+            result["not_reverted"] = kept
+        return result
 
 
 def format_plan(result):

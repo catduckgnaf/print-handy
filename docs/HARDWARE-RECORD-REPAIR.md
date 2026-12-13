@@ -40,9 +40,10 @@ Leave out `--printer` for the default printer. The exit code is 0 when the recor
 ## Safety properties
 
 - The candidate record is built and checked in memory first. A refusal writes nothing.
-- The original bytes are saved as `printer_hardware.json.pre-repair` and a journal is written before the one atomic replace. The whole repair runs under the same lock spool sync and the listener use.
+- The original bytes are saved as `printer_hardware.json.pre-repair`, the facts written are listed in `printer_hardware.json.pre-repair.meta`, and a journal is written before the one atomic replace. The whole repair runs under the same lock spool sync and the listener use.
 - Repeating the same repair changes nothing.
 - If a repair is interrupted, the journal remains. The next preview says so. Repeat the repair to finish it, or run `--rollback` to restore the saved record.
+- `--rollback` restores the saved original bytes when the record is still exactly what the repair wrote. If a slot assignment changed after the repair, it instead reverts only the facts the repair wrote (back to their earlier value and provenance) and keeps the later changes. A fact you changed again after the repair is left alone and listed as not reverted. A repair that created the record removes it.
 - A record that is not readable JSON is refused. `--accept-unreadable` builds a new record from the facts you supply; the unreadable original is kept for `--rollback`.
 - Slot assignments, history and other printers' records are never changed. The old `ifs_slots` key is renamed to `filament_slots` with its contents intact.
 
