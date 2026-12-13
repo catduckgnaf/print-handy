@@ -104,7 +104,7 @@ def native_problems(text, adapter, state=None):
     for _number, line in cmds:
         if re.fullmatch(r"T\d+", line):
             seen.add(int(line[1:]))
-        for token in re.findall(r"\bT(\d+)\b", line) if re.match(r"M10[49]\b", line) else ():
+        for token in re.findall(r"\bT(-?\d+)\b", line) if re.match(r"M10[49]\b", line) else ():
             seen.add(int(token))
         for key, value in _args(line).items():
             if key in ("EXTRUDER", "INDEX") and line.startswith("SM_") and value.isdigit():
@@ -134,9 +134,11 @@ def native_problems(text, adapter, state=None):
         problems.append("the file's nozzle_temperature and nozzle_temperature_initial_layer do not give one value "
                         "per toolhead, so no head's heater target can be checked against its profile")
     for tool, values in targets.items():
-        if tool is None or not 0 <= tool < count:
+        if tool is None:
             problems.append("a heater command names no toolhead and none is selected yet")
             continue
+        if not 0 <= tool < count:
+            continue  # already reported above as an out-of-range tool
         if max(values) > ceiling + 1e-3:
             problems.append(f"T{tool} is heated to {max(values):g} C, over the {ceiling:g} C ceiling")
         if normal and initial:
@@ -173,24 +175,29 @@ def native_problems(text, adapter, state=None):
                             + (f" {want:g} C" if want is not None else ""))
 
     # Material per used head, against the live print_task_config when the caller supplies it.
+    used = sorted({int(line[1:]) for _, line in cmds if re.fullmatch(r"T\d+", line)} & set(range(count)))
     materials = live.get("tool_materials") or {}
     embedded = job_checks.embedded_materials(text)
-    if materials and embedded and first_tool is not None:
+    if materials and embedded and used:
         from ...core.printer_state import same_material
-        listed = embedded[first_tool] if first_tool < len(embedded) else None
-        loaded = materials.get(first_tool, materials.get(str(first_tool)))
-        if listed is None or not loaded or not same_material(listed, loaded):
-            problems.append(f"T{first_tool} is sliced for {listed!r} but the printer reports {loaded!r} on that head")
-    elif first_tool is not None:
-        unverified.append("loaded material per head was not supplied from the printer, so T"
-                          f"{first_tool}'s material is checked only against the recorded spool")
+        for tool in used:
+            listed = embedded[tool] if tool < len(embedded) else None
+            loaded = materials.get(tool, materials.get(str(tool)))
+            if listed is None or not loaded or not same_material(listed, loaded):
+                problems.append(f"T{tool} is sliced for {listed!r} but the printer reports {loaded!r} on that head")
+    elif used:
+        unverified.append("loaded material per head was not supplied from the printer, so "
+                          + ", ".join(f"T{tool}" for tool in used)
+                          + " material is checked only against the recorded spool")
     flagged = live.get("extruders_used")
     if any(line.startswith(("SM_PRINT_AUTO_FEED", "SM_PRINT_EXTRUDER_PREHEAT", "SM_PRINT_CHECK_SWITCH"))
            for _, line in cmds):
         if flagged is None:
             unverified.append("SM_PRINT_AUTO_FEED, _EXTRUDER_PREHEAT and _CHECK_SWITCH_EXTRUDER act only on heads "
                               "flagged in print_task_config.extruders_used; the file cannot show they are set")
-        elif first_tool is not None and not (first_tool < len(flagged) and flagged[first_tool]):
-            problems.append(f"print_task_config.extruders_used does not flag T{first_tool}; the firmware would skip "
-                            "its auto-feed and preheat")
+        else:
+            for tool in used:
+                if not (tool < len(flagged) and flagged[tool]):
+                    problems.append(f"print_task_config.extruders_used does not flag T{tool}; the firmware would "
+                                    "skip its auto-feed and preheat")
     return problems, unverified

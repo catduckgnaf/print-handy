@@ -278,3 +278,30 @@ def test_native_u1_single_filament_temperatures_apply_to_the_printing_head():
     assert native_problems(single) == []
     over = _with_config(native_file(heat=260), "220", "220")
     assert any("profile prints at 220" in p for p in native_problems(over))
+
+
+@pytest.mark.parametrize("tool", ["4", "-1"])
+def test_native_u1_heater_for_an_out_of_range_tool_is_refused_without_crashing(tool):
+    text = native_file().replace("M109 T2 S220\n", f"M109 T2 S220\nM104 T{tool} S200\n", 1)
+    problems = native_problems(text)
+    assert any(f"the file uses T{tool}" in p for p in problems), problems
+
+
+def _two_head_file():
+    """Starts on T2, later switches to T1."""
+    return native_file().replace("G1 X10 Y10 Z0.2 E1\n", "G1 X10 Y10 Z0.2 E1\nM104 T1 S220\nT1\nM109 T1 S220\n"
+                                 "G1 X12 Y12 E1\n", 1)
+
+
+def test_native_u1_live_flags_are_checked_for_every_head_the_file_uses():
+    adapter = adapter_for("snapmaker.u1")
+    live = {"snapmaker_live": {"extruders_used": [False, False, True, False]}}
+    assert any("does not flag T1" in p for p in adapter.gcode_problems(_two_head_file(), live))
+    live = {"snapmaker_live": {"extruders_used": [False, True, True, False]}}
+    assert adapter.gcode_problems(_two_head_file(), live) == []
+
+
+def test_native_u1_live_material_is_checked_for_every_head_the_file_uses():
+    adapter = adapter_for("snapmaker.u1")
+    live = {"snapmaker_live": {"tool_materials": {1: "PETG", 2: "PLA"}}}
+    assert any(p.startswith("T1 is sliced for") for p in adapter.gcode_problems(_two_head_file(), live))
