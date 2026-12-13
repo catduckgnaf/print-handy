@@ -88,6 +88,33 @@ def test_stock_nozzle_type_is_refused():
         hr.apply(U1, {"nozzle_diameter_mm": 0.4, "nozzle_type": "stock"}, view=VIEW)
 
 
+@pytest.mark.parametrize("record,fact", [
+    ({"nozzle": {"diameter_mm": 0.4, "type": "brass"}, "bed_mm": [float("inf"), 270],
+      "max_print_height_mm": 270, "filament_slots": {}}, "bed_mm"),
+    ({"nozzle": {"diameter_mm": 0.4, "type": "brass"}, "bed_mm": [270, 270],
+      "max_print_height_mm": float("nan"), "filament_slots": {}}, "max_print_height_mm"),
+])
+def test_non_finite_geometry_is_not_slice_ready(record, fact):
+    path = _write(U1, record)
+    assert hr.fact_problem(record, fact)
+    assert hr.classify(path) == hr.INCOMPLETE
+    assert hr.readiness(record)["slice_ready"] is False
+
+
+@pytest.mark.parametrize("supplied,view", [
+    ({"bed_mm": [float("inf"), 270]}, VIEW),
+    ({"max_print_height_mm": float("nan")}, VIEW),
+    ({}, {"printer": {"bed_mm": [270, float("inf")], "max_print_height_mm": 270}}),
+    ({}, {"printer": {"bed_mm": [270, 270], "max_print_height_mm": float("inf")}}),
+])
+def test_non_finite_geometry_is_refused_before_any_write(supplied, view):
+    path = _slots_only()
+    before = path.read_bytes()
+    with pytest.raises(hr.RepairError, match="finite"):
+        hr.apply(U1, supplied, view=view)
+    assert path.read_bytes() == before
+
+
 @pytest.mark.parametrize("bad", [0, -0.4, "abc"])
 def test_invalid_nozzle_diameter_is_refused_before_any_write(bad):
     path = _slots_only()
@@ -165,6 +192,23 @@ def test_rollback_after_later_slot_changes_keeps_them_and_reverts_only_the_repai
     assert "nozzle" not in record and "bed_mm" not in record and "fact_provenance" not in record
     assert set(record["filament_slots"]) == {"1", "2", "4"}
     assert record["filament_slots"]["1"] == SLOTS["1"]
+
+
+def test_selective_rollback_restores_a_preexisting_malformed_nozzle_parent():
+    path = _write(U1, {"nozzle": "legacy-value", "filament_slots": json.loads(json.dumps(SLOTS))})
+    hr.apply(U1, OPERATOR, view=VIEW)
+
+    def bind(state):
+        state["filament_slots"]["2"] = {"spoolman_id": 12, "name": "Pink PLA", "material": "PLA",
+                                        "hex": "FF69B4"}
+    printer_state.update(bind, U1)
+    result = hr.rollback(U1)
+    record = _read(path)
+
+    assert result["outcome"].startswith("reverted")
+    assert record["nozzle"] == "legacy-value"
+    assert set(record["filament_slots"]) == {"1", "2", "4"}
+    assert not result.get("not_reverted")
 
 
 def test_a_second_repair_rolls_back_to_the_first_repairs_values():

@@ -26,6 +26,7 @@ from __future__ import annotations
 import copy
 import datetime
 import json
+import math
 import os
 from pathlib import Path
 from typing import Any
@@ -110,12 +111,27 @@ def _get(record, dotted):
 def _put(record, dotted, value):
     parts = dotted.split(".")
     node = record
+    overwritten_parents = []
+    prefix = []
     for part in parts[:-1]:
+        prefix.append(part)
         child = node.get(part)
         if not isinstance(child, dict):
+            if part in node:
+                overwritten_parents.append({"path": ".".join(prefix), "value": copy.deepcopy(child)})
             child = node[part] = {}
         node = child
     node[parts[-1]] = value
+    return overwritten_parents
+
+
+def _positive_finite(value):
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value) and value > 0
+    except (OverflowError, TypeError):
+        return False
 
 
 def fact_problem(record, key):
@@ -136,11 +152,10 @@ def fact_problem(record, key):
         return None
     if key == "bed_mm":
         ok = (isinstance(value, (list, tuple)) and len(value) >= 2
-              and all(isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 for v in value[:2]))
-        return None if ok else f"{value!r} is not two positive sizes"
+              and all(_positive_finite(v) for v in value[:2]))
+        return None if ok else f"{value!r} is not two finite positive sizes"
     if key == "max_print_height_mm":
-        ok = isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
-        return None if ok else f"{value!r} is not a positive height"
+        return None if _positive_finite(value) else f"{value!r} is not a finite positive height"
     return None
 
 
@@ -186,6 +201,26 @@ def readiness(record, *, adapter=None, expected=None):
             "calibration": calibration}
 
 
+def _normalize_bed(values):
+    try:
+        bed = [float(value) for value in values]
+    except (TypeError, ValueError, OverflowError):
+        raise RepairError("bed dimensions must be finite positive numbers") from None
+    if len(bed) < 2 or not all(_positive_finite(value) for value in bed[:2]):
+        raise RepairError("bed dimensions must be finite and above zero")
+    return bed
+
+
+def _normalize_height(value):
+    try:
+        height = float(value)
+    except (TypeError, ValueError, OverflowError):
+        raise RepairError("maximum print height must be a finite positive number") from None
+    if not _positive_finite(height):
+        raise RepairError("maximum print height must be finite and above zero")
+    return height
+
+
 def _supplied_facts(supplied, view):
     """Normalize operator-supplied facts and add this printer's own geometry. Nozzle is never added."""
     out = {}
@@ -205,14 +240,14 @@ def _supplied_facts(supplied, view):
             raise RepairError(str(exc)) from None
         out["nozzle.type"] = (raw.strip(), SOURCE_OPERATOR)
     if supplied.get("bed_mm") is not None:
-        out["bed_mm"] = ([float(v) for v in supplied["bed_mm"]], SOURCE_OPERATOR)
+        out["bed_mm"] = (_normalize_bed(supplied["bed_mm"]), SOURCE_OPERATOR)
     if supplied.get("max_print_height_mm") is not None:
-        out["max_print_height_mm"] = (float(supplied["max_print_height_mm"]), SOURCE_OPERATOR)
+        out["max_print_height_mm"] = (_normalize_height(supplied["max_print_height_mm"]), SOURCE_OPERATOR)
     printer = (view or {}).get("printer") or {}
-    if "bed_mm" not in out and printer.get("bed_mm"):
-        out["bed_mm"] = ([float(v) for v in printer["bed_mm"]], SOURCE_SETTINGS)
-    if "max_print_height_mm" not in out and printer.get("max_print_height_mm"):
-        out["max_print_height_mm"] = (float(printer["max_print_height_mm"]), SOURCE_SETTINGS)
+    if "bed_mm" not in out and printer.get("bed_mm") is not None:
+        out["bed_mm"] = (_normalize_bed(printer["bed_mm"]), SOURCE_SETTINGS)
+    if "max_print_height_mm" not in out and printer.get("max_print_height_mm") is not None:
+        out["max_print_height_mm"] = (_normalize_height(printer["max_print_height_mm"]), SOURCE_SETTINGS)
     return out
 
 
@@ -261,12 +296,13 @@ def plan(printer_id, supplied=None, *, view=None, adapter=None, replace=False,
             result["preserved"].append(key)
             continue
         previous_provenance = copy.deepcopy(provenance.get(key))
-        _put(candidate, key, value)
+        overwritten_parents = _put(candidate, key, value)
         provenance[key] = {"source": source, "recorded_at": _now(), "value": value}
         candidate["fact_provenance"] = provenance
         result["changes"].append({"fact": key, "from": current if recorded else None, "to": value,
                                   "source": source, "previous": current,
-                                  "previous_provenance": previous_provenance})
+                                  "previous_provenance": previous_provenance,
+                                  "overwritten_parents": overwritten_parents})
     candidate.setdefault("printer", (view or {}).get("printer", {}).get("name") or printer_id)
     candidate.setdefault("spool", {})
     result["candidate"] = candidate
@@ -365,7 +401,7 @@ def _revert_facts(record_path, meta):
                           "Nothing changed")
     reverted, kept = [], []
     provenance = state.setdefault("fact_provenance", {})
-    for change in meta.get("changes", []):
+    for change in reversed(meta.get("changes", [])):
         fact = change["fact"]
         if _get(state, fact) != change["to"]:
             kept.append(fact)                    # changed again since the repair: leave it
@@ -374,6 +410,8 @@ def _revert_facts(record_path, meta):
             _delete(state, fact)
         else:
             _put(state, fact, change["previous"])
+        for parent in change.get("overwritten_parents", []):
+            _put(state, parent["path"], parent["value"])
         if change.get("previous_provenance") is None:
             provenance.pop(fact, None)
         else:
