@@ -108,7 +108,7 @@ def native_problems(text, adapter, state=None):
         for token in re.findall(r"\bT(-?\d+)\b", line) if re.match(r"M10[49]\b", line) else ():
             seen.add(int(token))
         for key, value in _args(line).items():
-            if key in ("EXTRUDER", "INDEX") and line.startswith("SM_") and value.isdigit():
+            if key in ("EXTRUDER", "INDEX") and line.startswith("SM_") and re.fullmatch(r"[-+]?\d+", value):
                 seen.add(int(value))
     bad = sorted(t for t in seen if not 0 <= t < count)
     if bad:

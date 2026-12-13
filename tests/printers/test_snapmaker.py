@@ -312,3 +312,10 @@ def test_native_u1_real_file_ending_after_print_end_passes():
     """Snapmaker's Orca ends every U1 file with these two lines after PRINT_END."""
     text = native_file().replace("PRINT_END\n", "PRINT_END\nTIMELAPSE_STOP\nM73 P100 R0\n", 1)
     assert native_problems(text) == []
+
+
+@pytest.mark.parametrize("macro", ["SM_PRINT_AUTO_FEED EXTRUDER=-1", "SM_PRINT_PREEXTRUDE_FILAMENT INDEX=-1",
+                                   "SM_PRINT_AUTO_FEED EXTRUDER=4"])
+def test_native_u1_sm_macro_tool_index_outside_the_four_heads_is_refused(macro):
+    text = native_file().replace("SM_PRINT_CHECK_SWITCH_EXTRUDER\n", f"SM_PRINT_CHECK_SWITCH_EXTRUDER\n{macro}\n", 1)
+    assert any("the file uses T" in p for p in native_problems(text))
