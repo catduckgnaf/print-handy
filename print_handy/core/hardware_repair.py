@@ -269,11 +269,12 @@ def plan(printer_id, supplied=None, *, view=None, adapter=None, replace=False,
             "the record is not readable JSON; the original bytes are kept as a backup before any "
             "replacement. Re-run with --accept-unreadable to build a new record from the supplied facts")
     base = {} if state in (ABSENT, CORRUPT) else copy.deepcopy(state)
-    migrated = "ifs_slots" in base
+    before_adoption = copy.deepcopy(base)
     from .filament_color import adopt_renamed_slots_key
     adopt_renamed_slots_key(base)
+    migrated = base != before_adoption
     if migrated:
-        result["changes"].append({"fact": "filament_slots", "action": "rename legacy ifs_slots key",
+        result["changes"].append({"fact": "filament_slots", "action": "rename legacy slots key",
                                   "source": "migration"})
     base.setdefault("filament_slots", {})
     provenance = base.setdefault("fact_provenance", {})
@@ -378,7 +379,7 @@ def _write_bytes(target, data):
         raise
 
 
-def _delete(record, dotted):
+def _delete(record, dotted, *, prune_empty=True):
     parts = dotted.split(".")
     chain = [record]
     for part in parts[:-1]:
@@ -387,9 +388,10 @@ def _delete(record, dotted):
             return
         chain.append(child)
     chain[-1].pop(parts[-1], None)
-    for depth in range(len(parts) - 1, 0, -1):   # drop a parent the revert emptied
-        if not chain[depth]:
-            chain[depth - 1].pop(parts[depth - 1], None)
+    if prune_empty:
+        for depth in range(len(parts) - 1, 0, -1):   # drop a parent the revert emptied
+            if not chain[depth]:
+                chain[depth - 1].pop(parts[depth - 1], None)
 
 
 def _revert_facts(record_path, meta):
@@ -399,23 +401,27 @@ def _revert_facts(record_path, meta):
         raise RepairError("the record is no longer readable JSON, so only a full restore is possible. "
                           "Nothing changed")
     reverted, kept = [], []
+    restore_parents = {}
     provenance = state.setdefault("fact_provenance", {})
     for change in reversed(meta.get("changes", [])):
         fact = change["fact"]
         if _get(state, fact) != change["to"]:
             kept.append(fact)                    # changed again since the repair: leave it
             continue
+        parents = change.get("overwritten_parents", [])
         if change.get("previous") is None:
-            _delete(state, fact)
+            _delete(state, fact, prune_empty=not parents)
         else:
             _put(state, fact, change["previous"])
-        for parent in change.get("overwritten_parents", []):
-            _put(state, parent["path"], parent["value"])
+        for parent in parents:
+            restore_parents[parent["path"]] = parent["value"]
         if change.get("previous_provenance") is None:
             provenance.pop(fact, None)
         else:
             provenance[fact] = change["previous_provenance"]
         reverted.append(fact)
+    for path, value in restore_parents.items():
+        _put(state, path, value)
     if not provenance:
         state.pop("fact_provenance", None)
     printer_state.atomic_write_json(record_path, state)
@@ -446,7 +452,7 @@ def rollback(printer_id):
             except ValueError:
                 info = {}
         if meta is None and info is None and not backup.exists():
-            raise RepairError("there is no saved record to roll back to. Nothing changed")
+            raise RepairError("there is nothing saved to roll back to. Nothing changed")
         had_record = (meta or info or {}).get("had_record", backup.exists())
         current = record_path.read_bytes() if record_path.exists() else None
         unchanged = (meta is None or current is None or
