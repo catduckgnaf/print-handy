@@ -1,0 +1,182 @@
+"""Checks of a U1 native start and end against what the U1 firmware macros really do.
+
+Read from a live U1 (firmware 2.1.2 paxx12 build, Moonraker ``configfile``, 2026-12-13):
+
+- ``PRINT_START`` takes no parameters. Its body ignores ``params``, so a ``BED=``/``HOTEND=``
+  argument sets no temperature. It runs ``FLOW_APPLY_CALIBRATE_K`` for each toolhead, clears the
+  auto-feed temperatures and expands every ``_PRINT_START_*`` section.
+- ``SM_PRINT_AUTO_FEED``, ``SM_PRINT_EXTRUDER_PREHEAT`` and ``SM_PRINT_CHECK_SWITCH_EXTRUDER``
+  act only on heads flagged in ``print_task_config['extruders_used']``. That flag is set by the
+  printer's own print task. A job started straight through Moonraker was observed with every flag
+  false, so a file cannot prove from its own bytes that those macros feed or preheat a head.
+- ``SM_PRINT_START_LINE`` does nothing without ``TARGET_TEMP``. ``SM_PRINT_START_LINE_EXTRUDER_n``
+  defaults ``TARGET_TEMP`` to 250 and waits for it with ``M109``, which is above a PLA target.
+- ``PRINT_END`` takes no parameters, lifts Z, parks, runs ``TURN_OFF_HEATERS`` and ``M84`` itself.
+
+The checks run only on a file that uses the native vocabulary (a bare ``PRINT_START`` or any
+``SM_PRINT_*`` line). A file in another start style is left to the older guard, unchanged.
+"""
+from __future__ import annotations
+
+import math
+import re
+
+from .. import job_checks
+
+_BLOCK_END = re.compile(r"^; (?:EXECUTABLE_BLOCK_END|CONFIG_BLOCK_START)\b")
+_SPOOL_ONLY = re.compile(r"^(?:SET_PRINT_AUTO_BED_LEVELING|SET_TIME_LAPSE_CAMERA|EXCLUDE_OBJECT_DEFINE|"
+                         r"M73|M106|M107|M82|M83|G90|G91|G21|M204)\b")
+_EARLY = re.compile(r"^(?:G0|G1|G2|G3|G28|G29|M104|M109|M140|M190|T\d+|BED_MESH_CALIBRATE|SM_\w+)\b")
+_DEFAULT_START_LINE_TEMP = 250.0
+_PREHEAT_FLOOR_C = 140.0
+
+
+def _commands(text):
+    """(lineno, command line without comment) for every executable line up to the config block."""
+    out = []
+    for number, raw in enumerate(text.splitlines(), 1):
+        if _BLOCK_END.match(raw):
+            break
+        line = raw.split(";", 1)[0].strip()
+        if line:
+            out.append((number, line))
+    return out
+
+
+def _args(line):
+    return {key.upper(): value for key, value in re.findall(r"\b([A-Za-z_]+)=(\S+)", line)}
+
+
+def _param(line, letter):
+    match = re.search(rf"\b{letter}(-?\d+(?:\.\d+)?)\b", line)
+    return float(match.group(1)) if match else None
+
+
+def is_native(text):
+    return any(re.fullmatch(r"PRINT_START", line) or line.startswith("SM_PRINT_")
+               for _, line in _commands(text))
+
+
+def _tool_values(text, key, count):
+    values = job_checks._config_numbers(text, key)
+    return values if len(values) == count else []
+
+
+def native_problems(text, adapter, state=None):
+    """(problems, unverified) for a native U1 file. Both are lists of strings; [] when not native."""
+    if not is_native(text):
+        return [], []
+    name, count = adapter.label, adapter.tool_count
+    cmds = _commands(text)
+    problems, unverified = [], []
+    live = (state or {}).get("snapmaker_live") or {}
+
+    starts = [(n, line) for n, line in cmds if re.match(r"PRINT_START\b", line)]
+    if len(starts) != 1:
+        problems.append(f"a {name} native file must call PRINT_START exactly once, found {len(starts)}")
+    for _, line in starts:
+        if line != "PRINT_START":
+            problems.append(f"PRINT_START takes no arguments on a {name} (the firmware macro ignores them, "
+                            f"so {line!r} would set no temperature)")
+    if starts:
+        first = next((n for n, line in cmds if not _SPOOL_ONLY.match(line) and _EARLY.match(line)), None)
+        if first is not None and first < starts[0][0]:
+            problems.append("motion, heating or tool selection comes before PRINT_START")
+    ends = [(n, line) for n, line in cmds if re.match(r"PRINT_END\b", line)]
+    if len(ends) != 1 or (ends and ends[0][1] != "PRINT_END"):
+        problems.append(f"a {name} native file must end with one bare PRINT_END, found {len(ends)}")
+    elif any(re.match(r"(?:G[01]\b.*\bE\d|M10[49]\b|M1[49]0\b|T\d)", line) and n > ends[0][0] for n, line in cmds):
+        problems.append("extrusion, heating or a tool change follows PRINT_END")
+
+    # Tool indexes stay on the four heads.
+    seen = set()
+    for number, line in cmds:
+        if re.fullmatch(r"T\d+", line):
+            seen.add(int(line[1:]))
+        for token in re.findall(r"\bT(\d+)\b", line) if re.match(r"M10[49]\b", line) else ():
+            seen.add(int(token))
+        for key, value in _args(line).items():
+            if key in ("EXTRUDER", "INDEX") and line.startswith("SM_") and value.isdigit():
+                seen.add(int(value))
+    bad = sorted(t for t in seen if not 0 <= t < count)
+    if bad:
+        problems.append(f"{name} has toolheads T0-T{count - 1}; the file uses " + ", ".join(f"T{t}" for t in bad))
+
+    # Nozzle targets per tool: a bare T/M104 S/M109 S applies to the selected head.
+    normal = _tool_values(text, "nozzle_temperature", count)
+    initial = _tool_values(text, "nozzle_temperature_initial_layer", count)
+    ceiling = max(live.get("extruder_max_temp") or 0, 0) or float(adapter.fact("max_hotend_c"))
+    selected, targets = None, {}
+    for _, line in cmds:
+        if re.fullmatch(r"T\d+", line):
+            selected = int(line[1:])
+        elif re.match(r"M10[49]\b", line):
+            tool = _param(line, "T")
+            tool = int(tool) if tool is not None else selected
+            value = _param(line, "S")
+            if value is not None and value > 0:
+                targets.setdefault(tool, []).append(value)
+    first_tool = next((int(line[1:]) for _, line in cmds if re.fullmatch(r"T\d+", line)), None)
+    if first_tool is None:
+        problems.append("no T<n> line selects a toolhead; the file would print with whichever head is active")
+    for tool, values in targets.items():
+        if tool is None or not 0 <= tool < count:
+            problems.append("a heater command names no toolhead and none is selected yet")
+            continue
+        if max(values) > ceiling + 1e-3:
+            problems.append(f"T{tool} is heated to {max(values):g} C, over the {ceiling:g} C ceiling")
+        if normal and initial:
+            allowed = max(normal[tool], initial[tool], _PREHEAT_FLOOR_C)
+            if max(values) > allowed + 1e-3:
+                problems.append(f"T{tool} is heated to {max(values):g} C but its profile prints at "
+                                f"{max(normal[tool], initial[tool]):g} C")
+    if first_tool is not None and not 0 <= first_tool < count:
+        first_tool = None  # already reported above as an out-of-range tool
+    if first_tool is not None and normal and initial and first_tool in targets:
+        wanted = initial[first_tool]
+        if not any(math.isclose(v, wanted, abs_tol=1e-3) for v in targets[first_tool]):
+            problems.append(f"T{first_tool} is never heated to its first-layer {wanted:g} C")
+
+    # Purge macros: the firmware default of 250 C is not a PLA temperature.
+    for _, line in cmds:
+        match = re.match(r"SM_PRINT_START_LINE(?:_EXTRUDER_(\d))?\b", line)
+        if not match:
+            continue
+        args = _args(line)
+        if match.group(1) is None and "TARGET_TEMP" not in args:
+            continue  # the dispatcher macro does nothing without TARGET_TEMP
+        try:
+            temp = float(args["TARGET_TEMP"]) if "TARGET_TEMP" in args else _DEFAULT_START_LINE_TEMP
+        except ValueError:
+            problems.append(f"{line!r}: TARGET_TEMP is not a number")
+            continue
+        head = int(match.group(1)) if match.group(1) is not None else (
+            int(args["INDEX"]) if args.get("INDEX", "").isdigit() else first_tool)
+        want = initial[head] if (initial and head is not None and 0 <= head < count) else None
+        if want is None or not math.isclose(temp, want, abs_tol=1e-3):
+            shown = "firmware default 250 C" if "TARGET_TEMP" not in args else f"{temp:g} C"
+            problems.append(f"purge line {line!r} heats to {shown}, not the first-layer temperature"
+                            + (f" {want:g} C" if want is not None else ""))
+
+    # Material per used head, against the live print_task_config when the caller supplies it.
+    materials = live.get("tool_materials") or {}
+    embedded = job_checks.embedded_materials(text)
+    if materials and embedded and first_tool is not None:
+        from ...core.printer_state import same_material
+        listed = embedded[first_tool] if first_tool < len(embedded) else None
+        loaded = materials.get(first_tool, materials.get(str(first_tool)))
+        if listed is None or not loaded or not same_material(listed, loaded):
+            problems.append(f"T{first_tool} is sliced for {listed!r} but the printer reports {loaded!r} on that head")
+    elif first_tool is not None:
+        unverified.append("loaded material per head was not supplied from the printer, so T"
+                          f"{first_tool}'s material is checked only against the recorded spool")
+    flagged = live.get("extruders_used")
+    if any(line.startswith(("SM_PRINT_AUTO_FEED", "SM_PRINT_EXTRUDER_PREHEAT", "SM_PRINT_CHECK_SWITCH"))
+           for _, line in cmds):
+        if flagged is None:
+            unverified.append("SM_PRINT_AUTO_FEED, _EXTRUDER_PREHEAT and _CHECK_SWITCH_EXTRUDER act only on heads "
+                              "flagged in print_task_config.extruders_used; the file cannot show they are set")
+        elif first_tool is not None and not (first_tool < len(flagged) and flagged[first_tool]):
+            problems.append(f"print_task_config.extruders_used does not flag T{first_tool}; the firmware would skip "
+                            "its auto-feed and preheat")
+    return problems, unverified

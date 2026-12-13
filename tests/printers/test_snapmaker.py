@@ -156,3 +156,71 @@ def test_spool_remain_reads_a_present_number_and_ignores_absence():
     assert adapter.spool_remain_g(status, 1) == 0.0
     assert adapter.spool_remain_g(status, 2) is None
     assert adapter.spool_remain_g({}, 0) is None
+
+
+# --- Native U1 start/end semantics (Related #2118). Fixtures follow the macros read from live U1 firmware. ---
+NATIVE_CONFIG = ("; nozzle_diameter = 0.4,0.4,0.4,0.4\n; filament_type = PLA;PLA;PLA;PLA\n"
+                 "; nozzle_temperature = 220,220,220,220\n; nozzle_temperature_initial_layer = 220,220,220,220\n")
+
+
+def native_file(tool=2, start="PRINT_START", purge="", end="PRINT_END", heat=220, extra=""):
+    return (f"{start}\nM140 S55\nM104 T{tool} S140\n"
+            f"SM_PRINT_CHECK_SWITCH_EXTRUDER\nSM_PRINT_AUTO_FEED EXTRUDER={tool}\n"
+            f"M104 T{tool} S{heat}\nT{tool}\nM109 T{tool} S{heat}\nBED_MESH_CALIBRATE mesh_min=1,1 mesh_max=9,9\n"
+            f"{purge}G1 X10 Y10 Z0.2 E1\n{extra}{end}\n; CONFIG_BLOCK_START\n{NATIVE_CONFIG}")
+
+
+def native_problems(text, state=None):
+    return adapter_for("snapmaker.u1").gcode_problems(text, state)
+
+
+def test_native_u1_start_with_bed_mesh_passes_the_guard_and_reports_what_it_cannot_prove():
+    from print_handy.printers.snapmaker import guard
+    adapter = adapter_for("snapmaker.u1")
+    text = native_file()
+    assert native_problems(text) == []
+    unverified = guard.unverified_facts(text, adapter)
+    assert any("extruders_used" in line for line in unverified)
+
+
+@pytest.mark.parametrize("kwargs,needle", [
+    ({"start": "PRINT_START BED=55 HOTEND=220"}, "takes no arguments"),
+    ({"end": "PRINT_END TEMP=0"}, "bare PRINT_END"),
+    ({"end": "M84"}, "PRINT_END"),
+    ({"tool": 4}, "T4"),
+    ({"heat": 300}, "profile prints at"),
+    ({"purge": "SM_PRINT_START_LINE_EXTRUDER_2\n"}, "250"),
+    ({"purge": "SM_PRINT_START_LINE_EXTRUDER_2 TARGET_TEMP=250\n"}, "250"),
+])
+def test_native_u1_start_and_end_defects_are_refused(kwargs, needle):
+    problems = native_problems(native_file(**kwargs))
+    assert any(needle in line for line in problems), problems
+
+
+def test_native_u1_purge_at_the_first_layer_temperature_passes():
+    assert native_problems(native_file(purge="SM_PRINT_START_LINE_EXTRUDER_2 TARGET_TEMP=220\n")) == []
+
+
+def test_native_u1_requires_the_head_to_be_flagged_in_the_live_print_task():
+    adapter = adapter_for("snapmaker.u1")
+    live = {"snapmaker_live": {"extruders_used": [False, False, False, False]}}
+    assert any("extruders_used" in p for p in adapter.gcode_problems(native_file(), live))
+    live = {"snapmaker_live": {"extruders_used": [False, False, True, False]}}
+    assert adapter.gcode_problems(native_file(), live) == []
+
+
+def test_native_u1_material_must_match_the_printers_report_for_the_head():
+    adapter = adapter_for("snapmaker.u1")
+    live = {"snapmaker_live": {"tool_materials": {2: "PETG"}}}
+    assert any("PETG" in p for p in adapter.gcode_problems(native_file(), live))
+
+
+def test_foreign_start_print_is_still_refused_even_next_to_a_native_start():
+    problems = native_problems("START_PRINT BED_TEMP=60 EXTRUDER_TEMP=210\n" + native_file())
+    assert any("START_PRINT" in line for line in problems)
+
+
+def test_non_native_u1_file_keeps_the_old_guard_unchanged():
+    # No bare PRINT_START and no SM_PRINT_* line: BED_MESH_CALIBRATE stays foreign and no native check runs.
+    assert any("BED_MESH_CALIBRATE" in p for p in native_problems("BED_MESH_CALIBRATE\nG1 X1\n"))
+    assert native_problems("PRINT_START BED=60 HOTEND=210\nG1 X1\n") == []

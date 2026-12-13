@@ -297,7 +297,9 @@ def verify_gcode_offline(gcode_path, state, adapter=None, recorded_temps=None, s
             if low < limit_low - 1e-3 or high > limit_high + 1e-3:
                 raise RuntimeError(f'offline G-code verification failed: {axis.upper()} bounds '
                                    f'{low:.3f}..{high:.3f} exceed {limit_low:.3f}..{limit_high:.3f}')
-        return {**result, 'bounds_mm': bounds}
+        from ..printers.snapmaker import guard as snapmaker_guard
+        return {**result, 'bounds_mm': bounds,
+                'unverified': snapmaker_guard.unverified_facts(text, adapter, state)}
     if adapter.connection in ('offline', 'bambulab_lan', 'prusalink', 'elegoo_sdcp', 'flashforge_stock'):
         kw = {'recorded_temps': recorded_temps} if recorded_temps else {}
         return _verify_offline(gcode_path, state, adapter, **kw)
