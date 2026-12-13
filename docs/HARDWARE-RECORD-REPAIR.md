@@ -8,7 +8,7 @@ The `repair` command supplies those facts without you editing JSON. It never wri
 
 | Fact | Where it comes from |
 | --- | --- |
-| Nozzle diameter | Only what you give with `--nozzle`. Never a model default, another printer, or the configured size. |
+| Nozzle diameter | What you give with `--nozzle`, or with `--from-printer` what this printer's own Moonraker reports for every tool (`extruder`, `extruder1`, ...), recorded as source `printer`. Tools that report different sizes are refused. Never a model default, another printer, or the configured size. If you give both and they disagree, nothing is written. |
 | Nozzle type | Only what you give with `--nozzle-type`. `stock` is refused because it does not say which nozzle is fitted. |
 | Bed size and print height | What you give with `--bed` and `--height`, otherwise this printer's own settings, recorded as source `settings`. |
 | Z offset and mesh calibration | Never copied. A printer with a native screen reports calibration as unknown until you measure and record it. |
@@ -28,6 +28,14 @@ The preview lists what would change, which slot assignments are kept, any confli
 ```
 python3 -m print_handy.core.printer_state repair --printer PRINTER_ID --nozzle 0.4 --nozzle-type brass --apply
 ```
+
+On a Moonraker printer, read the diameter from the printer instead of typing it. Every tool must report the same size; the nozzle type (material) still comes from you:
+
+```
+python3 -m print_handy.core.printer_state repair --printer PRINTER_ID --from-printer --nozzle-type hardened_steel --apply
+```
+
+When slicing stops because the record has no nozzle diameter, Discord and the Web UI offer the same readback as one button, **Yes, read it from the printer: slice**. It records the diameter through this repair (backup, provenance `printer`, slots kept) and slices again. A recorded diameter that disagrees with the printer is not overwritten; the reply names the `--replace` command.
 
 Undo the last repair:
 
@@ -49,4 +57,4 @@ Leave out `--printer` for the default printer. The exit code is 0 when the recor
 
 ## Evidence
 
-These behaviors are covered by `tests/core/test_hardware_repair_2117.py`, which runs on temporary files with no network. Results are simulated, not physical observations. This page covers the first slice of [#2117](https://github.com/catduckgnaf/print-handy/issues/2117); readiness levels in setup, Discord and the Web UI, per-adapter calibration requirements and restart races are tracked there and are not delivered yet.
+These behaviors are covered by `tests/core/test_hardware_repair_2117.py` and `tests/core/test_printer_readback_2117.py`, which run on temporary files with no network (the Moonraker readback is simulated). Results are simulated, not physical observations. Calibration (Z offset) is reported for native-screen printers but never blocks slicing. Per-tool nozzle sizes are phase 2 ([#2118](https://github.com/catduckgnaf/print-handy/issues/2118)).

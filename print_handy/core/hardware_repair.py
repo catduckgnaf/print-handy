@@ -2,9 +2,12 @@
 
 A record that holds only ``filament_slots`` is valid inventory but not proof that the printer can
 slice. This module classifies a record, says which mandatory facts are missing (with the command
-that supplies each), and repairs it from facts the operator supplies. It never invents a fact:
-a nozzle diameter or type is never taken from a model default, another printer or the configured
-size. Geometry (bed, height) comes from the same printer's own settings view and is labelled so.
+that supplies each), and repairs it from facts the operator supplies or the printer itself reports.
+It never invents a fact: a nozzle diameter or type is never taken from a model default, another
+printer or the configured size. The diameter may come from this printer's own Moonraker readback
+(``extruder``..``extruderN`` ``nozzle_diameter``, labelled source ``printer``); the nozzle type
+(material) only from the operator. Geometry (bed, height) comes from the same printer's own
+settings view and is labelled so.
 
 The repair is previewable (:func:`plan`), atomic and reversible (:func:`apply` writes a backup and
 a journal first, then one atomic replace; :func:`rollback` restores the backup), and safe to repeat
@@ -18,6 +21,7 @@ one is a conflict and is not applied unless the operator says ``replace``.
 Operator command (no JSON editing)::
 
     python3 -m print_handy.core.printer_state repair --printer ID --nozzle 0.4 --nozzle-type brass
+    ... repair --printer ID --from-printer --nozzle-type hardened_steel --apply
     ... repair --printer ID --nozzle 0.4 --nozzle-type brass --apply
     ... repair --printer ID --rollback
 """
@@ -42,13 +46,15 @@ INTERRUPTED = "interrupted"  # a repair journal is left behind by a run that did
 
 SOURCE_OPERATOR = "operator"
 SOURCE_SETTINGS = "settings"
+SOURCE_PRINTER = "printer"   # read live from this printer's own Moonraker
 
 # Mandatory facts for slicing. Nozzle facts are never defaulted; geometry comes from this
 # printer's own settings view when the operator does not state it.
 MANDATORY = ("nozzle.diameter_mm", "nozzle.type", "bed_mm", "max_print_height_mm")
 
 _RECOVERY = {
-    "nozzle.diameter_mm": "--nozzle <mm>  (the diameter of the nozzle installed now, e.g. 0.4)",
+    "nozzle.diameter_mm": "--from-printer  (read it from the printer), or --nozzle <mm>  "
+                          "(the diameter of the nozzle installed now, e.g. 0.4)",
     "nozzle.type": "--nozzle-type <type>  (e.g. brass, hardened_steel; 'stock' does not say which)",
     "bed_mm": "--bed <x> <y>  (printable bed size in mm)",
     "max_print_height_mm": "--height <mm>  (maximum print height)",
@@ -230,6 +236,60 @@ def _normalize_height(value):
     return height
 
 
+def read_printer_nozzles(moonraker_url, *, timeout=6, opener=None):
+    """Each tool's ``nozzle_diameter`` as this printer's Klipper reports it: ``{"extruder": 0.4, ...}``.
+
+    Reads ``/printer/objects/list`` for the ``extruder``, ``extruder1`` ... objects, then queries them.
+    Read-only. Raises :class:`RepairError` when the printer does not answer or reports no usable
+    diameter; nothing is guessed in its place.
+    """
+    import re
+    base = str(moonraker_url or "").rstrip("/")
+    if not base:
+        raise RepairError("this printer has no Moonraker address, so its nozzle cannot be read; "
+                          "give --nozzle <mm> instead")
+    if opener is None:
+        from .. import moonraker as _moonraker
+
+        def opener(url):
+            with _moonraker.open_url(url, timeout=timeout, moonraker=True) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+    try:
+        listed = opener(base + "/printer/objects/list")["result"]["objects"]
+        names = sorted((n for n in listed if re.fullmatch(r"extruder\d*", str(n))),
+                       key=lambda n: int(n[8:] or 0))
+        if not names:
+            raise RepairError("the printer reports no extruder; give --nozzle <mm> instead")
+        status = opener(base + "/printer/objects/query?" + "&".join(names))["result"]["status"]
+    except RepairError:
+        raise
+    except Exception as exc:
+        raise RepairError(f"the printer did not answer the nozzle read ({type(exc).__name__}); "
+                          "check it is on, or give --nozzle <mm> instead") from None
+    out = {}
+    for name in names:
+        value = (status.get(name) or {}).get("nozzle_diameter")
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not _positive_finite(value):
+            raise RepairError(f"the printer reports no usable nozzle diameter for {name} ({value!r}); "
+                              "give --nozzle <mm> instead")
+        out[name] = float(value)
+    return out
+
+
+def printer_nozzle_diameter(nozzles):
+    """The one diameter every tool reports, or :class:`RepairError` naming the disagreement.
+
+    The record holds one diameter; tools fitted with different sizes need per-tool support (#2118),
+    so they are refused here rather than recorded as one of them.
+    """
+    sizes = sorted(set(nozzles.values()))
+    if len(sizes) != 1:
+        detail = ", ".join(f"{name} {size:g} mm" for name, size in nozzles.items())
+        raise RepairError(f"the printer's tools report different nozzle sizes ({detail}); "
+                          "mixed sizes are not supported yet (#2118)")
+    return sizes[0]
+
+
 def _supplied_facts(supplied, view):
     """Normalize operator-supplied facts and add this printer's own geometry. Nozzle is never added."""
     out = {}
@@ -239,6 +299,15 @@ def _supplied_facts(supplied, view):
         if not value > 0:
             raise RepairError(f"nozzle diameter must be above zero, got {value}")
         out["nozzle.diameter_mm"] = (value, SOURCE_OPERATOR)
+    read = supplied.get("printer_nozzle_diameter_mm")
+    if read is not None:
+        if isinstance(read, bool) or not isinstance(read, (int, float)) or not _positive_finite(read):
+            raise RepairError(f"the printer's nozzle readback is not a usable diameter: {read!r}")
+        given = out.get("nozzle.diameter_mm")
+        if given is not None and abs(given[0] - float(read)) > 1e-6:
+            raise RepairError(f"--nozzle {given[0]:g} disagrees with the {float(read):g} mm the printer "
+                              "reports; fix whichever is wrong, then repeat with one of them")
+        out["nozzle.diameter_mm"] = (float(read), SOURCE_PRINTER)
     if supplied.get("nozzle_type") is not None:
         raw = str(supplied["nozzle_type"])
         if raw.strip().lower() == "stock":
@@ -492,6 +561,29 @@ def rollback(printer_id):
         return result
 
 
+def record_nozzle_from_printer(printer_id, *, opener=None):
+    """Read this printer's nozzle diameter from its Moonraker and record it (the one-tap refusal fix).
+
+    Applies the same safe repair as the CLI: backup, journal, atomic write, provenance ``printer``,
+    slot assignments kept. A recorded diameter that disagrees is a conflict and is not overwritten.
+    Returns the plain line the operator reads; raises :class:`RepairError` when nothing was written.
+    """
+    from .. import printers, settings
+    view = settings.view_for(printer_id)
+    url = (view.get("services") or {}).get("moonraker_url") or settings.by_id(printer_id).get("moonraker_url")
+    diameter = printer_nozzle_diameter(read_printer_nozzles(url, opener=opener))
+    adapter = printers.get(settings.by_id(printer_id)["model"], view)
+    supplied = {"printer_nozzle_diameter_mm": diameter}
+    preview = plan(printer_id, supplied, view=view, adapter=adapter)
+    if preview["conflicts"]:              # decided before anything is written
+        conflict = preview["conflicts"][0]
+        raise RepairError(f"the record already says {conflict['recorded']!r} for {conflict['fact']}, "
+                          f"but the printer reports {diameter:g} mm; run `printer_state repair "
+                          f"--printer {printer_id} --from-printer --replace --apply` if the printer is right")
+    apply(printer_id, supplied, view=view, adapter=adapter)
+    return f"Recorded the {diameter:g} mm nozzle the printer reports."
+
+
 def format_plan(result):
     """The plan as the plain text the operator reads."""
     lines = [f"Printer {result['printer_id']}: record is {result['state'] or 'readable'} at {result['path']}"]
@@ -524,6 +616,8 @@ def main(argv=None):
                                              "Without --apply nothing is written.")
     ap.add_argument("--printer", help="roster id (default: the default printer)")
     ap.add_argument("--nozzle", help="installed nozzle diameter in mm: 0.4, 0,4 or 0.40mm")
+    ap.add_argument("--from-printer", action="store_true",
+                    help="read the nozzle diameter from this printer's Moonraker (every tool must agree)")
     ap.add_argument("--nozzle-type")
     ap.add_argument("--bed", nargs=2, type=float, metavar=("X", "Y"))
     ap.add_argument("--height", type=float)
@@ -542,6 +636,11 @@ def main(argv=None):
         kwargs = dict(view=view, adapter=adapter, replace=a.replace, accept_unreadable=a.accept_unreadable)
         supplied = {"nozzle_diameter_mm": a.nozzle, "nozzle_type": a.nozzle_type,
                     "bed_mm": a.bed, "max_print_height_mm": a.height}
+        if a.from_printer:
+            url = (view.get("services") or {}).get("moonraker_url") or settings.by_id(pid).get("moonraker_url")
+            nozzles = read_printer_nozzles(url)
+            print("Printer reports: " + ", ".join(f"{k} {v:g} mm" for k, v in nozzles.items()))
+            supplied["printer_nozzle_diameter_mm"] = printer_nozzle_diameter(nozzles)
         result = apply(pid, supplied, **kwargs) if a.apply else plan(pid, supplied, **kwargs)
         print(format_plan(result))
         if not a.apply:

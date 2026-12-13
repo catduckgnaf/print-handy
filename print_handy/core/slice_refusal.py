@@ -11,8 +11,9 @@ safe fix the operator can apply with a button before the retry.
 The exception crosses the heavy-worker process boundary as data
 (:meth:`SliceRefusal.as_dict` / :func:`from_dict`), so the fix is data too:
 ``{"kind": "confirm_slot_color", "slot": "2", "hex": "C2185B"}`` and
-:func:`apply_fix` performs it. The only fix today confirms a slot's color
-code, which affects preview colors and 3MF labels, never toolpaths.
+:func:`apply_fix` performs it. One fix confirms a slot's color code, which
+affects preview colors and 3MF labels, never toolpaths; the other records the
+nozzle diameter the printer's own Moonraker reports (#2117).
 """
 from __future__ import annotations
 
@@ -150,13 +151,61 @@ def assembly_cannot_split(colors, size_mm, bed_mm, message: str, reason: Any = N
     return SliceRefusal(message, plain=plain, next_step=step)
 
 
+def missing_nozzle(message: str, *, printer_label: str, printer_id: str | None = None,
+                   moonraker_url: str | None = None) -> SliceRefusal:
+    """The hardware record names no nozzle diameter (#2117).
+
+    When the printer is reachable through Moonraker, offers one tap that reads the diameter every
+    tool reports and records it through the safe repair (backup, provenance ``printer``), then
+    slices again. The fix names its printer, so it never lands on the default printer. Without a
+    Moonraker address it only explains, naming the repair command.
+    """
+    pid = printer_id or "<printer id>"
+    command = (f"`python3 -m print_handy.core.printer_state repair --printer {pid} "
+               f"--from-printer --nozzle-type <type> --apply`")
+    plain = f"The {printer_label} has no recorded nozzle diameter, so I stopped before slicing."
+    if not (printer_id or moonraker_url):
+        return SliceRefusal(message, plain=plain,
+                            next_step=f"Record the installed nozzle with {command} "
+                                      "(or `--nozzle <mm>`), then prepare the model again.")
+    fix = {"kind": "record_nozzle_from_printer"}
+    if printer_id:
+        fix["printer_id"] = str(printer_id)
+    if moonraker_url:
+        fix["moonraker_url"] = str(moonraker_url)
+    return SliceRefusal(message, plain=plain,
+                        next_step=("Read the nozzle size from the printer and record it? "
+                                   f"(Or run {command}.)"),
+                        fix=fix, fix_label="Yes, read it from the printer: slice")
+
+
+def _fix_printer_id(fix: dict[str, Any], printer_id: str | None) -> str:
+    """The printer a fix belongs to: its own id, else the roster entry with its Moonraker address."""
+    from .. import settings
+    if fix.get("printer_id"):
+        return str(fix["printer_id"])
+    url = str(fix.get("moonraker_url") or "").rstrip("/")
+    if url:
+        matches = [e["id"] for e in settings.printers()
+                   if str(e.get("moonraker_url") or "").rstrip("/") == url]
+        if len(matches) == 1:
+            return matches[0]
+        raise ValueError(f"no single configured printer uses {url}")
+    return printer_id or settings.default_printer_id()
+
+
 def apply_fix(fix: dict[str, Any] | None, *, printer_id: str | None = None) -> str:
     """Apply one refusal's fix. Returns a plain line saying what changed.
 
     ``confirm_slot_color`` sets the slot's color code only when it has
     none (a valid hex is never overwritten) and marks the slot's color
     confirmed: the operator just approved it on a button.
+    ``record_nozzle_from_printer`` reads the nozzle diameter the printer's
+    own Moonraker reports and records it through the safe hardware repair.
     """
+    if fix and fix.get("kind") == "record_nozzle_from_printer":
+        from . import hardware_repair
+        return hardware_repair.record_nozzle_from_printer(_fix_printer_id(fix, printer_id))
     if not fix or fix.get("kind") != "confirm_slot_color":
         raise ValueError("no fix to apply")
     from .. import settings

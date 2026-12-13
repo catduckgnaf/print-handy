@@ -1624,11 +1624,12 @@ def _recorded_nozzle_or_refuse(state, printer):
     from .printer_state import recorded_nozzle_diameter
     diameter = recorded_nozzle_diameter(state)
     if diameter is None:
-        from .slice_refusal import SliceRefusal
-        raise SliceRefusal(
+        from .slice_refusal import missing_nozzle
+        config = getattr(printer, 'config', None) or {}
+        url = (config.get('services') or {}).get('moonraker_url') if isinstance(config, dict) else None
+        raise missing_nozzle(
             f'the {printer.label} hardware record has no valid nozzle diameter; refusing to assume one',
-            plain=f'The {printer.label} has no recorded nozzle diameter, so I stopped before slicing.',
-            next_step='Record the installed nozzle for this printer, then prepare the model again.')
+            printer_label=printer.label, moonraker_url=url)
     return diameter
 
 

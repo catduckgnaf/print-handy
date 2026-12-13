@@ -5448,6 +5448,12 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                     # Spoolman bind is not the remedy: name the slot and the
                     # /spool form that records its spool (and its color) (#839).
                     fix_slot = (refusal.fix or {}).get('slot')
+                    if (refusal.fix or {}).get('kind') == 'record_nozzle_from_printer':
+                        remedy = (refusal.next_step or 'Record the installed nozzle, then ask again.')
+                        await adapter.send(chat_id=source.chat_id, metadata=metadata,
+                                           content='The nozzle size could not be read or recorded, so nothing '
+                                                   f'was sliced, uploaded or started. {remedy}')
+                        return {'action': 'skip', 'reason': 'slice refusal fix failed'}
                     remedy = (f"Record the spool loaded in slot {fix_slot} with "
                               f"`/spool change {fix_slot} <spool#>`, then ask again."
                               if fix_slot else
