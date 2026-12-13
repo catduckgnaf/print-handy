@@ -4,6 +4,8 @@ These are public, procedural substitutes for private production archives. They
 keep the important route facts (multiple source parts, a single selected U1
 slot, merged multi-tool slicing, and the saved full-size split guard) without
 redistributing source models, user data, spool identifiers, or archived jobs.
+An anonymized hash-only manifest records original source, layout, job, and
+stage fingerprints in ``tests/pipeline/fixtures/u1_archive_fingerprints.json``.
 The tests characterize baseline behavior; they do not claim a physical print.
 """
 import json
