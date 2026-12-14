@@ -252,6 +252,14 @@ def test_u1_compact_or_lower_case_heater_over_the_limit_is_refused(heater):
     assert any("300" in p for p in problems), problems
 
 
+@pytest.mark.parametrize("heater", ["M104 T2 S+310", "M109 T2 S310.", "M104 T2 S+310.0"])
+def test_u1_signed_or_trailing_point_heater_over_the_limit_is_refused(heater):
+    # Klipper reads S with float(), so these all set 310 C.
+    problems = native_problems(native_file(extra=f"{heater}\n"))
+    assert any("M10" in p and "exceeds" in p for p in problems), problems
+    assert any("310" in p and "T2" in p for p in problems), problems
+
+
 def test_native_u1_head_selected_but_never_extruding_still_needs_its_temperature():
     text = native_file(extra="M104 T1 S140\nT1\nG1 X20 Y20\n")
     assert any("T1 is never heated to its first-layer 220 C" in p for p in native_problems(text))

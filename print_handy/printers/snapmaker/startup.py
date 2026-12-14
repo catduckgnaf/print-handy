@@ -30,6 +30,7 @@ _EARLY = re.compile(r"^(?:G0|G1|G2|G3|G28|G29|M104|M109|M140|M190|T\d+|BED_MESH_
 # Extrusion (any signed or decimal E), heating, a tool change or a Snapmaker SM_* macro (several heat or
 # extrude): none may follow PRINT_END. Real U1 files end with TIMELAPSE_STOP and M73, which stay allowed.
 _AFTER_END = re.compile(r"(?:G[0-3]\b.*\bE[-+]?\.?\d|M10[49]\b|M1[49]0\b|T\d|SM_\w+)")
+_NUMBER = r"[-+]?(?:\d+\.?\d*|\.\d+)"
 _DEFAULT_START_LINE_TEMP = 250.0
 _PREHEAT_FLOOR_C = 140.0
 
@@ -64,7 +65,8 @@ def _args(line):
 
 
 def _param(line, letter):
-    match = re.search(rf"\b{letter}(-?\d+(?:\.\d+)?)\b", line)
+    # Klipper reads a value with float(), so a sign and a bare or trailing point are accepted.
+    match = re.search(rf"(?<![A-Za-z_]){letter}({_NUMBER})(?![\w.])", line)
     return float(match.group(1)) if match else None
 
 
