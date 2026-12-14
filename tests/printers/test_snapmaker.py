@@ -245,6 +245,44 @@ def test_native_u1_head_set_by_m104_without_a_wait_is_refused():
     assert any("T2 extrudes after an M104 sets its 220 C target" in p for p in problems), problems
 
 
+def test_u1_template_tool_change_waits_for_the_next_head_and_passes_the_native_checks():
+    # Orca's own head change only preheats the next head with M104; the template's change G-code waits for it.
+    import json
+    from print_handy import settings
+    path = settings.ROOT / "print_handy" / "templates" / "orca" / "snapmaker_u1" / "machine.json"
+    change = json.loads(path.read_text())["change_filament_gcode"]
+    rendered = change.replace("{new_filament_temp}", "220").replace("{next_extruder}", "1")
+    assert rendered.splitlines() == ["M109 S220 T1", "T1", "M109 S220 T1"]
+    # Orca preheats the next head before the change; without the template's waits this is refused.
+    assert any("T1 extrudes after an M104" in p for p in native_problems(native_file(extra="M104 T1 S220\nT1\nG1 X20 Y20 E1\n")))
+    assert native_problems(native_file(extra=f"M104 T1 S220\n{rendered}\nG1 X20 Y20 E1\n")) == []
+
+
+@pytest.mark.parametrize("temp,needle", [
+    ("999", "over the"), ("250", "profile prints at"), ("hot", "TEMP is not a number"), ("nan", "TEMP is not a number")])
+def test_native_u1_preheat_macro_temperature_is_checked(temp, needle):
+    # SM_PRINT_EXTRUDER_PREHEAT heats its head like an M104, so its TEMP meets the same ceiling and profile.
+    text = native_file().replace("SM_PRINT_CHECK_SWITCH_EXTRUDER\n",
+                                 f"SM_PRINT_EXTRUDER_PREHEAT EXTRUDER=1 TEMP={temp}\nSM_PRINT_CHECK_SWITCH_EXTRUDER\n", 1)
+    problems = native_problems(text)
+    assert any("SM_PRINT_EXTRUDER_PREHEAT" in p and needle in p for p in problems), problems
+
+
+def test_native_u1_preheat_macro_at_the_standby_or_profile_temperature_passes():
+    for temp in ("140", "220"):
+        text = native_file().replace("SM_PRINT_CHECK_SWITCH_EXTRUDER\n",
+                                     f"SM_PRINT_EXTRUDER_PREHEAT EXTRUDER=1 TEMP={temp}\nSM_PRINT_CHECK_SWITCH_EXTRUDER\n", 1)
+        assert native_problems(text) == []
+
+
+def test_native_u1_preheat_macro_without_temp_is_reported_unverified():
+    from print_handy.printers.snapmaker import guard
+    text = native_file().replace("SM_PRINT_CHECK_SWITCH_EXTRUDER\n",
+                                 "SM_PRINT_EXTRUDER_PREHEAT EXTRUDER=1\nSM_PRINT_CHECK_SWITCH_EXTRUDER\n", 1)
+    assert native_problems(text) == []
+    assert any("gives no TEMP" in line for line in guard.unverified_facts(text, adapter_for("snapmaker.u1")))
+
+
 def test_native_u1_head_cooled_after_its_wait_is_refused():
     # The latest target counts: a wait at 220 C followed by a drop to 130 C leaves the head too cold.
     text = native_file().replace("BED_MESH_CALIBRATE", "M109 T2 S130\nBED_MESH_CALIBRATE", 1)

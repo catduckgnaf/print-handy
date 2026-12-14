@@ -11,5 +11,6 @@
   "nozzle_diameter": ["0.4", "0.4", "0.4", "0.4"],
   "z_hop_types": ["Normal Lift", "Normal Lift", "Normal Lift", "Normal Lift"],
   "machine_start_gcode": "PRINT_START BED=[bed_temperature_initial_layer_single] HOTEND=[nozzle_temperature_initial_layer]",
-  "machine_end_gcode": "PRINT_END"
+  "machine_end_gcode": "PRINT_END",
+  "change_filament_gcode": "M109 S{new_filament_temp} T{next_extruder}\nT{next_extruder}\nM109 S{new_filament_temp} T{next_extruder}"
 }

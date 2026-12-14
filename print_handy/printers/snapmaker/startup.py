@@ -244,6 +244,31 @@ def native_problems(text, adapter, state=None):
             problems.append(f"purge line {line!r} heats to {shown}, not the first-layer temperature"
                             + (f" {want:g} C" if want is not None else ""))
 
+    # Preheat macro: TEMP heats the named head like an M104 would, so it is held to the same ceiling and profile.
+    for _, line in cmds:
+        if not re.match(r"SM_PRINT_EXTRUDER_PREHEAT\b", line):
+            continue
+        args = _args(line)
+        head = int(args["EXTRUDER"]) if re.fullmatch(r"\d+", args.get("EXTRUDER", "")) else None
+        if head is None or not 0 <= head < count:
+            continue  # no head to hold it to; an out-of-range one is already reported above
+        if "TEMP" not in args:
+            unverified.append(f"{line!r} gives no TEMP, so the firmware's preheat temperature for T{head} "
+                              "cannot be checked")
+            continue
+        try:
+            temp = float(args["TEMP"])
+        except ValueError:
+            temp = math.nan
+        if not math.isfinite(temp):
+            problems.append(f"{line!r}: TEMP is not a number")
+            continue
+        if temp > ceiling + 1e-3:
+            problems.append(f"{line!r} preheats T{head} to {temp:g} C, over the {ceiling:g} C ceiling")
+        elif normal and initial and temp > max(normal[head], initial[head], _PREHEAT_FLOOR_C) + 1e-3:
+            problems.append(f"{line!r} preheats T{head} to {temp:g} C but its profile prints at "
+                            f"{max(normal[head], initial[head]):g} C")
+
     # Only T<n> selects a head for this job. Native Orca starts invoke EXTRUDER=0..3 helper macros on every
     # print; live U1 firmware gates them on print_task_config.extruders_used, so macro arguments alone do not
     # establish that a head is used and must not force material/sensor checks on idle heads.
