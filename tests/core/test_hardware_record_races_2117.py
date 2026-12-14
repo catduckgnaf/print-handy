@@ -433,6 +433,35 @@ def test_a_repair_killed_mid_replace_leaves_the_record_and_lock_usable_and_keeps
     assert "nozzle" not in record and _ids(record) == {"1": 11, "2": 12, "4": 14}
 
 
+def test_a_slot_write_after_landed_interrupted_repair_keeps_original_rollback_backup(state_root):
+    """A landed partial repair stays undoable even when a later slot write changes the file hash."""
+    path = _write(U1, {"filament_slots": json.loads(json.dumps(SLOTS))})
+    died = _child(
+        "import os\n"
+        "from print_handy.core import printer_state, hardware_repair as hr\n"
+        f"printer_state.STATE_ROOT = {str(state_root)!r}\n"
+        "real = printer_state.atomic_write_json\n"
+        "def die_after_replace(target, data):\n"
+        f"    result = real(target, data) if str(target) == {str(path)!r} else real(target, data)\n"
+        f"    if str(target) == {str(path)!r}: os._exit(4)\n"
+        "    return result\n"
+        "printer_state.atomic_write_json = die_after_replace\n"
+        f"hr.apply({U1!r}, {{'nozzle_diameter_mm': '0.4mm'}}, view={VIEW!r})\n")
+    assert died.returncode == 4, died.stderr
+    assert _read(path)["nozzle"]["diameter_mm"] == 0.4
+    assert _siblings(path)[".repair-journal"]
+
+    with printer_state.hardware_lock(U1, timeout=1.0):
+        pass
+    printer_state.update(lambda s: s["filament_slots"].__setitem__("2", _slot(12, "Pink PLA", "FF69B4")), U1)
+
+    hr.apply(U1, OPERATOR, view=VIEW)                       # completes the partial repair
+    hr.rollback(U1)
+    record = _read(path)
+    assert "nozzle" not in record
+    assert _ids(record) == {"1": 11, "2": 12, "4": 14}
+
+
 def test_a_process_killed_while_holding_the_record_lock_does_not_wedge_it(state_root):
     path = _write(U1, {"filament_slots": json.loads(json.dumps(SLOTS))})
     holder = subprocess.Popen(
