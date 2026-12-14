@@ -412,9 +412,21 @@ def _interrupted_replace_landed(record_path, raw, state=None):
         return False
     if _sha(raw) == meta.get("applied_sha256"):
         return True
-    changes = [c for c in meta.get("changes", []) if "to" in c]
-    return bool(changes) and isinstance(state, dict) and all(
-        _get(state, change["fact"]) == change["to"] for change in changes)
+    changes = meta.get("changes", [])
+    if not isinstance(state, dict):
+        return False
+    # A key migration is transaction metadata, not a repaired fact. Its target can
+    # be recognized independently of ordinary fact changes (including a migration
+    # only repair whose journal contains no fact-level ``to`` entries).
+    migrations = [c for c in changes if c.get("action") == "rename legacy slots key"]
+    facts = [c for c in changes if "to" in c and c not in migrations]
+    migration_landed = all(
+        "filament_slots" in state and
+        ("to" not in change or state.get("filament_slots") == change["to"])
+        for change in migrations
+    )
+    return bool(changes) and migration_landed and all(
+        _get(state, change["fact"]) == change["to"] for change in facts)
 
 
 def _slot_stamp():
@@ -523,8 +535,10 @@ def _revert_facts(record_path, meta):
     provenance = state.setdefault("fact_provenance", {})
     for change in reversed(meta.get("changes", [])):
         fact = change["fact"]
+        if change.get("action") == "rename legacy slots key":
+            continue                             # the loader owns this key migration
         if "to" not in change:
-            continue                             # a key migration, not a written fact: nothing to revert
+            continue                             # metadata without a written fact is not reversible
         if _get(state, fact) != change["to"]:
             kept.append(fact)                    # changed again since the repair: leave it
             continue
