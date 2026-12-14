@@ -175,7 +175,7 @@ def native_problems(text, adapter, state=None):
         def reaches(tool, values):
             return any(math.isclose(v, w, abs_tol=1e-3) for v in values for w in (initial[tool], normal[tool]))
 
-        selected, so_far, judged = None, {}, set()
+        selected, so_far, judged, blind = None, {}, set(), False
         for _, line in cmds:
             if re.fullmatch(r"T\d+", line):
                 selected = int(line[1:])
@@ -184,6 +184,10 @@ def native_problems(text, adapter, state=None):
                 tool = int(tool) if tool is not None else selected
                 so_far.setdefault(tool, []).extend(
                     v for v in (_param(line, "S"), _param(line, "R")) if v is not None and v > 0)
+            elif selected is None and not blind and _extrudes(line):
+                blind = True
+                problems.append("filament is extruded before any T<n> line selects a toolhead, so the head "
+                                "and its temperature are unknown")
             elif selected in used_heads and selected not in judged and _extrudes(line):
                 judged.add(selected)
                 if not reaches(selected, so_far.get(selected, [])):

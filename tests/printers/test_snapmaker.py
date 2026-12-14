@@ -220,6 +220,12 @@ def test_native_u1_head_that_extrudes_cold_and_is_heated_later_is_refused():
     assert any("T1 extrudes before it is heated to its first-layer 220 C" in p for p in native_problems(text))
 
 
+def test_native_u1_extrusion_before_any_tool_selection_is_refused():
+    # A positive-E move before the first T line prints with an unknown head, even if T2 is heated later.
+    text = native_file().replace("SM_PRINT_CHECK_SWITCH_EXTRUDER\n", "SM_PRINT_CHECK_SWITCH_EXTRUDER\nG1 X5 Y5 E2\n", 1)
+    assert any("before any T<n> line selects a toolhead" in p for p in native_problems(text))
+
+
 def test_native_u1_head_selected_but_never_extruding_still_needs_its_temperature():
     text = native_file(extra="M104 T1 S140\nT1\nG1 X20 Y20\n")
     assert any("T1 is never heated to its first-layer 220 C" in p for p in native_problems(text))
