@@ -197,6 +197,32 @@ def test_native_u1_start_and_end_defects_are_refused(kwargs, needle):
     assert any(needle in line for line in problems), problems
 
 
+@pytest.mark.parametrize("bed", ["M190 R110", "M190 S55 R110", "M140 S110"])
+def test_u1_bed_target_over_the_limit_is_refused_for_s_and_r(bed):
+    problems = native_problems(native_file(extra=f"{bed}\n"))
+    assert any(bed.split()[0] in p and "exceeds" in p for p in problems), problems
+
+
+def test_u1_nozzle_wait_with_r_over_the_limit_is_refused_by_the_guard():
+    problems = adapter_for("snapmaker.u1").gcode_problems("M109 R310\n")
+    assert any("M109" in p and "exceeds" in p for p in problems), problems
+
+
+def test_native_u1_later_head_left_at_preheat_is_refused():
+    # T2 prints first; T1 is selected later but only ever preheated to 140 C.
+    text = native_file(extra="M104 T1 S140\nT1\nG1 X20 Y20 E1\n")
+    assert any("T1 is never heated to its first-layer 220 C" in p for p in native_problems(text))
+
+
+def test_native_u1_later_head_heated_to_its_printing_temperature_passes():
+    # Orca heats a head first used after layer one to nozzle_temperature, not the first-layer value.
+    config = ("; nozzle_temperature = 210,210,210,210\n"
+              "; nozzle_temperature_initial_layer = 220,220,220,220\n")
+    text = native_file(extra="M109 T1 S210\nT1\nG1 X20 Y20 E1\n").replace(
+        "; nozzle_temperature = 220,220,220,220\n; nozzle_temperature_initial_layer = 220,220,220,220\n", config)
+    assert native_problems(text) == []
+
+
 def test_native_u1_selected_tool_with_no_heater_command_is_refused():
     text = native_file()
     for heater in ("M104 T2 S140\n", "M104 T2 S220\n", "M109 T2 S220\n"):

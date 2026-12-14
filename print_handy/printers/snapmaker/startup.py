@@ -157,10 +157,16 @@ def native_problems(text, adapter, state=None):
                                 f"{max(normal[tool], initial[tool]):g} C")
     if first_tool is not None and not 0 <= first_tool < count:
         first_tool = None  # already reported above as an out-of-range tool
-    if first_tool is not None and normal and initial:
-        wanted = initial[first_tool]
-        if not any(math.isclose(v, wanted, abs_tol=1e-3) for v in targets.get(first_tool, [])):
-            problems.append(f"T{first_tool} is never heated to its first-layer {wanted:g} C")
+    # Every head the file selects must reach a printing temperature, not only the first one. A head first
+    # used after the first layer is heated by Orca to its nozzle_temperature, so either profile value counts.
+    used_heads = sorted({int(line[1:]) for _, line in cmds if re.fullmatch(r"T\d+", line)} & set(range(count)))
+    if normal and initial:
+        for tool in used_heads:
+            wanted = {initial[tool], normal[tool]}
+            if not any(math.isclose(v, w, abs_tol=1e-3) for v in targets.get(tool, []) for w in wanted):
+                shown = f"first-layer {initial[tool]:g} C" + (
+                    f" or printing {normal[tool]:g} C" if not math.isclose(initial[tool], normal[tool]) else "")
+                problems.append(f"T{tool} is never heated to its {shown}")
 
     # Purge macros: the firmware default of 250 C is not a PLA temperature.
     for _, line in cmds:

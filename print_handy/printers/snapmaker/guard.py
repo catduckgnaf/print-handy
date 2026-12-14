@@ -17,7 +17,9 @@ FOREIGN_MARKERS = ("START_PRINT", "CHANGE_ZCOLOR", "LOAD_ZOFFSET", "BED_MESH_CAL
 
 
 def _numbers(text, command):
-    return [float(v) for v in re.findall(rf"^[ \t]*{command}\b[^;\n]*?\bS(-?\d+(?:\.\d+)?)", text, re.M)]
+    """Every S and R target of a command: M109 R and M190 R set a target too (and wait while cooling)."""
+    lines = re.findall(rf"^[ \t]*{command}\b([^;\n]*)", text, re.M)
+    return [float(v) for line in lines for v in re.findall(r"\b[SR](-?\d+(?:\.\d+)?)", line)]
 
 
 def gcode_problems(text, adapter, state=None):
@@ -36,7 +38,7 @@ def gcode_problems(text, adapter, state=None):
     for command, limit in (("M104", hotend_max), ("M109", hotend_max), ("M140", bed_max), ("M190", bed_max)):
         over = [v for v in _numbers(text, command) if v > limit]
         if over:
-            problems.append(f"{command} S{max(over):g} exceeds the {name} limit of {limit} C")
+            problems.append(f"{command} target {max(over):g} C exceeds the {name} limit of {limit} C")
     # The native U1 start/end (PRINT_START, SM_PRINT_*, PRINT_END), only for a file that uses it.
     problems += startup.native_problems(text, adapter, state)[0]
     # The loaded material, installed nozzle and heater targets (job_checks, shared with the other guards).
