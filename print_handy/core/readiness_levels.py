@@ -36,6 +36,9 @@ MISSING = "missing"
 UNKNOWN = "unknown"
 
 _ADDRESS_KEYS = ("moonraker_url", "octoprint_url", "lan_host", "link_host", "host")
+_VIEW_ADDRESS_KEYS = (("services", "moonraker_url"), ("services", "octoprint_url"),
+                      ("bambu", "lan_host"), ("prusa", "link_host"),
+                      ("elegoo_sdcp", "host"), ("flashforge_stock", "host"))
 _MARKS = {OK: "✓", MISSING: "✗", UNKNOWN: "–"}
 _LABELS = {
     "nozzle.diameter_mm": "Nozzle diameter",
@@ -87,10 +90,20 @@ def _level(key, label, status, detail, recovery=None):
 
 
 def _address(entry, view):
-    services = (view or {}).get("services") or {}
-    if services.get("moonraker_url"):
+    """True when the printer has a configured address of any kind its connection uses.
+
+    Checks the roster entry (the resolved entry carries the vendor keys flat: ``lan_host``,
+    ``link_host``, ``host``) and the per-printer view's own sections, where the same address
+    lives for Moonraker, OctoPrint, Bambu Lab, PrusaLink, Elegoo SDCP and stock FlashForge.
+    """
+    view = view or {}
+    if any(entry.get(k) for k in _ADDRESS_KEYS):
         return True
-    return any(entry.get(k) for k in _ADDRESS_KEYS)
+    return any(_text((view.get(section) or {}).get(key)) for section, key in _VIEW_ADDRESS_KEYS)
+
+
+def _text(value):
+    return str(value or "").strip()
 
 
 def report(printer_id, *, data=None):

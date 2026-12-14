@@ -299,3 +299,54 @@ def test_the_web_page_and_chat_say_the_same_command():
     for fact in rep["facts"]:
         assert fact["command"] in chat
         assert fact["command"].replace("<", "&lt;").replace(">", "&gt;") in page
+
+
+# ------------------------------------------- vendor-specific addresses (review on #2133)
+
+VENDOR_ENTRIES = [
+    ("bambulab.a1", "lan_host: 192.0.2.12\n    lan_serial: 00M00A000000000"),
+    ("prusa.mk4s", "link_host: mk4.local"),
+    ("elegoo_sdcp.centauricarbon", "host: centauri.local"),
+    ("flashforge_stock.ad5x", "host: stock.local"),
+]
+
+
+def _load(tmp_path, monkeypatch, text):
+    config = tmp_path / "vendor.yaml"
+    config.write_text(text)
+    monkeypatch.setattr(settings, "_override", settings.load(local=config, user=False, environ={}))
+
+
+@pytest.mark.parametrize("model,fields", VENDOR_ENTRIES, ids=[m for m, _ in VENDOR_ENTRIES])
+def test_a_vendor_specific_address_counts_as_configured_in_a_roster_entry(
+        tmp_path, monkeypatch, model, fields):
+    _load(tmp_path, monkeypatch, f"printers:\n  - id: vendor-one\n    model: {model}\n    {fields}\n")
+    assert _level(rl.report("vendor-one"), "connection")["status"] == rl.UNKNOWN
+
+
+@pytest.mark.parametrize("model,fields", VENDOR_ENTRIES, ids=[m for m, _ in VENDOR_ENTRIES])
+def test_a_vendor_entry_without_its_address_is_missing(tmp_path, monkeypatch, model, fields):
+    _load(tmp_path, monkeypatch, f"printers:\n  - id: vendor-one\n    model: {model}\n"
+          + ("    lan_serial: 00M00A000000000\n" if model.startswith("bambulab") else ""))
+    # A Bambu Lab entry with a serial but no host is rejected as a pair, so only the others load.
+    assert _level(rl.report("vendor-one"), "connection")["status"] == rl.MISSING
+
+
+@pytest.mark.parametrize("model,section,key,value", [
+    ("bambulab.a1", "bambu", "lan_host", "192.0.2.12"),
+    ("prusa.mk4s", "prusa", "link_host", "mk4.local"),
+    ("elegoo_sdcp.centauricarbon", "elegoo_sdcp", "host", "centauri.local"),
+    ("flashforge_stock.ad5x", "flashforge_stock", "host", "stock.local"),
+])
+def test_a_legacy_vendor_section_address_counts_as_configured(
+        tmp_path, monkeypatch, model, section, key, value):
+    extra = "  lan_serial: 00M00A000000000\n" if section == "bambu" else ""
+    _load(tmp_path, monkeypatch, f"printer:\n  model: {model}\n{section}:\n  {key}: {value}\n{extra}")
+    pid = settings.default_printer_id()
+    assert _level(rl.report(pid), "connection")["status"] == rl.UNKNOWN
+
+
+def test_an_octoprint_address_counts_as_configured(tmp_path, monkeypatch):
+    _load(tmp_path, monkeypatch, "printers:\n  - id: octo-one\n    model: snapmaker.u1\n"
+          "    octoprint_url: http://octo.test:5000\n")
+    assert _level(rl.report("octo-one"), "connection")["status"] == rl.UNKNOWN
