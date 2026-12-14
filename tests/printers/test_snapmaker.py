@@ -275,6 +275,21 @@ def test_lower_case_foreign_start_is_still_refused():
     assert any("START_PRINT" in p for p in problems), problems
 
 
+@pytest.mark.parametrize("early", ["MOVE_TO_DISCARD_FILAMENT_POSITION", "G28", "g1 x10 y10", "M104 S200", "T1",
+                                   "SM_PRINT_AUTO_FEED EXTRUDER=2"])
+def test_native_u1_command_before_print_start_is_refused(early):
+    # Only the slicer's setup lines may run before PRINT_START; a firmware macro can move or heat.
+    text = native_file().replace("PRINT_START\n", f"M73 P0 R10\n{early}\nPRINT_START\n", 1)
+    problems = native_problems(text)
+    assert any(p.startswith(early.split()[0].upper()) and "comes before PRINT_START" in p for p in problems), problems
+
+
+def test_native_u1_setup_lines_before_print_start_pass():
+    text = native_file().replace("PRINT_START\n", "EXCLUDE_OBJECT_DEFINE NAME=a\nM73 P0 R10\nM106 S0\n"
+                                 "SET_PRINT_AUTO_BED_LEVELING ENABLE=1\nPRINT_START\n", 1)
+    assert native_problems(text) == []
+
+
 def test_native_u1_head_selected_but_never_extruding_still_needs_its_temperature():
     text = native_file(extra="M104 T1 S140\nT1\nG1 X20 Y20\n")
     assert any("T1 is never heated to its first-layer 220 C" in p for p in native_problems(text))

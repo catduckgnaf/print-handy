@@ -26,7 +26,6 @@ from .. import job_checks
 _BLOCK_END = re.compile(r"^; (?:EXECUTABLE_BLOCK_END|CONFIG_BLOCK_START)\b")
 _SPOOL_ONLY = re.compile(r"^(?:SET_PRINT_AUTO_BED_LEVELING|SET_TIME_LAPSE_CAMERA|EXCLUDE_OBJECT_DEFINE|"
                          r"M73|M106|M107|M82|M83|G90|G91|G21|M204)\b")
-_EARLY = re.compile(r"^(?:G0|G1|G2|G3|G28|G29|M104|M109|M140|M190|T\d+|BED_MESH_CALIBRATE|SM_\w+)\b")
 # Extrusion (any signed or decimal E), heating, a tool change or a Snapmaker SM_* macro (several heat or
 # extrude): none may follow PRINT_END. Real U1 files end with TIMELAPSE_STOP and M73, which stay allowed.
 _AFTER_END = re.compile(r"(?:G[0-3]\b.*\bE[-+]?\.?\d|M10[49]\b|M1[49]0\b|T\d|SM_\w+)")
@@ -112,9 +111,12 @@ def native_problems(text, adapter, state=None):
             problems.append(f"PRINT_START takes no arguments on a {name} (the firmware macro ignores them, "
                             f"so {line!r} would set no temperature)")
     if starts:
-        first = next((n for n, line in cmds if not _SPOOL_ONLY.match(line) and _EARLY.match(line)), None)
-        if first is not None and first < starts[0][0]:
-            problems.append("motion, heating or tool selection comes before PRINT_START")
+        # Only the slicer's setup lines may come first. Anything else (a move, a heater, a tool change, or
+        # any firmware macro, many of which move or heat) runs before PRINT_START has homed and heated.
+        early = next((line for n, line in cmds if n < starts[0][0] and not _SPOOL_ONLY.match(line)), None)
+        if early is not None:
+            problems.append(f"{early.split()[0]} comes before PRINT_START; only the slicer's setup lines "
+                            "(object labels, progress, fan, units and modes) may run first")
     ends = [(n, line) for n, line in cmds if re.match(r"PRINT_END\b", line)]
     if len(ends) != 1 or (ends and ends[0][1] != "PRINT_END"):
         problems.append(f"a {name} native file must end with one bare PRINT_END, found {len(ends)}")
