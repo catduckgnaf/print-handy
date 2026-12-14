@@ -397,6 +397,15 @@ def plan(printer_id, supplied=None, *, view=None, adapter=None, replace=False,
     return result
 
 
+def _interrupted_replace_landed(record_path, raw):
+    """True when the record on disk is exactly what an interrupted repair wrote."""
+    try:
+        meta = json.loads(_meta_path(record_path).read_text())
+    except (OSError, ValueError):
+        return False
+    return isinstance(meta, dict) and _sha(raw) == meta.get("applied_sha256")
+
+
 def _slot_stamp():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
 
@@ -428,7 +437,11 @@ def apply(printer_id, supplied=None, *, view=None, adapter=None, replace=False,
         candidate = result["candidate"]
         state, raw = _read(record_path)
         had_file = raw is not None
-        if had_file and not result.get("interrupted"):
+        if had_file and not (result.get("interrupted") and _interrupted_replace_landed(record_path, raw)):
+            # Save what is on disk now. After an interrupted run whose replace never landed, the
+            # record may hold writes (a slot assignment) made since; the older backup would erase
+            # them on rollback. Keep the old backup only when it is the pre-repair original of a
+            # replace that did land.
             _write_bytes(backup, raw)
         printer_state.atomic_write_json(journal, {"stamp": _slot_stamp(), "had_record": had_file,
                                                   "backup": backup.name if had_file else None,
@@ -575,12 +588,16 @@ def record_nozzle_from_printer(printer_id, *, opener=None):
     adapter = printers.get(settings.by_id(printer_id)["model"], view)
     supplied = {"printer_nozzle_diameter_mm": diameter}
     preview = plan(printer_id, supplied, view=view, adapter=adapter)
-    if preview["conflicts"]:              # decided before anything is written
-        conflict = preview["conflicts"][0]
+    result = preview
+    if not preview["conflicts"]:
+        # apply() plans again under the record's lock; a discovery that lost a race meets the
+        # winner's value there, and its conflicts must be refused too, not reported as recorded.
+        result = apply(printer_id, supplied, view=view, adapter=adapter)
+    if result["conflicts"]:
+        conflict = result["conflicts"][0]
         raise RepairError(f"the record already says {conflict['recorded']!r} for {conflict['fact']}, "
                           f"but the printer reports {diameter:g} mm; run `printer_state repair "
                           f"--printer {printer_id} --from-printer --replace --apply` if the printer is right")
-    apply(printer_id, supplied, view=view, adapter=adapter)
     return f"Recorded the {diameter:g} mm nozzle the printer reports."
 
 
