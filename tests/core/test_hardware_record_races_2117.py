@@ -492,6 +492,37 @@ def test_landed_legacy_slot_migration_then_later_slot_write_keeps_rollback_safe(
     assert _ids(record) == {"1": 11, "2": 12, "4": 14}
 
 
+def test_interrupted_migration_only_rollback_preserves_a_later_slot_write(state_root):
+    path = _write(U1, {"printer": "Bench", "spool": {}, "nozzle": {"diameter_mm": 0.4, "type": "brass"},
+                       "bed_mm": [270, 270], "max_print_height_mm": 270,
+                       "ifs_slots": json.loads(json.dumps(SLOTS))})
+    died = _child(
+        "import os\n"
+        "from print_handy.core import printer_state, hardware_repair as hr\n"
+        f"printer_state.STATE_ROOT = {str(state_root)!r}\n"
+        "real = printer_state.atomic_write_json\n"
+        "def die_after_replace(target, data):\n"
+        "    result = real(target, data)\n"
+        f"    if str(target) == {str(path)!r}: os._exit(6)\n"
+        "    return result\n"
+        "printer_state.atomic_write_json = die_after_replace\n"
+        f"hr.apply({U1!r}, {{}}, view={VIEW!r})\n")
+    assert died.returncode == 6, died.stderr
+    assert _siblings(path)[".repair-journal"]
+    assert "filament_slots" in _read(path) and "ifs_slots" not in _read(path)
+
+    printer_state.update(lambda state: state["filament_slots"].__setitem__(
+        "2", _slot(12, "Pink PLA", "FF69B4")), U1)
+    completed = hr.apply(U1, {}, view=VIEW)
+    assert completed.get("completed_interrupted_repair") is True
+    hr.rollback(U1)
+
+    record = _read(path)
+    assert "filament_slots" not in record
+    assert _ids({"filament_slots": record["ifs_slots"]}) == {"1": 11, "2": 12, "4": 14}
+    assert record["nozzle"] == {"diameter_mm": 0.4, "type": "brass"}
+
+
 def test_a_process_killed_while_holding_the_record_lock_does_not_wedge_it(state_root):
     path = _write(U1, {"filament_slots": json.loads(json.dumps(SLOTS))})
     holder = subprocess.Popen(
