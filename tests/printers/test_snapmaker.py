@@ -277,6 +277,14 @@ def test_native_u1_material_must_match_the_printers_report_for_the_head():
     assert any("PETG" in p for p in adapter.gcode_problems(native_file(), live))
 
 
+def test_native_u1_live_material_with_no_filament_type_in_the_file_is_refused():
+    adapter = adapter_for("snapmaker.u1")
+    live = {"snapmaker_live": {"tool_materials": {2: "PLA"}}}
+    text = native_file().replace("; filament_type = PLA;PLA;PLA;PLA\n", "")
+    problems = adapter.gcode_problems(text, live)
+    assert any("records no filament_type" in p and "T2" in p for p in problems), problems
+
+
 def test_foreign_start_print_is_still_refused_even_next_to_a_native_start():
     problems = native_problems("START_PRINT BED_TEMP=60 EXTRUDER_TEMP=210\n" + native_file())
     assert any("START_PRINT" in line for line in problems)

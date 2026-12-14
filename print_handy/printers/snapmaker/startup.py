@@ -221,7 +221,11 @@ def native_problems(text, adapter, state=None):
     used = sorted({int(line[1:]) for _, line in cmds if re.fullmatch(r"T\d+", line)} & set(range(count)))
     materials = live.get("tool_materials") or {}
     embedded = job_checks.embedded_materials(text)
-    if materials and embedded and used:
+    if materials and not embedded and used:
+        # A live read was supplied but the file records no filament_type, so it cannot be matched: refuse.
+        problems.append("the file records no filament_type, so the printer's reported material on "
+                        + ", ".join(f"T{tool}" for tool in used) + " cannot be matched")
+    elif materials and embedded and used:
         from ...core.printer_state import same_material
         for tool in used:
             listed = embedded[tool] if tool < len(embedded) else None
