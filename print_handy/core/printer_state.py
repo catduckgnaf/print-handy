@@ -1618,6 +1618,10 @@ def main():
         # Preview or apply a safe record repair (#2117); see core/hardware_repair.py.
         from . import hardware_repair
         sys.exit(hardware_repair.main(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1] == "readiness":
+        # Read-only readiness levels and the fix command per missing fact (#2117).
+        from . import readiness_levels
+        sys.exit(readiness_levels.main(sys.argv[2:]))
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("check"); sub.add_parser("show")

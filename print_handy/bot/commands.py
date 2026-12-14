@@ -188,14 +188,14 @@ COMMANDS = (
             (Option("prompt", "What to make or change, e.g. a 40x20x3 plate with two 4 mm holes, or 'make it taller' with a file dropped"),),
             "/print-design <request>", aliases=("design",)),
     Command("print-handy", "Setup and read-only debugging",
-            (Option("action", "setup, add-printer, debugging, bundle, debug, status, cancel or help",
-                    ("setup", "add-printer", "debugging", "bundle", "debug", "status",
+            (Option("action", "setup, add-printer, debugging, readiness, bundle, debug, status, cancel or help",
+                    ("setup", "add-printer", "debugging", "readiness", "bundle", "debug", "status",
                      "cancel", "help")),
              # Free-form words after the action (P2-186): 'debug on 5' needs
              # them, and a fixed-choice action alone can only ever send
              # '/print-handy debug' (the status form).
-             Option("args", "Extra words after the action — for debug: on, off, or on 5 (minutes)")),
-            "/print-handy [setup | debug | status | help]"),
+             Option("args", "Extra words after the action — for debug: on, off, or on 5 (minutes); for readiness: a printer id")),
+            "/print-handy [setup | debug | readiness | status | help]"),
     Command("print-cost", "Print cost (read-only)",
             (Option("query", "Grams and hours, e.g. '50 g, 3 h, in PETG'; blank asks about the last print"),),
             "/print-cost", ephemeral=True),

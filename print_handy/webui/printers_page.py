@@ -163,8 +163,46 @@ def carries_screen(entry):
     return model is not None and model.vendor.connection == "moonraker"
 
 
+def render_readiness(rep):
+    """One printer's readiness levels and the command for each missing fact (#2117).
+
+    Read-only text: the commands are shown to copy, never run from the page. Every value is
+    escaped. A printer that cannot slice yet opens the block so the missing fact is not hidden.
+    """
+    esc = _esc
+    marks = {"ok": ("badge ok", "Ready"), "missing": ("badge warn", "Needs attention"),
+             "unknown": ("badge", "Not checked")}
+    rows = []
+    for level in rep["levels"]:
+        css, word = marks[level["status"]]
+        badge = f'<span class="{css}">{esc(word)}</span>'
+        extra = f' <span class="muted">{esc(level["recovery"])}</span>' if level["recovery"] else ""
+        rows.append(f'<li>{badge} <strong>{esc(level["label"])}</strong>: {esc(level["detail"])}{extra}</li>')
+    facts = []
+    for fact in rep["facts"]:
+        if fact["status"] == "ok":
+            facts.append(f'<li>{esc(fact["label"])}: {esc(fact["value"])} '
+                         f'<span class="muted">(source {esc(fact["source"])})</span></li>')
+        else:
+            facts.append(f'<li>{esc(fact["label"])}: <strong>missing</strong> '
+                         f'<span class="muted">({esc(fact["problem"])})</span><br>'
+                         f'<code class="readiness-command">{esc(fact["command"])}</code></li>')
+    body = ('<ul class="readiness-levels">' + "".join(rows) + "</ul>"
+            '<ul class="readiness-facts">' + "".join(facts) + "</ul>")
+    calibration = rep.get("calibration")
+    if calibration and calibration["status"] != "ok":
+        body += (f'<p class="muted">Calibration: {esc(calibration["requirement"])} unknown. '
+                 f'{esc(calibration["recovery"])}</p>')
+    body += ('<p class="muted">Read-only. Each command is a preview; add <code>--apply</code> to write it, '
+             'then reload this page. Slot assignments are always kept.</p>')
+    summary = "Readiness: can slice" if rep["slice_ready"] else "Readiness: cannot slice yet"
+    return shell.render_disclosure(summary, body, open=not rep["slice_ready"],
+                                   attrs=f' id="readiness-{esc(rep["printer_id"])}"')
+
+
 def render(roster, *, form_token, notice=None, error=None, theme=shell.DEFAULT_THEME,
-           screen_for=None, screen_touch=False, show_restore=False, live_by_id=None):
+           screen_for=None, screen_touch=False, show_restore=False, live_by_id=None,
+           readiness_by_id=None):
     """The Printers page: one card per printer, settings on the left
     and the printer screen itself on the right (#1720).
 
@@ -179,6 +217,7 @@ def render(roster, *, form_token, notice=None, error=None, theme=shell.DEFAULT_T
     on the real page, through the handler."""
     esc = _esc
     live_by_id = live_by_id or {}
+    readiness = readiness_by_id or {}
     parts = []
     if notice:
         parts.append('<p class="notice">' + esc(notice).replace("\n", "<br>") + "</p>")
@@ -230,7 +269,8 @@ def render(roster, *, form_token, notice=None, error=None, theme=shell.DEFAULT_T
             '<div class="printer-settings-col">'
             f'<h3>{esc(name)}{default}</h3>'
             f'{model_line}{status_line}'
-            f'<p><a class="button" href="/printer-settings?printer={pid}">Printer settings</a> '
+            + (render_readiness(readiness[entry["id"]]) if entry["id"] in readiness else "")
+            + f'<p><a class="button" href="/printer-settings?printer={pid}">Printer settings</a> '
             f'<a class="button" href="/spools/{pid}">Open spools</a>'
             f'{screen_link}</p>'
             + shell.render_disclosure(
