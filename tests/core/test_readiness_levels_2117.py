@@ -94,10 +94,13 @@ def test_levels_one_to_four_are_separate_and_five_and_six_are_not_claimed():
 
 
 def test_calibration_is_listed_unknown_for_a_native_screen_printer_and_never_blocks():
-    _write("snapmaker-u1", COMPLETE)
-    rep = rl.report("snapmaker-u1")
+    _write("flashforge-ad5x", COMPLETE)
+    rep = rl.report("flashforge-ad5x")
     assert rep["calibration"]["status"] == "unknown"
     assert rep["slice_ready"] is True
+    # A printer without a native screen has no calibration line at all.
+    _write("snapmaker-u1", COMPLETE)
+    assert rl.report("snapmaker-u1")["calibration"] is None
 
 
 def test_absent_record_is_reported_not_raised():
@@ -159,7 +162,7 @@ def test_cli_prints_every_printer_and_exits_two_while_one_is_missing_facts(capsy
     _write("snapmaker-u1", COMPLETE)
     assert rl.main([]) == 2
     out = capsys.readouterr().out
-    assert "Printer flashforge-ad5x" in out and "Printer snapmaker-u1" in out
+    assert "(flashforge-ad5x)" in out and "(snapmaker-u1)" in out
     assert "Read-only: nothing was changed" in out
 
 
@@ -187,7 +190,7 @@ def _chat(text, store):
 def test_discord_readiness_lists_the_missing_facts_with_their_commands(tmp_path):
     _write("snapmaker-u1", {"filament_slots": SLOTS})
     reply = _chat("/print-handy readiness", guided.SetupStore(tmp_path / "g.json"))
-    assert "Printer snapmaker-u1" in reply and "Printer flashforge-ad5x" in reply
+    assert "(snapmaker-u1)" in reply and "(flashforge-ad5x)" in reply
     assert "python3 -m print_handy.core.printer_state repair --printer snapmaker-u1 --from-printer" in reply
     assert "Nozzle type: missing" in reply
 
@@ -195,7 +198,7 @@ def test_discord_readiness_lists_the_missing_facts_with_their_commands(tmp_path)
 def test_discord_readiness_can_name_one_printer_and_refuses_an_unknown_one(tmp_path):
     store = guided.SetupStore(tmp_path / "g.json")
     one = _chat("/print-handy readiness snapmaker-u1", store)
-    assert "Printer snapmaker-u1" in one and "flashforge-ad5x" not in one
+    assert "(snapmaker-u1)" in one and "flashforge-ad5x" not in one
     unknown = _chat("/print-handy readiness nope", store)
     assert "No printer with id `nope`" in unknown and "snapmaker-u1" in unknown
 
@@ -203,7 +206,7 @@ def test_discord_readiness_can_name_one_printer_and_refuses_an_unknown_one(tmp_p
 def test_discord_readiness_is_available_in_setup_only_mode(tmp_path):
     reply = guided.handle_text("k", "/print-handy readiness", store=guided.SetupStore(tmp_path / "g.json"),
                                setup_only=True)
-    assert reply != guided.SETUP_ONLY_REFUSAL and "Printer snapmaker-u1" in reply
+    assert reply != guided.SETUP_ONLY_REFUSAL and "(snapmaker-u1)" in reply
 
 
 def test_readiness_is_a_registered_action_and_in_help(tmp_path):

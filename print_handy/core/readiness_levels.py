@@ -22,11 +22,14 @@ Operator command::
 """
 from __future__ import annotations
 
+import logging
 import shlex
 
 from . import hardware_repair as hr
 from . import printer_state
 from .nozzle import CANONICAL_NOZZLE_TYPES
+
+logger = logging.getLogger(__name__)
 
 OK = "ok"
 MISSING = "missing"
@@ -75,7 +78,7 @@ def _value_text(key, value):
         if key == "max_print_height_mm":
             return f"{float(value):g} mm"
     except (TypeError, ValueError):
-        pass
+        return str(value)
     return str(value)
 
 
@@ -96,7 +99,7 @@ def report(printer_id, *, data=None):
     pid = str(printer_id)
     try:
         entry = settings.by_id(pid, data)
-    except Exception:  # an unknown id is a level, not a traceback
+    except settings.SettingsError:  # an unknown id is a level, not a traceback
         return {"printer_id": pid, "name": pid, "model": None, "state": "unregistered",
                 "slice_ready": False, "facts": [], "calibration": None, "next": [],
                 "levels": [_level("registered", "Registered", MISSING,
@@ -113,7 +116,8 @@ def report(printer_id, *, data=None):
     try:
         view = settings.view_for(pid, data)
         adapter = printers.get(model_key, view)
-    except Exception:  # a calibration line is optional; the facts do not need an adapter
+    except Exception as exc:  # a calibration line is optional; the facts do not need an adapter
+        logger.debug("readiness for %s has no adapter (%s: %s)", pid, type(exc).__name__, exc)
         adapter = None
     has_moonraker = bool(((view or {}).get("services") or {}).get("moonraker_url")
                          or entry.get("moonraker_url"))
