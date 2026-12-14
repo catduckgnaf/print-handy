@@ -98,9 +98,12 @@ def test_calibration_is_listed_unknown_for_a_native_screen_printer_and_never_blo
     rep = rl.report("flashforge-ad5x")
     assert rep["calibration"]["status"] == "unknown"
     assert rep["slice_ready"] is True
-    # A printer without a native screen has no calibration line at all.
+    # The U1 has its own explicitly unknown calibration requirement; it never blocks slicing.
     _write("snapmaker-u1", COMPLETE)
-    assert rl.report("snapmaker-u1")["calibration"] is None
+    u1_calibration = rl.report("snapmaker-u1")["calibration"]
+    assert u1_calibration["key"] == "snapmaker_u1_calibration"
+    assert u1_calibration["status"] == "unknown"
+    assert rl.report("snapmaker-u1")["slice_ready"] is True
 
 
 def test_absent_record_is_reported_not_raised():
