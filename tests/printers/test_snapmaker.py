@@ -260,6 +260,21 @@ def test_u1_signed_or_trailing_point_heater_over_the_limit_is_refused(heater):
     assert any("310" in p and "T2" in p for p in problems), problems
 
 
+def test_native_u1_lower_case_macros_are_still_checked():
+    # Klipper matches command names in any case, so a lower-case native file gets the same checks.
+    text = native_file(start="print_start", end="print_end", purge="sm_print_start_line_extruder_2\n")
+    text = text.replace("SM_PRINT_", "sm_print_").replace("BED_MESH_CALIBRATE", "bed_mesh_calibrate")
+    problems = native_problems(text)
+    assert any("250" in p for p in problems), problems
+    assert not any("bed_mesh" in p.lower() and "ecosystem" in p for p in problems), problems
+    assert native_problems(native_file().replace("PRINT_START", "print_start")) == []
+
+
+def test_lower_case_foreign_start_is_still_refused():
+    problems = native_problems("start_print bed_temp=60 extruder_temp=210\n" + native_file())
+    assert any("START_PRINT" in p for p in problems), problems
+
+
 def test_native_u1_head_selected_but_never_extruding_still_needs_its_temperature():
     text = native_file(extra="M104 T1 S140\nT1\nG1 X20 Y20\n")
     assert any("T1 is never heated to its first-layer 220 C" in p for p in native_problems(text))

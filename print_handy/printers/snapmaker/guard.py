@@ -33,7 +33,7 @@ def gcode_problems(text, adapter, state=None):
     for marker in FOREIGN_MARKERS:
         if native and marker == "BED_MESH_CALIBRATE":
             continue
-        if re.search(rf"^[ \t]*{marker}\b", text, re.M):
+        if re.search(rf"^[ \t]*{marker}\b", text, re.M | re.I):  # Klipper matches names in any case
             problems.append(f"{marker} is another printer ecosystem's start code; it is never sent to a {name}")
     hotend_max, bed_max = fact("max_hotend_c"), fact("max_bed_c")
     for command, limit in (("M104", hotend_max), ("M109", hotend_max), ("M140", bed_max), ("M190", bed_max)):

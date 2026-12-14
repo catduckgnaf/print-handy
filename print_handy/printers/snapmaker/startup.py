@@ -48,14 +48,16 @@ def _commands(text):
 
 
 def _spaced(line):
-    """A classic G/M/T command in Klipper's own spelling: upper case, one space between words.
+    """A command in Klipper's own reading: its name upper case, a classic command one word per letter.
 
-    Klipper splits a classic command at each letter, so `G1X10Y10E1` and `m104 t2 s220` run like
-    `G1 X10 Y10 E1` and `M104 T2 S220`; every check here reads the spaced form. Extended commands
-    such as `SM_PRINT_AUTO_FEED EXTRUDER=1` are left as written.
+    Klipper matches command names without regard to case and splits a classic command at each
+    letter, so `G1X10Y10E1`, `m104 t2 s220` and `print_start` run like `G1 X10 Y10 E1`,
+    `M104 T2 S220` and `PRINT_START`; every check here reads that form. An extended command keeps
+    its arguments as written (_args reads their names without regard to case).
     """
     if not re.match(r"[GMTgmt][-+]?\d", line) or re.match(r"[Mm]11[78]\b", line):  # M117/M118 carry text
-        return line
+        name, _, rest = line.partition(" ")
+        return name.upper() + (" " + rest if rest else "")
     words = re.findall(r"[A-Za-z][^A-Za-z\s]*", line)
     return " ".join(word[0].upper() + word[1:] for word in words)
 
