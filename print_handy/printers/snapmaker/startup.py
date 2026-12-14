@@ -72,6 +72,12 @@ def _tool_values(text, key, count):
     return values if len(values) == count else []
 
 
+def _extrudes(line):
+    """A G0-G3 move that pushes filament (a positive E value)."""
+    match = re.match(r"G[0-3]\b.*\bE([-+]?(?:\d+\.?\d*|\.\d+))", line)
+    return bool(match) and float(match.group(1)) > 0
+
+
 def native_problems(text, adapter, state=None):
     """(problems, unverified) for a native U1 file. Both are lists of strings; [] when not native."""
     if not is_native(text):
@@ -157,16 +163,34 @@ def native_problems(text, adapter, state=None):
                                 f"{max(normal[tool], initial[tool]):g} C")
     if first_tool is not None and not 0 <= first_tool < count:
         first_tool = None  # already reported above as an out-of-range tool
-    # Every head the file selects must reach a printing temperature, not only the first one. A head first
-    # used after the first layer is heated by Orca to its nozzle_temperature, so either profile value counts.
+    # Every head the file selects must reach a printing temperature, not only the first one, and before that
+    # head first extrudes: a target set only after a cold head has printed does not count. A head first used
+    # after the first layer is heated by Orca to its nozzle_temperature, so either profile value counts.
     used_heads = sorted({int(line[1:]) for _, line in cmds if re.fullmatch(r"T\d+", line)} & set(range(count)))
     if normal and initial:
+        def shown(tool):
+            return f"first-layer {initial[tool]:g} C" + (
+                f" or printing {normal[tool]:g} C" if not math.isclose(initial[tool], normal[tool]) else "")
+
+        def reaches(tool, values):
+            return any(math.isclose(v, w, abs_tol=1e-3) for v in values for w in (initial[tool], normal[tool]))
+
+        selected, so_far, judged = None, {}, set()
+        for _, line in cmds:
+            if re.fullmatch(r"T\d+", line):
+                selected = int(line[1:])
+            elif re.match(r"M10[49]\b", line):
+                tool = _param(line, "T")
+                tool = int(tool) if tool is not None else selected
+                so_far.setdefault(tool, []).extend(
+                    v for v in (_param(line, "S"), _param(line, "R")) if v is not None and v > 0)
+            elif selected in used_heads and selected not in judged and _extrudes(line):
+                judged.add(selected)
+                if not reaches(selected, so_far.get(selected, [])):
+                    problems.append(f"T{selected} extrudes before it is heated to its {shown(selected)}")
         for tool in used_heads:
-            wanted = {initial[tool], normal[tool]}
-            if not any(math.isclose(v, w, abs_tol=1e-3) for v in targets.get(tool, []) for w in wanted):
-                shown = f"first-layer {initial[tool]:g} C" + (
-                    f" or printing {normal[tool]:g} C" if not math.isclose(initial[tool], normal[tool]) else "")
-                problems.append(f"T{tool} is never heated to its {shown}")
+            if tool not in judged and not reaches(tool, targets.get(tool, [])):
+                problems.append(f"T{tool} is never heated to its {shown(tool)}")
 
     # Purge macros: the firmware default of 250 C is not a PLA temperature.
     for _, line in cmds:

@@ -211,6 +211,17 @@ def test_u1_nozzle_wait_with_r_over_the_limit_is_refused_by_the_guard():
 def test_native_u1_later_head_left_at_preheat_is_refused():
     # T2 prints first; T1 is selected later but only ever preheated to 140 C.
     text = native_file(extra="M104 T1 S140\nT1\nG1 X20 Y20 E1\n")
+    assert any("T1 extrudes before it is heated to its first-layer 220 C" in p for p in native_problems(text))
+
+
+def test_native_u1_head_that_extrudes_cold_and_is_heated_later_is_refused():
+    # T1 prints while cold; a matching target set only afterwards does not count.
+    text = native_file(extra="T1\nG1 X20 Y20 E1\nM109 T1 S220\nG1 X30 Y30 E1\n")
+    assert any("T1 extrudes before it is heated to its first-layer 220 C" in p for p in native_problems(text))
+
+
+def test_native_u1_head_selected_but_never_extruding_still_needs_its_temperature():
+    text = native_file(extra="M104 T1 S140\nT1\nG1 X20 Y20\n")
     assert any("T1 is never heated to its first-layer 220 C" in p for p in native_problems(text))
 
 
@@ -227,7 +238,7 @@ def test_native_u1_selected_tool_with_no_heater_command_is_refused():
     text = native_file()
     for heater in ("M104 T2 S140\n", "M104 T2 S220\n", "M109 T2 S220\n"):
         text = text.replace(heater, "")
-    assert any("never heated to its first-layer" in p for p in native_problems(text))
+    assert any("T2 extrudes before it is heated to its first-layer" in p for p in native_problems(text))
 
 
 @pytest.mark.parametrize("arc", ["G2 X1 Y1 I1 J1 E1", "G3 X1 Y1 I1 J1 E1", "G1 E-1.5", "G1 E+.8", "G1 X5 E.4",
