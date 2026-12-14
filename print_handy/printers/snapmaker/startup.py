@@ -132,9 +132,10 @@ def native_problems(text, adapter, state=None):
         elif re.match(r"M10[49]\b", line):
             tool = _param(line, "T")
             tool = int(tool) if tool is not None else selected
-            value = _param(line, "S")
-            if value is not None and value > 0:
-                targets.setdefault(tool, []).append(value)
+            # M109 R is also a target (wait while cooling too), so both S and R are checked.
+            for value in (_param(line, "S"), _param(line, "R")):
+                if value is not None and value > 0:
+                    targets.setdefault(tool, []).append(value)
     first_tool = next((int(line[1:]) for _, line in cmds if re.fullmatch(r"T\d+", line)), None)
     if first_tool is None:
         problems.append("no T<n> line selects a toolhead; the file would print with whichever head is active")

@@ -326,3 +326,9 @@ def test_native_u1_sm_macro_tool_index_outside_the_four_heads_is_refused(macro):
 def test_native_u1_klipper_heater_commands_are_refused(line):
     text = native_file().replace("T2\n", f"T2\n{line}\n", 1)
     assert any("outside the checked" in p for p in native_problems(text))
+
+
+def test_native_u1_m109_r_target_is_checked_like_s():
+    text = native_file().replace("M109 T2 S220\n", "M109 T2 S220\nM109 T2 R350\n", 1)
+    problems = native_problems(text)
+    assert any("heated to 350" in p for p in problems), problems
