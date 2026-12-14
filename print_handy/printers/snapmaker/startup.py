@@ -175,23 +175,29 @@ def native_problems(text, adapter, state=None):
         def reaches(tool, values):
             return any(math.isclose(v, w, abs_tol=1e-3) for v in values for w in (initial[tool], normal[tool]))
 
-        selected, so_far, judged, blind = None, {}, set(), False
+        # Per head, the latest target and whether an M109 waited for it: M104 only sets a target, so a head
+        # counts as heated only when its latest target is a profile value that an M109 waited for.
+        selected, latest, waited, judged, blind = None, {}, {}, set(), False
         for _, line in cmds:
             if re.fullmatch(r"T\d+", line):
                 selected = int(line[1:])
             elif re.match(r"M10[49]\b", line):
                 tool = _param(line, "T")
                 tool = int(tool) if tool is not None else selected
-                so_far.setdefault(tool, []).extend(
-                    v for v in (_param(line, "S"), _param(line, "R")) if v is not None and v > 0)
+                value = next((v for v in (_param(line, "R"), _param(line, "S")) if v is not None), None)
+                if value is not None:
+                    latest[tool], waited[tool] = value, line.startswith("M109")
             elif selected is None and not blind and _extrudes(line):
                 blind = True
                 problems.append("filament is extruded before any T<n> line selects a toolhead, so the head "
                                 "and its temperature are unknown")
             elif selected in used_heads and selected not in judged and _extrudes(line):
                 judged.add(selected)
-                if not reaches(selected, so_far.get(selected, [])):
+                if selected not in latest or not reaches(selected, [latest[selected]]):
                     problems.append(f"T{selected} extrudes before it is heated to its {shown(selected)}")
+                elif not waited[selected]:
+                    problems.append(f"T{selected} extrudes after an M104 sets its {latest[selected]:g} C target "
+                                    "but before an M109 waits for it")
         for tool in used_heads:
             if tool not in judged and not reaches(tool, targets.get(tool, [])):
                 problems.append(f"T{tool} is never heated to its {shown(tool)}")
@@ -228,7 +234,8 @@ def native_problems(text, adapter, state=None):
     elif materials and embedded and used:
         from ...core.printer_state import same_material
         for tool in used:
-            listed = embedded[tool] if tool < len(embedded) else None
+            # One recorded filament (a single-filament project) applies to whichever head prints it.
+            listed = embedded[0] if len(embedded) == 1 else (embedded[tool] if tool < len(embedded) else None)
             loaded = materials.get(tool, materials.get(str(tool)))
             if listed is None or not loaded or not same_material(listed, loaded):
                 problems.append(f"T{tool} is sliced for {listed!r} but the printer reports {loaded!r} on that head")

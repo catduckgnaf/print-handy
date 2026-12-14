@@ -226,6 +226,19 @@ def test_native_u1_extrusion_before_any_tool_selection_is_refused():
     assert any("before any T<n> line selects a toolhead" in p for p in native_problems(text))
 
 
+def test_native_u1_head_set_by_m104_without_a_wait_is_refused():
+    # M104 only sets the target; extruding before an M109 waits for it prints with a cold nozzle.
+    text = native_file().replace("M109 T2 S220\n", "")
+    problems = native_problems(text)
+    assert any("T2 extrudes after an M104 sets its 220 C target" in p for p in problems), problems
+
+
+def test_native_u1_head_cooled_after_its_wait_is_refused():
+    # The latest target counts: a wait at 220 C followed by a drop to 130 C leaves the head too cold.
+    text = native_file().replace("BED_MESH_CALIBRATE", "M109 T2 S130\nBED_MESH_CALIBRATE", 1)
+    assert any("T2 extrudes before it is heated to its first-layer 220 C" in p for p in native_problems(text))
+
+
 def test_native_u1_head_selected_but_never_extruding_still_needs_its_temperature():
     text = native_file(extra="M104 T1 S140\nT1\nG1 X20 Y20\n")
     assert any("T1 is never heated to its first-layer 220 C" in p for p in native_problems(text))
@@ -283,6 +296,14 @@ def test_native_u1_live_material_with_no_filament_type_in_the_file_is_refused():
     text = native_file().replace("; filament_type = PLA;PLA;PLA;PLA\n", "")
     problems = adapter.gcode_problems(text, live)
     assert any("records no filament_type" in p and "T2" in p for p in problems), problems
+
+
+def test_native_u1_single_filament_material_applies_to_the_head_that_prints_it():
+    adapter = adapter_for("snapmaker.u1")
+    text = native_file().replace("; filament_type = PLA;PLA;PLA;PLA\n", "; filament_type = PLA\n")
+    assert adapter.gcode_problems(text, {"snapmaker_live": {"tool_materials": {2: "PLA"}}}) == []
+    problems = adapter.gcode_problems(text, {"snapmaker_live": {"tool_materials": {2: "PETG"}}})
+    assert any("PETG" in p for p in problems), problems
 
 
 def test_foreign_start_print_is_still_refused_even_next_to_a_native_start():
