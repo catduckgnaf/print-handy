@@ -148,6 +148,11 @@ def _main():
         x.add_argument("--accept-default-z-offset",action="store_true",help="the operator accepted the printer default Z offset for this start")
         x.add_argument("--reprint",action="store_true",help="the operator gave a NEW bed-clear approval to reprint the same G-code")
         x.add_argument("--bed-clear-confirmed",action="store_true",help="the operator confirms the bed is clear for this start (required to start; #1147)")
+    ib=sub.add_parser("inbox-slice",help="slice one Web UI inbox model for one roster printer and slot, unattended; disk only, never uploads or starts (#2130)")
+    ib.add_argument("source",help="path of the inbox model (.stl or .3mf)")
+    ib.add_argument("--printer-id",required=True,help="roster id of the printer to slice for")
+    ib.add_argument("--slot",type=int,required=True,help="filament slot to print from")
+    ib.add_argument("--bed-c",type=float,default=None,help="bed target for this job only, first and later layers (the saved material defaults are unchanged)")
     rl=sub.add_parser("reconcile-launch",help="show, or after checking the printer settle, an uncertain start; never resubmits")
     outcome=rl.add_mutually_exclusive_group()
     outcome.add_argument("--started",action="store_true",help="the operator saw that start reach the printer")
@@ -310,6 +315,9 @@ def _main():
         except plan_distribution.DistributionError as exc:
             raise SystemExit(f"REFUSED: {exc}. Nothing recorded, sliced, uploaded or started.")
         return
+    if a.cmd=="inbox-slice":
+        from .inbox_slice import command as inbox_slice_command
+        inbox_slice_command(a.source, a.printer_id, a.slot, a.bed_c); return
     if a.cmd=="record-start":
         record_start(a.gcode, a.moonraker_name, a.started_at); return
     if a.cmd=="filament-select":

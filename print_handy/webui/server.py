@@ -44,6 +44,11 @@ step) serving:
   :mod:`print_handy.webui.spools`): the loaded view and shelf as JSON,
   and the slot/spool changes through spool_sync, behind the same
   header-only POST auth and the #708 controls guard as the controls;
+- ``POST /api/printers/<id>/print`` and
+  ``GET /api/printers/<id>/print/<job>`` — slice one upload-inbox model
+  for that printer and slot, at an optional bed target for that job only,
+  and start it with print-now (#2130, :mod:`print_handy.webui.api_print`),
+  behind the same header-only POST auth and controls guard;
 - ``GET /spools`` and ``GET /spools/<id>`` — the per-printer Spools
   page (#789): the same view as HTML, with picker forms that post back
   to ``POST /spools/<id>`` under the config posts' form-token rule;
@@ -174,6 +179,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 from .. import __version__, logs, settings
 from ..bot import health as bot_health
 from . import access as access_module
+from . import api_print as api_print_module
 from . import body as body_module
 from . import camera as camera_module
 from . import controls as controls_module
@@ -1483,7 +1489,8 @@ def make_server(data=None, *, environ=None, host=None, port=None, snapshot_func=
                 screen_probe_func=None, screen_touch_func=None,
                 screen_pair_func=None,
                 spools_view_func=None, spools_action_func=None,
-                readiness_func=None, roster_func=None):
+                readiness_func=None, roster_func=None,
+                print_start_func=None, print_status_func=None):
     """A bound (not yet serving) ThreadingHTTPServer for the Web UI.
 
     ``host``/``port`` override the settings (tests bind port 0 for an
@@ -1577,6 +1584,10 @@ def make_server(data=None, *, environ=None, host=None, port=None, snapshot_func=
         lambda printer_id: spools_module.spools_view(data, printer_id))
     server.spools_action_func = spools_action_func or (
         lambda printer_id, action, body: spools_module.spool_action(data, printer_id, action, body))
+    server.print_start_func = print_start_func or (
+        lambda printer_id, body: api_print_module.start(data, printer_id, body))
+    server.print_status_func = print_status_func or (
+        lambda printer_id, job_id: api_print_module.status(data, printer_id, job_id))
     return server
 
 

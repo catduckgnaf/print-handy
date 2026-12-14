@@ -37,6 +37,10 @@ def printer_status_route(handler, rest):
         code, payload = handler.server.spools_view_func(unquote(segments[0]))
         handler._json(code, payload)
         return
+    if len(segments) == 3 and segments[0] and segments[1] == "print" and segments[2]:
+        code, payload = handler.server.print_status_func(unquote(segments[0]), unquote(segments[2]))
+        handler._json(code, payload)
+        return
     if len(segments) == 3 and segments[0] and segments[1:] == ["camera", "snapshot"]:
         code, body, content_type = handler.server.camera_snapshot_func(unquote(segments[0]))
         if code != 200:
@@ -54,6 +58,7 @@ def printer_status_route(handler, rest):
     handler._json(404, {"ok": False,
                      "reason": "try /api/printers/<id>/status, "
                                "/api/printers/<id>/spools, "
+                               "/api/printers/<id>/print/<job>, "
                                "/api/printers/<id>/camera/snapshot or "
                                "/api/printers/<id>/screen/snapshot"})
 
@@ -63,6 +68,8 @@ def printer_post_route(handler, rest):
     segments = rest.split("/")
     if len(segments) >= 2 and segments[1] == "spools":
         handler._printer_spools_route(rest)
+    elif len(segments) == 2 and segments[0] and segments[1] == "print":
+        printer_print_post(handler, unquote(segments[0]))
     else:
         handler._printer_control_route(rest)
 
@@ -96,6 +103,20 @@ def printer_control_route(handler, rest):
         return
     printer_id, verb = unquote(segments[0]), segments[1]
     code, payload = handler.server.printer_control_func(printer_id, verb, body)
+    handler._json(code, payload)
+
+def printer_print_post(handler, printer_id):
+    """POST /api/printers/<id>/print (#2130): slice one inbox model and start it.
+
+    The same rules as the control route: the ``header`` policy, a JSON
+    body only. Every refusal and the job itself live in api_print.py.
+    """
+    body, error = body_module.read_json(
+        handler, limit=4096, noun="print", tail="Nothing started.")
+    if error:
+        handler._json(error[0], {"ok": False, "reason": error[1]})
+        return
+    code, payload = handler.server.print_start_func(printer_id, body)
     handler._json(code, payload)
 
 def dashboard_estop_post(handler, printer_id, form):

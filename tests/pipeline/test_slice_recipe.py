@@ -63,12 +63,19 @@ JOB_CHANGES = {
     'copies': _job(copies=3),
     'unit decision': _job(unit_decision={'source_sha256': 'source-a', 'units': 'inch',
                                          'original_mm': [2.0, 3.0, 4.0], 'source': 'user_confirmation'}),
+    'per-job bed target': _job(bed_override_c=40),
 }
 
 
 @pytest.mark.parametrize('name', sorted(JOB_CHANGES))
 def test_every_job_recipe_input_changes_the_binding(name):
     assert slice_binding(JOB_CHANGES[name], 'source-a') != slice_binding(_job(), 'source-a'), name
+
+
+def test_no_per_job_bed_target_keeps_the_existing_binding():
+    # #2130: a job without a bed target hashes exactly as before the field existed.
+    assert slice_binding(_job(bed_override_c=None), 'source-a') == slice_binding(_job(), 'source-a')
+    assert 'bed_override_c' not in json.loads(slice_binding(_job(), 'source-a'))
 
 
 def test_binding_is_a_versioned_recipe_and_ignores_dict_order():

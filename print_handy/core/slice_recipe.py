@@ -113,6 +113,8 @@ def slice_recipe(job, source_sha256, state=None, *, copies=None, scale=None, bri
                      'nozzle_profile': dataclasses.asdict(tuned) if tuned is not None else None},
         'slicer': {'orca': _executable(orca_adapter.ORCA_COMMAND), 'bambu': _executable(orca_adapter.BAMBU_COMMAND)},
         'overrides': {'scale': scale, 'brim_override': brim_override},
+        # A per-job bed target (#2130) changes the slice; absent keeps older recipes' hashes.
+        **({'bed_override_c': job.get('bed_override_c')} if job.get('bed_override_c') is not None else {}),
     }
 
 

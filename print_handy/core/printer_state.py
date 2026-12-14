@@ -373,7 +373,7 @@ def resolve_material_temperatures(material, filament, config=None):
     return family, result, sources
 
 
-def slice_temperatures(state, filament=None, fetch_filament=None, stored_ok=True, printer_model=None):
+def _resolve_slice_temperatures(state, filament=None, fetch_filament=None, stored_ok=True, printer_model=None):
     """Nozzle/bed targets for slicing the job's selected spool, resolved from that spool.
 
     The stored temps_c is a printer-wide record: `set --spool` writes it, but slot
@@ -503,6 +503,67 @@ def slice_temperatures(state, filament=None, fetch_filament=None, stored_ok=True
              "source": next(iter(set(sources.values()))) if len(set(sources.values())) == 1
              else "material default / Spoolman filament / vendor profile"})
 
+
+# A per-job bed target (#2130): the Web UI print API slices one job at a
+# bed temperature the caller names, without touching the saved material
+# defaults, Spoolman or the hardware record. slice_job puts it on the
+# state it loaded for that job; every temperature resolution of that
+# state (the single-spool slice, the slot paths, the post-slice check)
+# then answers with it, so the slicer profile, the recorded provenance and
+# launch verification all agree on one bed target.
+JOB_BED_OVERRIDE_KEY = "job_bed_override_c"
+JOB_BED_OVERRIDE_SOURCE = "job override"
+
+
+def job_bed_override(value):
+    """The validated per-job bed target in °C, or None when the job names none.
+
+    Refuses a value that is not a finite number from 1 to 300 °C (the same
+    range the material temperature contract accepts). The printer's own
+    heater ceiling is enforced where the value comes in (the Web UI print
+    API) and again at launch by the mechanical-limit checks.
+    """
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) \
+            or not math.isfinite(float(value)) or not 0 < float(value) <= 300:
+        raise ValueError(f"invalid job bed temperature {value!r} °C; expected a finite value from 1 to 300 °C")
+    value = float(value)
+    return int(value) if value.is_integer() else value
+
+
+def with_job_bed_override(state, job):
+    """``state`` carrying ``job``'s per-job bed target, or ``state`` itself when it names none."""
+    bed = job_bed_override((job or {}).get("bed_override_c") if isinstance(job, dict) else None)
+    if bed is None:
+        return state
+    return {**state, JOB_BED_OVERRIDE_KEY: bed}
+
+
+def slice_temperatures(state, filament=None, fetch_filament=None, stored_ok=True, printer_model=None):
+    """Nozzle/bed targets for slicing the job's selected spool (see _resolve_slice_temperatures).
+
+    A state carrying a per-job bed target (with_job_bed_override) answers
+    with that bed for the first layer and every later layer; the nozzle and
+    every other field resolve exactly as without it.
+    """
+    temps, resolution = _resolve_slice_temperatures(state, filament, fetch_filament, stored_ok, printer_model)
+    bed = job_bed_override(state.get(JOB_BED_OVERRIDE_KEY)) if isinstance(state, dict) else None
+    if bed is None:
+        return temps, resolution
+    resolution = dict(resolution or {})
+    layers = dict(resolution.get("layer_temperatures") or {})
+    layers.setdefault("nozzle", temps.get("nozzle"))
+    layers["bed"] = bed
+    sources = dict(resolution.get("sources") or {})
+    sources["bed"] = JOB_BED_OVERRIDE_SOURCE
+    resolution.update(layer_temperatures=layers, sources=sources,
+                      source=next(iter(set(sources.values()))) if len(set(sources.values())) == 1
+                      else "material default / Spoolman filament / vendor profile / job override")
+    temps = {**temps, "bed": bed}
+    if "bed_initial_layer" in temps:  # a stored record can carry its own first-layer bed
+        temps["bed_initial_layer"] = bed
+    return temps, resolution
 
 # One filament profile per slot of a multicolor job. Orca emits an M104 for each tool change (the
 # wipe tower / filament-change sequence sets the new filament's nozzle_temperature), so a single

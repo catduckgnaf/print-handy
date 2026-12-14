@@ -39,6 +39,7 @@ EXPECTED_PRINTER_GET_SUBROUTES = (
     "/api/printers/<id>/spools",
     "/api/printers/<id>/camera/snapshot",
     "/api/printers/<id>/screen/snapshot",
+    "/api/printers/<id>/print/<job>",
 )
 
 # Exact route-table rows under /api/* in routes.ROUTES.
@@ -153,7 +154,7 @@ API_ROUTE_TABLE_AUDIT = (
     },
 )
 
-# All 14 logical /api/* rows in docs/WEBUI-API-AUDIT.md keyed by (Method, Route).
+# All 16 logical /api/* rows in docs/WEBUI-API-AUDIT.md keyed by (Method, Route).
 API_ENDPOINT_AUDIT = (
     {
         "method": "GET",
@@ -267,6 +268,16 @@ API_ENDPOINT_AUDIT = (
     },
     {
         "method": "GET",
+        "route": "/api/printers/<id>/print/<job>",
+        "policy": routes.SESSION,
+        "handler": "_printer_status_route",
+        "auth_tokens": ("Open", "X-WebUI-Token", "login session cookie"),
+        "response_tokens": ("200 application/json", '"state"', '"uncertain"'),
+        "error_tokens": ("404", '"ok": false'),
+        "callers": ("ha-print-handy", "tests/test_webui_api_print.py"),
+    },
+    {
+        "method": "GET",
         "route": "/api/v1/events",
         "policy": routes.SESSION,
         "handler": "_api_v1_events",
@@ -314,6 +325,16 @@ API_ENDPOINT_AUDIT = (
         "response_tokens": ("200 application/json", '"ok": true', '"action": str', '"detail": str'),
         "error_tokens": ("400", "403", "404", "409", "413", "415", "502", "purchase/create"),
         "callers": ("ha-print-handy", "tests/test_webui_spools.py"),
+    },
+    {
+        "method": "POST",
+        "route": "/api/printers/<id>/print",
+        "policy": routes.HEADER,
+        "handler": "_printer_post_route",
+        "auth_tokens": ("X-WebUI-Token", "session cookie never authorizes", "controls_enabled = true"),
+        "response_tokens": ("202 application/json", '"ok": true', '"job": str'),
+        "error_tokens": ("400", "403", "404", "409", "413", "415"),
+        "callers": ("ha-print-handy", "tests/test_webui_api_print.py"),
     },
 )
 
@@ -552,6 +573,8 @@ class WebUIAPIAuditTests(unittest.TestCase):
             ("POST", "/api/upload", routes.HEADER, "_api_upload_post"),
             ("POST", "/api/printers/p1/pause", routes.HEADER, "_printer_post_route"),
             ("POST", "/api/printers/p1/spools/assign", routes.HEADER, "_printer_post_route"),
+            ("POST", "/api/printers/p1/print", routes.HEADER, "_printer_post_route"),
+            ("GET", "/api/printers/p1/print/abc", routes.SESSION, "_printer_status_route"),
         ]
         for method, path, policy, handler in sample_requests:
             with self.subTest(request=(method, path)):

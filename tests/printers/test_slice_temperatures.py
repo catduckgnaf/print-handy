@@ -209,6 +209,18 @@ def test_material_matrix_reaches_orca_for_each_printer_family(slice_inputs, mode
     assert filament["filament_type"] == [material]
 
 
+def test_a_per_job_bed_target_reaches_both_bed_fields_and_leaves_the_nozzle(slice_inputs):
+    # #2130: the Web UI print API's bed_c, put on the job's state by slice_job,
+    # is the first-layer and later-layer bed in the filament JSON Orca receives.
+    state = stale_state("PLA")
+    plain_nozzle, plain_bed, _ = slice_inputs.slice("klipper.generic", copy.deepcopy(state))
+    state[printer_state.JOB_BED_OVERRIDE_KEY] = 40
+    nozzle, bed, filament = slice_inputs.slice("klipper.generic", state)
+    assert plain_bed == 60 and bed == 40
+    assert nozzle == plain_nozzle
+    assert {int(filament[k][0]) for k in filament if k.endswith("plate_temp_initial_layer")} == {40}
+
+
 def test_ifs_slot_swap_resolves_the_slot_spool_temperature(slice_inputs):
     """The incident: active spool PLA #10 at 210, job on IFS slot 2 holding Silk PLA #17."""
     state = copy.deepcopy(json.loads(STATE.read_text()))
