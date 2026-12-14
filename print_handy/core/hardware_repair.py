@@ -397,13 +397,24 @@ def plan(printer_id, supplied=None, *, view=None, adapter=None, replace=False,
     return result
 
 
-def _interrupted_replace_landed(record_path, raw):
-    """True when the record on disk is exactly what an interrupted repair wrote."""
+def _interrupted_meta(record_path):
     try:
-        meta = json.loads(_meta_path(record_path).read_text())
+        value = json.loads(_meta_path(record_path).read_text())
     except (OSError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _interrupted_replace_landed(record_path, raw, state=None):
+    """True when an interrupted repair's facts remain, even if later writes changed the bytes."""
+    meta = _interrupted_meta(record_path)
+    if not meta:
         return False
-    return isinstance(meta, dict) and _sha(raw) == meta.get("applied_sha256")
+    if _sha(raw) == meta.get("applied_sha256"):
+        return True
+    changes = [c for c in meta.get("changes", []) if "to" in c]
+    return bool(changes) and isinstance(state, dict) and all(
+        _get(state, change["fact"]) == change["to"] for change in changes)
 
 
 def _slot_stamp():
@@ -437,19 +448,32 @@ def apply(printer_id, supplied=None, *, view=None, adapter=None, replace=False,
         candidate = result["candidate"]
         state, raw = _read(record_path)
         had_file = raw is not None
-        if had_file and not (result.get("interrupted") and _interrupted_replace_landed(record_path, raw)):
+        prior_meta = _interrupted_meta(record_path) if result.get("interrupted") else None
+        resumed_landed = bool(had_file and result.get("interrupted") and
+                              _interrupted_replace_landed(record_path, raw, state))
+        if had_file and not resumed_landed:
             # Save what is on disk now. After an interrupted run whose replace never landed, the
             # record may hold writes (a slot assignment) made since; the older backup would erase
-            # them on rollback. Keep the old backup only when it is the pre-repair original of a
-            # replace that did land.
+            # them on rollback.
             _write_bytes(backup, raw)
         printer_state.atomic_write_json(journal, {"stamp": _slot_stamp(), "had_record": had_file,
                                                   "backup": backup.name if had_file else None,
                                                   "state": "started"})
+        changes = [c for c in result["changes"] if "to" in c]
+        if resumed_landed and prior_meta:
+            # This is still the original repair transaction. Keep its original changes and backup;
+            # the new candidate may include slot writes made after the first replace.
+            by_fact = {c["fact"]: c for c in prior_meta.get("changes", []) if "to" in c}
+            for change in changes:
+                by_fact.setdefault(change["fact"], change)
+            changes = list(by_fact.values())
+        prior_applied_sha = prior_meta.get("applied_sha256") if resumed_landed and prior_meta else None
         printer_state.atomic_write_json(_meta_path(record_path), {
             "had_record": had_file, "applied_sha256": _sha(_serialized(candidate)),
-            "backup_sha256": _sha(raw) if had_file else None,
-            "changes": [c for c in result["changes"] if "to" in c]})
+            "backup_sha256": (prior_meta.get("backup_sha256") if resumed_landed and prior_meta
+                              else _sha(raw) if had_file else None),
+            "selective_rollback": bool(resumed_landed and _sha(raw) != prior_applied_sha),
+            "changes": changes})
         printer_state.atomic_write_json(record_path, candidate)
         journal.unlink(missing_ok=True)
         result["applied"] = True
@@ -552,8 +576,9 @@ def rollback(printer_id):
             raise RepairError("there is nothing saved to roll back to. Nothing changed")
         had_record = (meta or info or {}).get("had_record", backup.exists())
         current = record_path.read_bytes() if record_path.exists() else None
-        unchanged = (meta is None or current is None or
-                     _sha(current) in (meta.get("applied_sha256"), meta.get("backup_sha256")))
+        unchanged = (not (meta or {}).get("selective_rollback") and
+                     (meta is None or current is None or
+                      _sha(current) in (meta.get("applied_sha256"), meta.get("backup_sha256"))))
         kept = []
         if not unchanged:
             _reverted, kept = _revert_facts(record_path, meta)
