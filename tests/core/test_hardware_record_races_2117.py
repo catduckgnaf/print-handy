@@ -518,8 +518,10 @@ def test_interrupted_migration_only_rollback_preserves_a_later_slot_write(state_
     hr.rollback(U1)
 
     record = _read(path)
-    assert "filament_slots" not in record
-    assert _ids({"filament_slots": record["ifs_slots"]}) == {"1": 11, "2": 12, "4": 14}
+    # The rename is not undone in a selective rollback (the runtime adopts the old key anyway),
+    # so the later slot write survives under the current key and no stale map comes back.
+    assert "ifs_slots" not in record
+    assert _ids(record) == {"1": 11, "2": 12, "4": 14}
     assert record["nozzle"] == {"diameter_mm": 0.4, "type": "brass"}
 
 

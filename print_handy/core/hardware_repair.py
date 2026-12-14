@@ -354,10 +354,7 @@ def plan(printer_id, supplied=None, *, view=None, adapter=None, replace=False,
     migrated = base != before_adoption
     if migrated:
         result["changes"].append({"fact": "filament_slots", "action": "rename legacy slots key",
-                                  "source": "migration",
-                                  "previous_ifs_slots": copy.deepcopy(before_adoption.get("ifs_slots")),
-                                  "previous_ifs_slots_present": "ifs_slots" in before_adoption,
-                                  "previous_filament_slots_present": "filament_slots" in before_adoption})
+                                  "source": "migration"})
     base.setdefault("filament_slots", {})
     provenance = base.setdefault("fact_provenance", {})
     candidate = copy.deepcopy(base)
@@ -423,9 +420,11 @@ def _interrupted_replace_landed(record_path, raw, state=None):
     # only repair whose journal contains no fact-level ``to`` entries).
     migrations = [c for c in changes if c.get("action") == "rename legacy slots key"]
     facts = [c for c in changes if "to" in c and c not in migrations]
+    from .filament_color import adopt_renamed_slots_key
+    # Landed means the record already carries only the current key: adopting it changes nothing.
+    renamed = "filament_slots" in state and adopt_renamed_slots_key(copy.deepcopy(state)) == state
     migration_landed = all(
-        "filament_slots" in state and "ifs_slots" not in state and
-        ("to" not in change or state.get("filament_slots") == change["to"])
+        renamed and ("to" not in change or state.get("filament_slots") == change["to"])
         for change in migrations
     )
     return bool(changes) and migration_landed and all(
@@ -490,9 +489,12 @@ def apply(printer_id, supplied=None, *, view=None, adapter=None, replace=False,
         if resumed_landed and prior_meta:
             # This is still the original repair transaction. Keep its original changes and backup;
             # the new candidate may include slot writes made after the first replace.
-            by_fact = {c["fact"]: c for c in prior_meta.get("changes", []) if "to" in c}
+            # Key by fact and action so the prior slot-key migration entry (no ``to``) is kept
+            # alongside the fact changes; the landed check needs it after later slot writes.
+            by_fact = {(c["fact"], c.get("action")): c for c in prior_meta.get("changes", [])
+                       if "to" in c or c.get("action") == "rename legacy slots key"}
             for change in changes:
-                by_fact.setdefault(change["fact"], change)
+                by_fact.setdefault((change["fact"], change.get("action")), change)
             changes = list(by_fact.values())
         prior_applied_sha = prior_meta.get("applied_sha256") if resumed_landed and prior_meta else None
         printer_state.atomic_write_json(_meta_path(record_path), {
@@ -550,21 +552,12 @@ def _revert_facts(record_path, meta):
     provenance = state.setdefault("fact_provenance", {})
     for change in reversed(meta.get("changes", [])):
         fact = change["fact"]
-        if change.get("action") == "rename legacy slots key":
-            if "ifs_slots" in state or "filament_slots" not in state:
-                kept.append(fact)
-                continue
-            current_slots = state.pop("filament_slots")
-            if change.get("previous_filament_slots_present"):
-                state["filament_slots"] = current_slots
-            if change.get("previous_ifs_slots_present"):
-                state["ifs_slots"] = change.get("previous_ifs_slots")
-            else:
-                state["ifs_slots"] = current_slots
-            reverted.append(fact)
-            continue
         if "to" not in change:
-            continue                             # metadata without a written fact is not reversible
+            # A legacy slot-key rename is not a repaired fact: the runtime adopts the old key on
+            # every read, and putting the old key back here would either drop slot writes made
+            # since or restore a stale slot map. A selective rollback keeps the current slots
+            # under the current key; only a full restore of the saved bytes brings the old key back.
+            continue
         if _get(state, fact) != change["to"]:
             kept.append(fact)                    # changed again since the repair: leave it
             continue
