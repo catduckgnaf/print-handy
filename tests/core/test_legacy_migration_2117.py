@@ -8,7 +8,6 @@ the real roster writer and hardware-record code with sanitized documentation add
 results, not physical observations.
 """
 import json
-from pathlib import Path
 
 import pytest
 import yaml
