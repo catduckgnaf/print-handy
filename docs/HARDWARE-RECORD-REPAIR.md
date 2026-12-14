@@ -45,6 +45,20 @@ python3 -m print_handy.core.printer_state repair --printer PRINTER_ID --rollback
 
 Leave out `--printer` for the default printer. The exit code is 0 when the record is slice ready and 2 when something is still missing or in conflict.
 
+## Calibration requirements per adapter
+
+Calibration never blocks slicing and is never copied between printers. Each adapter declares what it needs known about a printer's calibration as a fact with a source (`print_handy/printers/calibration_requirements.py`). A requirement holds no value: no Z offset, tool offset, mesh or nozzle size. It is checked only against that printer's own hardware record, and when the record cannot evidence it the status is `unknown`. The repair preview prints one `calibration:` line per requirement.
+
+| Adapter | Requirement | Who enforces it | Source |
+| --- | --- | --- | --- |
+| Flashforge AD5X (ZMod, native screen) | Verified Z offset authority: an operator-confirmed native baseline, or a verified screenless offset | Print Handy, against the record, before launch | `printer_state.offset_authority_problems`, [CALIBRATION.md](CALIBRATION.md) |
+| Snapmaker U1 | Unknown. No U1 calibration requirement is sourced in this repository, so none is stated and none is borrowed from the AD5X | Not stated | `printers/snapmaker/facts.py` holds no calibration fact |
+| Flashforge Creator 5 and Pro on Reforge | Every used tool calibrated and the station Z set | The printer's firmware; Print Handy reads `calibrated_tools` and `station_z` at print start | `printers/flashforge_reforge/adapter.py`, [REFORGE.md](REFORGE.md) |
+| Bambu Lab and Elegoo SDCP printers | Printer-owned: Print Handy sends every calibration flag off and neither runs, requires nor records one | The printer | `printers/bambulab/client.py`, `printers/elegoo_sdcp/client.py` |
+| Every other adapter | Undeclared, reported `unknown` | Not stated | none |
+
+Statuses: `ok` (the record evidences it), `unknown` (it does not), `not_tracked` (Print Handy leaves it to the printer). None of them is a slicing refusal. The statements come from the code and documents named above and are not verified on hardware. An adapter's requirement changes only when a source is added for it: nothing is inferred from another model, a default or a similar printer, so a model gains a requirement through its own adapter, with its own source and test.
+
 ## Safety properties
 
 - The candidate record is built and checked in memory first. A refusal writes nothing.
@@ -57,4 +71,4 @@ Leave out `--printer` for the default printer. The exit code is 0 when the recor
 
 ## Evidence
 
-These behaviors are covered by `tests/core/test_hardware_repair_2117.py` and `tests/core/test_printer_readback_2117.py`, which run on temporary files with no network (the Moonraker readback is simulated). Results are simulated, not physical observations. Calibration (Z offset) is reported for native-screen printers but never blocks slicing. Per-tool nozzle sizes are phase 2 ([#2118](https://github.com/catduckgnaf/print-handy/issues/2118)).
+These behaviors are covered by `tests/core/test_hardware_repair_2117.py` and `tests/core/test_printer_readback_2117.py`, which run on temporary files with no network (the Moonraker readback is simulated). Results are simulated, not physical observations. Per-adapter calibration requirements are covered by `tests/core/test_calibration_requirements_2117.py`; they are reported but never block slicing. Per-tool nozzle sizes are phase 2 ([#2118](https://github.com/catduckgnaf/print-handy/issues/2118)).

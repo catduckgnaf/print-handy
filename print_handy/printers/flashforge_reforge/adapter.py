@@ -33,6 +33,7 @@ filament presence cannot be read, so readiness refuses (docs/REFORGE.md).
 """
 import re
 
+from ..calibration_requirements import BASIS_PRINTER, PRINTER, CalibrationRequirement
 from ..flashforge_opencreator import afc, firmware_check
 from ..flashforge_opencreator.adapter import CHAMBER_OBJECT, OpenCreatorAdapter
 from . import facts, start_contract
@@ -72,6 +73,17 @@ BASE_START_LINES = tuple(line for line in DOCUMENTED_START_LINES if not line.sta
 
 class ReforgeAdapter(OpenCreatorAdapter):
     firmware_name = "Reforge"
+    # Reforge's own gate: every used head calibrated and the station Z set. Print Handy reads
+    # `calibrated_tools` and `station_z` from the printer at start; the record holds neither.
+    calibration_requirements = (CalibrationRequirement(
+        key="reforge_tool_offsets",
+        label="tool offsets calibrated at the printer (calibrated_tools, station_z)",
+        enforcement=PRINTER,
+        basis=BASIS_PRINTER,
+        source="print_handy/printers/flashforge_reforge/adapter.py _used_tool_filament_problems; "
+               "docs/REFORGE.md",
+        recovery="calibrate the tools at the printer (Reforge's calibration.md); Print Handy does "
+                 "not run it and reads the result from the printer at print start"),)
     afc_layout = REFORGE_AFC
     lane_data_write_refusal = (
         "not written: Reforge's AFC publishes the lane_data namespace itself "

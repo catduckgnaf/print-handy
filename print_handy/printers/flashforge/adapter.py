@@ -5,6 +5,7 @@ multi-tool adapter models the Creator toolheads as tools, not IFS slots."""
 import re
 
 from ..base import MultiColorUnsupported, PrinterAdapter, basic_status
+from ..calibration_requirements import ZMOD_Z_OFFSET_AUTHORITY
 
 # Heater ceilings from the printer profile (#1147), read through fact() by
 # core.heater_ceiling. Flashforge's published AD5X specification gives a 300 C
@@ -14,6 +15,8 @@ HEATER_FACTS = {"flashforge.ad5x": {"max_hotend_c": 300.0}}
 
 class ZmodAdapter(PrinterAdapter):
     has_native_screen = True
+    # The screen modes' offset authority is what offset_authority_problems holds this adapter to.
+    calibration_requirements = (ZMOD_Z_OFFSET_AUTHORITY,)
     # The IFS slots are bound to spools in the hardware record's slot map:
     # intake, slicing and print-now validate selections against that map.
     slots_bound_by_record = True
@@ -99,6 +102,8 @@ class ZmodSingleExtruderAdapter(ZmodAdapter):
     """
 
     has_native_screen = False
+    # No native screen, so no offset authority: never inherited from the AD5X adapter above.
+    calibration_requirements = ()
 
     @property
     def slot_count(self):

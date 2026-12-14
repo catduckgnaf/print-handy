@@ -345,6 +345,11 @@ class PrinterAdapter(ABC):
 
     # ZMod-style native screen: display_off modes, saved/screen Z offset authority, MD5 gcode, stock /detail.
     has_native_screen: bool = False
+    # What this adapter needs known about a printer's calibration, as CalibrationRequirement facts
+    # with a source (printers/calibration_requirements.py, #2117). Empty means undeclared, which
+    # reads as unknown: no calibration value is ever inherited from another adapter or model, and
+    # readiness reports it without blocking slicing.
+    calibration_requirements: tuple = ()
     # True when this printer's filament slots are bound to spools in the hardware record's
     # slot map (the IFS shape: the spool lifecycle writes the map, and intake, slicing and
     # print-now validate selections against it). A multi_slot printer whose feeder reports

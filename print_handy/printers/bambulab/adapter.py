@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 
 from ..base import MultiColorUnsupported, PrinterAdapter
+from ..calibration_requirements import BASIS_POLICY, NOT_TRACKED, CalibrationRequirement
 from . import ams, guard, hms, profiles
 from .client import BambuLanClient, BambuLanError, signature_required
 
@@ -34,6 +35,15 @@ _BUSY_STATES = {"RUNNING", "PREPARE", "SLICING", "PAUSE"}
 
 class BambuAdapter(PrinterAdapter):
     transport = "bambulab_lan"
+    # The printer owns its calibration: project_file sends every calibration flag false, so Print
+    # Handy neither runs, requires nor records one.
+    calibration_requirements = (CalibrationRequirement(
+        key="bambu_printer_owned_calibration",
+        label="printer-owned calibration (none run, required or recorded by Print Handy)",
+        enforcement=NOT_TRACKED,
+        basis=BASIS_POLICY,
+        source="print_handy/printers/bambulab/client.py project_file_payload",
+        recovery="calibrate from the printer or Bambu Studio; Print Handy holds no calibration value"),)
     facts: dict = {}  # the printer's sourced facts (facts.py), set by each printer's subclass
     # Slicers this printer's guard accepts. Bambu Studio is the Bambu Lab default (owner decision); every line
     # of its output still passes the same guard, which refuses anything that is not plain G/M/T code.

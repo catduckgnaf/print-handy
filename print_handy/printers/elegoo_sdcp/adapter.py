@@ -10,6 +10,7 @@ Moonraker-shaped. See docs/ELEGOO.md.
 import json
 
 from ..base import MultiColorUnsupported, PrinterAdapter
+from ..calibration_requirements import BASIS_POLICY, NOT_TRACKED, CalibrationRequirement
 from . import guard, profiles
 from .client import SdcpClient, SdcpError
 
@@ -27,6 +28,15 @@ _BUSY_CODES = {1, 2, 5, 9, 10}
 
 class ElegooSdcpAdapter(PrinterAdapter):
     transport = "elegoo_sdcp"
+    # The printer owns its calibration: the start command sends Calibration_switch 0, so Print
+    # Handy neither runs, requires nor records one.
+    calibration_requirements = (CalibrationRequirement(
+        key="elegoo_printer_owned_calibration",
+        label="printer-owned calibration (none run, required or recorded by Print Handy)",
+        enforcement=NOT_TRACKED,
+        basis=BASIS_POLICY,
+        source="print_handy/printers/elegoo_sdcp/client.py start_print",
+        recovery="calibrate from the printer; Print Handy holds no calibration value"),)
     facts: dict = {}  # the printer's sourced facts (facts.py), set by the printer's subclass
     verified_slicers = ("orca",)
 

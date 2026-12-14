@@ -34,6 +34,7 @@ import math
 import os
 from pathlib import Path
 
+from ..printers import calibration_requirements
 from . import printer_state
 from .nozzle import NozzleError, normalize_nozzle_type, parse_nozzle_diameter
 
@@ -186,8 +187,10 @@ def readiness(record, *, adapter=None, expected=None):
     """Per-fact readiness of a record: what is known, from where, and what blocks slicing.
 
     ``expected`` maps a fact to the value the live printer or settings report, so a disagreement
-    shows as expected versus observed instead of being silently resolved. Calibration is listed
-    for adapters with a native screen (Z offset authority) and is never copied from another printer.
+    shows as expected versus observed instead of being silently resolved. Every requirement the adapter
+    declares (printers/calibration_requirements.py) is evaluated against this record alone and listed
+    under ``calibration_requirements``; none is ever copied from another printer or a model default,
+    and none blocks slicing.
     """
     provenance = (record.get("fact_provenance") or {}) if isinstance(record, dict) else {}
     facts, blocking = {}, []
@@ -203,17 +206,12 @@ def readiness(record, *, adapter=None, expected=None):
         if expected and key in expected and problem is None and expected[key] != entry["value"]:
             entry.update(status="conflict", expected=expected[key], observed=entry["value"])
         facts[key] = entry
-    calibration = None
-    if getattr(adapter, "has_native_screen", False):
-        verified = record.get("z_offset_verified") is True
-        calibration = {"requirement": "verified Z offset (native screen authority)",
-                       "status": "ok" if verified else "unknown",
-                       "expected": "z_offset_verified true", "observed": record.get("z_offset_verified"),
-                       "recovery": None if verified else
-                       "measure and record it with `printer_state set --z-offset <mm>` after calibrating; "
-                       "another printer's offset is never borrowed"}
+    requirements = [calibration_requirements.evaluate(req, record if isinstance(record, dict) else {})
+                    for req in calibration_requirements.declared(adapter)] if adapter is not None else []
+    # `calibration` stays the first requirement for callers that predate the per-adapter list.
+    calibration = requirements[0] if requirements else None
     return {"facts": facts, "blocking": blocking, "slice_ready": not blocking,
-            "calibration": calibration}
+            "calibration": calibration, "calibration_requirements": requirements}
 
 
 def _normalize_bed(values):
@@ -600,9 +598,14 @@ def format_plan(result):
     for key in result["readiness"]["blocking"]:
         fact = result["readiness"]["facts"][key]
         lines.append(f"  still missing: {key} ({fact['problem']}); supply {fact['recovery']}")
-    calibration = result["readiness"]["calibration"]
-    if calibration and calibration["status"] != "ok":
-        lines.append(f"  calibration: {calibration['requirement']} unknown; {calibration['recovery']}")
+    for calibration in result["readiness"].get("calibration_requirements") or []:
+        if calibration["status"] == "ok":
+            lines.append(f"  calibration: {calibration['requirement']} recorded ({calibration['source']})")
+        elif calibration["status"] == "not_tracked":
+            lines.append(f"  calibration: {calibration['requirement']}; {calibration['source']}")
+        else:
+            lines.append(f"  calibration: {calibration['requirement']} {calibration['status']}; "
+                         f"{calibration['recovery']}")
     lines.append("  slice ready" if result["readiness"]["slice_ready"] else "  not slice ready")
     return "\n".join(lines)
 

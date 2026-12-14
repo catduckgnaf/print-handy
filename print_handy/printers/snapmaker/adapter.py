@@ -6,6 +6,7 @@ when a status sample already carries a number; the U1's object names are not
 confirmed on hardware.
 """
 from ..base import MultiColorUnsupported
+from ..calibration_requirements import UNKNOWN, BASIS_NONE, CalibrationRequirement
 from ..klipper.adapter import KlipperAdapter
 from . import facts, guard
 
@@ -14,6 +15,16 @@ class SnapmakerAdapter(KlipperAdapter):
     # Not a Bondtech INDX host (#1198): the INDX code inherited from KlipperAdapter never runs here.
     supported_accessories = frozenset()
     facts = facts.U1
+    # No U1 calibration requirement is sourced in this repository (facts.py holds none), so it is
+    # declared unknown on purpose: nothing is borrowed from the AD5X's Z offset authority.
+    calibration_requirements = (CalibrationRequirement(
+        key="snapmaker_u1_calibration",
+        label="Snapmaker U1 calibration",
+        enforcement=UNKNOWN,
+        basis=BASIS_NONE,
+        source="print_handy/printers/snapmaker/facts.py records no calibration fact for the U1",
+        recovery="calibrate at the printer and keep its own record; Print Handy has no sourced U1 "
+                 "requirement, so it holds no value and borrows none from another printer"),)
 
     def fact(self, name):
         return self.facts[name].value
