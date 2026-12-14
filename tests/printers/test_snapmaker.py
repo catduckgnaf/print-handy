@@ -258,6 +258,17 @@ def test_u1_template_tool_change_waits_for_the_next_head_and_passes_the_native_c
     assert native_problems(native_file(extra=f"M104 T1 S220\n{rendered}\nG1 X20 Y20 E1\n")) == []
 
 
+def test_u1_template_is_not_single_extruder_multi_material():
+    # Orca defaults single_extruder_multi_material on, and then follows every T<n>, the start's included,
+    # with a bare M104 that nothing waits for. The U1 has four heads, each with its own heater.
+    import json
+    from print_handy import settings
+    path = settings.ROOT / "print_handy" / "templates" / "orca" / "snapmaker_u1" / "machine.json"
+    assert json.loads(path.read_text())["single_extruder_multi_material"] == "0"
+    # What Orca would emit after the start's wait with the option on is refused.
+    assert any("T2 extrudes after an M104" in p for p in native_problems(native_file(tool=2, purge="T2\nM104 S220\n")))
+
+
 @pytest.mark.parametrize("temp,needle", [
     ("999", "over the"), ("250", "profile prints at"), ("hot", "TEMP is not a number"), ("nan", "TEMP is not a number")])
 def test_native_u1_preheat_macro_temperature_is_checked(temp, needle):
