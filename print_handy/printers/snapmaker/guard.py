@@ -18,8 +18,9 @@ FOREIGN_MARKERS = ("START_PRINT", "CHANGE_ZCOLOR", "LOAD_ZOFFSET", "BED_MESH_CAL
 
 def _numbers(text, command):
     """Every S and R target of a command: M109 R and M190 R set a target too (and wait while cooling)."""
-    lines = re.findall(rf"^[ \t]*{command}\b([^;\n]*)", text, re.M)
-    return [float(v) for line in lines for v in re.findall(r"\b[SR](-?\d+(?:\.\d+)?)", line)]
+    # Klipper splits a classic command at each letter, so `M104T2S300` and `m104 s300` count too.
+    lines = re.findall(rf"^[ \t]*{command}(?![0-9.])([^;\n]*)", text, re.M | re.I)
+    return [float(v) for line in lines for v in re.findall(r"(?<![A-Za-z_])[SRsr](-?\d+(?:\.\d+)?)", line)]
 
 
 def gcode_problems(text, adapter, state=None):

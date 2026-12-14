@@ -40,10 +40,23 @@ def _commands(text):
     for number, raw in enumerate(text.splitlines(), 1):
         if _BLOCK_END.match(raw):
             break
-        line = raw.split(";", 1)[0].strip()
+        line = _spaced(raw.split(";", 1)[0].strip())
         if line:
             out.append((number, line))
     return out
+
+
+def _spaced(line):
+    """A classic G/M/T command in Klipper's own spelling: upper case, one space between words.
+
+    Klipper splits a classic command at each letter, so `G1X10Y10E1` and `m104 t2 s220` run like
+    `G1 X10 Y10 E1` and `M104 T2 S220`; every check here reads the spaced form. Extended commands
+    such as `SM_PRINT_AUTO_FEED EXTRUDER=1` are left as written.
+    """
+    if not re.match(r"[GMTgmt][-+]?\d", line) or re.match(r"[Mm]11[78]\b", line):  # M117/M118 carry text
+        return line
+    words = re.findall(r"[A-Za-z][^A-Za-z\s]*", line)
+    return " ".join(word[0].upper() + word[1:] for word in words)
 
 
 def _args(line):

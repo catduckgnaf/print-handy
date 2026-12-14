@@ -239,6 +239,19 @@ def test_native_u1_head_cooled_after_its_wait_is_refused():
     assert any("T2 extrudes before it is heated to its first-layer 220 C" in p for p in native_problems(text))
 
 
+@pytest.mark.parametrize("move", ["G1X20Y20E1", "g1 x20 y20 e1", "G1X20Y20E.5"])
+def test_native_u1_compact_or_lower_case_extrusion_is_still_judged(move):
+    # Klipper splits a classic command at each letter, so a compact move extrudes like a spaced one.
+    text = native_file(extra=f"M104 T1 S140\nT1\n{move}\n")
+    assert any("T1 extrudes before it is heated to its first-layer 220 C" in p for p in native_problems(text))
+
+
+@pytest.mark.parametrize("heater", ["M104T2S300", "m104 t2 s300", "M109T2S300"])
+def test_u1_compact_or_lower_case_heater_over_the_limit_is_refused(heater):
+    problems = native_problems(native_file(extra=f"{heater}\n"))
+    assert any("300" in p for p in problems), problems
+
+
 def test_native_u1_head_selected_but_never_extruding_still_needs_its_temperature():
     text = native_file(extra="M104 T1 S140\nT1\nG1 X20 Y20\n")
     assert any("T1 is never heated to its first-layer 220 C" in p for p in native_problems(text))
