@@ -85,7 +85,14 @@ ZMOD_Z_OFFSET_AUTHORITY = CalibrationRequirement(
 
 
 def _finite_number(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        # A record can hold an arbitrarily large JSON integer that no float can represent; it is
+        # not a usable offset, so it is not evidence.
+        return False
 
 
 def _zmod_z_offset_evidence(record):

@@ -140,6 +140,25 @@ def test_the_zmod_authority_is_met_only_by_an_operator_confirmed_authority_in_th
     assert cr.evaluate(requirement, {"calibration_authority": "native"})["status"] == cr.UNKNOWN_STATUS
 
 
+def test_an_integer_too_large_for_a_float_is_unknown_not_a_crash():
+    # math.isfinite raises OverflowError for an integer no float can hold; a malformed record
+    # must report unknown instead of breaking readiness.
+    huge = 10 ** 400
+    native = {"calibration_authority": {"mode": "native", "operator_confirmed": True},
+              "calibration_baseline": {"native_zProbeOffset": huge}}
+    screenless = {"calibration_authority": {"mode": "screenless", "operator_confirmed": True},
+                  "z_offset_mm": huge, "z_offset_verified": True}
+    assert cr.evaluate(cr.ZMOD_Z_OFFSET_AUTHORITY, native)["status"] == cr.UNKNOWN_STATUS
+    assert cr.evaluate(cr.ZMOD_Z_OFFSET_AUTHORITY, screenless)["status"] == cr.UNKNOWN_STATUS
+
+
+def test_readiness_survives_a_record_holding_an_integer_too_large_for_a_float(roster):
+    record = dict(FULL, filament_slots=SLOTS, z_offset_mm=10 ** 400, z_offset_verified=True,
+                  calibration_authority={"mode": "screenless", "operator_confirmed": True})
+    report = hr.readiness(record, adapter=_adapter(AD5X))
+    assert report["calibration"]["status"] == cr.UNKNOWN_STATUS and report["slice_ready"]
+
+
 # ---- through the production entry points: readiness() and the `repair` CLI ----------------------
 
 def test_readiness_reports_each_adapters_own_requirement_and_never_blocks_slicing(roster):
