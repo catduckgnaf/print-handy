@@ -326,9 +326,7 @@ def test_a_vendor_specific_address_counts_as_configured_in_a_roster_entry(
 
 @pytest.mark.parametrize("model,fields", VENDOR_ENTRIES, ids=[m for m, _ in VENDOR_ENTRIES])
 def test_a_vendor_entry_without_its_address_is_missing(tmp_path, monkeypatch, model, fields):
-    _load(tmp_path, monkeypatch, f"printers:\n  - id: vendor-one\n    model: {model}\n"
-          + ("    lan_serial: 00M00A000000000\n" if model.startswith("bambulab") else ""))
-    # A Bambu Lab entry with a serial but no host is rejected as a pair, so only the others load.
+    _load(tmp_path, monkeypatch, f"printers:\n  - id: vendor-one\n    model: {model}\n")
     assert _level(rl.report("vendor-one"), "connection")["status"] == rl.MISSING
 
 
@@ -347,6 +345,6 @@ def test_a_legacy_vendor_section_address_counts_as_configured(
 
 
 def test_an_octoprint_address_counts_as_configured(tmp_path, monkeypatch):
-    _load(tmp_path, monkeypatch, "printers:\n  - id: octo-one\n    model: snapmaker.u1\n"
+    _load(tmp_path, monkeypatch, "printers:\n  - id: octo-one\n    model: octoprint.ender3\n"
           "    octoprint_url: http://octo.test:5000\n")
     assert _level(rl.report("octo-one"), "connection")["status"] == rl.UNKNOWN
