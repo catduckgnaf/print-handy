@@ -354,7 +354,10 @@ def plan(printer_id, supplied=None, *, view=None, adapter=None, replace=False,
     migrated = base != before_adoption
     if migrated:
         result["changes"].append({"fact": "filament_slots", "action": "rename legacy slots key",
-                                  "source": "migration"})
+                                  "source": "migration",
+                                  "previous_ifs_slots": copy.deepcopy(before_adoption.get("ifs_slots")),
+                                  "previous_ifs_slots_present": "ifs_slots" in before_adoption,
+                                  "previous_filament_slots_present": "filament_slots" in before_adoption})
     base.setdefault("filament_slots", {})
     provenance = base.setdefault("fact_provenance", {})
     candidate = copy.deepcopy(base)
@@ -421,7 +424,7 @@ def _interrupted_replace_landed(record_path, raw, state=None):
     migrations = [c for c in changes if c.get("action") == "rename legacy slots key"]
     facts = [c for c in changes if "to" in c and c not in migrations]
     migration_landed = all(
-        "filament_slots" in state and
+        "filament_slots" in state and "ifs_slots" not in state and
         ("to" not in change or state.get("filament_slots") == change["to"])
         for change in migrations
     )
@@ -451,7 +454,16 @@ def apply(printer_id, supplied=None, *, view=None, adapter=None, replace=False,
         if blocking:
             raise RepairError("; ".join(blocking) + ". Nothing changed")
         if result.get("interrupted") and not result["changes"]:
-            # The interrupted run's replace already landed: finish by dropping the journal.
+            # Complete the prior transaction only after recognizing that its replace landed.
+            # A later slot write changes the record hash, so keep selective rollback enabled.
+            state, raw = _read(record_path)
+            prior_meta = _interrupted_meta(record_path)
+            if (raw is not None and prior_meta and
+                    _interrupted_replace_landed(record_path, raw, state)):
+                prior_meta["selective_rollback"] = bool(
+                    prior_meta.get("selective_rollback") or
+                    _sha(raw) != prior_meta.get("applied_sha256"))
+                printer_state.atomic_write_json(_meta_path(record_path), prior_meta)
             journal.unlink(missing_ok=True)
             result["completed_interrupted_repair"] = True
             return result
@@ -536,7 +548,18 @@ def _revert_facts(record_path, meta):
     for change in reversed(meta.get("changes", [])):
         fact = change["fact"]
         if change.get("action") == "rename legacy slots key":
-            continue                             # the loader owns this key migration
+            if "ifs_slots" in state or "filament_slots" not in state:
+                kept.append(fact)
+                continue
+            current_slots = state.pop("filament_slots")
+            if change.get("previous_filament_slots_present"):
+                state["filament_slots"] = current_slots
+            if change.get("previous_ifs_slots_present"):
+                state["ifs_slots"] = change.get("previous_ifs_slots")
+            else:
+                state["ifs_slots"] = current_slots
+            reverted.append(fact)
+            continue
         if "to" not in change:
             continue                             # metadata without a written fact is not reversible
         if _get(state, fact) != change["to"]:
