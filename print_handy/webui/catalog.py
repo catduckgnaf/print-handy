@@ -1319,7 +1319,7 @@ def _roster_models(data):
 # Vendors whose sliced files call [printer] start_macro / end_macro: the
 # stock Klipper adapter and the vendors built on it. Every other vendor
 # writes its own start and end G-code and never reads the two macro names.
-START_MACRO_VENDORS = frozenset({"klipper", "snapmaker", "sovol"})
+START_MACRO_VENDORS = frozenset({"klipper", "sovol"})
 # Vendors whose slices can route through a user-installed Flash Studio
 # (core/orca_adapter._flash_studio_command refuses every other vendor).
 FLASH_STUDIO_VENDORS = frozenset({"flashforge", "flashforge_stock"})
