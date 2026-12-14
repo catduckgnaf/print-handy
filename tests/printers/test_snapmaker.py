@@ -319,3 +319,10 @@ def test_native_u1_real_file_ending_after_print_end_passes():
 def test_native_u1_sm_macro_tool_index_outside_the_four_heads_is_refused(macro):
     text = native_file().replace("SM_PRINT_CHECK_SWITCH_EXTRUDER\n", f"SM_PRINT_CHECK_SWITCH_EXTRUDER\n{macro}\n", 1)
     assert any("the file uses T" in p for p in native_problems(text))
+
+
+@pytest.mark.parametrize("line", ["SET_HEATER_TEMPERATURE HEATER=extruder TARGET=350",
+                                  "TEMPERATURE_WAIT SENSOR=extruder MINIMUM=200"])
+def test_native_u1_klipper_heater_commands_are_refused(line):
+    text = native_file().replace("T2\n", f"T2\n{line}\n", 1)
+    assert any("outside the checked" in p for p in native_problems(text))

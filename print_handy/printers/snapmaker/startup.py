@@ -114,6 +114,13 @@ def native_problems(text, adapter, state=None):
     if bad:
         problems.append(f"{name} has toolheads T0-T{count - 1}; the file uses " + ", ".join(f"T{t}" for t in bad))
 
+    # Klipper's own heater commands are never written by Snapmaker's Orca and are not range-checked here.
+    for _, line in cmds:
+        if re.match(r"(?:SET_HEATER_TEMPERATURE|TEMPERATURE_WAIT)\b", line):
+            problems.append(f"{line.split()[0]} sets a heater outside the checked M104/M109/M140/M190 commands; "
+                            f"a {name} native file must use those")
+            break
+
     # Nozzle targets per tool: a bare T/M104 S/M109 S applies to the selected head.
     normal = _tool_values(text, "nozzle_temperature", count)
     initial = _tool_values(text, "nozzle_temperature_initial_layer", count)
