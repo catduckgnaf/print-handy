@@ -9,6 +9,7 @@ Print Handy has three guided Discord flows, available to allowed users in the pr
 | `/print-handy setup` | Start or resume guided setup, one small question at a time |
 | `/print-handy add-printer` | Add another printer to this install by walkthrough, proven live |
 | `/print-handy debugging` | Run read-only diagnostics and report redacted, actionable findings |
+| `/print-handy readiness [printer id]` | Show each printer's readiness levels and the repair command for every missing fact (read-only; see [hardware record repair](HARDWARE-RECORD-REPAIR.md)) |
 | `/print-handy status` | Show the saved setup checklist |
 | `/print-handy cancel` | Pause setup; the saved checklist is kept |
 | `/print-handy help` | List these commands |

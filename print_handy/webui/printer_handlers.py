@@ -14,6 +14,7 @@ import logging
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from .. import settings
+from ..core import readiness_levels
 from . import body as body_module
 from . import controls as controls_module
 from . import printers_page as printers_page_module
@@ -225,13 +226,20 @@ def printers_page(handler, notice=None, error=None, code=200):
                 "last_job": ((body or {}).get("last_job") or {}).get("title") or "",
             }
 
+    readiness_by_id = {}
+    for entry in roster:
+        try:
+            readiness_by_id[entry["id"]] = readiness_levels.report(entry["id"], data=handler._walkthrough_data())
+        except Exception as exc:  # a readiness failure must never break the Printers page
+            log.warning("readiness read failed for %s: %s", entry.get("id"), exc)
+
     handler._send(code, printers_page_module.render(
         roster, form_token=handler._form_token(),
         notice=notice or done or None, error=error, theme=handler._theme(),
         screen_for=read_screen,
         screen_touch=controls_module.controls_enabled(data),
         show_restore=_activation_pending(handler),
-        live_by_id=live_by_id),
+        live_by_id=live_by_id, readiness_by_id=readiness_by_id),
         "text/html; charset=utf-8")
 
 def printers_post(handler, form):

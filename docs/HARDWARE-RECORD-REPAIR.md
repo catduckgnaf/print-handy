@@ -37,6 +37,19 @@ python3 -m print_handy.core.printer_state repair --printer PRINTER_ID --from-pri
 
 When slicing stops because the record has no nozzle diameter, Discord and the Web UI offer the same readback as one button, **Yes, read it from the printer: slice**. It records the diameter through this repair (backup, provenance `printer`, slots kept) and slices again. A recorded diameter that disagrees with the printer is not overwritten; the reply names the `--replace` command.
 
+## See what is missing
+
+Readiness shows six levels apart, so a slots-only record is never mistaken for a printer that can slice: registered, connection, hardware record, slice ready, live start ready, confirmed execution. Slice ready lists the four mandatory facts (nozzle diameter, nozzle type, bed size, print height), where each came from, and for each one that is missing the exact repair command that supplies it. Live start ready and confirmed execution are shown as not checked: this view never contacts a printer and never claims a print. Connection says only whether an address is configured. Nothing here writes.
+
+| Where | How |
+| --- | --- |
+| Terminal | `python3 -m print_handy.core.printer_state readiness [--printer PRINTER_ID]` (exit 0 when every printer shown can slice, 2 otherwise) |
+| Discord and other chat | `/print-handy readiness [printer id]` |
+| Web UI | The Printers page: a Readiness block on each printer card, open while the printer cannot slice |
+| Setup | The setup wizard, chat setup and chat add-printer end by naming this check and the nozzle repair |
+
+All four print the same commands. Each is a preview; add `--apply` to write it.
+
 Undo the last repair:
 
 ```
@@ -71,4 +84,4 @@ Statuses: `ok` (the record evidences it), `unknown` (it does not), `not_tracked`
 
 ## Evidence
 
-These behaviors are covered by `tests/core/test_hardware_repair_2117.py` and `tests/core/test_printer_readback_2117.py`, and the legacy single-printer migration paths (adding a printer to an install that still uses the single-printer settings, clean AD5X and U1 installs, adding a U1 to an existing AD5X, fresh versus repaired records across adapters) by `tests/core/test_legacy_migration_2117.py`. They run on temporary files with no network (the Moonraker readback is simulated). Results are simulated, not physical observations. Per-adapter calibration requirements are covered by `tests/core/test_calibration_requirements_2117.py`; they are reported but never block slicing. Per-tool nozzle sizes are phase 2 ([#2118](https://github.com/catduckgnaf/print-handy/issues/2118)).
+These behaviors are covered by `tests/core/test_hardware_repair_2117.py`, `tests/core/test_printer_readback_2117.py`, `tests/core/test_calibration_requirements_2117.py` and `tests/core/test_readiness_levels_2117.py`, and the legacy single-printer migration paths (adding a printer to an install that still uses the single-printer settings, clean AD5X and U1 installs, adding a U1 to an existing AD5X, fresh versus repaired records across adapters) by `tests/core/test_legacy_migration_2117.py`. They run on temporary files with no network (the Moonraker readback is simulated). Results are simulated, not physical observations. Per-adapter calibration requirements and calibration (Z offset) for native-screen printers are reported but never block slicing. Per-tool nozzle sizes are phase 2 ([#2118](https://github.com/catduckgnaf/print-handy/issues/2118)).

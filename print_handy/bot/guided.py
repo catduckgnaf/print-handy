@@ -62,6 +62,7 @@ HELP = """**Print Handy setup and debugging** — neither flow prints, moves, or
 - `/print-handy setup`: guided setup in small steps. Your checklist is saved, so you can stop and resume later. At the review step, reply `add` to set up more printers — each gets its own channel and state folder.
 - `/print-handy add-printer`: guided onboarding of another printer onto this install — name, connection, a live test of the printer, then your approval. Secrets are never collected in chat. `/print-handy add-printer restart` discards a saved onboarding checklist and starts over.
 - `/print-handy debugging`: read-only checks (configuration, bot login, permissions, connectivity, executables, state and logs). Secrets and private paths are redacted.
+- `/print-handy readiness [printer id]`: read-only. For each printer, whether it is registered, connected, has a complete hardware record and can slice, with the exact repair command for every missing fact. Nothing is written.
 - `/print-handy bundle`: write a redacted diagnostics bundle (versions, configuration summary, doctor output, recent log tail) into the state folder, ready to attach to a bug report. Nothing is uploaded.
 - `/print-handy debug on [minutes]` / `off` / `status`: debug log mode: a temporary DEBUG capture (30 minutes by default, then it turns itself off). Turning it off delivers the sanitized log export for the session here in chat, with its sanitization report. Logging only; printing is unaffected.
 - `/print-handy status`: show the saved setup checklist.
@@ -1330,7 +1331,7 @@ def _apply_onboarding(answers, *, verified_channel=None):
     was written' stays true, and the retry does not die on the duplicate
     id its own first attempt left behind."""
     from .. import roster_write, second_printer
-    from ..core import printer_state
+    from ..core import printer_state, readiness_levels
 
     routing = answers.get("routing") or {}
     choice = routing.get("choice") or "shared"
@@ -1371,7 +1372,8 @@ def _apply_onboarding(answers, *, verified_channel=None):
             "not the printer firmware. Until both listeners are connected the new printer "
             "is not ready. If activation fails, restore the backup"
             + (f" {result['user_backup'].name} as well as " if result.get("user_backup") else " ")
-            + f"{result['backup'].name}. Nothing was restarted for you.")
+            + f"{result['backup'].name}. Nothing was restarted for you.\n\n"
+            + readiness_levels.after_add_text(entry["id"], data=settings.load()))
 
 
 def _onboard_secret_line(answers):
@@ -2133,9 +2135,12 @@ def _apply_answers(answers, config_path):
             f"({len(answers['printers']) + 1} printers; any values already there were kept). "
             if roster else
             "Settings written to config/local.yaml (any values already there were kept). ")
+    from ..core import readiness_levels
+    ids = ([answers.get("printer_id")] + [p.get("id") for p in answers.get("printers") or []]
+           if roster else [])
     return (lead + "The bot token was not written anywhere by this flow. Nothing was installed, "
             "restarted, or exposed on the network. Next: `python3 -m print_handy.bot check`, "
-            "then `/print-handy debugging`.")
+            "then `/print-handy debugging`.\n\n" + readiness_levels.setup_next_steps(ids))
 
 
 def _start_onboarding(key, store, now, config_loader, restarted=False):
@@ -2255,7 +2260,8 @@ def _handle_text(key, text, *, store, now=None, token_env="DISCORD_BOT_TOKEN",
     if low.startswith("/print-handy"):
         rest = low[len("/print-handy"):].strip()
         if setup_only and rest not in ("", "help", "setup", "setup restart", "status", "cancel"):
-            return SETUP_ONLY_REFUSAL
+            if not (rest == "readiness" or rest.startswith("readiness ")):
+                return SETUP_ONLY_REFUSAL
         if setup_only and rest in ("setup", "setup restart"):
             owner = active_setup_owner(store, now, exclude_key=key)
             if owner is not None:
@@ -2268,6 +2274,14 @@ def _handle_text(key, text, *, store, now=None, token_env="DISCORD_BOT_TOKEN",
             if report is None:
                 return "Debugging is not available in this runtime."
             return report()
+        if rest == "readiness" or rest.startswith("readiness "):
+            # Read-only: the per-printer readiness levels and the command for each missing fact (#2117).
+            from ..core import readiness_levels
+            try:
+                return readiness_levels.reply(rest[len("readiness"):].strip(), data=access_data)
+            except Exception as exc:
+                return (f"Readiness could not be read ({type(exc).__name__}). Nothing was changed. "
+                        "Run `python3 -m print_handy.core.printer_state readiness` on the host.")
         if rest == "debug" or rest.startswith("debug "):
             if debug is None:
                 return ("Debug mode is not available in this runtime. On the host, run "

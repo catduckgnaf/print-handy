@@ -1005,6 +1005,8 @@ def apply(plan, w, *, repo=REPO, python=None, dry_run=False, runner=subprocess.r
         except Exception as exc:
             w.say(f"Could not record that setup finished ({exc}); the Web UI may offer setup again.")
     w.say(f"\nCheck it: {python} -m print_handy.bot check")
+    from .core import readiness_levels
+    w.say("\n" + readiness_levels.setup_next_steps([row["id"] for row in plan.get("printers") or []]))
     return True
 
 
