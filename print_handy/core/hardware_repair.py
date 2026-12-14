@@ -483,7 +483,10 @@ def apply(printer_id, supplied=None, *, view=None, adapter=None, replace=False,
         printer_state.atomic_write_json(journal, {"stamp": _slot_stamp(), "had_record": had_file,
                                                   "backup": backup.name if had_file else None,
                                                   "state": "started"})
-        changes = [c for c in result["changes"] if "to" in c]
+        # Keep transaction-level slot-key migration metadata even when it has no
+        # fact-level ``to`` value; rollback needs it to restore the legacy key.
+        changes = [c for c in result["changes"]
+                   if "to" in c or c.get("action") == "rename legacy slots key"]
         if resumed_landed and prior_meta:
             # This is still the original repair transaction. Keep its original changes and backup;
             # the new candidate may include slot writes made after the first replace.
