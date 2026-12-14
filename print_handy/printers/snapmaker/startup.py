@@ -72,7 +72,9 @@ def _param(line, letter):
 
 
 def is_native(text):
-    return any(re.fullmatch(r"PRINT_START", line) or line.startswith("SM_PRINT_")
+    # Classify parameterized calls as native too: PRINT_START ignores every parameter on the live U1.
+    # native_problems then refuses those arguments instead of letting them escape this verifier.
+    return any(re.match(r"PRINT_START\b", line) or line.startswith("SM_PRINT_")
                for _, line in _commands(text))
 
 
@@ -242,7 +244,9 @@ def native_problems(text, adapter, state=None):
             problems.append(f"purge line {line!r} heats to {shown}, not the first-layer temperature"
                             + (f" {want:g} C" if want is not None else ""))
 
-    # Material per used head, against the live print_task_config when the caller supplies it.
+    # Only T<n> selects a head for this job. Native Orca starts invoke EXTRUDER=0..3 helper macros on every
+    # print; live U1 firmware gates them on print_task_config.extruders_used, so macro arguments alone do not
+    # establish that a head is used and must not force material/sensor checks on idle heads.
     used = sorted({int(line[1:]) for _, line in cmds if re.fullmatch(r"T\d+", line)} & set(range(count)))
     materials = live.get("tool_materials") or {}
     embedded = job_checks.embedded_materials(text)

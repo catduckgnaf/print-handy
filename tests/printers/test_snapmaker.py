@@ -41,7 +41,7 @@ def test_tool_mapping_keeps_each_tool_on_its_own_head():
 
 def test_guard_refuses_foreign_start_and_over_limit_heat():
     adapter = adapter_for("snapmaker.u1")
-    assert adapter.gcode_problems("PRINT_START BED=60 HOTEND=210\n") == []
+    assert any("takes no arguments" in p for p in adapter.gcode_problems("PRINT_START BED=60 HOTEND=210\n"))
     foreign = adapter.gcode_problems("START_PRINT BED_TEMP=60\n")
     assert foreign and "START_PRINT" in foreign[0]
     hot = adapter.gcode_problems("M104 S310\nM140 S110\n")
@@ -365,7 +365,7 @@ def test_foreign_start_print_is_still_refused_even_next_to_a_native_start():
 def test_non_native_u1_file_keeps_the_old_guard_unchanged():
     # No bare PRINT_START and no SM_PRINT_* line: BED_MESH_CALIBRATE stays foreign and no native check runs.
     assert any("BED_MESH_CALIBRATE" in p for p in native_problems("BED_MESH_CALIBRATE\nG1 X1\n"))
-    assert native_problems("PRINT_START BED=60 HOTEND=210\nG1 X1\n") == []
+    assert any("takes no arguments" in p for p in native_problems("PRINT_START BED=60 HOTEND=210\nG1 X1\n"))
 
 
 # --- Real U1 output (Related #2118). Trimmed from files on the live U1 2026-12-13: every command kept up to
@@ -382,6 +382,14 @@ def test_real_snapmaker_orca_output_passes_the_native_u1_checks(name):
     from print_handy.printers.snapmaker import startup
     assert startup.is_native(text)
     assert native_problems(text) == []
+
+
+def test_native_orca_helper_arguments_do_not_mark_idle_heads_as_used():
+    # The real T1 Benchy invokes helper macros for all four heads; the live task flags only T1.
+    with open(os.path.join(U1_NATIVE_FIXTURES, "benchy_t1_orca251.gcode"), encoding="utf-8") as handle:
+        text = handle.read()
+    state = {"snapmaker_live": {"extruders_used": [False, True, False, False], "tool_materials": {1: "PLA"}}}
+    assert native_problems(text, state) == []
 
 
 def _with_config(text, normal, initial):
