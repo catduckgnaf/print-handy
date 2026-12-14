@@ -15,6 +15,22 @@ class SnapmakerAdapter(KlipperAdapter):
     supported_accessories = frozenset()
     facts = facts.U1
 
+    def machine_start_gcode(self, template_start, mesh="auto"):
+        """Emit only commands that the native U1 verifier can prove are effective.
+
+        The firmware ignores arguments on PRINT_START, so heating is explicit and awaited after
+        the bare native macro, with the slicer's initial tool selected first.
+        """
+        bed = "[bed_temperature_initial_layer_single]"
+        nozzle = "[nozzle_temperature_initial_layer]"
+        return (f"PRINT_START\nM140 S{bed}\nM190 S{bed}\nT[initial_extruder]\n"
+                f"M104 S{nozzle}\nM109 S{nozzle}\nG90\nM83\nG92 E0")
+
+    def start_plan(self, bed_temp, nozzle_temp, *, mesh="auto", tool=0):
+        """Return the U1-native equivalent of the generic Klipper start plan."""
+        return ["PRINT_START", f"M140 S{bed_temp:g}", f"M190 S{bed_temp:g}", f"T{int(tool)}",
+                f"M104 S{nozzle_temp:g}", f"M109 S{nozzle_temp:g}", "G90", "M83", "G92 E0"]
+
     def fact(self, name):
         return self.facts[name].value
 

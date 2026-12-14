@@ -248,6 +248,20 @@ def native_problems(text, adapter, state=None):
     # print; live U1 firmware gates them on print_task_config.extruders_used, so macro arguments alone do not
     # establish that a head is used and must not force material/sensor checks on idle heads.
     used = sorted({int(line[1:]) for _, line in cmds if re.fullmatch(r"T\d+", line)} & set(range(count)))
+    selected_heads = set(used)
+    helper_heads = set()
+    for _, line in cmds:
+        if line.startswith("SM_"):
+            for key, value in _args(line).items():
+                if key in ("EXTRUDER", "INDEX") and value.isdigit() and int(value) < count:
+                    helper_heads.add(int(value))
+    flagged = live.get("extruders_used")
+    if isinstance(flagged, (list, tuple)):
+        used = sorted(selected_heads | {tool for tool in helper_heads
+                                        if tool < len(flagged) and flagged[tool] is True})
+    elif helper_heads - selected_heads:
+        unverified.append("SM_* helper arguments mention additional heads, but without live "
+                          "extruders_used flags their use cannot be determined")
     materials = live.get("tool_materials") or {}
     embedded = job_checks.embedded_materials(text)
     if materials and not embedded and used:

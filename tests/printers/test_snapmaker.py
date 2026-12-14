@@ -27,6 +27,17 @@ def test_u1_is_a_four_tool_changer():
         assert fact.source == "SNAPMAKER"
 
 
+def test_u1_generated_start_uses_the_native_macro_and_waits_for_real_targets():
+    adapter = adapter_for("snapmaker.u1")
+    lines = adapter.machine_start_gcode("ignored").splitlines()
+    assert lines[0] == "PRINT_START"
+    assert "T[initial_extruder]" in lines
+    assert "M190 S[bed_temperature_initial_layer_single]" in lines
+    assert "M109 S[nozzle_temperature_initial_layer]" in lines
+    assert adapter.start_plan(60, 210, tool=2) == [
+        "PRINT_START", "M140 S60", "M190 S60", "T2", "M104 S210", "M109 S210", "G90", "M83", "G92 E0"]
+
+
 def test_tool_mapping_keeps_each_tool_on_its_own_head():
     adapter = adapter_for("snapmaker.u1")
     assert adapter.multi_tool is True
@@ -390,6 +401,14 @@ def test_native_orca_helper_arguments_do_not_mark_idle_heads_as_used():
         text = handle.read()
     state = {"snapmaker_live": {"extruders_used": [False, True, False, False], "tool_materials": {1: "PLA"}}}
     assert native_problems(text, state) == []
+
+
+def test_native_macro_only_head_is_material_checked_when_live_task_marks_it_used():
+    text = native_file(tool=2).replace("SM_PRINT_AUTO_FEED EXTRUDER=2", "SM_PRINT_AUTO_FEED EXTRUDER=1")
+    state = {"snapmaker_live": {"extruders_used": [False, True, True, False],
+                                 "tool_materials": {1: "PETG", 2: "PLA"}}}
+    problems = native_problems(text, state)
+    assert any(p.startswith("T1 is sliced for") for p in problems), problems
 
 
 def _with_config(text, normal, initial):
