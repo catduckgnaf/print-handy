@@ -232,5 +232,5 @@ for _key, _packagings in _ORCA_254_IDENTITIES.items():
         cast(tuple[dict, ...], _current.value) + tuple(
             {"label": f"OrcaSlicer 2.5.4 (Prusa vendor profiles 02.04.00.24{suffix})",
              "vendor_version": "02.04.00.24", "sha256": hashes}
-            for suffix, hashes in zip(("", ", packed cache"), _packagings)),
+            for suffix, hashes in zip(("", ", packed cache"), _packagings, strict=True)),
         _current.source, _current.verified)
