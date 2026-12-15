@@ -252,7 +252,20 @@ def test_a_failed_print_on_its_own_printer_gets_one_new_try_only_after_its_start
     assert code is None
     print_records.update_multipart_plan({"multipart_plan_id": PLAN_ID, "part_id": "plate1", "success": False,
                                          "started_at": "2026-12-12T21:00:00Z"})
+    assert _assigned()["plate1"]["state"] == "print_failed"
+    # Regression: the next-plate path offered the failed plate and started its old G-code without
+    # --prepare or a new approval. It is neither offered, named nor picked bare until --prepare passes.
+    plan, archive = _plan(), world.tmp / "archive"
+    assert "plate1" not in [p["id"] for p in print_records.remaining_plate_choices(plan)]
+    with pytest.raises(print_next.NextPlateError, match="print on AD5X A failed.*--prepare again"):
+        print_next.resolve_next(plan, archive=archive, part_id="plate1")
+    try:
+        bare = print_next.resolve_next(plan, archive=archive)
+    except print_next.NextPlateError:
+        bare = None
+    assert bare is None or bare["part_id"] != "plate1"
     _run(monkeypatch, capsys, "--prepare")
+    assert "plate1" in [p["id"] for p in print_records.remaining_plate_choices(_plan())]
     assert _sha("plate1") == sha and _assigned()["plate1"]["state"] == "prepared"
     # Its own start claim is not mistaken for a next-plate button; print-next's one-try claim answers.
     code, out = _start(monkeypatch, capsys, "plate1", sha)
