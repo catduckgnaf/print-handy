@@ -20,6 +20,7 @@ profile does not carry, and the checked filament names genuinely differ per mode
 ceilings are the manufacturer's headline figures, recorded unverified like the Elegoo
 pack's; they feed only the post-slice foreign-file guard."""
 from dataclasses import dataclass
+from typing import cast
 
 ORCA = "OrcaSlicer bundled Creality profile (pinned install)"
 CREALITY = "Creality published specification (unverified)"
@@ -38,12 +39,8 @@ def _identities(*packagings):
     content from an installed OrcaSlicer's packed preset cache, then OrcaSlicer
     2.5.0-beta and OrcaSlicer 2.5.0-rc, each in the same two packagings, then OrcaSlicer
     2.5.1 in the same two packagings (its checked profiles flatten to the 2.5.0-rc hashes;
-    only the vendor version moved). The packed form hashes
-    differently from the tree (payloads are re-serialised into the cache container and
-    every profile carries an extra preset-identity field), so the packaging is part of
-    the identity — the Prusa pack's precedent. Generating templates takes a 2.5 installation
-    (2.5.0-alpha, 2.5.0-beta, 2.5.0-rc or 2.5.1; the rename note in the module docstring); a folder generated from
-    2.4.2 keeps verifying against its stored copies. OrcaSlicer 2.5.3 is checked in the same two packagings (vendor profiles 02.03.02.90)."""
+    only the vendor version moved). OrcaSlicer 2.5.3 and 2.5.4 are checked in both the JSON
+    tree and packed cache (vendor profiles 02.03.02.90 and 02.03.02.92 respectively)."""
     labels = (
         "OrcaSlicer 2.4.2 (Creality vendor profiles 02.03.02.75)",
         "OrcaSlicer 2.5.0-alpha (Creality vendor profiles 02.03.02.87)",
@@ -136,6 +133,41 @@ MODELS = {
     ),
 }
 
+
+_ORCA_254_IDENTITIES = {
+    "ender3v3": (
+        {"machine": "56f57f77e7f44d597d04e5305dcdbb02743e92eb0ecc1e6fe88f4e1f44074b48", "process": "d3213502049185d659d278cbd306f131db6e699654b53a500541eccd8f3b2183", "filament": "4d5a31e9b0b6b43a63dab13c65fe3b933f8b6f740a43307c3245eef2c52f6216"},
+        {"machine": "7f9c936131f14a86afd5e18245f57f71d67c6927021227b681a9063f813e1772", "process": "15418e0dfa2e1305591fea2f0dbf50001e8ab7323833ad90918710ed7e591cb1", "filament": "b0133663cbcb8336d6f61445492896e948611e6e306d1a1b32ee5622bb38e412"},
+    ),
+    "ender3v3ke": (
+        {"machine": "4e621b73e0972a9edf601ccc0d33dde179ba7539fd5d19cbe87e2ac8499b2354", "process": "a6334272bec36d79b6beabbe0677c999b73d27eda8966d428927d0fb171fd5d4", "filament": "621da411d2bc69cafc1a96b3c65f897ac9c7f0708af4b5236be2e6f8dc10365e"},
+        {"machine": "2c4d9c61b106adc060e1ff36741d337d05d0ff0b7948f45b6feb3fc15b640061", "process": "fba3ff40021eb2fcf67587e2ec5611912e66e38431badf1349979049ab290356", "filament": "8d42f144eeb336556726ab4f3e38277154e9c0a646a69903a6d5cdcbfdcea19b"},
+    ),
+    "ender3v3plus": (
+        {"machine": "16d9325f8ac5f12f2c914788c38cf2d5a69d1e8d028efe4c6e591103c1a8df4a", "process": "370f8950944970160d73f65ca8d917db8734556d6aacf9d2b07d15c3e0d5fa14", "filament": "d2e5851488818f367f2ea9ce42e98d92e19458f43ee62e1ded61bd1d9cf38931"},
+        {"machine": "17f9fc7dd57a42c8a88d359b77983d6e9931c66c400234b4bb92299075f893d5", "process": "44b3ad5a4c3a1688e1073bee2f548fdbc863a77023cadf4434208e1f29e7a643", "filament": "fdbf37acae4479cc472af03e051338e6c8f6d45e99705c5b569a46c162d31298"},
+    ),
+    "k1": (
+        {"machine": "7db94fa2cd80743e61275e7dcd3f4545c9c221bdc28d08d7c59a3ecc5a93a9cf", "process": "012f1937e31fbd877b117bbcdb1a545c60893c3f62886e8093490f8c8d40afc9", "filament": "eead1a81044b4f28c5390ea8fbd4375ba7e71186a536b3d058c05ba5303ce8b4"},
+        {"machine": "a75ca74e9beb851813fb5ec3e275c57a61d96bc71d42af720eb75f249ad397cf", "process": "4ac814b53afc086e5c9adbc83de101b3f88d9e092dc6de04e63f3db322084a26", "filament": "fde4cd395a1db1d0047ed4918fab3f78ba459de50b3263faeade21c26e1e67ec"},
+    ),
+    "k1c": (
+        {"machine": "1778d0851b1a83e79006212c93f724e3b36d540326d993780ef0090e1977858c", "process": "2c83324f83290644e397f7b7d92c50938353b9412d600412ae2291ffde672724", "filament": "fadefe76b262d9a6732d0cd5f2e86ae53d61dd94b730d290be89680e7a99e347"},
+        {"machine": "2417216a7bd3490c61787618229cc96afc3b3e971902a5294297cb4309df32c6", "process": "3df9fd8187ddd9c1801159b0867f9d966ab1dce01a18483127e93edbcdaad2b8", "filament": "fcc56f64c74303846b1953b29290c154d8f716cf786db4151e29e06ff5b152b5"},
+    ),
+    "k1max": (
+        {"machine": "70506206921d3feace7c217b228e8fd70d4188eba0dad1071c2b620a4c1290c1", "process": "4f310c1ef7d4459a683d4273cc3a99b3fd8a8050475fcfa524e3e7ba77539e28", "filament": "eead1a81044b4f28c5390ea8fbd4375ba7e71186a536b3d058c05ba5303ce8b4"},
+        {"machine": "1523f4e8882217cfa9bb0ae0a44a419a8b6cff2189ce9b2d1a7adc285e6c5d77", "process": "94db08a59c81a5014aeb1227512d94a84d5d9f1cb3555deb419d62a7edeb8df9", "filament": "fde4cd395a1db1d0047ed4918fab3f78ba459de50b3263faeade21c26e1e67ec"},
+    ),
+}
+for _key, _packagings in _ORCA_254_IDENTITIES.items():
+    _current = MODELS[_key]["orca_identity"]
+    MODELS[_key]["orca_identity"] = Fact(
+        cast(tuple[dict[str, object], ...], _current.value) + tuple(
+            {"label": f"OrcaSlicer 2.5.4 (Creality vendor profiles 02.03.02.92{suffix})",
+             "vendor_version": "02.03.02.92", "sha256": hashes}
+            for suffix, hashes in zip(("", ", packed cache"), _packagings)),
+        _current.source, _current.verified)
 
 ENDER3V3 = MODELS["ender3v3"]
 ENDER3V3KE = MODELS["ender3v3ke"]

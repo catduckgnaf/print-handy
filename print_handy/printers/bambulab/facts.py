@@ -26,7 +26,7 @@ class Fact:
 
 # OrcaSlicer release whose BBL vendor profiles were checked: (tag, commit). A provenance reference only; the
 # profiles (AGPL-3.0) are not in this repository. See docs/BAMBU-LAB.md "Provenance and licence".
-ORCA_RELEASE = ("v2.5.3", "40c05129f566f3aef354ef4f9a6b3761fc678365")
+ORCA_RELEASE = ("v2.5.4", "74449c731fb5ebcbb13dd950aa2016feef83a76c")
 ORCA_PROFILE_ROOT = "resources/profiles/BBL"
 # Print Handy's only changes to the flattened vendor profiles, by kind. The shared post-slice guard allows only
 # Normal Lift and no arc fitting; settings IDs let it match the effective settings Orca writes back.

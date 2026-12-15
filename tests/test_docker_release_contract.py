@@ -362,11 +362,11 @@ class DockerReleaseContract(unittest.TestCase):
         self.assertIn("openscad", runtime)
         self.assertIn("--no-install-recommends", runtime)
         prebuilt = (ROOT / "docker" / "orca-prebuilt.sh").read_text()
-        for pin in ("OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.3.AppImage",
-                    "9f267beb0d6264d0326c888616d2a5a81461acb847de1c44a5a3178b3049b89a",
-                    "40c05129f566f3aef354ef4f9a6b3761fc678365",
-                    "OrcaSlicer_Linux_AppImage_Ubuntu2404_aarch64_V2.5.3.AppImage",
-                    "c81ccb6553e92d138d3a67e887029cf82f7f68c44df7a6c9fea9eb0675f53810"):
+        for pin in ("OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.4.AppImage",
+                    "aea86c5739040cec064a9e39b60ed3ac2eaa9e8955d2f5a72a2dc021cb91f594",
+                    "74449c731fb5ebcbb13dd950aa2016feef83a76c",
+                    "OrcaSlicer_Linux_AppImage_Ubuntu2404_aarch64_V2.5.4.AppImage",
+                    "e776090e702561546c2efb37f87de89622e966005c461285238417a09b072ec1"):
             with self.subTest(pin=pin):
                 self.assertIn(pin, prebuilt)
         self.assertIn("sha256sum --check --strict -", prebuilt)

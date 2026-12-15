@@ -1,9 +1,9 @@
 {
  "meta": {
-  "filament_presets": 7677,
+  "filament_presets": 7730,
   "format": 1,
-  "orca_revision": "40c05129f566f3aef354ef4f9a6b3761fc678365",
-  "orca_version": "2.5.3",
+  "orca_revision": "74449c731fb5ebcbb13dd950aa2016feef83a76c",
+  "orca_version": "2.5.4",
   "own_brands": {
    "Afinia": "Afinia",
    "Anker": "AnkerMake",
@@ -38,7 +38,7 @@
    "re3D": "re3D"
   },
   "printer_presets": 1201,
-  "source_digest": "19b5c237861a4cde4ac5d6f19075a6a658694adb3cbef28336113824c9953c06",
+  "source_digest": "6d5ac4bc01c5bcc642738dfaae982f95abadeebaedf925639310f4ca6e20a9e1",
   "vendors": [
    "Afinia",
    "Anker",

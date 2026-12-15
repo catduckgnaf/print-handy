@@ -390,14 +390,12 @@ class OrcaPrebuiltTests(unittest.TestCase):
     def test_the_single_channel_is_a_pinned_prebuilt(self):
         helper = (ROOT / "docker" / "orca-prebuilt.sh").read_text()
         blocks = dict(re.findall(r"(stable)\)\n(.*?)\n        ;;", helper, re.S))
-        # The one bundled build pins OrcaSlicer v2.5.0-rc (the successor of
-        # the v2.5.0-beta pinned before the single-Orca change; the beta pin
-        # and the preview block are gone).
-        for pin in ("version=2.5.3", "revision=40c05129f566f3aef354ef4f9a6b3761fc678365",
-                    "sha256_amd64=9f267beb0d6264d0326c888616d2a5a81461acb847de1c44a5a3178b3049b89a",
-                    "asset_amd64=OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.3.AppImage",
-                    "sha256_arm64=c81ccb6553e92d138d3a67e887029cf82f7f68c44df7a6c9fea9eb0675f53810",
-                    "asset_arm64=OrcaSlicer_Linux_AppImage_Ubuntu2404_aarch64_V2.5.3.AppImage"):
+        # The one bundled build pins OrcaSlicer v2.5.4.
+        for pin in ("version=2.5.4", "revision=74449c731fb5ebcbb13dd950aa2016feef83a76c",
+                    "sha256_amd64=aea86c5739040cec064a9e39b60ed3ac2eaa9e8955d2f5a72a2dc021cb91f594",
+                    "asset_amd64=OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.4.AppImage",
+                    "sha256_arm64=e776090e702561546c2efb37f87de89622e966005c461285238417a09b072ec1",
+                    "asset_arm64=OrcaSlicer_Linux_AppImage_Ubuntu2404_aarch64_V2.5.4.AppImage"):
             with self.subTest(channel="stable", pin=pin):
                 self.assertIn(pin, blocks["stable"])
         self.assertNotIn("2.5.0-beta", helper)
@@ -420,11 +418,11 @@ class OrcaPrebuiltTests(unittest.TestCase):
         blocks = dict(re.findall(r"(stable)\)\n(.*?)\n        ;;", helper, re.S))
         self.assertEqual(set(blocks), {"stable"})
         expected = {
-            "stable": ("2.5.3", "40c05129f566f3aef354ef4f9a6b3761fc678365", {
-                "amd64": ("OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.3.AppImage",
-                          "9f267beb0d6264d0326c888616d2a5a81461acb847de1c44a5a3178b3049b89a"),
-                "arm64": ("OrcaSlicer_Linux_AppImage_Ubuntu2404_aarch64_V2.5.3.AppImage",
-                          "c81ccb6553e92d138d3a67e887029cf82f7f68c44df7a6c9fea9eb0675f53810"),
+            "stable": ("2.5.4", "74449c731fb5ebcbb13dd950aa2016feef83a76c", {
+                "amd64": ("OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.4.AppImage",
+                          "aea86c5739040cec064a9e39b60ed3ac2eaa9e8955d2f5a72a2dc021cb91f594"),
+                "arm64": ("OrcaSlicer_Linux_AppImage_Ubuntu2404_aarch64_V2.5.4.AppImage",
+                          "e776090e702561546c2efb37f87de89622e966005c461285238417a09b072ec1"),
             }),
         }
         for channel, (version, revision, arches) in expected.items():

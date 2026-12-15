@@ -18,7 +18,7 @@ import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 WORKFLOW_PATH = ROOT / ".github" / "workflows" / "ci.yml"
-ORCA_BUNDLE_SHA256 = "d962ba1d1c34a5806aa940d891977d6836729023c13e238cdb481715e182e365"
+ORCA_BUNDLE_SHA256 = "1e932c89aa6c843cdb0f509a18e09d9bfca795c0215d68f1679cb1167a1d5b16"
 
 spec = importlib.util.spec_from_file_location(
     "bump_upstream", ROOT / "scripts" / "bump_upstream.py")

@@ -4,7 +4,7 @@ Connection, start code, slicers, delivery, defaults and registration are decided
 (prusa/__init__.py) and each MODEL; nothing here overrides them. Values follow the bambulab/facts.py
 conventions: ORCA values were read directly from the Prusa vendor profiles of OrcaSlicer v2.4.2
 (vendor profiles 02.04.00.03), v2.5.0-alpha / v2.5.0-beta (02.04.00.17 in both), the v2.5.0 final
-(02.04.00.18), v2.5.1 (02.04.00.19) and v2.5.2 (02.04.00.20), as the JSON tree and as the packed
+(02.04.00.18), v2.5.1 (02.04.00.19), v2.5.2 (02.04.00.20) and v2.5.4 (02.04.00.24), as the JSON tree and as the packed
 preset cache an installed 2.5 serves, flattened with the shared profile pipeline (identities
 reproduce the same way the Bambu ones do), PRUSA values come from Prusa's published product
 specifications and were not reached from the sandbox that wrote these files, DERIVED values are
@@ -21,6 +21,7 @@ writes templates.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import cast
 
 
 @dataclass(frozen=True)
@@ -61,12 +62,7 @@ def _identities(release_242, alpha_tree, alpha_packed, beta_tree, beta_packed,
     candidate kept the beta's vendor version and hashes, so it records no entries of its
     own; the final moved the vendor profiles to 02.04.00.18), then OrcaSlicer 2.5.1 in the
     same two packagings (vendor profiles 02.04.00.19; its checked profiles flatten to the
-    2.5.0 final's hashes, so only the vendor version moved), then OrcaSlicer 2.5.2 in the same
-    two packagings (vendor profiles 02.04.00.20; upstream moved the CORE One process overhang
-    speeds down one tier, so the CORE One process hashes changed while the MK4S, XL and MINI
-    profiles kept 2.5.1's hashes). The two 2.5 packagings flatten
-    differently (the cache applies Orca's option renames and drops unknown options), so each
-    carries its own hashes; templates generated from any of them stay valid."""
+    2.5.0 final's hashes, so only the vendor version moved), then OrcaSlicer 2.5.2 in the same two packagings (vendor profiles 02.04.00.20; upstream moved the CORE One process overhang speeds down one tier, so the CORE One process hashes changed while the MK4S, XL and MINI profiles kept 2.5.1's hashes), then OrcaSlicer 2.5.4 in both packagings (vendor profiles 02.04.00.24); the tree and packed cache flatten differently (the cache applies Orca's option renames and drops unknown options), so each carries its own hashes; templates generated from any of them stay valid."""
     return Fact((_entry(_IDENTITY_LABEL, "02.04.00.03", *release_242),
                  _entry(_IDENTITY_LABEL_25A, "02.04.00.17", *alpha_tree),
                  _entry(_IDENTITY_LABEL_25A_PACKED, "02.04.00.17", *alpha_packed),
@@ -209,3 +205,32 @@ MINIPLUS = {
     "tools": Fact(1, "PRUSA", False),
     "enclosed": Fact(False, "PRUSA", False),
 }
+
+_ORCA_254_IDENTITIES = {
+    "coreone": (
+        {"machine": "0f459a1a7c43c5686c14b52052c29ac75cdd4891c9250094885a16d3370db361", "process": "b3712d74ae9315e5c872db03abb1c4249bddb47e328198fb4fd5e85b481d97d3", "filament": "653c797bd7c6ac071cca0eed09bf615493633a2ee2ce9ba3a41cd5aea0fbd8c4"},
+        {"machine": "0af2518046d7449bcf4f3bee609d17170a05339a17a55b8ae7a91aa9fe6bfbd9", "process": "b60b0582c9ec49ae6822a6e5bccc5e24ac3f430886ed73eeee521129299b2803", "filament": "eb1da1dad8547e9b84d3e692166818fd2eb20429324a6e5ff5d857269d590588"},
+    ),
+    "miniplus": (
+        {"machine": "64fa6ca9481fc996fd54eca55f28b435dd60f347861d30c1f583b80fbfaf47e0", "process": "3b52a62c5db3b028971ba3057466361b8dcaf094e166b28afbb599d8ec59ff62", "filament": "3f8eb9bc7be991bcb69422e9a69d065ca9be43eebd1787c592a44cf5295b7e01"},
+        {"machine": "688dfb6d3bb3645657089d3e7e50a355b951131f36204b16b50eb8d14c473946", "process": "9adc63bd06f1cdf35fac69634c933ca74761c73f994b0ca9327235367d796a07", "filament": "5ed725dee994d44ac671a04eacd000a03c8655d0786e0bcc5ff601235c75d370"},
+    ),
+    "mk4s": (
+        {"machine": "0c2c0f4c61c45f2500e1e603640855d37adbe694f8622fcaaf361bd900f5811a", "process": "4e31a3a109be8e6dae736c9c295ad4c7bf4904ad1c72005ca8247addee83d0bb", "filament": "d1fc4eace5c166edeb510434772dd277c1bfb320926d6deea4dce1af5e432f06"},
+        {"machine": "af3e3e48d0de061f5e211c6390b4a0b7a49e2f17cbc3e99e7500a4c777c7f232", "process": "f3af3f44637a96eda39029575b12ea7fa1e73c4ab6bc46f61cd2607a3c4aee21", "filament": "390dc1d6e3fd24bca43e2963787854fd9efd78642220de4b08b25ec8577471fc"},
+    ),
+    "xl": (
+        {"machine": "f9de3c90ae08a2d7a29e21c636fc8dd857b364891d3c9efad63e5a0d5ba85d28", "process": "2a8f42b976e14387784801fc84e20761b30975c1430d92da9c3bbaf119473067", "filament": "dd3c10a28e0abbe1cf7468d42a52f1457e12be47068839923132e3518ce79b47"},
+        {"machine": "055bfce16a8b49848793b89f3b5949115d629390dceaaac4ccec63935a9e582e", "process": "3948e24078aaa6cc05e31b2a453334ba638c1138cc919ae3151b6e3f48dff9e3", "filament": "6826c4a31ac6338edbc63f345284f0dec4a4388e8af721ec514188bffe188190"},
+    ),
+}
+_PRINTER_FACTS = {"coreone": COREONE, "miniplus": MINIPLUS, "mk4s": MK4S, "xl": XL}
+for _key, _packagings in _ORCA_254_IDENTITIES.items():
+    _facts = _PRINTER_FACTS[_key]
+    _current = _facts["orca_identity"]
+    _facts["orca_identity"] = Fact(
+        cast(tuple[dict, ...], _current.value) + tuple(
+            {"label": f"OrcaSlicer 2.5.4 (Prusa vendor profiles 02.04.00.24{suffix})",
+             "vendor_version": "02.04.00.24", "sha256": hashes}
+            for suffix, hashes in zip(("", ", packed cache"), _packagings)),
+        _current.source, _current.verified)

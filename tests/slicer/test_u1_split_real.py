@@ -1,6 +1,6 @@
 """Real Orca regression for the approved seven-part Snapmaker U1 split.
 
-The stable slicer CI job runs this file with its checksummed OrcaSlicer 2.5.3
+The stable slicer CI job runs this file with its checksummed OrcaSlicer 2.5.4
 Flatpak pin and PRINT_HANDY_REAL_SLICER=1. Locally it skips unless explicitly
 opted in; the test is offline and never contacts or operates a printer.
 """
