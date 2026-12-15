@@ -291,6 +291,14 @@ def start_unresolved(outcome: Mapping[str, Any]) -> bool:
     return outcome.get("outcome") in ("unknown", "unconfirmed")
 
 
+def explicit_refusal(detail: str) -> bool:
+    """Whether print-now's output ends with a `REFUSED:` line: the one end that means nothing was
+    uploaded or started. Any other failure (a crash, a kill, a submission that may have reached the
+    printer) is uncertain, never refused."""
+    lines = str(detail or "").strip().splitlines()
+    return bool(lines) and lines[-1].startswith("REFUSED:")
+
+
 def still_preparing(detail: str) -> bool:
     """print-now accepted the start but native heating/leveling is still running.
 
@@ -789,7 +797,7 @@ async def start(target: Mapping[str, Any], model_job: Path | None = None,
     tail = "\n".join(text.splitlines()[-6:])[-1500:]
     ok = proc.returncode == 0
     # A clean pre-upload refusal releases the claim so a fixed problem can be retried with a new tap.
-    safe_refusal = not ok and text.splitlines()[-1:] and text.splitlines()[-1].startswith("REFUSED:")
+    safe_refusal = not ok and explicit_refusal(text)
     _settle_claim(claim, "started" if ok else ("refused" if safe_refusal else "failed_uncertain"),
                   release=bool(safe_refusal))
     return ok, tail or f"print-now exited {proc.returncode} with no output"

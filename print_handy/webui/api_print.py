@@ -20,7 +20,14 @@ printer, in two child processes:
 ``GET /api/printers/<id>/print/<job>`` reads the job: ``queued``,
 ``slicing``, ``starting``, ``started``, ``refused`` (nothing started) or
 ``uncertain`` (the start may have reached the printer; check it before
-anything else, nothing is retried).
+anything else, nothing is retried). print-now's result is read the way
+print_next reads it: ``refused`` only when its output ends with a
+``REFUSED:`` line, ``started`` only for exit 0 with no unresolved or
+unreadable ``START READBACK`` outcome, and ``uncertain`` for everything
+else (a timeout, a crash, a kill, a submission that may have reached the
+printer). After an ``uncertain`` job the printer answers 409 here while
+its launch lease is still held, until the start is reconciled
+(``model_job reconcile-launch``).
 
 Refusals before anything runs: 403 while ``[webui] controls_enabled`` is
 off, 404 for an unknown printer, 400 for a missing or bad ``file``,
@@ -97,6 +104,27 @@ def default_slot_check(printer_id, slot):
     resolve_filament_selection(state, {"slot": slot})
 
 
+def default_lease_check(printer_id):
+    """The printer's held submitting/uncertain launch lease row, or None (print-now's own hold)."""
+    from ..core import launch_state
+    return launch_state.held(printer_id)
+
+
+def _start_state(code, text):
+    """started, refused or uncertain for one print-now run, read as print_next reads it."""
+    from ..runtime import print_next
+    if code is None:
+        return "uncertain"
+    if code != 0:
+        # Only an explicit terminal REFUSED line means nothing started; a crash, a kill or a
+        # submission that failed after it may have reached the printer is uncertain.
+        return "refused" if print_next.explicit_refusal(text) else "uncertain"
+    if (print_next.start_unresolved(print_next.start_outcome(text)) or print_next.outcome_unreadable(text)
+            or any(line.startswith("UNCERTAIN:") for line in str(text or "").splitlines())):
+        return "uncertain"
+    return "started"
+
+
 def _tail(text):
     lines = [line for line in str(text or "").strip().splitlines() if line.strip()]
     return "\n".join(lines[-6:])[-_TAIL_CHARS:]
@@ -164,11 +192,27 @@ def _prune_locked():
         _JOBS.pop(key, None)
 
 
+def _held_by_uncertain(printer_id, lease_check):
+    """The newest uncertain job here for this printer while its launch lease is still held, or None."""
+    with _LOCK:
+        uncertain = [job for job in _JOBS.values()
+                     if job["printer_id"] == printer_id and job["state"] == "uncertain"]
+    if not uncertain:
+        return None
+    try:
+        held = lease_check(printer_id)
+    except Exception:  # fail closed: an unreadable lease still holds the printer
+        log.warning("could not read the launch lease of %s", printer_id, exc_info=True)
+        held = True
+    return max(uncertain, key=lambda job: job["updated_at"]) if held else None
+
+
 def start(data, printer_id, body, *, adapter=None, idle_check=None, run=None, slot_check=None,
-          background=True):
+          lease_check=None, background=True):
     """(code, payload) for POST /api/printers/<id>/print."""
     idle_check = default_idle_check if idle_check is None else idle_check
     slot_check = default_slot_check if slot_check is None else slot_check
+    lease_check = default_lease_check if lease_check is None else lease_check
     run = default_run if run is None else run
     try:
         entry, path, slot, bed_c = _validate(data, printer_id, body, adapter, slot_check)
@@ -178,6 +222,12 @@ def start(data, printer_id, body, *, adapter=None, idle_check=None, run=None, sl
         if busy is not None:
             raise _Refused(409, f"this printer already has a print job here ({busy['job']}, "
                                 f"{busy['state']}). Nothing started.")
+        earlier = _held_by_uncertain(entry["id"], lease_check)
+        if earlier is not None:
+            raise _Refused(409, f"an earlier start here is uncertain ({earlier['job']}, {earlier['file']}). "
+                                "Check the printer, then settle it with `python3 -m print_handy.core.model_job "
+                                f"reconcile-launch --printer {entry['id']} --started` or `--not-started`. "
+                                "Nothing started.")
         try:
             idle_check(entry["id"])
         except Exception as exc:  # fail closed: not provably idle is busy
@@ -232,15 +282,18 @@ def _work(job, path, run):
         argv = [sys.executable, "-m", MODEL_JOB_MODULE, "print-now", str(result["gcode"]),
                 "--bed-clear-sha256", str(result["gcode_sha256"])]
         code, text = run(argv, START_TIMEOUT_S)
+        state = _start_state(code, text)
         if code is None:
-            _set(job, state="uncertain", detail="print-now timed out after the start may have been sent. "
-                                                "Check the printer before doing anything else. Not retried.")
-        elif code == 0:
-            _set(job, state="started", detail=_tail(text) or "started")
-        elif "UNCERTAIN" in str(text):
-            _set(job, state="uncertain", detail=_tail(text))
+            _set(job, state=state, detail="print-now timed out after the start may have been sent. "
+                                          "Check the printer before doing anything else. Not retried.")
+        elif state == "started":
+            _set(job, state=state, detail=_tail(text) or "started")
+        elif state == "refused":
+            _set(job, state=state, detail=_tail(text))
         else:
-            _set(job, state="refused", detail=_tail(text) or "print-now refused. Nothing started.")
+            _set(job, state=state, detail=_tail(text) or f"print-now exited {code} with no output; the start "
+                                                         "may have reached the printer. Check it before doing "
+                                                         "anything else. Not retried.")
     except Exception as exc:  # the job never stays active forever
         log.warning("api print job %s failed", job.get("job"), exc_info=True)
         final = "uncertain" if job.get("state") == "starting" else "refused"

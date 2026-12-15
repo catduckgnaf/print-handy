@@ -201,6 +201,64 @@ class StartTests(unittest.TestCase):
                 _, job = api_print.status(data, PRINTER, payload["job"])
                 self.assertEqual(job["state"], state)
 
+    def test_print_now_outcome_follows_the_explicit_refused_line(self):
+        # Only a last line that starts with REFUSED: means nothing started (print_next's rule);
+        # every other end that is not a clean confirmed start is uncertain, never refused.
+        polled = ("START READBACK " + json.dumps(
+            {"started": False, "accepted": False, "file": "benchy.gcode", "phase": "awaiting_confirmation",
+             "outcome": "unknown", "message": "PrusaLink submission did not complete; do not resubmit"})
+            + "\nPrusaLink submission failed or uncertain: timed out. Do not resubmit without "
+              "checking printer status.")
+        unresolved = ("UNCERTAIN: the start was sent, but reading the printer back failed (503); do not "
+                      "resubmit\nSTART READBACK " + json.dumps(
+                          {"started": False, "phase": "awaiting_confirmation", "outcome": "unknown"}))
+        confirmed = "PRINT STARTED benchy.gcode\nSTART READBACK " + json.dumps(
+            {"started": True, "phase": "executing", "outcome": "printing"})
+        cases = (
+            ("submission failed, non-zero", (1, polled), "uncertain"),
+            ("child killed by a signal", (-9, ""), "uncertain"),
+            ("traceback after the start", (1, "Traceback (most recent call last):\nOSError: reset"),
+             "uncertain"),
+            ("exit 0 with an unresolved start", (0, unresolved), "uncertain"),
+            ("exit 0 with a cut-off outcome line", (0, 'START READBACK {"phase": "awai'), "uncertain"),
+            ("explicit refusal", (2, "G-CODE OK: benchy.gcode\nREFUSED: bed mesh is stale. Nothing "
+                                     "uploaded or started."), "refused"),
+            ("exit 0 with a confirmed start", (0, confirmed), "started"),
+            ("exit 0 with no outcome line", (0, "PRINT STARTED benchy.gcode"), "started"),
+        )
+        for name, answer, state in cases:
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                api_print._reset_for_tests()
+                data = enabled(tmp)
+                _, payload = self.start(data, run=Runner(SLICED, answer))
+                _, job = api_print.status(data, PRINTER, payload["job"])
+                self.assertEqual(job["state"], state)
+
+    def test_an_uncertain_start_holds_the_printer_until_the_launch_is_reconciled(self):
+        unresolved = (0, "UNCERTAIN: readback failed\nSTART READBACK " + json.dumps(
+            {"phase": "awaiting_confirmation", "outcome": "unknown"}))
+        lease = {"phase": "uncertain", "remote": "benchy.gcode"}
+        with tempfile.TemporaryDirectory() as tmp:
+            data = enabled(tmp)
+            _, first = self.start(data, run=Runner(SLICED, unresolved))
+            self.assertEqual(api_print.status(data, PRINTER, first["job"])[1]["state"], "uncertain")
+            for held, expected in ((lambda _p: lease, 409), (self._unreadable_lease, 409),
+                                   (lambda _p: None, 202)):
+                run = Runner(SLICED, (0, "PRINT STARTED benchy.gcode"))
+                code, payload = api_print.start(data, PRINTER, BODY, adapter=FakeAdapter(), idle_check=idle,
+                                                run=run, slot_check=loaded, lease_check=held,
+                                                background=False)
+                with self.subTest(expected=expected, held=held):
+                    self.assertEqual(code, expected)
+                    if expected == 409:
+                        self.assertIn(first["job"], payload["reason"])
+                        self.assertIn("reconcile-launch", payload["reason"])
+                        self.assertEqual(run.argv, [])
+
+    @staticmethod
+    def _unreadable_lease(_printer_id):
+        raise OSError("database is locked")
+
     def test_status_of_an_unknown_job_or_another_printer_is_404(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = enabled(tmp)
