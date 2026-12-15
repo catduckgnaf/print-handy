@@ -9,8 +9,9 @@ KlipperAdapter itself, which is already the single-extruder shape
 Forge-X needs (one extruder, multi-tool mappings refused).
 
 Start contract (documented form, Forge-X slicer documentation for
-the supported 1.4.2 beta, checked 2026-11-15 for issue #1506): the layer statistics
-line the beta's native timelapse and pause-at-layer need, then
+1.4.2, checked on the beta 2026-11-15 for issue #1506 and kept by the
+stable 1.4.2 audit in docs/FORGEX.md): the layer statistics
+line Forge-X's native timelapse and pause-at-layer need, then
 START_PRINT on a single line carrying EXTRUDER_TEMP and BED_TEMP —
 missing either aborts the job, so both are always written, in the
 documented order, with the slicer's own placeholders. What is absent
@@ -24,7 +25,7 @@ is deliberate:
 - No TIMELAPSE parameter by default. [printer] forgex_timelapse "off"
   adds TIMELAPSE=0 to the sliced file's START_PRINT line (finalize_output)
   to skip the printer's timelapse for those prints. The templates emit
-  no TIMELAPSE_TAKE_FRAME in the layer-change G-code, because the beta's
+  no TIMELAPSE_TAKE_FRAME in the layer-change G-code, because Forge-X's
   native timelapse handles frames itself.
 
 Print end is END_PRINT, which the firmware defines on every screen

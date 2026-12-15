@@ -287,6 +287,92 @@ class TrackerEvidenceTests(unittest.TestCase):
         for line, name in zip(lines, missing, strict=True):
             self.assertIn(f"cites tests/test_ifs.py::{name}, which", line)
 
+    def test_definitions_that_cannot_raise_in_a_caught_try_are_collectable(self):
+        # #2092 review: a def whose defaults are literal constants, a plain class whose
+        # body cannot raise, and a for that unpacks literal tuples of the right length
+        # all run inside a try with a handler, and so does what follows them; nested
+        # literal tuples are literal constants for a module-level for too.
+        (self.root / "tests" / "test_safe_in_try.py").write_text(textwrap.dedent("""\
+            try:
+                def test_constant_default(x=1, *, y=(2, "a"), z=None):
+                    pass
+                class TestPlain:
+                    \"\"\"Docstring.\"\"\"
+                    def test_method(self, size=3):
+                        pass
+                for a, b in ((1, 2), (3, 4)):
+                    def test_in_unpacking_for_in_caught_try():
+                        pass
+                else:
+                    def test_in_unpacking_for_else_in_caught_try():
+                        pass
+                def test_after_the_safe_statements():
+                    pass
+            except ImportError:
+                pass
+            for a, b in ((1, 2),):
+                def test_in_unpacking_for_at_module_level():
+                    pass
+            """), encoding="utf-8")
+        names = ("test_constant_default", "TestPlain::test_method",
+                 "test_in_unpacking_for_in_caught_try", "test_in_unpacking_for_else_in_caught_try",
+                 "test_after_the_safe_statements", "test_in_unpacking_for_at_module_level")
+        body = "".join(f"- [x] Case. tests/test_safe_in_try.py::{name}\n" for name in names)
+        lines, counts = self.check(body)
+        self.assertEqual([], lines)
+        self.assertEqual(len(names), counts["cited"])
+
+    def test_definitions_that_may_raise_in_a_caught_try_stay_uncollectable(self):
+        # The #2092 widening stays narrow: a computed default, a class with a base or a
+        # body that may raise, and a for whose items do not unpack to its target may each
+        # raise into the handler and skip what follows.
+        (self.root / "tests" / "test_unsafe_in_try.py").write_text(textwrap.dedent("""\
+            SIZES = (1,)
+            try:
+                def test_computed_default(x=SIZES):
+                    pass
+            except NameError:
+                pass
+            try:
+                class TestWithBase(object):
+                    def test_method(self):
+                        pass
+            except NameError:
+                pass
+            try:
+                class TestRaisingBody:
+                    value = 1 / 0
+                    def test_method(self):
+                        pass
+            except ZeroDivisionError:
+                pass
+            try:
+                for a, b in ((1, 2, 3),):
+                    def test_in_short_target_for():
+                        pass
+            except ValueError:
+                pass
+            try:
+                for a, *b in ((1, 2),):
+                    def test_in_starred_target_for():
+                        pass
+            except ValueError:
+                pass
+            try:
+                for a, b in ([1, 2],):
+                    def test_in_list_item_for():
+                        pass
+            except ValueError:
+                pass
+            """), encoding="utf-8")
+        names = ("test_computed_default", "TestWithBase::test_method", "TestRaisingBody::test_method",
+                 "test_in_short_target_for", "test_in_starred_target_for", "test_in_list_item_for")
+        body = "".join(f"- [x] Case. tests/test_unsafe_in_try.py::{name}\n" for name in names)
+        lines, counts = self.check(body)
+        self.assertEqual(len(names), len(lines), lines)
+        for line, name in zip(lines, names, strict=True):
+            self.assertIn(f"cites tests/test_unsafe_in_try.py::{name}, which", line)
+
     def test_tests_in_a_try_handler_or_else_are_not_collectable(self):
         # #2084 review: whether except, except* or a try's else runs depends on what raises,
         # which a static scan cannot know: try: pass never enters a handler, try: def

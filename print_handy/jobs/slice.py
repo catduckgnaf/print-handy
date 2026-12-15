@@ -3084,6 +3084,10 @@ def _slice_job(job_path, brim_override=None, copies=None, scale=None, recipe_sha
     scale_kw = {'scale': scale} if scale is not None else {}
     if adapter.key != printers.current().key:
         scale_kw['adapter'] = adapter
+    if job.get("printer_id"):
+        # A same-model secondary printer passes no adapter above but has its own
+        # roster geometry; the id makes the exports resolve that printer's bed.
+        scale_kw['printer_id'] = job["printer_id"]
     if rotation:
         scale_kw.update(rotation=rotation)
         # Only a supports value the orientation actually carries is a

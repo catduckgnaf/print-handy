@@ -299,6 +299,34 @@ def test_docs_record_the_stable_142_target_and_audit():
     assert forge_x_feed["channel"] == "stable"
 
 
+def test_user_facing_text_no_longer_puts_forge_x_on_the_beta_line():
+    """After the stable 1.4.2 audit (#2113) no settings help, settings comment, doc or module
+    docstring says Forge-X follows the 1.4.2 beta (#2113 follow-up)."""
+    import importlib
+    import re
+
+    from print_handy import firmware_update
+    from print_handy.webui.catalog import field_by_id
+
+    stale = ("follows its beta line", "follows its 1.4.2 beta line", "1.4.2 beta until",
+             "1.4.2 beta only", "1.4.2 prerelease line", "on its 1.4.2 beta line",
+             "1.4.2 beta build", "baseline 1.4.1")
+    texts = {field: field_by_id(field).help for field in ("firmware.update_channel",
+                                                          "firmware.notice_firmwares")}
+    texts["settings.py"] = (settings.ROOT / "print_handy" / "settings.py").read_text()
+    texts["firmware_update.py"] = (settings.ROOT / "print_handy" / "firmware_update.py").read_text()
+    for name in ("SETTINGS.md", "FIRMWARE-FEED.md", "COMPONENTS.md"):
+        texts[name] = (settings.ROOT / "docs" / name).read_text()
+    for module in ("", ".facts", ".adapter", ".start_contract"):
+        mod = importlib.import_module("print_handy.printers.flashforge_forgex" + module)
+        texts[mod.__name__] = mod.__doc__
+    assert firmware_update  # the guidance text is read from its source above
+    for where, text in texts.items():
+        flat = re.sub(r"\s*#?\s+", " ", text)  # join wrapped lines and comment continuations
+        for phrase in stale:
+            assert phrase not in flat, (where, phrase)
+
+
 def test_model_is_in_the_web_ui_printer_picker():
     from print_handy.webui.catalog import choices_for, field_by_id
     choices = choices_for(field_by_id("printer.model"))

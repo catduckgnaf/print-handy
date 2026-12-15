@@ -130,8 +130,8 @@ BUSY_STATES = frozenset({"printing", "paused"})
 ELIGIBLE_FAMILIES = frozenset({"zmod", "klipper"})
 # Forge-X (#1506) keeps firmware_family "none" in the registry on purpose
 # (the firmware-update apply gate keys on it), so calibration recognizes it
-# by vendor instead. Its calibration macros are the ff5m 1.4.2 beta's own
-# (docs/CALIBRATION.md, macros/base.cfg, .py/klipper/plugins/forge_shaper.py,
+# by vendor instead. Its calibration macros are ff5m 1.4.2's own, read on the
+# 1.4.2 beta branch and kept by the stable 1.4.2 audit (docs/FORGEX.md) (docs/CALIBRATION.md, macros/base.cfg, .py/klipper/plugins/forge_shaper.py,
 # read for behavior only): AUTO_FULL_BED_LEVEL for the mesh, never a bare
 # BED_MESH_CALIBRATE (it skips the nozzle cleaning and load-cell tare),
 # raw PID_CALIBRATE, and FORGE_SHAPER_CALIBRATE for the input shaper.

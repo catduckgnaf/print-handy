@@ -1635,13 +1635,17 @@ def _recorded_nozzle_or_refuse(state, printer):
 
 @painted_geometry.decode_scoped
 @source_colors.inventory_scope()
-def slice_model(source, folder, state, brim=None, first_layer=False, color_decisions=None, preserve_layout=False, filament_slot=None, item_shifts=None, fit_by_object=None, copies=None, scale=None, rotation=None, supports=None, object_ids=None, adapter=None, brim_policy=None, edits=None, towerless=False):
+def slice_model(source, folder, state, brim=None, first_layer=False, color_decisions=None, preserve_layout=False, filament_slot=None, item_shifts=None, fit_by_object=None, copies=None, scale=None, rotation=None, supports=None, object_ids=None, adapter=None, brim_policy=None, edits=None, towerless=False, printer_id=None):
     _slice_started = time.monotonic()
     _slicer_runs = []  # elapsed seconds of each slicer subprocess, for the provenance timing split (#952)
     source, folder = Path(source), Path(folder)
     # An explicit adapter (a job prepared for another model) brings its own templates; the default keeps TEMPLATES.
     printer = adapter or printers.current()
     templates = printer.templates_dir() if adapter is not None else TEMPLATES
+    # The export geometry is the job's own printer's: a roster entry of the default
+    # printer's model passes no adapter (it keeps TEMPLATES) but may carry its own
+    # bed_mm / max_print_height_mm, so its id names the geometry to resolve.
+    _geometry_kw = {'printer_id': printer_id, 'adapter': adapter} if printer_id else {'adapter': printer}
     if scale is not None:
         scale = float(scale)
         if not scale > 0:
@@ -1768,7 +1772,7 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
         route_slicer = ('flash_studio' if printer.config.get('slicer', {}).get('flash_studio_path')
                         else slicer_choice(printer))
         from .printer_geometry import resolve_printer_geometry
-        job_geometry = resolve_printer_geometry(adapter=printer)
+        job_geometry = resolve_printer_geometry(**_geometry_kw)
         mapping, geometry = export_per_part(source, input_path, color_decisions, item_shifts=item_shifts,
                                             object_ids=object_ids, scale=scale, fit_by_object=fit_by_object,
                                             identity_tools=multi_tool, tower_mm=tower_mm, slicer=route_slicer,
@@ -1790,7 +1794,7 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
                                                   item_shifts=item_shifts, object_ids=object_ids,
                                                   scale=scale, fit_by_object=fit_by_object,
                                                   identity_tools=True, tower_mm=tower_mm,
-                                                  printer_geometry=resolve_printer_geometry(adapter=printer),
+                                                  printer_geometry=resolve_printer_geometry(**_geometry_kw),
                                                   preserve_layout=preserve_layout,
                                                   layer_mode='pause' if pause_single else None)
         author = project['author']
@@ -1806,7 +1810,7 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
                                                   item_shifts=item_shifts, object_ids=object_ids,
                                                   scale=scale, fit_by_object=fit_by_object,
                                                   identity_tools=False, tower_mm=tower_mm,
-                                                  printer_geometry=resolve_printer_geometry(adapter=printer),
+                                                  printer_geometry=resolve_printer_geometry(**_geometry_kw),
                                                   preserve_layout=preserve_layout,
                                                   layer_mode='pause')
         author = project['author']

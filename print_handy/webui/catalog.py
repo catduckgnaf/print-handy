@@ -758,8 +758,7 @@ CATALOG = (
            "release candidates, beta adds betas, and alpha adds every other "
            "prerelease. A subscribed prerelease is announced and shown like a "
            "release, labeled with its track, and is still installed only "
-           "through the confirmed update path. Forge-X follows its beta line "
-           "whatever this says.",
+           "through the confirmed update path.",
            choices=tuple(settings.FIRMWARE_UPDATE_CHANNELS),
            validator="settings firmware check", level="advanced"),
     _field("firmware", "hide_bundled_updates", "Hide bundled component updates", "toggle",
@@ -773,8 +772,7 @@ CATALOG = (
            validator="settings firmware check", level="advanced"),
     _field("firmware", "notice_firmwares", "Firmware release notices", "picker",
            "Which firmware lines get a chat notice when they publish a new release. "
-           "Forge-X follows the 1.4.2 beta until it ships stable. Others show on the "
-           "Firmware page only.",
+           "Others show on the Firmware page only.",
            choices=("zmod", "opencreator", "forge-x", "helixscreen", "klipper", "moonraker",
                     "octoprint", "marlin", "prusa-buddy-mk4s", "prusa-buddy-coreone",
                     "prusa-buddy-xl", "prusa-buddy-mini", "qidi-q1pro", "qidi-xplus3",

@@ -121,11 +121,10 @@ notice or alert per prerelease version, remembered across restarts,
 and the first sight of a line's prerelease is recorded silently, both
 exactly as for final releases. Nothing is ever applied on its own.
 
-Forge-X is the exception, and it is not a subscription case: Print
-Handy supports Forge-X on its 1.4.2 beta line, so its feed channel is
-`prerelease` and its notices already follow the beta, whatever
-`update_channel` says. The setting neither adds nor removes Forge-X
-notices.
+Forge-X is no exception: Print Handy supports the audited stable
+Forge-X 1.4.2 release ([FORGEX.md](FORGEX.md)), so its feed channel is
+`stable` and a Forge-X prerelease is surfaced only under a subscription
+that covers its track, like any other line.
 
 Whether a subscription can ever surface anything depends on the
 firmware: some projects publish prereleases and some never do. This
@@ -136,7 +135,7 @@ there, with an example.
 | Feed line | Upstream | Publishes prereleases? |
 |---|---|---|
 | ZMod | ghzserg/zmod | Never observed: 45 releases, the only flagged one is tag `R` ("Native firmware", 2025-04-03), which carries no version |
-| Forge-X | DrA1ex/ff5m | Yes, beta: `1.4.2-beta-2`, `1.4.2-beta-3`, `1.4.2-beta-4` (already followed on the prerelease channel) |
+| Forge-X | DrA1ex/ff5m | Yes, beta: `1.4.2-beta-2`, `1.4.2-beta-3`, `1.4.2-beta-4` |
 | OpenCreator | FlashForge-C5-Modding-Group/OpenCreator | Yes, flagged with no track token: `0.0.1`, `0.0.1.1` (alpha tier under this classification) |
 | HelixScreen | prestonbrown/helixscreen | Yes, beta and RC: `v1.1.0-beta.18`, `v1.1.0-rc.2` |
 | Klipper | Klipper3d/klipper (tags) | Never observed: 14 tags, none carries a stage token |

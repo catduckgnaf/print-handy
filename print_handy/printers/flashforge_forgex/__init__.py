@@ -8,9 +8,9 @@ parameters differ; see adapter.py). Forge-X (DrA1ex/ff5m) is the
 unofficial firmware mod for the Adventurer 5M and Adventurer 5M Pro:
 the stock Klipper patched in place plus Moonraker, with Fluidd or
 Mainsail and a choice of screen modes. These profiles support the
-1.4.2 beta only (#1506): stable 1.4.1 is not supported by these
-models, as docs/FORGEX.md records. Delivery is plain .gcode only in
-this tranche: the beta's .gcode.3mf acceptance of Print Handy's
+audited stable 1.4.2 release (#1506), as docs/FORGEX.md records;
+support moved there from the 1.4.2 beta line. Delivery is plain .gcode
+only in this tranche: Forge-X's .gcode.3mf acceptance of Print Handy's
 ZMod-shaped package is not proven, so the ZMod .gcode.3mf package and
 its zmod_delivery_format setting do not apply to this vendor at all.
 See docs/FORGEX.md.

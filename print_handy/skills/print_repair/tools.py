@@ -805,7 +805,7 @@ def _reorient(session, mesh, axis, degrees):
     """Turn the model about one axis, keep its XY center and set it back on the plate.
 
     Rotation never changes the volume, so the copy is a repair only when the
-    triangles move (a full turn is refused as no change). The result gives
+    triangles move (0 degrees or a full turn is refused as no change). The result gives
     the rotation as a row-major 3x3 matrix and the size before and after, so
     the model can compare candidates with the scans and ``slice_probe``.
     """
@@ -822,6 +822,10 @@ def _reorient(session, mesh, axis, degrees):
     lo, hi = points.min(axis=0), points.max(axis=0)
     center = (lo + hi) / 2.0
     matrix = _rotation_matrix(axis, degrees)
+    if np.allclose(matrix, np.eye(3)):
+        # 0 or a full turn leaves the model where it was; setting a floating
+        # model down on the plate is not a reorientation, so no copy is written.
+        return _fail(None, 'the repair did not change the mesh, so nothing was changed')
     turned = (points - center) @ matrix.T
     new_lo, new_hi = turned.min(axis=0), turned.max(axis=0)
     offset = np.array([center[0] - (new_lo[0] + new_hi[0]) / 2.0,

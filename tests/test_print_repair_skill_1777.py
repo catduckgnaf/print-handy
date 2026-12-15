@@ -573,6 +573,20 @@ def test_a_full_turn_is_no_change_and_leaves_no_copy(tmp_path):
     assert sorted(p.name for p in (folder / 'source').iterdir()) == ['plate.stl']
 
 
+@pytest.mark.parametrize('axis', ['x', 'y', 'z'])
+@pytest.mark.parametrize('degrees', [0, 360, -360])
+def test_a_turn_that_ends_where_it_started_off_the_plate_is_no_change(tmp_path, axis, degrees):
+    """The identity turn of a floating model is refused too, not dropped to the plate as a new copy."""
+    folder = tmp_path / 'job'
+    (folder / 'source').mkdir(parents=True)
+    support_clearance._write_binary_stl(folder / 'source' / 'plate.stl', box(5, 5, 3, 25, 15, 7))
+    reply = print_repair.Session(folder).run('reorient', {'mesh': 'source/plate.stl', 'axis': axis,
+                                                          'degrees': degrees})
+    assert reply['ok'] is False, reply
+    assert 'did not change the mesh' in reply['error']
+    assert sorted(p.name for p in (folder / 'source').iterdir()) == ['plate.stl']
+
+
 @pytest.mark.parametrize('arguments,message', [
     ({'axis': 'w', 'degrees': 90}, 'axis must be one of x, y, z'),
     ({'axis': 'x', 'degrees': 400}, 'degrees must be at most 360'),

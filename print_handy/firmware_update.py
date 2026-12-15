@@ -2011,7 +2011,7 @@ GUIDANCE = {
                     "up to date"),
         manual_steps=("At the printer, in Fluidd or Mainsail: Configuration → "
                       "Software Update, for updates within the installed version "
-                      "line (for example one 1.4.2 beta build to a later one). Moving to a new "
+                      "line (for example one 1.4.2 build to a later one). Moving to a new "
                       "version line is not an over-the-air update: download the "
                       "Forge-X release image for your exact model, put it on a USB "
                       "drive without unpacking it, and install it at the printer "

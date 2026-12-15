@@ -115,12 +115,21 @@ _BLOCKS = (ast.With,)
 _LITERALS = (ast.Tuple, ast.List, ast.Set, ast.Dict, ast.Constant)
 
 
+def _constant_element(node):
+    """A constant, or a tuple literal of such elements (``(1, "a")``, ``((1, 2), 3)``):
+    building one cannot raise, and it is hashable, so it can also be a set item or dict key."""
+    if isinstance(node, ast.Constant):
+        return True
+    return isinstance(node, ast.Tuple) and all(_constant_element(element) for element in node.elts)
+
+
 def _constant_items(it):
     """The number of items a literal iterable of constants yields, or None when it is not one.
 
-    Only a literal whose every element (every dict key and value) is itself a constant is
-    known: anything else may expand to nothing (``(*(),)``) or raise while it is built
-    (``(1 / 0,)``), and then neither the loop body nor its else is known to run."""
+    Only a literal whose every element (every dict key and value) is itself a constant, or a
+    tuple literal of constants, is known: anything else may expand to nothing (``(*(),)``)
+    or raise while it is built (``(1 / 0,)``), and then neither the loop body nor its else
+    is known to run."""
     if isinstance(it, ast.Constant):
         return len(it.value) if isinstance(it.value, (str, bytes)) else None
     if isinstance(it, ast.Dict):
@@ -129,7 +138,7 @@ def _constant_items(it):
         elements = list(it.elts)
     else:
         return None
-    if not all(isinstance(element, ast.Constant) for element in elements):
+    if not all(_constant_element(element) for element in elements):
         return None
     return len(it.keys) if isinstance(it, ast.Dict) else len(elements)
 
@@ -143,16 +152,40 @@ def _cannot_raise(statements):
             continue
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             args = node.args
+            # A default that is a literal constant is built without raising (#2092 review);
+            # a decorator or any other default is arbitrary code evaluated before the name
+            # is bound.
+            defaults = [*args.defaults, *(default for default in args.kw_defaults if default is not None)]
             if (node.decorator_list or node.returns or getattr(node, "type_params", None)
-                    or args.defaults or any(default is not None for default in args.kw_defaults)):
+                    or not all(_constant_element(default) for default in defaults)):
                 return False
             all_args = [*args.posonlyargs, *args.args, *args.kwonlyargs,
                         *(arg for arg in (args.vararg, args.kwarg) if arg is not None)]
             if any(arg.annotation is not None for arg in all_args):
                 return False
             continue
+        if isinstance(node, ast.ClassDef):
+            # A plain class (no base, keyword, decorator or type parameter, so the metaclass
+            # is type) whose body cannot raise is created without raising (#2092 review).
+            if (node.bases or node.keywords or node.decorator_list or getattr(node, "type_params", None)
+                    or not _cannot_raise(node.body)):
+                return False
+            continue
         return False
     return True
+
+
+def _unpacks_cleanly(target, items):
+    """True when assigning each item of the literal ``items`` to ``target`` cannot raise:
+    a plain name, or a tuple/list of plain names when every item is a tuple literal of
+    exactly that many elements (``for a, b in ((1, 2),)``)."""
+    if isinstance(target, ast.Name):
+        return True
+    if not isinstance(target, (ast.Tuple, ast.List)) or not all(isinstance(t, ast.Name) for t in target.elts):
+        return False
+    elements = [*items.keys] if isinstance(items, ast.Dict) else getattr(items, "elts", None)
+    return bool(elements) and all(isinstance(element, ast.Tuple) and len(element.elts) == len(target.elts)
+                                  for element in elements)
 
 
 def _leaves_early(statements, exits=(ast.Break, ast.Continue)):
@@ -214,7 +247,7 @@ def _collect(statements, stop_on_loop_exit=False, stop_on_raise=False):
                 return found, False, True
             found[node.name] = node
         elif isinstance(node, ast.ClassDef):
-            if stop_on_raise:
+            if stop_on_raise and not _cannot_raise([node]):
                 return found, False, True
             found[node.name] = node
         elif isinstance(node, ast.If):
@@ -268,7 +301,7 @@ def _collect(statements, stop_on_loop_exit=False, stop_on_raise=False):
             items = _constant_items(node.iter)
             body_raises = False
             if items:
-                if stop_on_raise and not isinstance(node.target, ast.Name):
+                if stop_on_raise and not _unpacks_cleanly(node.target, node.iter):
                     # Unpacking or attribute/subscript target assignment can raise before the body runs.
                     return found, False, True
                 # A nested loop's break/continue targets that loop; its else targets the outer one.

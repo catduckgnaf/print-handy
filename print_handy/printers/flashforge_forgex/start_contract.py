@@ -1,7 +1,8 @@
-"""Forge-X 1.4.2 beta: which local screen the printer runs, and what that means for a start (#1506).
+"""Forge-X 1.4.2: which local screen the printer runs, and what that means for a start (#1506).
 
 Forge-X documents two machine start forms (docs/SLICING.md on the ff5m
-1.4.2 branch, checked 2026-11-15):
+1.4.2 branch, checked 2026-11-15; the stable 1.4.2 audit in
+docs/FORGEX.md kept both forms):
 
 - Feather, Guppy or Headless: ``START_PRINT EXTRUDER_TEMP=.. BED_TEMP=..``
   on one line. This is the form Print Handy's Forge-X profiles slice.

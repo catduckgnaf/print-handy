@@ -1845,8 +1845,8 @@ def _validate_vision(data):
 
 FIRMWARE_CHECK_HOURS_MAX = 168
 # Firmware lines whose new releases are announced in chat by default (catduck, 2026-11-15): the
-# firmwares Print Handy supports on Flashforge printers. Forge-X follows its feed channel, which is
-# the 1.4.2 prerelease line until 1.4.2 ships stable. Ids are the firmware feed's (docs/firmware-feed.toml).
+# firmwares Print Handy supports on Flashforge printers. Forge-X follows its feed channel, stable
+# since the 1.4.2 audit (docs/FORGEX.md). Ids are the firmware feed's (docs/firmware-feed.toml).
 FIRMWARE_NOTICE_DEFAULT = ("zmod", "opencreator", "forge-x")
 # Prerelease tracks an owner can subscribe to with [firmware] update_channel
 # (#1627), most stable first as written in a settings file. The value names

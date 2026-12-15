@@ -3,15 +3,17 @@
 
 Every value comes from the Forge-X (DrA1ex/ff5m) documentation and the
 shipped config tree of the 1.4.2 beta branch (checked 2026-11-15 for
-issue #1506), and every fact is unverified: Print Handy has not
+issue #1506; the stable 1.4.2 audit in docs/FORGEX.md found the AD5M
+and AD5M Pro printer configs unchanged at the final tag), and every
+fact is unverified: Print Handy has not
 measured an Adventurer 5M or 5M Pro running Forge-X, and no Forge-X
 printer has printed through Print Handy. Templates are the AD5M pair's
 Orca templates with the Forge-X deltas recorded in the template
 folders, not copies of any Forge-X or OrcaSlicer profile shipped by
 upstream.
 
-These models support the 1.4.2 beta only (#1506); stable 1.4.1 is
-not a supported line for them. Temperature ceilings: the extruder
+These models support the audited stable 1.4.2 release (#1506).
+Temperature ceilings: the extruder
 maximum (350 C) and the bed maximum (130 C) are both sourced from
 the beta branch's shipped default printer config. Deliberately absent: any chamber fact.
 Neither model has a chamber heater or a chamber temperature sensor on
