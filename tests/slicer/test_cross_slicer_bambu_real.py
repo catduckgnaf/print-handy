@@ -41,7 +41,7 @@ pytestmark = pytest.mark.skipif(not (REAL and REAL_BAMBU),
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "tests" / "corpus" / "producer-fixtures"
 # The Bambu Studio the CI leg deploys (Flathub commit pinned in ci.yml, slicer-test-bambu).
-BAMBU_VERSION = "02.08.02.61"
+BAMBU_VERSION = "02.09.02.65"
 CUBE_MM = 20.0
 
 # fixture -> what the production readers must report for it (the producer proof the Orca file asserts too).

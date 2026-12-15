@@ -11,6 +11,7 @@ must never change what ships (no WITH_BAMBU in CI).
 
 import importlib.util
 import pathlib
+import re
 import sys
 import unittest
 
@@ -162,6 +163,14 @@ class BambuFallbackGenerationVerdict(unittest.TestCase):
         self.assertRegex(recorded, r"^\d{4}-\d{2}-\d{2}$")
         self.assertTrue(reason.strip())
 
+
+    def test_real_bambu_tests_expect_the_deployed_build(self):
+        """The real cross-slicer test asserts the identity the deployed Bambu Studio writes, so it must
+        name the same build as the Flathub pin; a re-pin that misses it only fails on the real leg."""
+        text = (ROOT / "tests" / "slicer" / "test_cross_slicer_bambu_real.py").read_text()
+        match = re.search(r'^BAMBU_VERSION = "([0-9.]+)"$', text, re.M)
+        self.assertIsNotNone(match)
+        self.assertEqual(bump.numeric_tuple(match.group(1)), bump.numeric_tuple(self.FLATPAK_BAMBU_VERSION))
 
 if __name__ == "__main__":
     unittest.main()
