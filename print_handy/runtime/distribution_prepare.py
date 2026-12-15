@@ -190,6 +190,13 @@ def _prepare_plate(plan: Mapping[str, Any], part: Mapping[str, Any], row: Mappin
         problem = store.unverified_artifact(job)
         if problem or not _made(job, gcode):
             raise _Failed(f"its own slice for {name} cannot be used: {problem or 'the G-code is not part of it'}")
+        # The proposal names the tool that holds the plate's material now; the plate's own G-code
+        # prints from the tool it was sliced for. They must be the same tool, or the G-code is not bound.
+        sliced = _sliced_tool(job, gcode)
+        if sliced is None or sliced != _tool(row.get("tool")):
+            was = f"was sliced for tool {sliced}" if sliced is not None else "names no tool it was sliced for"
+            raise _Failed(f"its own slice for {name} {was}, but tool {row.get('tool')} holds its material now; "
+                          f"re-slice it for tool {row.get('tool')} before preparing it")
         return {**base, "check": "laid out for this printer", "sliced": False,
                 "job_json": str(job_path), "gcode": str(gcode), "gcode_sha256": _sha256(gcode, name)}
     # Only a full-size split plate carries the recorded transforms a destination check needs.
@@ -287,6 +294,27 @@ def _destination_job(plan: Mapping[str, Any], part: Mapping[str, Any], job: Mapp
                                               "from_job": str(job_path), "assignment_digest":
                                               row.get("assignment_digest"), "requested": "operator"}})
     return dest_job
+
+
+def _sliced_tool(job: Mapping[str, Any], gcode: Path) -> int | None:
+    """The tool (slot) the job's G-code was sliced for: its derived plate's slot, else the job's selection."""
+    want = Path(gcode).resolve()
+    for row in job.get("derived_plates") or ():
+        if isinstance(row, dict) and row.get("gcode") and Path(str(row["gcode"])).resolve() == want \
+                and row.get("slot") is not None:
+            return _tool(row["slot"])
+    decisions = store.effective_color_decisions(job)
+    selection = decisions.get("selection") if isinstance(decisions, dict) else None
+    if not isinstance(selection, dict):
+        selection = job.get("filament_selection")
+    return _tool(selection.get("slot")) if isinstance(selection, dict) else None
+
+
+def _tool(value: Any) -> int | None:
+    try:
+        return int(value) if value is not None and not isinstance(value, bool) else None
+    except (TypeError, ValueError):
+        return None
 
 
 def _sha256(gcode: Path, name: str) -> str:

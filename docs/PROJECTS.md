@@ -205,7 +205,10 @@ on its own:
 2. `model_job distribution-plan <plan id> --prepare` checks each plate
    against its printer's build volume and slices it with that printer's
    profile, on disk only. A plate that fails its printer is marked failed
-   and is never moved to another printer.
+   and is never moved to another printer. A plate kept on the printer it
+   was laid out for keeps its own G-code only when that G-code was sliced
+   for the tool the proposal names; otherwise it fails and asks to be
+   re-sliced.
 3. `model_job distribution-plan <plan id> --start <plate> --bed-clear-sha256 <sha>`
    starts one prepared plate on its own printer. The SHA256 is that
    plate's bed-clear confirmation, shown on the `--recorded` view; a
@@ -215,7 +218,12 @@ on its own:
 
 `--recorded` shows each plate as prepared, pending, started, uncertain or
 failed. A plate already sent to start is never started again, not by a
-second `--start` and not by `/print-next`. When a start cannot confirm
+second `--start` and not by `/print-next`. A plate the proposal sends to
+another printer is not offered by the next-plate picker or `/print-next`
+either: it starts only with its own `--start`, and the next-plate
+confirmation names the printer it starts on. A plate printed in more than
+one copy goes back to pending when a copy finishes, and each later copy
+needs its own `--start` and confirmation. When a start cannot confirm
 the outcome, the plate shows as uncertain and is left for the operator to
 check on the printer. A refused start goes back to pending, and a failed
 print needs `--prepare` and a new confirmation before it can start again.
@@ -233,7 +241,8 @@ that one plate returns to prepared with approval pending, and its start claim
 is released. A new start needs a fresh bed-clear confirmation; it may instead
 be moved with `--reassign`. These commands record only the operator's answer
 and never contact a printer. A late answer after a print record, or a second
-answer, is refused.
+answer, is refused, and so is any answer while the start's `print-now` may
+still be running, or `--not-started` after `print-now` reported the start.
 
 When a printer goes offline or a plate's print fails,
 `model_job distribution-plan <plan id> --reassign <plate>` moves that one

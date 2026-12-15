@@ -276,3 +276,74 @@ def test_a_completion_that_names_its_plate_credits_that_plate_alone(world, monke
         "started_at": "2026-12-12T21:00:00Z", "completed_at": "2026-12-12T22:00:00Z"})
     assert {p["id"]: p["status"] for p in _plan()["parts"]} == {
         "plate1": "planned", "plate2": "completed", "plate3": "planned"}
+
+
+def test_the_next_plate_picker_never_starts_a_plate_its_distribution_assigned_to_another_printer(
+        world, printer, monkeypatch, capsys):
+    # Regression: after plate2 completed on U1 A, U1 A's "Which plate is next?" picker offered plate3,
+    # which the recorded distribution prepared for U1 B, and resolved it to its own G-code, so the
+    # bed-clear button would have started it on the AD5X it was laid out for, without naming a printer.
+    _prepared(world, monkeypatch, capsys, "ad5x-a", "u1-a", "u1-b")
+    assert _start(monkeypatch, capsys, "plate2", _sha("plate2"))[0] is None
+    print_records.update_multipart_plan({"multipart_plan_id": PLAN_ID, "part_id": "plate2", "success": True,
+                                         "started_at": "2026-12-12T21:00:00Z",
+                                         "completed_at": "2026-12-12T22:00:00Z"})
+    plan, archive = _plan(), world.tmp / "archive"
+    assert {pid: row["printer_id"] for pid, row in _assigned().items()} == {
+        "plate1": "ad5x-a", "plate2": "u1-a", "plate3": "u1-b"}
+    # Only the plate that stays on its own printer is offered; one plate left means no picker question.
+    assert [p["id"] for p in print_records.remaining_plate_choices(plan)] == ["plate1"]
+    assert print_next.plate_question(plan) is None
+    with pytest.raises(print_next.NextPlateError, match="assigned to U1 B by its recorded distribution"):
+        print_next.resolve_next(plan, archive=archive, part_id="plate3")
+    # plate1 starts on the AD5X it was laid out for, and its confirmation says so.
+    target = print_next.resolve_next(plan, archive=archive, part_id="plate1")
+    assert print_next._target_printer_id(target) == "ad5x-a"
+    assert "on AD5X A" in print_next.question_text(target)
+    # A bare next-plate request never falls through to a plate assigned elsewhere either.
+    print_records.update_multipart_plan({"multipart_plan_id": PLAN_ID, "part_id": "plate1", "success": True,
+                                         "started_at": "2026-12-12T23:00:00Z",
+                                         "completed_at": "2026-12-13T00:00:00Z"})
+    assert print_records.remaining_plate_choices(_plan()) == []
+    with pytest.raises(print_next.NextPlateError, match="--start plate3"):
+        print_next.resolve_next(_plan(), archive=archive)
+    assert len(printer.sent()) == 1
+
+
+def test_each_copy_of_a_distributed_plate_with_quantity_two_gets_its_own_start(world, printer, monkeypatch, capsys):
+    # Regression: the first copy's completion left the assignment "started", so every route refused copy 2.
+    world.roster("ad5x-a", "u1-a", "u1-b")
+    _sliced_split(world, "ad5x-a")
+    path = print_records.PLANS_DIR / f"{PLAN_ID}.json"
+    plan = _plan()
+    next(p for p in plan["parts"] if p["id"] == "plate2")["quantity"] = 2
+    path.write_text(json.dumps(plan))
+    _run(monkeypatch, capsys, "--record")
+    _run(monkeypatch, capsys, "--prepare")
+    sha = _sha("plate2")
+    assert _start(monkeypatch, capsys, "plate2", sha)[0] is None
+    done = {"multipart_plan_id": PLAN_ID, "part_id": "plate2", "success": True,
+            "started_at": "2026-12-12T21:00:00Z", "completed_at": "2026-12-12T22:00:00Z"}
+    for _ in range(2):  # a repeated delivery of the same completion changes nothing more
+        print_records.update_multipart_plan(done)
+    part = next(p for p in _plan()["parts"] if p["id"] == "plate2")
+    assert (part["completed_quantity"], part["status"]) == (1, "planned")
+    row = _assigned()["plate2"]
+    assert row["state"] == "prepared" and row["approval"] == "pending" and "start" not in row
+    assert row["last_start"]["outcome"] == "copy_completed" and row["last_start"]["copy"] == 1
+    assert "Copy 1 of 2 completed" in _run(monkeypatch, capsys, "--recorded")
+    # Copy 2 needs its own bed-clear confirmation and takes its own claim.
+    code, out = _start(monkeypatch, capsys, "plate2", sha)
+    assert code is None, out
+    assert _assigned()["plate2"]["state"] == "started" and len(printer.sent()) == 2
+    # print-now is told this is a deliberate second print of the same G-code, as a next-plate copy is.
+    assert "--reprint" not in printer.sent()[0] and "--reprint" in printer.sent()[1]
+    claims = sorted(p.name for p in printer.claims.glob("*.json"))
+    assert [name.split("--")[2] for name in claims] == ["copy1", "copy2"]
+    print_records.update_multipart_plan({**done, "started_at": "2026-12-12T23:00:00Z",
+                                         "completed_at": "2026-12-13T00:00:00Z"})
+    part = next(p for p in _plan()["parts"] if p["id"] == "plate2")
+    assert (part["completed_quantity"], part["status"]) == (2, "completed")
+    assert _assigned()["plate2"]["state"] == "started"
+    code, _out = _start(monkeypatch, capsys, "plate2", sha)
+    assert "already complete" in code and len(printer.sent()) == 2

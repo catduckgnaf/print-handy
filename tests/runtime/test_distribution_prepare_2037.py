@@ -382,3 +382,27 @@ def test_concurrent_prepare_runs_use_isolated_folders_and_preserve_bound_artifac
     art = _assigned()["plate2"]["artifact"]
     assert store.unverified_artifact(json.loads(Path(art["job_json"]).read_text())) is None
     assert file_sha256(Path(art["gcode"])) == art["gcode_sha256"]
+
+
+def test_a_plate_kept_on_its_own_printer_is_never_bound_to_a_tool_its_g_code_was_not_sliced_for(
+        world, monkeypatch, capsys):
+    # Regression: a plate kept on the printer it was laid out for was bound to the proposal's tool
+    # (the lowest slot holding its material) while its own G-code was sliced for another slot.
+    world.roster("ad5x-a", "u1-b")
+    _sliced_split(world, "ad5x-a")  # sliced for slot 1, the white PLA
+    world.records["ad5x-a"] = _record(220, white_slot="2")  # the spools were swapped since
+    _run(monkeypatch, capsys, "--record")
+    out = json.loads(_run(monkeypatch, capsys, "--prepare", "--json"))
+    rows = _assigned()
+    own = [pid for pid, row in rows.items() if row["printer_id"] == "ad5x-a"]
+    assert own and all(rows[pid]["tool"] == 2 for pid in own)
+    for pid in own:
+        assert rows[pid]["state"] == "failed" and "artifact" not in rows[pid]
+        assert "sliced for tool 1" in rows[pid]["failure"] and "re-slice it" in rows[pid]["failure"]
+    assert sorted(out["failed"]) == sorted(own)
+    # The plate sliced afresh for U1 B is bound to the tool its new G-code prints from.
+    for row in rows.values():
+        if row["state"] == "prepared":
+            assert row["printer_id"] == "u1-b" and row["artifact"]["sliced"] is True
+            text = Path(row["artifact"]["gcode"]).read_text().splitlines()
+            assert f"T{row['tool'] - 1}" in text

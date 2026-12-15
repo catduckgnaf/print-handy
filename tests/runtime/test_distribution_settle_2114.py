@@ -4,13 +4,16 @@ No test contacts a printer. The preparation suite supplies a realistic recorded
 split and printer roster; print-now is a test stand-in.
 """
 import json
+import os
 import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
 from print_handy.jobs import cli as jobs_cli
-from print_handy.runtime import distribution_settle, plan_distribution, print_next, print_records
+from print_handy.runtime import (distribution_settle, distribution_start, plan_distribution, print_next,
+                                 print_records)
 from tests.runtime import test_distribution_prepare_2037 as prepare_tests
 from tests.runtime import test_distribution_reassign_2037 as reassign_tests
 from tests.runtime import test_distribution_start_2037 as start_tests
@@ -204,3 +207,103 @@ def test_unknown_plan_plate_and_resolved_state_are_refused_by_name(world, printe
     (print_records.PLANS_DIR / f"{PLAN_ID}.json").write_text(json.dumps(stale))
     with pytest.raises(SystemExit, match=f"plan {PLAN_ID} changed since the proposal was recorded"):
         _run(monkeypatch, capsys, "--settle", "plate2")
+
+
+def test_a_start_that_may_still_be_running_cannot_be_settled(world, printer, monkeypatch, capsys):
+    # Regression: --settle --not-started was accepted while print-now was still running, released its
+    # claim and put the plate back to prepared, so a second --start ran print-now for the same copy.
+    _prepared(world, monkeypatch, capsys, "ad5x-a", "u1-a", "u1-b")
+    sha = _sha("plate2")
+    answers = []
+
+    async def live_start(target):
+        # What print_next.start holds while print-now runs: the plate's pending claim.
+        claim = print_next.claim_path(target)
+        assert print_next._take_claim(claim, target) is None
+        for answer in ("not-started", "started"):
+            try:
+                answers.append(distribution_settle.command(PLAN_ID, "plate2", answer))
+            except plan_distribution.DistributionError as exc:
+                answers.append(str(exc))
+        print_next._settle_claim(claim, "started", release=False)
+        return True, start_tests.OK_LINE
+
+    ok, _detail, _plan_now = distribution_start.start(PLAN_ID, "plate2", sha, starter=live_start)
+    assert ok and len(answers) == 2
+    assert all("may still be running" in answer for answer in answers), answers
+    assert _assigned()["plate2"]["state"] == "started"
+    code, _out = _start(monkeypatch, capsys, "plate2", sha)
+    assert "already sent to start" in code
+
+
+def test_a_start_whose_claim_says_started_is_never_settled_as_not_started(world, printer, monkeypatch, capsys):
+    # A restart after print-now reported the start but before the plan recorded it leaves "starting".
+    _prepared(world, monkeypatch, capsys, "ad5x-a", "u1-a", "u1-b")
+    sha = _sha("plate2")
+    assert _start(monkeypatch, capsys, "plate2", sha)[0] is None
+    claim = print_next.claim_path({"plan_id": PLAN_ID, "part_id": "plate2", "copy": 1, "gcode_sha256": sha},
+                                  printer.claims)
+    assert json.loads(claim.read_text())["outcome"] == "started"
+    path = print_records.PLANS_DIR / f"{PLAN_ID}.json"
+    plan = _plan()
+    row = next(p for p in plan["parts"] if p["id"] == "plate2")[ASSIGNED]
+    row["state"] = "starting"
+    row["start"] = {k: v for k, v in row["start"].items() if k not in ("outcome", "outcome_at", "detail")}
+    row["start"]["approved_at"] = "2026-12-12T20:00:00Z"  # long past any live print-now
+    path.write_text(json.dumps(plan))
+    with pytest.raises(SystemExit, match="print-now reported that it started"):
+        _run(monkeypatch, capsys, "--settle", "plate2", "--not-started")
+    assert _assigned()["plate2"]["state"] == "starting" and claim.is_file()
+    _run(monkeypatch, capsys, "--settle", "plate2", "--started")
+    assert _assigned()["plate2"]["state"] == "started"
+
+
+def test_an_abandoned_start_past_the_start_window_can_still_be_settled(world, printer, monkeypatch, capsys):
+    # A crash mid-start leaves a pending claim behind; once no print-now can still be running, the
+    # operator's answer is taken.
+    _prepared(world, monkeypatch, capsys, "ad5x-a", "u1-a", "u1-b")
+    sha = _sha("plate2")
+    art = _assigned()["plate2"]["artifact"]
+    target = {"plan_id": PLAN_ID, "part_id": "plate2", "copy": 1, "gcode": art["gcode"], "gcode_sha256": sha}
+    claim = print_next.claim_path(target)
+    assert print_next._take_claim(claim, target) is None
+    old = 1_000_000_000
+    os.utime(claim, (old, old))
+    path = print_records.PLANS_DIR / f"{PLAN_ID}.json"
+    plan = _plan()
+    part = next(p for p in plan["parts"] if p["id"] == "plate2")
+    part[ASSIGNED].update(state="starting", approval="approved",
+                          start={"requested": "operator", "approved_at": "2026-12-12T20:00:00Z",
+                                 "printer_id": "u1-a", "gcode_sha256": sha})
+    path.write_text(json.dumps(plan))
+    result = json.loads(distribution_settle.command(PLAN_ID, "plate2", "not-started", as_json=True))
+    assert result["state"] == "prepared" and result["claim_released"] is True and not claim.exists()
+
+
+def test_a_completion_during_a_settlement_is_not_lost(world, printer, monkeypatch, capsys):
+    # Regression: the completion path read and wrote the plan without its lock, so a completion that
+    # landed while --settle held the lock was overwritten by the settlement's write.
+    _uncertain(world, printer, monkeypatch, capsys)
+    real_write = distribution_settle._write
+    finished = []
+
+    def completion():
+        print_records.update_multipart_plan({
+            "multipart_plan_id": PLAN_ID, "part_id": "plate3", "success": True,
+            "started_at": "2026-12-12T21:00:00Z", "completed_at": "2026-12-12T22:00:00Z"})
+        finished.append(True)
+
+    thread = threading.Thread(target=completion)
+
+    def write_while_a_completion_lands(path, plan):
+        thread.start()
+        thread.join(1.0)  # without the plan lock the completion finishes here, before this write
+        real_write(path, plan)
+
+    monkeypatch.setattr(distribution_settle, "_write", write_while_a_completion_lands)
+    distribution_settle.command(PLAN_ID, "plate2", "started")
+    thread.join(10)
+    assert finished
+    parts = {p["id"]: p for p in _plan()["parts"]}
+    assert parts["plate3"]["status"] == "completed"
+    assert parts["plate2"][ASSIGNED]["state"] == "started"

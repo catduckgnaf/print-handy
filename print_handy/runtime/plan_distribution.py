@@ -442,6 +442,7 @@ def describe(plan: Mapping[str, Any], block: Mapping[str, Any], problems: list[s
     proposal = block.get("proposal") or {}
     plates = {p["id"]: p for p in block.get("plates") or () if isinstance(p, dict) and p.get("id")}
     status = {str(p.get("id")): p.get("status") or "planned" for p in plan.get("parts") or () if isinstance(p, dict)}
+    parts_by_id = {str(p.get("id")): p for p in plan.get("parts") or () if isinstance(p, dict)}
     names = {row.get("printer_id"): row.get("name") or row.get("printer_id") for row in proposal.get("printers") or ()}
     # Only the record's own assignments carry a preparation state; a fresh proposal has none yet.
     kept = {str(p.get("id")): p.get(ASSIGNMENT_KEY) or {} for p in plan.get("parts") or ()
@@ -480,7 +481,10 @@ def describe(plan: Mapping[str, Any], block: Mapping[str, Any], problems: list[s
                              f"Start it with --start {a['plate_id']} --bed-clear-sha256 "
                              f"{artifact.get('gcode_sha256')} once its bed is clear.")
                 last = row.get("last_start") or {}
-                if last:
+                if last.get("outcome") == "copy_completed":
+                    lines.append(f"  Copy {last.get('copy')} of {(parts_by_id.get(a['plate_id']) or {}).get('quantity') or '?'} "
+                                 "completed; the next copy needs its own bed-clear confirmation.")
+                elif last:
                     lines.append(f"  Last start refused, nothing uploaded or started: {last.get('detail')}")
             elif row.get("state") == "failed":
                 lines.append(f"  Failed: {row.get('failure')}.")

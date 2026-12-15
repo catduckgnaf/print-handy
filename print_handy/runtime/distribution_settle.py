@@ -8,6 +8,7 @@ settlement.
 from __future__ import annotations
 
 import json
+import time
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, Mapping
@@ -16,6 +17,11 @@ from . import plan_distribution, print_next, print_records, state_file, distribu
 from .distribution_start import ASSIGNMENT_KEY, DistributionError, _load, _write
 
 ANSWERS = ("started", "not-started")
+# How long after its approval a start can still be running (#2037): print_next.start lets print-now
+# run START_TIMEOUT_S, then stops it with STOP_GRACE_S and reaps it within STOP_REAP_TIMEOUT_S. The
+# margin covers the fresh idle check before print-now and the final read of its output. A "starting"
+# plate younger than this, or whose claim is still pending and this young, is not settled.
+LIVE_START_S = print_next.START_TIMEOUT_S + print_next.STOP_GRACE_S + print_next.STOP_REAP_TIMEOUT_S + 60.0
 
 
 def command(plan_id: str, plate_id: str, answer: str | None = None, *, as_json: bool = False) -> str:
@@ -33,14 +39,29 @@ def command(plan_id: str, plate_id: str, answer: str | None = None, *, as_json: 
         state = str(assignment.get("state"))
         with ExitStack() as locks:
             claim = None
-            if answer == "not-started":
+            if answer is not None:
                 claim = _claim_for(plan, part, assignment)
+                record = None
                 if claim is not None:
                     locks.enter_context(state_file.locked(claim, raise_on_timeout=True))
-                    claim_released = _verify_own_claim(
-                        claim, plan_id, plate_id, int(part.get("completed_quantity") or 0) + 1,
-                        str((assignment.get("artifact") or {}).get("gcode_sha256") or ""))
-            if answer is not None:
+                    if answer == "not-started":
+                        record = _verify_own_claim(
+                            claim, plan_id, plate_id, int(part.get("completed_quantity") or 0) + 1,
+                            str((assignment.get("artifact") or {}).get("gcode_sha256") or ""))
+                        claim_released = record is not None
+                    else:
+                        record = _read_claim(claim)
+                live = _still_live(state, start, claim, record)
+                if live:
+                    raise DistributionError(
+                        f"{plate_id}'s start on {distribution_prepare._name(str(printer_id))} may still be "
+                        f"running ({live}); nothing changed. Wait for print-now to finish, check the printer, "
+                        "then settle it")
+                if answer == "not-started" and isinstance(record, dict) and record.get("outcome") == "started":
+                    raise DistributionError(
+                        f"print-now reported that it started {plate_id} on "
+                        f"{distribution_prepare._name(str(printer_id))}, so it cannot be recorded as not "
+                        "started; nothing changed. Check the printer, then settle it with --started")
                 now = print_records.utc_now()
                 if answer == "started":
                     part[ASSIGNMENT_KEY] = {**assignment, "state": "started", "approval": "approved",
@@ -106,12 +127,46 @@ def _claim_for(plan: Mapping[str, Any], part: Mapping[str, Any], assignment: Map
     return print_next.claim_path(target)
 
 
-def _verify_own_claim(path: Path, plan_id: str, plate_id: str, copy: int, sha: str) -> bool:
-    """Verify the exact claim under its lock; False means there is no claim to release."""
+def _still_live(state: str, start: Mapping[str, Any], claim: Path | None,
+                record: Mapping[str, Any] | None) -> str | None:
+    """Why a "starting" plate's print-now may still be running, or None once it cannot be.
+
+    The start approval and the pending claim are both stamped when the start
+    begins, and print_next.start ends every print-now within LIVE_START_S. A
+    start older than that whose claim is still pending was abandoned (a crash
+    or restart mid-start) and can be settled.
+    """
+    if state != "starting":
+        return None
+    now = time.time()
+    approved = print_records._timestamp(start.get("approved_at"))
+    if approved is not None and now - approved < LIVE_START_S:
+        return f"approved at {start.get('approved_at')}"
+    if claim is not None and isinstance(record, Mapping) and record.get("outcome") == "pending":
+        try:
+            age = now - claim.stat().st_mtime
+        except OSError:
+            age = 0.0  # fail closed: a pending claim of unknown age may belong to a live start
+        if age < LIVE_START_S:
+            return "its start claim is still pending"
+    return None
+
+
+def _read_claim(path: Path) -> dict[str, Any] | None:
+    """The claim record, or None when there is none or it cannot be read."""
+    try:
+        claim = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return claim if isinstance(claim, dict) else None
+
+
+def _verify_own_claim(path: Path, plan_id: str, plate_id: str, copy: int, sha: str) -> dict[str, Any] | None:
+    """Verify the exact claim under its lock and return it; None means there is no claim to release."""
     try:
         claim = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return False
+        return None
     except (OSError, json.JSONDecodeError) as exc:
         raise DistributionError(f"could not verify the start claim for {plate_id}; it was not removed") from exc
     if not isinstance(claim, dict):
@@ -119,4 +174,4 @@ def _verify_own_claim(path: Path, plan_id: str, plate_id: str, copy: int, sha: s
     if (claim.get("plan_id"), str(claim.get("part_id")), claim.get("copy"), claim.get("gcode_sha256")) != (
             plan_id, str(plate_id), copy, sha):
         raise DistributionError(f"the start claim for {plate_id} does not match its plan record; it was not removed")
-    return True
+    return claim

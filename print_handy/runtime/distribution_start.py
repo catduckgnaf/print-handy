@@ -25,6 +25,9 @@ Each plate keeps its own start state on its recorded assignment:
   ``prepared`` with approval pending, so a new start needs a new approval.
 - ``print_failed``: the print record for a started plate came back failed or
   cancelled (print_records.update_multipart_plan); approval is pending again.
+- A plate with more than one copy goes back to ``prepared`` with approval
+  pending when a copy completes and copies are left; the completed copy's
+  start is kept as ``last_start``. Each copy takes its own start claim.
 """
 from __future__ import annotations
 
@@ -236,7 +239,9 @@ def _target(plan: Mapping[str, Any], part: Mapping[str, Any], artifact: Mapping[
         raise DistributionError(f"{part.get('id')}'s prepared job cannot be read ({exc})") from exc
     return {"plan_id": plan.get("plan_id"), "part_id": part["id"], "label": part.get("label") or part["id"],
             "where": "", "title": job.get("title") or Path(str(artifact["job_json"])).parent.name,
-            "copy": done + 1, "quantity": part.get("quantity") or 1, "reprint": False,
+            # A later copy prints the same G-code again: print-now needs the reprint flag, with this
+            # copy's own bed-clear confirmation, as a next-plate copy does.
+            "copy": done + 1, "quantity": part.get("quantity") or 1, "reprint": done > 0,
             "job_json": str(artifact["job_json"]), "gcode": str(artifact["gcode"]),
             "gcode_sha256": artifact["gcode_sha256"]}
 

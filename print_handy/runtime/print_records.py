@@ -701,10 +701,16 @@ def _plan_parts(required_parts: Any) -> list[dict[str, Any]]:
 
 
 def remaining_plate_choices(plan: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """Remaining required parts the plan can start exactly (recorded JOB.json and G-code path), in plan order."""
-    from .print_next import has_exact_start_target, remaining_parts
+    """Remaining required parts the plan can start exactly (recorded JOB.json and G-code path), in plan order.
 
-    return [part for part, _done in remaining_parts(plan) if has_exact_start_target(part)]
+    A plate a recorded distribution assigned to another printer (#2037) is not
+    a next-plate choice: it starts only through its distribution, on its own
+    printer.
+    """
+    from .print_next import distribution_elsewhere, has_exact_start_target, remaining_parts
+
+    return [part for part, _done in remaining_parts(plan)
+            if has_exact_start_target(part) and distribution_elsewhere(plan, part) is None]
 
 
 def format_multipart_summary(plan: Mapping[str, Any], completed_part_id: str | None = None,
@@ -993,6 +999,15 @@ def update_multipart_plan(data: Mapping[str, Any]) -> tuple[str | None, bool]:
         # the original plan, so the original project stays historically
         # complete and its completed_quantity never moves.
         return plan_id, plan_is_complete(plan_id)
+    # The same lock every distribution writer and the failure path take (#2037): a completion that
+    # lands while --settle, --start, --prepare or --reassign is writing the plan is never lost.
+    with state_file.locked(json_path):
+        return _credit_multipart_plan(plan_id, json_path, data, required)
+
+
+def _credit_multipart_plan(plan_id: str, json_path: Path, data: Mapping[str, Any],
+                           required: list[dict[str, Any]]) -> tuple[str, bool]:
+    """Credit one successful print to its plan; the caller holds the plan lock."""
     try:
         existing = json.loads(json_path.read_text(encoding="utf-8"))
     except (FileNotFoundError, OSError, json.JSONDecodeError):
@@ -1017,7 +1032,7 @@ def update_multipart_plan(data: Mapping[str, Any]) -> tuple[str | None, bool]:
     # full-size split, and plates prepared for another printer, can share a G-code file name.
     exact = [part for part in parts if data.get("part_id") and str(part.get("id")) == str(data["part_id"])]
     if len(exact) == 1:
-        _credit_multipart_part(exact[0], data, completed_units)
+        _credit_plan_part(exact[0], data, completed_units)
         matched = True
     for part in ([] if matched else parts):
         matches_id = str(part.get("id")) == current_id or str(part.get("label")) == current_id
@@ -1026,17 +1041,17 @@ def update_multipart_plan(data: Mapping[str, Any]) -> tuple[str | None, bool]:
         artifact_stems = {Path(name).stem for name in artifact_names if name}
         matches_artifact = bool(current_artifact) and (str(data.get("gcode_file")) in artifact_names or current_artifact in artifact_stems)
         if matches_id or matches_artifact:
-            _credit_multipart_part(part, data, completed_units)
+            _credit_plan_part(part, data, completed_units)
             matched = True
     if not matched and parts:
         artifact_matches = [part for part in parts
                             if current_artifact and Path(str(part.get("id") or "")).stem == current_artifact]
         if len(artifact_matches) == 1:
             part = artifact_matches[0]
-            _credit_multipart_part(part, data, completed_units)
+            _credit_plan_part(part, data, completed_units)
             matched = True
     if not matched and parts and len(parts) == 1:
-        _credit_multipart_part(parts[0], data, completed_units)
+        _credit_plan_part(parts[0], data, completed_units)
     _bind_same_job_plates(parts, data)
     from ..core import projects
     held = _valid_print_number(existing.get("project_number")) if isinstance(existing, dict) else None
@@ -1067,6 +1082,31 @@ def update_multipart_plan(data: Mapping[str, Any]) -> tuple[str | None, bool]:
         payload["distribution"] = existing["distribution"]
     _atomic_write(json_path, json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
     return plan_id, bool(parts) and all(part.get("status") == "completed" for part in parts)
+
+
+def _credit_plan_part(part: dict, data: Mapping[str, Any], completed_units: int) -> None:
+    if _credit_multipart_part(part, data, completed_units):
+        _note_distribution_copy_completed(part, data)
+
+
+def _note_distribution_copy_completed(part: dict, data: Mapping[str, Any]) -> None:
+    """A distributed plate with copies left after a credited copy (#2037): back to prepared, approval pending.
+
+    The completed copy's start stays as ``last_start`` (outcome
+    ``copy_completed``). The next copy needs its own --start and bed-clear
+    confirmation, and takes its own start claim, which is keyed by copy.
+    A plate whose last copy completed keeps its start record.
+    """
+    kept = part.get("distribution_assignment")
+    if part.get("status") == "completed" or not isinstance(kept, dict) \
+            or kept.get("state") not in ("starting", "started", "start_uncertain"):
+        return
+    copy = part.get("completed_quantity")
+    part["distribution_assignment"] = {
+        **{key: value for key, value in kept.items() if key not in ("start", "last_start")},
+        "state": "prepared", "approval": "pending",
+        "last_start": {**(kept.get("start") or {}), "outcome": "copy_completed", "copy": copy,
+                       "completed_at": data.get("completed_at") or utc_now()}}
 
 
 def _note_distribution_print_failed(json_path: Path, part_id: str, data: Mapping[str, Any]) -> None:
