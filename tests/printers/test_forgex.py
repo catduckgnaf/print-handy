@@ -10,6 +10,7 @@ ZMod AD5M direction, which passed readiness silently before #1506.
 """
 
 import json
+import textwrap
 import tomllib
 
 import pytest
@@ -326,6 +327,19 @@ def test_user_facing_text_no_longer_puts_forge_x_on_the_beta_line():
         for phrase in stale:
             assert phrase not in flat, (where, phrase)
 
+
+
+def test_firmware_feed_doc_example_matches_the_real_forge_x_entry():
+    """The "Adding a firmware" example in FIRMWARE-FEED.md is the real Forge-X entry: it must not
+    keep the retired prerelease channel after the stable 1.4.2 audit (#2113 follow-up)."""
+    import re
+
+    doc = (settings.ROOT / "docs" / "FIRMWARE-FEED.md").read_text()
+    blocks = [textwrap.dedent(b) for b in re.findall(r"```toml\n(.*?)```", doc, re.S)]
+    example = next(tomllib.loads(b)["firmware"][0] for b in blocks if 'id = "forge-x"' in b)
+    feed = tomllib.loads((settings.ROOT / "docs" / "firmware-feed.toml").read_text())
+    real = next(entry for entry in feed["firmware"] if entry["id"] == "forge-x")
+    assert example == real
 
 def test_model_is_in_the_web_ui_printer_picker():
     from print_handy.webui.catalog import choices_for, field_by_id

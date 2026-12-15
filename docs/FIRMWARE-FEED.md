@@ -190,9 +190,10 @@ which the feed reads with `tag_prefix`.
    name = "Forge-X"
    repo = "DrA1ex/ff5m"
    feed = "releases"
-   channel = "prerelease"
+   # Forge-X support targets the audited stable 1.4.2 release (docs/FORGEX.md).
+   channel = "stable"
    models = ["flashforge_forgex.*"]
-   update = "Update from Fluidd or Mainsail within your Forge-X line; a new line installs from a USB image. Print Handy reports Forge-X updates and does not apply them."
+   update = "Update from Fluidd or Mainsail (Settings, Software Update) within your Forge-X line; a new line installs from a USB image. Print Handy reports Forge-X updates and does not apply them."
    ```
 
    | Field | What to write |
