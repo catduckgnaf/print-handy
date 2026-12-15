@@ -118,7 +118,9 @@ def distribution_elsewhere(plan: Mapping[str, Any], part: Mapping[str, Any]) -> 
     its own bed-clear confirmation for that printer. That holds whatever the
     assignment's state (proposed, prepared, failed or print_failed), and it
     fails closed: when the plate's own printer cannot be read, a plate with an
-    assignment is not started from here.
+    assignment is not started from here. A plate kept on its own printer whose
+    preparation failed (a tool mismatch, an unusable slice) is not started
+    here either, until --prepare passes.
     """
     own = next((p for p in plan.get("parts") or () if isinstance(p, dict) and str(p.get("id")) == str(part.get("id"))),
                part)
@@ -138,6 +140,13 @@ def distribution_elsewhere(plan: Mapping[str, Any], part: Mapping[str, Any]) -> 
     except (OSError, ValueError, TypeError, settings.SettingsError):
         here = None
     if here is not None and str(kept.get("printer_id")) == str(here):
+        if kept.get("state") == "failed":
+            # Preparing it here failed, for instance because its own G-code was sliced for another
+            # tool than the one that holds its material now: starting that G-code would print from
+            # the wrong tool, so it waits until the cause is fixed and --prepare passes.
+            return (f"{part.get('label') or part.get('id')} could not be prepared for "
+                    f"{_printer_name(here)}: {kept.get('failure') or 'its preparation failed'}. "
+                    f"Fix that and run distribution-plan {plan.get('plan_id')} --prepare again")
         return None
     return (f"{part.get('label') or part.get('id')} is assigned to {_printer_name(kept.get('printer_id'))} by its "
             f"recorded distribution; start it there with distribution-plan {plan.get('plan_id')} --start "

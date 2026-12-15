@@ -400,6 +400,19 @@ def test_a_plate_kept_on_its_own_printer_is_never_bound_to_a_tool_its_g_code_was
         assert rows[pid]["state"] == "failed" and "artifact" not in rows[pid]
         assert "sliced for tool 1" in rows[pid]["failure"] and "re-slice it" in rows[pid]["failure"]
     assert sorted(out["failed"]) == sorted(own)
+    # Nor does the next-plate path start that G-code from its old tool: the failed plate is not
+    # offered, named or bare, until --prepare passes.
+    plan, archive = _plan(), world.tmp / "archive"
+    offered = [p["id"] for p in print_records.remaining_plate_choices(plan)]
+    for pid in own:
+        assert pid not in offered
+        with pytest.raises(print_next.NextPlateError, match="could not be prepared for AD5X A: its own slice"):
+            print_next.resolve_next(plan, archive=archive, part_id=pid)
+    try:
+        bare = print_next.resolve_next(plan, archive=archive)
+    except print_next.NextPlateError:
+        bare = None
+    assert bare is None or bare["part_id"] not in own
     # The plate sliced afresh for U1 B is bound to the tool its new G-code prints from.
     for row in rows.values():
         if row["state"] == "prepared":

@@ -208,7 +208,8 @@ on its own:
    and is never moved to another printer. A plate kept on the printer it
    was laid out for keeps its own G-code only when that G-code was sliced
    for the tool the proposal names; otherwise it fails and asks to be
-   re-sliced.
+   re-sliced, and `/print-next` and the next-plate picker do not start it
+   until `--prepare` passes.
 3. `model_job distribution-plan <plan id> --start <plate> --bed-clear-sha256 <sha>`
    starts one prepared plate on its own printer. The SHA256 is that
    plate's bed-clear confirmation, shown on the `--recorded` view; a
