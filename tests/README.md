@@ -153,7 +153,8 @@ remainder), and the Matrix message-ordering flake root cause (scope 4).
 ## Real Bambu Studio leg (`Slicer test (bambu)`, 2026-10-27)
 
 - New CI job runs `tests/slicer/test_bambu_real_a1.py` against the real
-  Flathub Bambu Studio (2.8.2.61, ostree commit pinned in ci.yml and
+  Flathub Bambu Studio (2.9.2.65 since December 2026, previously 2.8.2.61;
+  ostree commit pinned in ci.yml and
   verified after install), the same invocation the home `[bambu]`
   command uses. A1 templates still come from the pinned OrcaSlicer
   bundle — the production arrangement. The job contract is pinned by

@@ -108,10 +108,12 @@ class BambuFallbackGenerationVerdict(unittest.TestCase):
 
     This leg runs the Flathub Bambu Studio build recorded below; the
     shipped BAMBU_REF pin (and the HMS table generated from it) can be
-    a different Bambu generation - the pin currently tracks
-    02.09.02.65 while this leg stays on the 2.8.2.61 Flathub build.
-    That divergence is deliberate (the leg proves the fallback slicer
-    path, not the HMS data), but it must never be silent: when the
+    a different Bambu generation. Both currently track the 2.9 line
+    (pin 02.09.02.65, Flathub 2.9.2.65), so no verdict is needed; the
+    2.8/2.9 verdict was retired when the leg moved to 2.9.2.65 after
+    Flathub stopped serving the 2.8.2.61 commit. A divergence is
+    allowed (the leg proves the fallback slicer path, not the HMS
+    data), but it must never be silent: when the
     generations differ, an exception naming the exact generation pair
     must be recorded here, dated, with the reason. A future step that
     diverges without a recorded verdict fails this test.
@@ -119,26 +121,14 @@ class BambuFallbackGenerationVerdict(unittest.TestCase):
 
     # The Flathub build this leg deploys, recorded against the pinned
     # ostree commit in ci.yml (whose comment names the same version).
-    FLATPAK_BAMBU_VERSION = "2.8.2.61"
-    FLATPAK_BAMBU_COMMIT = "68a634d4d733ce7acf79009095db6f7ca76625f0eb810eef1e92dc7adeba7852"
+    FLATPAK_BAMBU_VERSION = "2.9.2.65"
+    FLATPAK_BAMBU_COMMIT = "150e6d9112efb8e1362bec4ce80753ff3d8031708ab1564916a81c6543b2aed5"
 
     # Recorded divergence verdicts: (flatpak generation, pin
     # generation) -> (date recorded, reason). Generations are the
     # first two numeric components under the bump automation's
     # normalized-tuple comparison (the step-size policy).
-    RECORDED_DIVERGENCES = {
-        ((2, 8), (2, 9)): (
-            "2026-11-07",
-            "PR #990 moves BAMBU_REF to Bambu Studio 02.09.01.70, the "
-            "source of the shipped HMS table; the fallback leg stays on "
-            "the Flathub 2.8.2.61 build because no Flathub build of the "
-            "2.9 line was pinned and verified when the verdict was "
-            "recorded. The leg proves the Bambu fallback slicing path "
-            "against a real Studio; HMS content integrity for the 2.9 "
-            "table is pinned by tests/printers/test_bambu_hms.py, not "
-            "by this leg. Revisit when a 2.9 Flathub build is pinned.",
-        ),
-    }
+    RECORDED_DIVERGENCES = {}
 
     def _pin_version(self):
         settings = (ROOT / "docs" / "SETTINGS.md").read_text()

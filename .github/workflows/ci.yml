@@ -900,9 +900,10 @@ jobs:
     env:
       ORCA_FLATPAK_APP_ID: com.orcaslicer.OrcaSlicer
       BAMBU_FLATPAK_APP_ID: com.bambulab.BambuStudio
-      # Flathub ostree commit of com.bambulab.BambuStudio v2.8.2.61 (recorded from
+      # Flathub ostree commit of com.bambulab.BambuStudio v2.9.2.65 (recorded from
       # `flatpak info --show-commit`); the install step deploys exactly this commit.
-      BAMBU_FLATPAK_COMMIT: "68a634d4d733ce7acf79009095db6f7ca76625f0eb810eef1e92dc7adeba7852"
+      # Flathub stopped serving the earlier 2.8.2.61 pin (68a634d4...) in December 2026.
+      BAMBU_FLATPAK_COMMIT: "150e6d9112efb8e1362bec4ce80753ff3d8031708ab1564916a81c6543b2aed5"
       PRINT_HANDY_REAL_SLICER: "1"
       PRINT_HANDY_REAL_BAMBU: "1"
     steps:
