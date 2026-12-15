@@ -57,6 +57,19 @@ def _config(text, key):
     return match.group(1).strip() if match else None
 
 
+def _studio_without_nozzle_type(generator):
+    """True for Bambu Studio 2.9 or later, whose G-code no longer carries nozzle_type."""
+    from ...core import slice_guard
+
+    if not (generator or "").startswith("BambuStudio "):
+        return False
+    version = slice_guard.slicer_version(generator)
+    try:
+        return version is not None and tuple(int(part) for part in version.split(".")[:2]) >= (2, 9)
+    except ValueError:
+        return False
+
+
 def _numbers(text, command):
     return [float(v) for v in re.findall(rf"^[ \t]*{command}\b[^;\n]*?\bS(-?\d+(?:\.\d+)?)", text, re.M)]
 
@@ -278,11 +291,23 @@ def gcode_problems(text, adapter, *, state=None):
                    if not any(math.isclose(entry, s, abs_tol=1e-3) for s in nozzle_sizes))
         problems.append(f"nozzle {bad:g} mm has no {name} template here (supported: "
                         f"{', '.join(f'{s:g}' for s in nozzle_sizes)})")
-    try:
-        nozzle_type = normalize_nozzle_type(_config(text, "nozzle_type") or "")
-    except NozzleError:
-        problems.append(f"invalid embedded nozzle_type {_config(text, 'nozzle_type')!r}")
-        nozzle_type = None
+    embedded_type = _config(text, "nozzle_type")
+    if embedded_type is None and _studio_without_nozzle_type(generator):
+        # Bambu Studio 2.9 retired nozzle_type (its printer variant selects the nozzle), so its output
+        # names none. Check against the recorded nozzle instead; with no record the type stays unknown,
+        # which refuses abrasive filament rather than assuming a hardened nozzle.
+        recorded = ((state or {}).get("nozzle") or {}).get("type")
+        try:
+            nozzle_type = normalize_nozzle_type(recorded) if recorded else None
+        except NozzleError:
+            problems.append(f"invalid recorded nozzle type {recorded!r}")
+            nozzle_type = None
+    else:
+        try:
+            nozzle_type = normalize_nozzle_type(embedded_type or "")
+        except NozzleError:
+            problems.append(f"invalid embedded nozzle_type {embedded_type!r}")
+            nozzle_type = None
     if nozzle_type is not None and nozzle_type not in nozzle_types:
         problems.append(f"nozzle type {nozzle_type} is not a {name} hotend option ({', '.join(nozzle_types)})")
     materials = _materials(text)

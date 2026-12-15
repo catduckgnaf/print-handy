@@ -253,7 +253,7 @@ A sliced file is untrusted. `guard.gcode_problems` refuses it unless all of the 
    - M104/M109 at most 300 °C; M140/M190 at most 100 °C.
    - Exactly one filament type. Materials Bambu lists as not recommended are refused; abrasive filament needs `nozzle.type: hardened_steel`.
    - Exactly one `filament_settings_id`, naming one of the printer's checked filament profiles. Its filament start and end G-code are the ones the vendor blocks are matched against (item 4), and its `filament_type` must be the material the file declares. A PETG file sliced with the PLA profile is refused even though its `filament_type` says PETG.
-   - 0.4 mm nozzle, stainless or hardened steel.
+   - 0.4 mm nozzle, stainless or hardened steel. Bambu Studio 2.9 and later no longer write `nozzle_type` into the G-code, so for their output the recorded `nozzle.type` is checked instead; with no record the type is unknown and abrasive filament is refused. OrcaSlicer and older Bambu Studio output must still name it.
 8. **Plate type.** The file's settings block must name `curr_bed_type = Textured PEI Plate`.
 9. **Hardware record.** When given, the nozzle, material and temperatures must match it.
 
