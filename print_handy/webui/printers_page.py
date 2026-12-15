@@ -17,7 +17,7 @@ from urllib.parse import quote
 
 from .. import printers
 from ..bot.guided import _bambu_env_name, _octoprint_env_name, _prusa_env_name, _stock_env_names
-from ..core import print_name
+from ..core import hardware_repair, print_name
 from . import shell
 from .pages import CSRF_FIELD
 
@@ -189,10 +189,8 @@ def render_readiness(rep):
                          f'<code class="readiness-command">{esc(fact["command"])}</code></li>')
     body = ('<ul class="readiness-levels">' + "".join(rows) + "</ul>"
             '<ul class="readiness-facts">' + "".join(facts) + "</ul>")
-    calibration = rep.get("calibration")
-    if calibration and calibration["status"] != "ok":
-        body += (f'<p class="muted">Calibration: {esc(calibration["requirement"])} unknown. '
-                 f'{esc(calibration["recovery"])}</p>')
+    for calibration in hardware_repair.calibration_requirements_of(rep):
+        body += f'<p class="muted">Calibration: {esc(hardware_repair.calibration_text(calibration))}</p>'
     body += ('<p class="muted">Read-only. Each command is a preview; add <code>--apply</code> to write it, '
              'then reload this page. Slot assignments are always kept.</p>')
     summary = "Readiness: can slice" if rep["slice_ready"] else "Readiness: cannot slice yet"

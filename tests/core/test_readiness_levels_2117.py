@@ -351,3 +351,33 @@ def test_an_octoprint_address_counts_as_configured(tmp_path, monkeypatch):
     _load(tmp_path, monkeypatch, "printers:\n  - id: octo-one\n    model: octoprint.ender3\n"
           "    octoprint_url: http://octo.test:5000\n")
     assert _level(rl.report("octo-one"), "connection")["status"] == rl.UNKNOWN
+
+
+def test_every_calibration_requirement_is_listed_with_the_repair_wording(monkeypatch):
+    # A printer-owned (not tracked) requirement is not "unknown", and a second requirement is not
+    # hidden behind the first: chat and the Web UI list each one as the repair preview does.
+    from print_handy import printers
+    from print_handy.printers import calibration_requirements as cr
+
+    class TwoRequirements:
+        calibration_requirements = (
+            cr.CalibrationRequirement(key="owned", label="printer-owned calibration",
+                                      enforcement=cr.NOT_TRACKED, basis=cr.BASIS_POLICY,
+                                      source="the printer's own firmware", recovery="calibrate at the printer"),
+            cr.CalibrationRequirement(key="second", label="second calibration", enforcement=cr.UNKNOWN,
+                                      basis=cr.BASIS_NONE, source="none", recovery="measure it at the printer"))
+    monkeypatch.setattr(printers, "get", lambda *a, **k: TwoRequirements())
+    _write("snapmaker-u1", COMPLETE)
+    rep = rl.report("snapmaker-u1")
+    assert [c["key"] for c in rep["calibration_requirements"]] == ["owned", "second"]
+    text = rl.format_text(rep)
+    page = printers_page.render_readiness(rep)
+    for line in ("printer-owned calibration; the printer's own firmware",
+                 "second calibration unknown; measure it at the printer"):
+        assert f"Calibration: {line}" in text
+        assert printers_page._esc(f"Calibration: {line}") in page
+    assert "printer-owned calibration unknown" not in text
+    assert "printer-owned calibration unknown" not in page
+    plan_text = hr.format_plan(hr.plan("snapmaker-u1", adapter=TwoRequirements()))
+    assert "calibration: printer-owned calibration; the printer's own firmware" in plan_text
+    assert "calibration: second calibration unknown; measure it at the printer" in plan_text

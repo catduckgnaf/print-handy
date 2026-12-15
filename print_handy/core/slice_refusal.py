@@ -179,6 +179,17 @@ def missing_nozzle(message: str, *, printer_label: str, printer_id: str | None =
                         fix=fix, fix_label="Yes, read it from the printer: slice")
 
 
+def printer_id_for_moonraker(moonraker_url: str | None) -> str | None:
+    """The one roster printer whose Moonraker address is ``moonraker_url``; None when not exactly one."""
+    from .. import settings
+    url = str(moonraker_url or "").rstrip("/")
+    if not url:
+        return None
+    matches = [e["id"] for e in settings.printers()
+               if str(e.get("moonraker_url") or "").rstrip("/") == url]
+    return matches[0] if len(matches) == 1 else None
+
+
 def _fix_printer_id(fix: dict[str, Any], printer_id: str | None) -> str:
     """The printer a fix belongs to: its own id, else the roster entry with its Moonraker address."""
     from .. import settings
@@ -186,10 +197,9 @@ def _fix_printer_id(fix: dict[str, Any], printer_id: str | None) -> str:
         return str(fix["printer_id"])
     url = str(fix.get("moonraker_url") or "").rstrip("/")
     if url:
-        matches = [e["id"] for e in settings.printers()
-                   if str(e.get("moonraker_url") or "").rstrip("/") == url]
-        if len(matches) == 1:
-            return matches[0]
+        found = printer_id_for_moonraker(url)
+        if found:
+            return found
         raise ValueError(f"no single configured printer uses {url}")
     return printer_id or settings.default_printer_id()
 

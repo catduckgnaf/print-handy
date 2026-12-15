@@ -145,6 +145,20 @@ def test_orca_refusal_names_the_printer_moonraker_for_the_fix():
     assert "no valid nozzle diameter" in str(refused.value)
 
 
+def test_orca_refusal_names_the_real_printer_id_in_the_command(roster):
+    # The command beside the one-tap fix names this printer, not a `<printer id>` placeholder.
+    from print_handy.core.orca_adapter import _recorded_nozzle_or_refuse
+
+    class Printer:
+        label = "Snapmaker U1"
+        config = {"services": {"moonraker_url": U1_URL}}
+    with pytest.raises(SliceRefusal) as refused:
+        _recorded_nozzle_or_refuse({"filament_slots": SLOTS}, Printer())
+    assert "--printer snapmaker-u1 " in refused.value.next_step
+    assert "<printer id>" not in refused.value.next_step
+    assert refused.value.fix["moonraker_url"] == U1_URL
+
+
 def test_the_fix_records_the_u1_by_its_address_and_leaves_the_default_printer(roster, monkeypatch):
     u1 = _write("snapmaker-u1", {"filament_slots": SLOTS})
     ad5x = _write("flashforge-ad5x", {"filament_slots": {"2": {"spoolman_id": 2}}})
@@ -175,6 +189,19 @@ def test_the_fix_does_not_overwrite_a_recorded_diameter_that_disagrees(roster, m
         slice_refusal.apply_fix({"kind": "record_nozzle_from_printer", "printer_id": "snapmaker-u1"})
     assert json.loads(u1.read_text())["nozzle"]["diameter_mm"] == 0.6
     assert u1.read_bytes() == before
+
+
+def test_the_fix_records_the_nozzle_when_recorded_geometry_differs_from_settings(roster, monkeypatch):
+    # Geometry recorded with no provenance disagrees with the U1's settings (270 mm): the settings
+    # never override it, so the one-tap fix records the nozzle instead of refusing over bed_mm.
+    u1 = _write("snapmaker-u1", {"filament_slots": SLOTS, "bed_mm": [300, 300], "max_print_height_mm": 300})
+    monkeypatch.setattr(hr, "read_printer_nozzles", lambda url, **k: {"extruder": 0.4})
+    line = slice_refusal.apply_fix({"kind": "record_nozzle_from_printer", "printer_id": "snapmaker-u1"})
+    assert "Recorded the 0.4 mm" in line
+    record = json.loads(u1.read_text())
+    assert record["nozzle"]["diameter_mm"] == 0.4
+    assert record["bed_mm"] == [300, 300] and record["max_print_height_mm"] == 300
+    assert record["filament_slots"] == SLOTS
 
 
 def test_a_fix_for_an_unknown_address_is_refused(roster):

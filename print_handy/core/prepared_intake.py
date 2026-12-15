@@ -5442,14 +5442,24 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
             if retry == 0 and refusal is not None and refusal.fix and not ai_fixed:
                 try:
                     await owned_worker.in_thread(slice_refusal.apply_fix, refusal.fix)
-                except Exception:
+                except Exception as fix_error:
                     logger.exception('slice refusal fix failed')
                     # The fix only writes the local slot record's color, so a
                     # Spoolman bind is not the remedy: name the slot and the
                     # /spool form that records its spool (and its color) (#839).
                     fix_slot = (refusal.fix or {}).get('slot')
                     if (refusal.fix or {}).get('kind') == 'record_nozzle_from_printer':
-                        remedy = (refusal.next_step or 'Record the installed nozzle, then ask again.')
+                        from .hardware_repair import RepairError
+                        # The repair's refusal says why (a conflict, mixed tool sizes, an
+                        # unreachable printer) and how to recover; the fix's question would
+                        # only ask again (#2117).
+                        fix_reason = str(fix_error).strip().rstrip('.')
+                        fix_printer = (refusal.fix or {}).get('printer_id') or '<printer id>'
+                        remedy = (f'{fix_reason[:1].upper()}{fix_reason[1:]}.'
+                                  if isinstance(fix_error, RepairError) and fix_reason else
+                                  'Record the installed nozzle with `python3 -m print_handy.core.printer_state '
+                                  f'repair --printer {fix_printer} --from-printer --nozzle-type <type> --apply` '
+                                  '(or `--nozzle <mm>`), then ask again.')
                         await adapter.send(chat_id=source.chat_id, metadata=metadata,
                                            content='The nozzle size could not be read or recorded, so nothing '
                                                    f'was sliced, uploaded or started. {remedy}')

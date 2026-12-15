@@ -363,15 +363,16 @@ def plan(printer_id, supplied=None, *, view=None, adapter=None, replace=False,
         if recorded and current == value:
             result["preserved"].append(key)
             continue
+        if recorded and source == SOURCE_SETTINGS:
+            # A settings-derived geometry never overrides a fact already recorded, so it cannot
+            # conflict with one either: checked before the conflict branch (#2117).
+            result["preserved"].append(key)
+            continue
         if recorded and (provenance.get(key) or {}).get("source") != SOURCE_SETTINGS and not replace:
             result["conflicts"].append({"fact": key, "recorded": current, "supplied": value,
                                         "recorded_source": (provenance.get(key) or {}).get("source", "unrecorded"),
                                         "supplied_source": source,
                                         "recovery": "repeat with --replace to overwrite the recorded value"})
-            continue
-        if recorded and source == SOURCE_SETTINGS:
-            # A settings-derived geometry never overrides a fact already recorded.
-            result["preserved"].append(key)
             continue
         previous_provenance = copy.deepcopy(provenance.get(key))
         overwritten_parents = _put(candidate, key, value)
@@ -657,6 +658,27 @@ def record_nozzle_from_printer(printer_id, *, opener=None):
     return f"Recorded the {diameter:g} mm nozzle the printer reports."
 
 
+def calibration_text(calibration):
+    """One evaluated calibration requirement in the words the repair preview, chat and Web UI share.
+
+    Recorded evidence names its source; a requirement the printer owns (``not_tracked``) says who
+    owns it rather than calling it unknown; anything else gives its status and the one recovery step.
+    """
+    if calibration["status"] == "ok":
+        return f"{calibration['requirement']} recorded ({calibration['source']})"
+    if calibration["status"] == "not_tracked":
+        return f"{calibration['requirement']}; {calibration['source']}"
+    return f"{calibration['requirement']} {calibration['status']}; {calibration['recovery']}"
+
+
+def calibration_requirements_of(rep):
+    """Every evaluated requirement a readiness report carries (older reports carry only the first)."""
+    found = rep.get("calibration_requirements")
+    if found is not None:
+        return list(found)
+    return [rep["calibration"]] if rep.get("calibration") else []
+
+
 def format_plan(result):
     """The plan as the plain text the operator reads."""
     lines = [f"Printer {result['printer_id']}: record is {result['state'] or 'readable'} at {result['path']}"]
@@ -674,13 +696,7 @@ def format_plan(result):
         fact = result["readiness"]["facts"][key]
         lines.append(f"  still missing: {key} ({fact['problem']}); supply {fact['recovery']}")
     for calibration in result["readiness"].get("calibration_requirements") or []:
-        if calibration["status"] == "ok":
-            lines.append(f"  calibration: {calibration['requirement']} recorded ({calibration['source']})")
-        elif calibration["status"] == "not_tracked":
-            lines.append(f"  calibration: {calibration['requirement']}; {calibration['source']}")
-        else:
-            lines.append(f"  calibration: {calibration['requirement']} {calibration['status']}; "
-                         f"{calibration['recovery']}")
+        lines.append(f"  calibration: {calibration_text(calibration)}")
     lines.append("  slice ready" if result["readiness"]["slice_ready"] else "  not slice ready")
     return "\n".join(lines)
 

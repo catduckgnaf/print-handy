@@ -3130,6 +3130,35 @@ def test_slice_refusal_fix_failure_names_the_slot_and_the_real_remedy(env, monke
     assert env.starts == []
 
 
+def test_nozzle_fix_failure_posts_the_repair_reason_not_the_question_again(env, monkeypatch):
+    # #2117: when the one-tap nozzle fix is refused, the chat says why (the repair's own reason and
+    # recovery), not the fix's question a second time.
+    from print_handy.core import hardware_repair, slice_refusal
+    real_slice = jobs_slice.slice_job
+    calls = []
+
+    def refuse_once(job_path, *args, **kwargs):
+        calls.append(str(job_path))
+        if len(calls) == 1:
+            raise slice_refusal.missing_nozzle('no nozzle diameter', printer_label='Snapmaker U1',
+                                               printer_id='snapmaker-u1', moonraker_url='http://u1.test:7125')
+        return real_slice(job_path, *args, **kwargs)
+
+    reason = ("the printer's tools report different nozzle sizes (extruder 0.4 mm, extruder1 0.6 mm); "
+              "mixed sizes are not supported yet (#2118)")
+
+    def refused_fix(fix, **kw):
+        raise hardware_repair.RepairError(reason)
+    setattr_bound(monkeypatch, jobs_slice, 'slice_job', refuse_once)
+    monkeypatch.setattr(slice_refusal, 'apply_fix', refused_fix)
+    adapter, result, receipt = run_flow(env, [0, 0, 0, 0], mid='nozzle-fix-fails')
+    assert result['reason'] == 'slice refusal fix failed'
+    said = '\n'.join(adapter.sent)
+    assert 'could not be read or recorded' in said and 'mixed sizes are not supported yet' in said
+    assert 'Read the nozzle size from the printer and record it?' not in said.split('could not be read')[-1]
+    assert env.starts == []
+
+
 def test_before_start_hook_runs_before_the_start_choice(env):
     """#903 / Codex P1 on #908: an edit carried beside the link applies to the
     prepared job before any slice is armed or the start choice is offered."""

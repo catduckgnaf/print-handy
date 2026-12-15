@@ -134,6 +134,27 @@ def test_a_conflicting_recorded_fact_is_reported_and_kept_unless_replace():
     assert _read(path)["nozzle"]["diameter_mm"] == 0.6
 
 
+def test_settings_geometry_is_kept_not_reported_as_a_conflict(monkeypatch, capsys):
+    # A record seeded with other geometry (no provenance) and this printer's settings disagreeing:
+    # settings never override a recorded fact, so there is nothing to conflict over (#2117).
+    pid = printer_state.default_printer_id()
+    path = _write(pid, {"filament_slots": json.loads(json.dumps(SLOTS)),
+                        "bed_mm": [300, 300], "max_print_height_mm": 300})
+    result = hr.plan(pid, OPERATOR, view=VIEW)
+    assert result["conflicts"] == []
+    assert {"bed_mm", "max_print_height_mm"} <= set(result["preserved"])
+    assert result["readiness"]["slice_ready"] is True
+    applied = hr.apply(pid, OPERATOR, view=VIEW)
+    record = _read(path)
+    assert applied["applied"] and record["bed_mm"] == [300, 300] and record["max_print_height_mm"] == 300
+    # The operator entry point exits ready and does not suggest --replace.
+    hr.rollback(pid)
+    monkeypatch.setattr("print_handy.settings.view_for", lambda _pid: VIEW)
+    assert hr.main(["--printer", pid, "--nozzle", "0.4", "--nozzle-type", "brass"]) == 0
+    out = capsys.readouterr().out
+    assert "conflict" not in out and "--replace" not in out
+
+
 def test_repeating_a_repair_changes_nothing():
     path = _slots_only()
     hr.apply(U1, OPERATOR, view=VIEW)

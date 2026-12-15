@@ -1624,12 +1624,19 @@ def _recorded_nozzle_or_refuse(state, printer):
     from .printer_state import recorded_nozzle_diameter
     diameter = recorded_nozzle_diameter(state)
     if diameter is None:
-        from .slice_refusal import missing_nozzle
+        from .slice_refusal import missing_nozzle, printer_id_for_moonraker
         config = getattr(printer, 'config', None) or {}
         url = (config.get('services') or {}).get('moonraker_url') if isinstance(config, dict) else None
+        try:
+            # The adapter carries no roster id; its Moonraker address names the one printer, so the
+            # repair command beside the fix names it too (the fix itself resolves it the same way).
+            printer_id = printer_id_for_moonraker(url)
+        except Exception as exc:  # the command keeps its placeholder; the refusal still stands
+            logger.debug('no roster id for the nozzle refusal (%s: %s)', type(exc).__name__, exc)
+            printer_id = None
         raise missing_nozzle(
             f'the {printer.label} hardware record has no valid nozzle diameter; refusing to assume one',
-            printer_label=printer.label, moonraker_url=url)
+            printer_label=printer.label, printer_id=printer_id, moonraker_url=url)
     return diameter
 
 

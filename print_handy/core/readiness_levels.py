@@ -114,7 +114,8 @@ def report(printer_id, *, data=None):
         entry = settings.by_id(pid, data)
     except settings.SettingsError:  # an unknown id is a level, not a traceback
         return {"printer_id": pid, "name": pid, "model": None, "state": "unregistered",
-                "slice_ready": False, "facts": [], "calibration": None, "next": [],
+                "slice_ready": False, "facts": [], "calibration": None,
+                "calibration_requirements": [], "next": [],
                 "levels": [_level("registered", "Registered", MISSING,
                                   f"no printer with id {pid!r} is in the roster",
                                   "add it with `/print-handy add-printer` or the Printers page"),
@@ -210,7 +211,8 @@ def report(printer_id, *, data=None):
                      "not checked here; this view claims no print")]
     return {"printer_id": pid, "name": name, "model": model_key, "state": state,
             "slice_ready": slice_ready, "levels": levels, "facts": facts,
-            "calibration": base["calibration"], "next": nexts}
+            "calibration": base["calibration"],
+            "calibration_requirements": base["calibration_requirements"], "next": nexts}
 
 
 def for_roster(*, data=None):
@@ -234,9 +236,8 @@ def format_text(rep):
         else:
             lines.append(f"    {fact['label']}: missing ({fact['problem']})")
             lines.append(f"      fix: `{fact['command']}`")
-    calibration = rep.get("calibration")
-    if calibration and calibration["status"] != "ok":
-        lines.append(f"    Calibration: {calibration['requirement']} unknown; {calibration['recovery']}")
+    for calibration in hr.calibration_requirements_of(rep):
+        lines.append(f"    Calibration: {hr.calibration_text(calibration)}")
     return "\n".join(lines)
 
 
