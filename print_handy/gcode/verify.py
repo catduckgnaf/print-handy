@@ -486,7 +486,17 @@ def verify_gcode(gcode_path, adapter=None, state=None, printer_id=None, recorded
     config=lines.config_value
     nozzle=config("nozzle_diameter")
     nozzle_value=None
-    if nozzle is None:
+    # The U1's four-head template carries one nozzle_diameter per head (`0.4,0.4,0.4,0.4`):
+    # every head the file selects must have the installed nozzle.
+    u1 = getattr(adapter, 'key', None) == 'snapmaker.u1'
+    if u1:
+        from ..printers.snapmaker import startup as u1_startup
+        nozzle_errors = u1_startup.head_nozzle_problems(text, adapter, st["nozzle"]["diameter_mm"])
+        errors += nozzle_errors
+        if not nozzle_errors:
+            nozzle_value = float(st["nozzle"]["diameter_mm"])
+            nozzle = f"{nozzle_value:g}"
+    elif nozzle is None:
         errors.append("missing embedded nozzle_diameter")
     else:
         try:
@@ -544,7 +554,18 @@ def verify_gcode(gcode_path, adapter=None, state=None, printer_id=None, recorded
             errors.append('Marlin slicer end G-code must turn off nozzle and bed (M104 S0, M140 S0)')
     elif not native:
         synthesis_problems = getattr(adapter, "start_synthesis_problems", None)
-        if callable(synthesis_problems):
+        if u1 and u1_startup.is_native(text):
+            # The U1 firmware's PRINT_START takes no arguments (#2127): the native start heats
+            # with explicit, awaited M190/M109 lines. Hold it to the U1 guard (foreign start
+            # code, limits, the native start/end contract) and to the approved temperatures.
+            from ..printers.snapmaker import guard as u1_guard
+            from ..core.nozzle import effective_nozzle_temperature as _effective
+            temps = st["temps_c"]
+            hotends = (hotend, _effective(nozzle_type, float(temps.get("nozzle_initial_layer", temps["nozzle"]))))
+            beds = (bed, temps.get("bed_initial_layer", bed))
+            errors += list(dict.fromkeys(u1_guard.gcode_problems(text, adapter)
+                                         + u1_startup.approved_temperature_problems(text, adapter, beds, hotends)))
+        elif callable(synthesis_problems):
             # A firmware whose dispatcher synthesizes its print start from
             # the file (OpenCreator, #1490) has no start macro line to
             # match: verify the start the firmware would synthesize.

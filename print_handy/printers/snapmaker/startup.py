@@ -317,3 +317,122 @@ def native_problems(text, adapter, state=None):
                     problems.append(f"print_task_config.extruders_used does not flag T{tool}; the firmware would "
                                     "skip its auto-feed and preheat")
     return problems, unverified
+
+
+def used_heads(text, count):
+    """The heads a file selects with a T<n> line, in Klipper's reading, limited to the printer's heads."""
+    return sorted({int(line[1:]) for _, line in _commands(text) if re.fullmatch(r"T\d+", line)} & set(range(count)))
+
+
+def head_nozzle_problems(text, adapter, recorded):
+    """The file's nozzle_diameter must give every head it selects the installed nozzle.
+
+    Orca writes one diameter per extruder on the four-head template (``0.4,0.4,0.4,0.4``); a single value
+    applies to every head. Anything that does not resolve to a number for each used head is refused.
+    """
+    raw = job_checks._config(text, "nozzle_diameter")
+    if raw is None:
+        return ["missing embedded nozzle_diameter"]
+    try:
+        sizes = [float(piece) for piece in raw.strip().strip('"').split(",")]
+    except ValueError:
+        return [f"invalid nozzle_diameter {raw!r}"]
+    if not sizes or not all(math.isfinite(size) for size in sizes):
+        return [f"invalid nozzle_diameter {raw!r}"]
+    count = adapter.tool_count
+    if len(sizes) == 1:
+        sizes = sizes * count
+    heads = used_heads(text, count) or list(range(count))
+    problems = []
+    for head in heads:
+        if head >= len(sizes):
+            problems.append(f"nozzle_diameter {raw!r} gives no diameter for T{head}")
+        elif not math.isclose(sizes[head], float(recorded), abs_tol=1e-3):
+            problems.append(f"G-code nozzle {sizes[head]:g} on T{head} != live {float(recorded):g}")
+    return problems
+
+
+def approved_temperature_problems(text, adapter, beds, hotends):
+    """Problems proving a native U1 file heats to the approved bed and hotend temperatures; [] when not native.
+
+    ``beds`` and ``hotends`` are the targets the job was sliced and approved at (its normal and first-layer
+    values; hotends already raised by the nozzle-type offset). native_problems holds each head to the file's own
+    profile; this ties that profile, and the heater commands, to the approved values:
+
+    - every positive bed target is an approved bed temperature, and an M190 has waited for one before the first
+      extrusion;
+    - every head the file selects is sliced (nozzle_temperature and nozzle_temperature_initial_layer) at an
+      approved hotend temperature, and an M109 has waited for an approved one before that head first extrudes.
+
+    A head sliced at another temperature (a multi-head job whose spools differ) is refused: one approved target
+    cannot prove it.
+    """
+    if not is_native(text):
+        return []
+    beds, hotends = [float(v) for v in beds], [float(v) for v in hotends]
+
+    def approved(value, allowed):
+        return any(math.isclose(value, want, abs_tol=1e-3) for want in allowed)
+
+    def shown(allowed):
+        return " or ".join(f"{value:g} C" for value in dict.fromkeys(allowed))
+
+    count = adapter.tool_count
+    cmds = _commands(text)
+    used = used_heads(text, count)
+    problems = []
+    if not used:
+        problems.append("no T<n> line selects a toolhead, so no hotend can be proven to reach the approved "
+                        f"{shown(hotends)}")
+    normal = _tool_values(text, "nozzle_temperature", count)
+    initial = _tool_values(text, "nozzle_temperature_initial_layer", count)
+    if not (normal and initial):
+        problems.append("the file's nozzle temperatures do not give one value per toolhead, so they cannot be "
+                        f"checked against the approved {shown(hotends)}")
+    else:
+        for head in used:
+            for label, values in (("printing", normal), ("first-layer", initial)):
+                if not approved(values[head], hotends):
+                    problems.append(f"T{head} is sliced at a {label} temperature of {values[head]:g} C, not the "
+                                    f"approved {shown(hotends)}")
+
+    selected, latest, waited, reached = None, {}, {}, set()
+    bed_latest, bed_waited, bed_reached, first_extrusion, judged = None, False, False, False, set()
+    for _, line in cmds:
+        if re.fullmatch(r"T\d+", line):
+            selected = int(line[1:])
+        elif re.match(r"M1[49]0\b", line):
+            value = next((v for v in (_param(line, "R"), _param(line, "S")) if v is not None), None)
+            if value is None:
+                continue
+            bed_latest, bed_waited = value, line.startswith("M190")
+            if value > 0 and not approved(value, beds):
+                problems.append(f"{line.split()[0]} sets the bed to {value:g} C, not the approved {shown(beds)}")
+            if bed_waited and approved(value, beds):
+                bed_reached = True
+        elif re.match(r"M10[49]\b", line):
+            tool = _param(line, "T")
+            tool = int(tool) if tool is not None else selected
+            value = next((v for v in (_param(line, "R"), _param(line, "S")) if v is not None), None)
+            if value is None:
+                continue
+            latest[tool], waited[tool] = value, line.startswith("M109")
+            if waited[tool] and approved(value, hotends):
+                reached.add(tool)
+        elif _extrudes(line):
+            if not first_extrusion:
+                first_extrusion = True
+                if bed_latest is None or not approved(bed_latest, beds) or not bed_waited:
+                    problems.append(f"the bed is not heated and waited (M190) to the approved {shown(beds)} "
+                                    "before the first extrusion")
+            if selected in used and selected not in judged:
+                judged.add(selected)
+                if not (selected in latest and waited[selected] and approved(latest[selected], hotends)):
+                    problems.append(f"T{selected} first extrudes before an M109 waits for the approved "
+                                    f"{shown(hotends)}")
+    if not first_extrusion and not bed_reached:
+        problems.append(f"no M190 waits for the approved bed {shown(beds)}")
+    for head in used:
+        if head not in judged and head not in reached:
+            problems.append(f"T{head} is never waited (M109) to the approved {shown(hotends)}")
+    return problems
