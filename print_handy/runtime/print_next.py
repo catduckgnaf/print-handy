@@ -119,9 +119,10 @@ def distribution_elsewhere(plan: Mapping[str, Any], part: Mapping[str, Any]) -> 
     assignment's state (proposed, prepared, failed or print_failed), and it
     fails closed: when the plate's own printer cannot be read, a plate with an
     assignment is not started from here. A plate kept on its own printer whose
-    preparation failed (a tool mismatch, an unusable slice), or whose
-    distribution start then failed or was cancelled, is not started here
-    either, until --prepare passes.
+    is started here only while its assignment is prepared: not before
+    --prepare has checked its G-code against its assigned tool, not when that
+    check failed (a tool mismatch, an unusable slice), and not after its
+    distribution start failed or was cancelled, until --prepare passes again.
     """
     own = next((p for p in plan.get("parts") or () if isinstance(p, dict) and str(p.get("id")) == str(part.get("id"))),
                part)
@@ -153,6 +154,12 @@ def distribution_elsewhere(plan: Mapping[str, Any], part: Mapping[str, Any]) -> 
             # try waits for --prepare to check its G-code again and for a fresh bed-clear approval.
             return (f"{part.get('label') or part.get('id')}'s print on {_printer_name(here)} failed. "
                     f"Run distribution-plan {plan.get('plan_id')} --prepare again before a new start")
+        if kept.get("state") != "prepared":
+            # Recorded but not prepared yet: --prepare has not checked that its own G-code was sliced
+            # for the tool the distribution gave it, so it may print from the wrong tool.
+            return (f"{part.get('label') or part.get('id')} is kept on {_printer_name(here)} by its recorded "
+                    f"distribution but is not prepared yet. Run distribution-plan {plan.get('plan_id')} "
+                    "--prepare before starting it")
         return None
     return (f"{part.get('label') or part.get('id')} is assigned to {_printer_name(kept.get('printer_id'))} by its "
             f"recorded distribution; start it there with distribution-plan {plan.get('plan_id')} --start "
