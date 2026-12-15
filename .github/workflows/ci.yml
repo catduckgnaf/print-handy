@@ -933,6 +933,10 @@ jobs:
           if ! flatpak info --user --show-ref "$BAMBU_FLATPAK_APP_ID" >/dev/null 2>&1; then
             sh scripts/flathub-retry.sh flatpak install --user -y --noninteractive flathub "$BAMBU_FLATPAK_APP_ID"
           fi
+          # Name what Flathub serves before pinning: Flathub drops old commits, and when the
+          # pin is gone this line is the build to re-pin to.
+          echo "Bambu Studio before pinning: $(flatpak info --user --show-commit "$BAMBU_FLATPAK_APP_ID")"
+          flatpak info --user "$BAMBU_FLATPAK_APP_ID" | grep -E 'Version|Ref' || true
           # Deploy exactly the pinned commit (a no-op when the install already is the
           # pin, a downgrade when Flathub has moved on), then prove what is deployed.
           sh scripts/flathub-retry.sh flatpak update --user -y --noninteractive --commit="$BAMBU_FLATPAK_COMMIT" "$BAMBU_FLATPAK_APP_ID"
