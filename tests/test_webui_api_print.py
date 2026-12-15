@@ -252,7 +252,8 @@ class StartTests(unittest.TestCase):
                     self.assertEqual(code, expected)
                     if expected == 409:
                         self.assertIn(first["job"], payload["reason"])
-                        self.assertIn("reconcile-launch", payload["reason"])
+                        self.assertIn("until it is settled", payload["reason"])
+                        self.assertNotIn("reconcile-launch", payload["reason"])
                         self.assertEqual(run.argv, [])
 
     @staticmethod

@@ -26,8 +26,10 @@ print_next reads it: ``refused`` only when its output ends with a
 unreadable ``START READBACK`` outcome, and ``uncertain`` for everything
 else (a timeout, a crash, a kill, a submission that may have reached the
 printer). After an ``uncertain`` job the printer answers 409 here while
-its launch lease is still held, until the start is reconciled
-(``model_job reconcile-launch``).
+its launch lease is still held, until the start is settled: the printer
+listener settles it by itself when the printer shows that file printing,
+or releases it once the printer gives up on it; otherwise whoever runs
+Print Handy settles it on the server.
 
 Refusals before anything runs: 403 while ``[webui] controls_enabled`` is
 off, 404 for an unknown printer, 400 for a missing or bad ``file``,
@@ -224,10 +226,11 @@ def start(data, printer_id, body, *, adapter=None, idle_check=None, run=None, sl
                                 f"{busy['state']}). Nothing started.")
         earlier = _held_by_uncertain(entry["id"], lease_check)
         if earlier is not None:
-            raise _Refused(409, f"an earlier start here is uncertain ({earlier['job']}, {earlier['file']}). "
-                                "Check the printer, then settle it with `python3 -m print_handy.core.model_job "
-                                f"reconcile-launch --printer {entry['id']} --started` or `--not-started`. "
-                                "Nothing started.")
+            raise _Refused(409, f"an earlier start here is uncertain ({earlier['job']}, {earlier['file']}), "
+                                "so nothing new starts until it is settled. That happens by itself when the "
+                                "printer shows that file printing (or in its job history), or about a minute "
+                                "after the printer gives up on it. If it stays blocked, ask whoever runs "
+                                "Print Handy to settle it on the server. Nothing started.")
         try:
             idle_check(entry["id"])
         except Exception as exc:  # fail closed: not provably idle is busy
