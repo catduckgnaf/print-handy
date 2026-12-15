@@ -70,7 +70,7 @@ Bundled vision weights
 The container image bundles the unmodified PrintGuard Standard ONNX model
 at /opt/print-handy/models/printguard-standard.onnx, fetched at build time
 from https://github.com/oliverbravery/PrintGuard, pinned to
-release v3.1.0, commit 8cd2064540898eeeaa705072fa34c1156785dc3b
+release v3.1.1, commit f7dd456c82339549a518c0ea171fedeec3602a87
 (the pin is in Dockerfile and print_handy/runtime/local_vision.py). A
 source install downloads the same file.
 

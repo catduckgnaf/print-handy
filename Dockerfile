@@ -168,7 +168,7 @@ RUN mkdir -p /out && cd native/bounds && \
 # SHA-256 and BuildKit caches the layer.
 FROM scratch AS vision-model
 ADD --checksum=sha256:9265f8fdf80fb07302ff03d0adaa7a3fdb4eda9c21d0f38546870d1ef395e889 \
-    https://raw.githubusercontent.com/oliverbravery/PrintGuard/8cd2064540898eeeaa705072fa34c1156785dc3b/models/standard/model.onnx \
+    https://raw.githubusercontent.com/oliverbravery/PrintGuard/f7dd456c82339549a518c0ea171fedeec3602a87/models/standard/model.onnx \
     /printguard-standard.onnx
 
 FROM debian:13-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS runtime

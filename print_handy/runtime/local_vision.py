@@ -22,7 +22,7 @@ bundled in the Docker image at build time and verified offline, #1844,
 * PrintGuard Standard failure-detection model (ConvNeXt-Atto, distilled
   binary classifier producing a calibrated failure probability in [0, 1]),
   from https://github.com/oliverbravery/PrintGuard (``models/standard/model.onnx``,
-  pinned release ``v3.1.0``, commit ``8cd2064540898eeeaa705072fa34c1156785dc3b``).
+  pinned release ``v3.1.1``, commit ``f7dd456c82339549a518c0ea171fedeec3602a87``).
 * The Docker image bundles the unmodified weights file at
   :data:`DEFAULT_BUNDLED_MODEL_PATH`, verified by SHA-256 at build time,
   so a container never downloads it. A source install without the
@@ -93,8 +93,8 @@ MODEL_NAME = "PrintGuard Standard failure-detection model"
 MODEL_LICENSE = "AGPL-3.0-only"
 MODEL_AUTHOR = "Oliver Bravery"
 MODEL_UPSTREAM_REPO = "oliverbravery/PrintGuard"
-MODEL_VERSION = "3.1.0"
-MODEL_REVISION = "8cd2064540898eeeaa705072fa34c1156785dc3b"
+MODEL_VERSION = "3.1.1"
+MODEL_REVISION = "f7dd456c82339549a518c0ea171fedeec3602a87"
 MODEL_UPSTREAM_PATH = "models/standard/model.onnx"
 MODEL_URL = (
     f"https://raw.githubusercontent.com/{MODEL_UPSTREAM_REPO}/"
