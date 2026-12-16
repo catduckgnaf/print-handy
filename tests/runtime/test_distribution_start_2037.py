@@ -230,7 +230,7 @@ def test_a_moved_plate_credits_only_its_own_plate_once_and_a_failed_print_needs_
     # Partial success: plate3 starts, then its print fails. It shows as failed and needs a new approval.
     code, _out = _start(monkeypatch, capsys, "plate3", _sha("plate3"))
     assert code is None
-    print_records.update_multipart_plan({**done, "part_id": "plate3", "success": False,
+    print_records.update_multipart_plan({**done, "part_id": "plate3", "printer_id": "u1-b", "success": False,
                                          "started_at": print_records.utc_now(),
                                          "completed_at": print_records.utc_now()})
     row = _assigned()["plate3"]
@@ -251,7 +251,7 @@ def test_a_failed_print_on_its_own_printer_gets_one_new_try_only_after_its_start
     sha = _sha("plate1")
     code, _out = _start(monkeypatch, capsys, "plate1", sha)
     assert code is None
-    print_records.update_multipart_plan({"multipart_plan_id": PLAN_ID, "part_id": "plate1", "success": False,
+    print_records.update_multipart_plan({"multipart_plan_id": PLAN_ID, "part_id": "plate1", "printer_id": "ad5x-a", "success": False,
                                          "started_at": print_records.utc_now()})
     assert _assigned()["plate1"]["state"] == "print_failed"
     # Regression: the next-plate path offered the failed plate and started its old G-code without

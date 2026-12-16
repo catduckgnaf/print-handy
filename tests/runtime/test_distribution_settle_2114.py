@@ -148,7 +148,7 @@ def test_late_answer_after_print_record_is_refused_by_name(world, printer, monke
 def test_failed_record_after_operator_saw_start_returns_to_pending(world, printer, monkeypatch, capsys):
     _uncertain(world, printer, monkeypatch, capsys)
     _run(monkeypatch, capsys, "--settle", "plate2", "--started")
-    print_records.update_multipart_plan({"multipart_plan_id": PLAN_ID, "part_id": "plate2", "success": False,
+    print_records.update_multipart_plan({"multipart_plan_id": PLAN_ID, "part_id": "plate2", "printer_id": "u1-a", "success": False,
                                          "started_at": print_records.utc_now(),
                                          "completed_at": print_records.utc_now()})
     row = _assigned()["plate2"]

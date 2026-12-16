@@ -138,7 +138,7 @@ def test_a_failed_print_can_move_after_partial_success_and_a_second_move_at_the_
     done = {"multipart_plan_id": PLAN_ID, "part_id": "plate1", "success": True,
             "started_at": now, "completed_at": now}
     print_records.update_multipart_plan(done)
-    print_records.update_multipart_plan({**done, "part_id": "plate2", "success": False})
+    print_records.update_multipart_plan({**done, "part_id": "plate2", "printer_id": "u1-a", "success": False})
     assert _assigned()["plate2"]["state"] == "print_failed"
     # A move made elsewhere while this one reads the printers wins; this one writes nothing.
     real_read = plan_distribution.read_printer
