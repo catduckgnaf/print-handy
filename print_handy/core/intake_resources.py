@@ -230,7 +230,25 @@ def write_receipt(path, name, record):
         logger.debug('could not store source check record %s', name, exc_info=True)
 
 
+def _fingerprint_sources(source_root):
+    digest = hashlib.sha256()
+    try:
+        for item in sorted(source_root.rglob('*')):
+            if item.is_file() and item.suffix in ('.py', '.json'):
+                digest.update(item.relative_to(source_root).as_posix().encode('utf-8') + b'\x00')
+                digest.update(item.read_bytes())
+                digest.update(b'\x00')
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
 @functools.cache
+def _installed_code_fingerprint():
+    """Hash this install once per process; files do not change while it runs."""
+    return _fingerprint_sources(Path(__file__).resolve().parent)
+
+
 def code_fingerprint(root=None):
     """SHA-256 over this install's ``print_handy/core`` sources and data files.
 
@@ -240,18 +258,14 @@ def code_fingerprint(root=None):
     code change in the checking and inventory modules (and everything they
     import from core) invalidates every stored record even when a version
     bump was forgotten. About 3.5 MB of source, hashed once per process.
+
+    An explicit root is an uncached probe, useful for verifying arbitrary
+    source trees. The installed tree is immutable for this process and is
+    cached to avoid rehashing it for every receipt lookup.
     """
-    digest = hashlib.sha256()
-    try:
-        source_root = Path(root) if root is not None else Path(__file__).resolve().parent
-        for item in sorted(source_root.rglob('*')):
-            if item.is_file() and item.suffix in ('.py', '.json'):
-                digest.update(item.relative_to(source_root).as_posix().encode('utf-8') + b'\x00')
-                digest.update(item.read_bytes())
-                digest.update(b'\x00')
-    except OSError:
-        return None
-    return digest.hexdigest()
+    if root is not None:
+        return _fingerprint_sources(Path(root))
+    return _installed_code_fingerprint()
 
 
 def _rules():
