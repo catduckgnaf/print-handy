@@ -734,16 +734,16 @@ def test_deleted_discord_card_is_consumed_not_retried_every_poll(monkeypatch, tm
     assert print_next.mark_start_message_abandoned(FILE, "222", now, printer_id=AD5X_ID) is True
     mel.retry_abandoned_cards(now=now + 1)
     assert len(http_calls) == 2
-    assert print_next.pending_abandoned_cards(AD5X_ID, now=now + 10_000) == []
-    assert print_next.peek_start_message_target(FILE, printer_id=AD5X_ID) == (None, None, None)
-    mel.retry_abandoned_cards(now=now + 10_000)
+    assert print_next.pending_abandoned_cards(AD5X_ID, now=now + 100) == []
+    assert print_next.peek_start_message_target(FILE, now=now + 100, printer_id=AD5X_ID) == (None, None, None)
+    mel.retry_abandoned_cards(now=now + 100)
     assert len(http_calls) == 2
 
 
 def test_transient_abandoned_card_retries_back_off_and_cap(monkeypatch, tmp_path):
     print_next, calls, outcomes = _real_store(monkeypatch, tmp_path)
     monkeypatch.setattr(instance, "printer_id", lambda: AD5X_ID)
-    t0 = 1_000_000.0
+    t0 = time.time()
     print_next.record_start_message(FILE, "111", now=t0, chat_id="chan-A", printer_id=AD5X_ID)
     outcomes.extend([False] * (print_next.ABANDONED_RETRY_MAX + 2))
     assert mel.announce_start_abandoned(FILE) is False
@@ -763,7 +763,7 @@ def test_transient_abandoned_card_retries_back_off_and_cap(monkeypatch, tmp_path
         mel.retry_abandoned_cards(now=now)
 
     assert len(calls) == 1 + print_next.ABANDONED_RETRY_MAX
-    assert print_next.pending_abandoned_cards(AD5X_ID, now=now + 10_000.0) == []
-    assert print_next.peek_start_message_target(FILE, printer_id=AD5X_ID, now=now + 10_000.0) == (None, None, None)
-    mel.retry_abandoned_cards(now=now + 10_000.0)
+    assert print_next.pending_abandoned_cards(AD5X_ID, now=now + 100.0) == []
+    assert print_next.peek_start_message_target(FILE, printer_id=AD5X_ID, now=now + 100.0) == (None, None, None)
+    mel.retry_abandoned_cards(now=now + 100.0)
     assert len(calls) == 1 + print_next.ABANDONED_RETRY_MAX

@@ -333,7 +333,7 @@ def test_stuck_started_plate_can_be_cleared_with_settle_failed_and_claim_safety(
     # A corrupt claim is refused and leaves both the plan and the claim untouched.
     original_claim2 = claim2.read_text(encoding="utf-8")
     claim2.write_text("not json", encoding="utf-8")
-    with pytest.raises(distribution_settle.DistributionError, match="not a claim record"):
+    with pytest.raises(distribution_settle.DistributionError, match="could not verify the start claim"):
         distribution_settle.command(PLAN_ID, "plate2", "failed")
     assert _assigned()["plate2"]["state"] == "started" and claim2.read_text(encoding="utf-8") == "not json"
     claim2.write_text(original_claim2, encoding="utf-8")
@@ -364,6 +364,6 @@ def test_stuck_started_plate_can_be_cleared_with_settle_failed_and_claim_safety(
     monkeypatch.setattr(distribution_settle, "_write", real_write)
     again = json.loads(distribution_settle.command(PLAN_ID, "plate3", "failed", as_json=True))
     assert again["state"] == "print_failed" and again["claim_released"] is False
-    down["u1-b"] = "offline"
+    down.update({"u1-a": "busy", "u1-b": "offline"})
     assert reassign_tests._move(monkeypatch, capsys, "plate3")[0] is None
     assert _assigned()["plate3"]["printer_id"] == "ad5x-a" and _assigned()["plate3"]["state"] == "proposed"
