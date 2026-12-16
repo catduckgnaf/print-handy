@@ -158,6 +158,7 @@ def job_folder(path):
         root = _archive_root().resolve()
         relative = Path(path).resolve().relative_to(root)
     except Exception:  # no settings, or not under the archive: never an error here
+        logger.debug('no job folder for %s', path, exc_info=True)
         return None
     if len(relative.parts) < 2:
         return None
