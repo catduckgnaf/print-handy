@@ -952,6 +952,7 @@ def slice_multi_plate(job, job_path, src, manifest, decisions, st, brim_override
         verdict['reason'] = FITTED_SPLIT_REASON
         if mode == 'merge' and (implicit or len(plates) == 1) and not manifest.get('painted') \
                 and len(set(slots.values())) > 1:
+            _timing(job_path, 'plan_done', mode='fitted_assembly')
             try:
                 result = _slice_fitted_assembly(job, job_path, src, manifest, decisions, view, fit, len(plates),
                                                 st, brim_override, work)
@@ -1415,6 +1416,7 @@ def _slice_painted_plates(job, job_path, src, manifest, decisions, view, plates,
     if scale is None:
         raise RuntimeError(f"painted plate {fit['blocking_plate']} does not fit the bed with a prime tower at 50% or larger; no slicing attempted")
     artifacts = []
+    _timing(job_path, 'plan_done', mode='painted_split')
     for plate in plates:
         ids = {str(o) for o in plate['object_ids']}
         keys = [p['key'] for p in manifest['parts'] if str(p['object_id']) in ids]
@@ -1426,15 +1428,20 @@ def _slice_painted_plates(job, job_path, src, manifest, decisions, view, plates,
         # so the slice places exactly what the fit accepted.
         layout = (fit.get('layouts') or {}).get(str(plate['id'])) or {}
         towerless = layout.get('tower_mm') == 0.0
+        _timing(job_path, 'geometry_done', path='painted_plate', plate_id=plate['id'])
+        _timing(job_path, 'orca_begin', path='painted_plate', plate_id=plate['id'])
         out, provenance, configs = slice_model(src, slice_dir, st, brim_override, color_decisions=view,
                                                object_ids=ids, scale=None if scale == 1.0 else scale,
                                                rotation=_yaw(yaw) if yaw else None, adapter=adapter,
                                                **({'towerless': True} if towerless else {}),
                                                **_support_kw(job), **_edit_kw(job))
+        _orca_timing(job_path, provenance)
         geometry = provenance.get('geometry') or {}
         if sorted(r['part_key'] for r in geometry.get('parts', [])) != sorted(keys):
             raise RuntimeError(f"painted plate {plate['id']} dropped or duplicated a source part")
+        _timing(job_path, 'verify_begin', path='painted_plate', plate_id=plate['id'])
         check = verify_gcode_offline(out, st, adapter)
+        _timing(job_path, 'verify_done', path='painted_plate', plate_id=plate['id'])
         tools = provenance.get('tool_mapping') or {}
         artifacts.append({'plate_id': plate['id'], 'slot': sorted(set(tools.values())),
                           'binding_key': f"{plate['id']}:painted", 'part_keys': keys,
@@ -1748,6 +1755,7 @@ def _slice_per_plate(job, job_path, src, manifest, decisions, view, plates, st, 
     single_plate = len({plate for plate, _ in groups}) == 1
     artifacts = []
     refused = []
+    _timing(job_path, 'plan_done', mode='per_plate_split')
     plate_scales = job.get('plate_scales') or {}
     for (plate_id, slot), keys in sorted(groups.items()):
         current_fit = fit
@@ -1759,12 +1767,17 @@ def _slice_per_plate(job, job_path, src, manifest, decisions, view, plates, st, 
             if not st.get('filament_slots', {}).get(str(slot), {}).get('material'):
                 raise SliceRefusal(f'derived plate physical IFS slot {slot} has no verified material', plain=f'The spool material for slot {slot} is not set in Spoolman.', next_step=f'Set the material for the spool loaded in slot {slot} in Spoolman, then prepare the model again.')
             report = export_single_color_plate(src, plate, view, keys, slot_colors=st.get('filament_slots') or {}, geometry=_export_geometry(st), **({'fit': current_fit} if current_fit is not None else {}))
+            _timing(job_path, 'geometry_done', path='per_plate', plate_id=plate_id, slot=slot)
             slice_dir = work / 'sliced' / 'orca' / uuid.uuid4().hex
+            _timing(job_path, 'orca_begin', path='per_plate', plate_id=plate_id, slot=slot)
             out, provenance, configs = slice_model(plate, slice_dir, st, brim_override, preserve_layout=True, filament_slot=slot, **_support_kw(job, supports), **_edit_kw(job))
+            _orca_timing(job_path, provenance)
             # A derived plate file: the source plate it prints is this one (#1525).
             provenance = {**(provenance or {}), 'selected_plates': [str(plate_id)]}
+            _timing(job_path, 'verify_begin', path='per_plate', plate_id=plate_id, slot=slot)
             finalize_multicolor(out, None, st, {'0': slot}, adapter=_job_adapter(job))
             check = verify_gcode_offline(out, st, _job_adapter(job), slot=slot)
+            _timing(job_path, 'verify_done', path='per_plate', plate_id=plate_id, slot=slot)
         except RuntimeError as exc:
             # One plate failing a safety guard (e.g. an off-bed move) must not discard the
             # other plates that sliced and verified cleanly. The failed plate is recorded,
