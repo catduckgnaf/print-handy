@@ -170,16 +170,16 @@ def _failure_matches_start(kept: Mapping[str, Any], data: Mapping[str, Any]) -> 
     if approved is not None:
         rec_start = print_records._timestamp(data.get("started_at"))
         rec_done = print_records._timestamp(data.get("completed_at"))
-        # A later print on the same printer is not this start: it began within the
+        # A later print on the same printer is not this start: the print began within the
         # start's own window (its recorded outcome, or the longest a start may run).
-        outcome = print_records._timestamp(start.get("outcome_at") if isinstance(start, Mapping) else None)
+        outcome = print_records._timestamp(start.get("outcome_at"))
         ceiling = outcome + _CLOCK_SKEW_S if outcome is not None else approved + _START_WINDOW_S
         if rec_start is not None:
-            if rec_start < approved:
-                return False
-            if rec_start > ceiling:
+            if rec_start < approved or rec_start > ceiling:
                 return False
         elif rec_done is not None:
+            # No start time to place the print: the same window bounds its completion, so a
+            # later same-printer failure cannot fail this plate.
             if rec_done < approved or rec_done > ceiling:
                 return False
         else:

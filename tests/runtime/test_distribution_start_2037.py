@@ -431,6 +431,13 @@ def test_stale_or_foreign_failure_record_does_not_fail_current_start(world, prin
     })
     assert _assigned()["plate2"]["state"] == "started"
 
+    # A completion-only record (no started_at) from after the window is bounded the same way.
+    print_records.update_multipart_plan({
+        "multipart_plan_id": PLAN_ID, "part_id": "plate2", "printer_id": "u1-a",
+        "success": False, "completed_at": later,
+    })
+    assert _assigned()["plate2"]["state"] == "started"
+
     print_records.update_multipart_plan({
         "multipart_plan_id": PLAN_ID, "part_id": "plate2", "printer_id": "u1-a",
         "success": False, "started_at": print_records.utc_now(),
