@@ -660,3 +660,20 @@ def test_reconcile_reports_validation_refusal_instead_of_unreadable(tmp_path, pa
     bad_json = spool_sync.reconcile(PID, client=fake, mr=_mr(), state_path=state,
                                     pending_path=tmp_path / "pending.json")
     assert bad_json["ok"] is False and "unreadable" in bad_json["error"].lower()
+
+
+def test_reconcile_reports_invalid_utf8_record_as_unreadable(tmp_path):
+    """UnicodeDecodeError is a ValueError, but it is an unreadable record, not a validation refusal."""
+    fake = FakeSpoolman([_spool(11, ph_slot=f"{PID}:1")])
+    state = tmp_path / "printer_hardware.json"
+    original = b'{"nozzle": "\xff\xfe"}'
+    state.write_bytes(original)
+
+    result = spool_sync.reconcile(PID, client=fake, mr=_mr(), state_path=state,
+                                  pending_path=tmp_path / "pending.json")
+
+    assert result["ok"] is False
+    assert "unreadable" in result["error"].lower()
+    assert "nothing was changed" in result["error"].lower()
+    assert state.read_bytes() == original
+    assert fake.spools[11]["extra"]["ph_slot"] == f'"{PID}:1"'

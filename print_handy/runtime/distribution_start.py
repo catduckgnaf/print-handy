@@ -144,6 +144,10 @@ def plan_link(job: Mapping[str, Any], gcode: Path) -> tuple[dict[str, Any], dict
     return None
 
 
+_CLOCK_SKEW_S = 60.0
+# The longest a print-now start runs; matches distribution_settle.LIVE_START_S.
+_START_WINDOW_S = (print_next.START_TIMEOUT_S + print_next.STOP_GRACE_S
+                   + print_next.STOP_REAP_TIMEOUT_S + _CLOCK_SKEW_S)
 _UNKNOWN_PRINTERS = frozenset(("", "unknown", "Klipper 3D Printer"))
 
 
@@ -168,6 +172,12 @@ def _failure_matches_start(kept: Mapping[str, Any], data: Mapping[str, Any]) -> 
         rec_done = print_records._timestamp(data.get("completed_at"))
         if rec_start is not None:
             if rec_start < approved:
+                return False
+            # A later print on the same printer is not this start: the print began within the
+            # start's own window (its recorded outcome, or the longest a start may run).
+            outcome = print_records._timestamp(start.get("outcome_at"))
+            ceiling = outcome + _CLOCK_SKEW_S if outcome is not None else approved + _START_WINDOW_S
+            if rec_start > ceiling:
                 return False
         elif rec_done is not None:
             if rec_done < approved:

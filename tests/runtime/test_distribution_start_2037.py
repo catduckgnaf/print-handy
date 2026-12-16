@@ -14,6 +14,7 @@ import functools
 import json
 import os
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -421,6 +422,14 @@ def test_stale_or_foreign_failure_record_does_not_fail_current_start(world, prin
     ):
         print_records.update_multipart_plan(stale)
         assert _assigned()["plate2"]["state"] == "started"
+
+    # A later print on the same printer, started well after this start's window, is not this start.
+    later = (datetime.now(timezone.utc) + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    print_records.update_multipart_plan({
+        "multipart_plan_id": PLAN_ID, "part_id": "plate2", "printer_id": "u1-a",
+        "success": False, "started_at": later, "completed_at": later,
+    })
+    assert _assigned()["plate2"]["state"] == "started"
 
     print_records.update_multipart_plan({
         "multipart_plan_id": PLAN_ID, "part_id": "plate2", "printer_id": "u1-a",

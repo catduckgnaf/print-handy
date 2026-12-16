@@ -1931,7 +1931,7 @@ def _reconcile_locked(pid: str, result: dict[str, Any], *, client: Client, mr: C
         result["error"] = ("Spool reconcile: no hardware record is available; nothing was changed. "
                            "Restore or initialize the printer record before syncing slots")
         return result
-    except (OSError, json.JSONDecodeError):
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
         result["error"] = ("Spool reconcile: the local hardware record is unreadable; "
                            "nothing was changed. Restore or repair it before syncing slots")
         return result
