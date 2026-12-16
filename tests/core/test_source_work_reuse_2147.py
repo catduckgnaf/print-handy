@@ -80,6 +80,22 @@ def test_a_changed_source_is_checked_again(job_source, checks):
     assert checks == ["model.3mf", "model.3mf"]
 
 
+def test_check_source_rechecks_if_source_changes_while_receipt_is_read(job_source, checks, monkeypatch):
+    intake_resources.check_source(job_source)
+    checks.clear()
+    real_read_receipt = intake_resources.read_receipt
+
+    def replace_after_read(*args, **kwargs):
+        record = real_read_receipt(*args, **kwargs)
+        with zipfile.ZipFile(job_source, "a") as archive:
+            archive.writestr("Metadata/race.txt", "changed during receipt lookup")
+        return record
+
+    monkeypatch.setattr(intake_resources, "read_receipt", replace_after_read)
+    intake_resources.check_source(job_source)
+    assert checks == ["model.3mf"]
+
+
 def test_a_changed_limit_checks_again(job_source, checks, monkeypatch):
     intake_resources.check_source(job_source)
     monkeypatch.setattr(intake_resources, "MAX_TRIANGLES", 0)
@@ -116,6 +132,22 @@ def test_a_stored_inventory_equals_a_fresh_one(job_source, inventories):
     with source_colors.inventory_scope():
         assert source_colors.inventory(job_source) == fresh
     assert inventories == ["model.3mf", "model.3mf"]
+
+
+def test_inventory_rebuilds_if_source_changes_while_manifest_is_read(job_source, inventories, monkeypatch):
+    source_colors.inventory(job_source)
+    inventories.clear()
+    real_read_receipt = intake_resources.read_receipt
+
+    def replace_after_read(*args, **kwargs):
+        record = real_read_receipt(*args, **kwargs)
+        with zipfile.ZipFile(job_source, "a") as archive:
+            archive.writestr("Metadata/inventory-race.txt", "changed during manifest lookup")
+        return record
+
+    monkeypatch.setattr(intake_resources, "read_receipt", replace_after_read)
+    source_colors.inventory(job_source)
+    assert inventories == ["model.3mf"]
 
 
 def test_inventory_json_form_round_trips_exactly(job_source):

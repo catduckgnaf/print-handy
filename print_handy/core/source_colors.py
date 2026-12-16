@@ -794,7 +794,13 @@ def _persisted_inventory(path, digest=None):
         except (KeyError, TypeError, ValueError):
             manifest = None
         if isinstance(manifest, dict) and manifest.get('source_sha256') == digest:
-            return manifest
+            # The path may have changed while the signed manifest was read.
+            # Rehash before returning any cached inventory.
+            current_digest = intake_resources.file_sha256(path)
+            if current_digest == digest:
+                return manifest
+            digest = current_digest
+            name = f'inventory-{digest}-v{INVENTORY_VERSION}.json'
     manifest = _inventory(path)
     # The manifest names the bytes it read; store it only for the hash asked about.
     if isinstance(manifest, dict) and manifest.get('source_sha256') == digest:

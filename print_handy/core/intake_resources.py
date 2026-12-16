@@ -299,7 +299,14 @@ def check_source(path):
     record = read_receipt(path, name, digest)
     if (record is not None and record.get('ok') is True and record.get('size') == size
             and record.get('checker_version') == CHECKER_VERSION and record.get('rules') == rules):
-        return
+        # The path may have been replaced since the first hash, while the
+        # receipt was being read. Never accept a cached pass for stale bytes.
+        current_digest = file_sha256(path)
+        if current_digest == digest:
+            return
+        digest = current_digest
+        size = path.stat().st_size
+        name = f'{digest}.json'
     _check_source(path)
     # Record only the bytes that were checked: a file replaced during the
     # check is not vouched for.
