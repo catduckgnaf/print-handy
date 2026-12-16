@@ -40,7 +40,7 @@ def _two_plate_job(tmp_path, creator):
     manifest = source_colors.inventory(src)
     state = tool_state()
     choices = {}
-    for part, slot in zip(manifest['parts'], [2, 4]):
+    for part, slot in zip(manifest['parts'], [2, 4], strict=True):
         record = state['filament_slots'][str(slot)]
         choices['part:' + part['key']] = {'slot': slot, 'color': record['color'], 'material': 'PLA',
                                           'spoolman_id': record['spoolman_id']}
