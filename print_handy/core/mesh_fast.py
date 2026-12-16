@@ -127,6 +127,7 @@ _XMLNS_PREFIX_RE = re.compile(
     rb'xmlns:([A-Za-z_][\w.-]*)[ \t\r\n]*=[ \t\r\n]*(?:"([^"]*)"|\x27([^\x27]*)\x27)'
 )
 _NON_BARE_MESH_RE = re.compile(rb'<mesh(?=[ \t\r\n/])')
+_MESH_OPEN_RE = re.compile(rb'[<:]mesh')
 _CORE_URI_BYTES = _CORE_URI.encode('ascii')
 _VERTEX_ALLOWED = bytes(range(256)).translate(None, b'0123456789.-+eE\n')
 _TRIANGLE_ALLOWED = bytes(range(256)).translate(None, b'0123456789\n')
@@ -266,7 +267,9 @@ class _DeclGate:
 
 
 def _window_forbidden(window: bytes) -> bool:
-    if b'&' in window or b'\x00' in window or b'<!' in window:
+    # ``&`` is checked per mesh body in ``_pump``: entities outside the meshes
+    # land in the skeleton, which ``ET.fromstring`` decodes like the reference.
+    if b'\x00' in window or b'<!' in window:
         return True
     if any(mark in window for mark in _PREFIX_MARKS):
         return True
@@ -572,6 +575,34 @@ def _canonical_mesh_order(root):
     return mesh_order, element_total
 
 
+def _xmlns_refused(skeleton: bytes) -> bool:
+    """True for a prefixed core namespace declaration, or one the bytes cannot show.
+
+    Prefixed core tags keep the strict-reader fallback. A URI written with an
+    entity (``&#104;ttp://...``) is only core after decoding, so any ``&`` in
+    a prefixed declaration declines rather than being compared byte-wise.
+    """
+    if b'xmlns:' in skeleton:
+        for _pfx, quoted_a, quoted_b in _XMLNS_PREFIX_RE.findall(skeleton):
+            value = quoted_a or quoted_b
+            if value == _CORE_URI_BYTES or b'&' in value:
+                return True
+    return False
+
+
+def _decoded_text_has_cr(skeleton: bytes, root) -> bool:
+    """True when a character reference left a CR in element text outside the meshes.
+
+    ``ET.tostring`` writes that CR raw, so a consumer re-parsing the structure
+    reads LF where ElementTree on the member itself keeps CR. A literal CR is
+    already LF after parsing; only ``&#13;`` or ``&#xD;`` can leave one, so a
+    skeleton without ``&#`` skips the walk.
+    """
+    if b'&#' not in skeleton:
+        return False
+    return any('\r' in (elem.text or '') or '\r' in (elem.tail or '') for elem in root.iter())
+
+
 def _layout_of(acc: _MeshParts):
     if not (acc.v_uniform and acc.t_uniform):
         return None
@@ -587,13 +618,13 @@ def _layout_of(acc: _MeshParts):
 
 
 def _bind_chunked_meshes(skeleton: bytes, meshes: list):
-    if b'xmlns:' in skeleton:
-        for _pfx, quoted_a, quoted_b in _XMLNS_PREFIX_RE.findall(skeleton):
-            if (quoted_a or quoted_b) == _CORE_URI_BYTES:
-                return None
+    if _xmlns_refused(skeleton):
+        return None
     try:
         root = ET.fromstring(skeleton)
     except ET.ParseError:
+        return None
+    if _decoded_text_has_cr(skeleton, root):
         return None
     ordered = _canonical_mesh_order(root)
     if ordered is None or len(ordered[0]) != len(meshes):
@@ -668,7 +699,9 @@ def _pump(ctx: _Scan, buf: bytearray, eof: bool, normalizer: _NewlineNorm):
         if ctx.state != 'seek':
             close = buf.find(_MESH_CLOSE)
             region = buf if close == -1 else buf[:close]
-            if b'<mesh' in region:
+            # Every mesh body byte passes here before it is consumed; an
+            # entity in a body is not the canonical grammar.
+            if b'<mesh' in region or b'&' in region:
                 return None
         if ctx.state == 'seek':
             idx = buf.find(b'<mesh>')
@@ -871,7 +904,7 @@ def _parse_canonical_member(data, want_triangles=True):
 
     Returns ``(tables, structure_bytes)`` identical to Expat ``_parse_member``
     for plain double-quoted ``<vertex x= y= z=/><triangle v1= v2= v3=/>`` bodies,
-    or ``None`` when any non-canonical construct appears (entities, comments,
+    or ``None`` when any non-canonical construct appears (entities inside a mesh, comments,
     non-ASCII, single quotes, extra/painted attributes, unexpected elements) so
     the Expat path decides identically. Safety ceilings still raise ``ValueError``.
     """
@@ -886,7 +919,9 @@ def _parse_canonical_member(data, want_triangles=True):
 
 
 def _parse_canonical_buffer(raw):
-    if b'&' in raw or b'\x00' in raw or b'<!' in raw:
+    # Entities are refused per mesh body below. Outside the meshes they stay
+    # in the skeleton, which ``ET.fromstring`` decodes like the reference.
+    if b'\x00' in raw or b'<!' in raw:
         return None
     if raw.startswith(_BOM):
         return None
@@ -913,7 +948,7 @@ def _parse_canonical_buffer(raw):
         if end == -1:
             return None
         body = raw[start + 6:end]
-        if b'<mesh' in body:
+        if b'<mesh' in body or b'&' in body:
             return None
         skeleton_parts.append(raw[pos:start])
         skeleton_parts.append(b'<mesh/>')
@@ -924,14 +959,14 @@ def _parse_canonical_buffer(raw):
     skeleton_parts.append(raw[pos:])
     skeleton = b''.join(skeleton_parts)
 
-    if b'xmlns:' in skeleton:
-        for _pfx, quoted_a, quoted_b in _XMLNS_PREFIX_RE.findall(skeleton):
-            if (quoted_a or quoted_b) == _CORE_URI_BYTES:
-                return None
+    if _xmlns_refused(skeleton):
+        return None
 
     try:
         root = ET.fromstring(skeleton)
     except ET.ParseError:
+        return None
+    if _decoded_text_has_cr(skeleton, root):
         return None
     ordered = _canonical_mesh_order(root)
     if ordered is None or len(ordered[0]) != len(bodies):
@@ -1064,6 +1099,44 @@ def _parse_canonical_buffer(raw):
 
     return tables, ET.tostring(root, encoding='utf-8', xml_declaration=True)
 
+
+
+class _MeshEntityScan:
+    """Byte-level test for an ``&`` inside a mesh, fed the member in order.
+
+    A region runs from ``<mesh`` or ``:mesh`` to the next ``</mesh``, so a
+    prefixed or look-alike tag (``<meshes>``, ``</p:mesh>``) only widens it:
+    every byte of a core mesh is in a region, and a wider region only
+    declines more. ``carry`` holds the tail a tag split across chunks needs;
+    its bytes were already checked under the same state.
+    """
+
+    def __init__(self):
+        self.in_mesh = False
+        self.carry = b''
+
+    def feed(self, data) -> bool:
+        window = self.carry + data if self.carry else data
+        checked = len(self.carry)
+        pos = 0
+        while True:
+            if not self.in_mesh:
+                found = _MESH_OPEN_RE.search(window, pos)
+                if found is None:
+                    break
+                self.in_mesh = True
+                pos = found.end()
+                continue
+            end = window.find(b'</mesh', pos)
+            stop = len(window) if end == -1 else end
+            if window.find(b'&', max(pos, checked), stop) != -1:
+                return True
+            if end == -1:
+                break
+            self.in_mesh = False
+            pos = end + 6
+        self.carry = bytes(window[max(pos, len(window) - 5):])
+        return False
 
 
 def _parse_member(data, want_triangles=True):
@@ -1274,6 +1347,10 @@ def _parse_member(data, want_triangles=True):
         elem = stack[-1][1]
         if elem is None:
             return
+        if '\r' in text:
+            # Only a character reference leaves a CR here; ``ET.tostring``
+            # writes it raw and a re-parse of the structure would read LF.
+            raise _UnsupportedFastPath
         if len(elem):
             child = elem[-1]
             child.tail = (child.tail or '') + text
@@ -1292,15 +1369,20 @@ def _parse_member(data, want_triangles=True):
     parser.ProcessingInstructionHandler = reject_markup
     parser.StartCdataSectionHandler = reject_markup
     parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
+    # An entity inside a mesh still declines before Expat sees that chunk, as
+    # the old whole-member ``&`` refusal did; one outside the meshes is decoded
+    # by Expat into the structure exactly as ElementTree decodes it.
+    entities = _MeshEntityScan()
     try:
         if hasattr(data, 'read'):
             while chunk := data.read(64 * 1024):
-                if b'&' in chunk or b'\x00' in chunk or chunk.startswith((b'\xff\xfe', b'\xfe\xff')):
+                if entities.feed(chunk) or b'\x00' in chunk or chunk.startswith((b'\xff\xfe', b'\xfe\xff')):
                     return None
                 parser.Parse(chunk, False)
             parser.Parse(b'', True)
         else:
-            if b'&' in data or b'\x00' in data or data.startswith((b'\xff\xfe', b'\xfe\xff')):
+            if (b'&' in data and entities.feed(data)) or b'\x00' in data \
+                    or data.startswith((b'\xff\xfe', b'\xfe\xff')):
                 return None
             view = memoryview(data)
             for offset in range(0, len(view), 64 * 1024):
