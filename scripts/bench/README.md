@@ -48,3 +48,74 @@ Exit code 0 means a report with a Ready time was written.
 - `timing_stages`: every `TIMING.jsonl` stage of the run.
 
 The timing varies by a few seconds between runs; compare two or more runs per head.
+
+## Large painted slice budget (CI gate)
+
+The CI job `large-painted-slice-budget` (`.github/workflows/ci.yml`, #2147) runs this bench on
+a synthetic model once for the Snapmaker U1 and once for the AD5X, then checks every stage
+against a budget. It is blocking.
+
+- **Model**: `python -m tests.corpus.large_painted.make_model OUT.3mf [--size full|small|N]`
+  writes a Bambu Studio style 3MF: four closed tori, 800,000 triangles at `full` (70 x 70 x
+  36 mm), 60% of them `paint_color` painted across four states (`4`, `8`, `0C`, `1C`), Bambu
+  configs, mostly-CRLF line endings and a double-escaped `Description` (`&amp;lt;p&amp;gt;`).
+  That `&` once sent the whole model off the `mesh_fast` path (#2147); keeping it makes a return of that decline a budget breach.
+  Stdlib only, deterministic, generated at run time; never commit the output.
+- **Job records**: `python -m tests.corpus.large_painted.make_job {u1|ad5x} OUT.json` builds
+  the `--job-record` from the sanitized fixture `tests/pipeline/fixtures/printer_hardware.json`.
+  Its docstring lists each field the bench reads. The loaded spools match the model's four
+  author colors, so the intake proposes a complete mapping and the bench takes "Use these
+  colors": all four painted colors reach the slice (`per_part`), not `single_color`.
+- **Budgets**: `tests/corpus/large_painted/budgets.toml`, one table per printer, stages
+  `audit` (source_checked to audit_done), `inventory` (slice_start to inventory_done),
+  `python_s`, `printer_guard_s` (U1), `choice_to_ready_s` (the copies answer, or for a multi-color job the first "Slicing." prompt, to Ready) and `total` (link to Ready). A
+  stage passes when `value <= ratio x slicer_s` **and** `value <= ceiling_s`, `slicer_s`
+  being the same run's Orca time. A missing stage, a missing `slicer_s`, a run that never
+  reached Ready or a report error fails.
+- **Checker**: `python -m tests.corpus.large_painted.check_budget u1.json ad5x.json --budgets
+  tests/corpus/large_painted/budgets.toml [--summary FILE]` prints a markdown table; exit 1 on
+  any failure, 2 on unreadable input. A report's label is its file stem or `label=path`.
+- **Depends on #2148-#2151**: the stage rows come from #2149 (before it the merged route wrote
+  nothing after `inventory_done`), and the budgets are recorded with all four #2147 fixes. On
+  the code before them every check fails; with #2149 alone the U1 guard, inventory, audit and
+  totals still breach. This PR is merged after those four.
+- **What each budget catches** (#2147 causes): the U1 guard re-parsing its G-code
+  (`printer_guard_s`, `python_s`); a fast mesh reader declining the model (`inventory`,
+  `audit`); source work repeated per process (`audit`, `inventory`); a slice route that stops
+  writing rows (any missing stage fails); a large painted model getting slower anywhere
+  (`choice_to_ready_s`, `total`).
+- **Re-recording**: take both reports from the artifact of the first green run on main
+  (`large-painted-slice-budget`) and set each ceiling and ratio from them with about 30%
+  headroom. Never loosen a budget without a linked issue.
+
+Run it locally in the image (no network, the image's own `/app` code and native kernel;
+mount a checkout for the gate scripts):
+
+```sh
+W=<checkout>; S=<scratch dir>
+python3 $W/tests/corpus/large_painted/make_model.py $S/model.3mf --size full
+for p in u1 ad5x; do python3 $W/tests/corpus/large_painted/make_job.py $p $S/JOB_$p.json; done
+for p in u1 ad5x; do
+  timeout 1500 docker run --rm --network none --cpus 8 --user $(id -u):$(id -g) --entrypoint sh \
+    -v $S:/s -e HOME=/tmp/benchhome ghcr.io/catduckgnaf/print-handy:develop -c \
+    "mkdir -p /tmp/benchhome && cd /app && /opt/venv/bin/python scripts/bench/elf_ready_bench.py \
+     --source /s/model.3mf --job-record /s/JOB_$p.json --out /s/$p.json --copies 1 \
+     --workdir /s/work-$p --timeout 1400"
+done
+python3 $W/tests/corpus/large_painted/check_budget.py $S/u1.json $S/ad5x.json \
+  --budgets $W/tests/corpus/large_painted/budgets.toml
+```
+
+### Why the earlier gates missed #2147
+
+- The blocking perf gates (`tests/perf/`) time a 19,602-triangle grid with no metadata and pair
+  each stage with a frozen old twin, so new code such as the U1 guard had no gate at all.
+- The blocking Discord timing gate uses a mock slicer; no post-slice code ran on real output.
+- The real-Orca timing job (`slicer-timing-real`) is reporting only (`continue-on-error`,
+  `--warn-only`) and times six small AD5X cases; no U1 and no painted Bambu project.
+- The large-mesh tier (`model-corpus.yml`) runs weekly on two STLs, times intake only and never
+  slices.
+- This bench ran by hand only, on one private model that was later lost (#1779, #2023, #1082),
+  so no copies-to-Ready baseline existed in CI.
+- U1 guard tests use G-code of at most about 27 KB, and an existing adversarial test pinned the
+  mesh fast path declining on an entity outside `<mesh>` as correct.

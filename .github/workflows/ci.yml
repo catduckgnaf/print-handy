@@ -707,6 +707,71 @@ jobs:
           name: slicer-timing-real
           path: slicer-timing/
 
+  large-painted-slice-budget:
+    needs: scope
+    # Skipped only on a release-bump PR (scripts/ci_scope.py); a failed scope check runs it.
+    if: ${{ !cancelled() && needs.scope.outputs.full != 'false' }}
+    name: Large painted slice budget (real Orca, U1 and AD5X)
+    # #2147 gate. A synthetic 4-color painted Bambu 3MF (800k triangles, tests/corpus/large_painted/make_model.py,
+    # generated here, never committed) goes from link to Ready through scripts/bench/elf_ready_bench.py (the real
+    # prepared_intake flow and the pinned Orca; chat, site, printer and Spoolman canned; network blocked) once for
+    # the Snapmaker U1 and once for the AD5X. tests/corpus/large_painted/check_budget.py then holds every stage to
+    # tests/corpus/large_painted/budgets.toml: value <= ratio x the same run's Orca time AND <= an absolute ceiling.
+    # Blocking (no continue-on-error). Rules: the budgets are re-recorded from the first green run of this job on
+    # main, and a budget is never loosened without a linked issue. The gate reads the per-stage slice rows #2149
+    # adds (orca_finalize_done and python_overhead with printer_guard_s on the U1 merged route) and its budgets
+    # were recorded with #2148-#2151 applied, so it lands after those four.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      ORCA_FLATPAK_APP_ID: com.orcaslicer.OrcaSlicer
+      PRINT_HANDY_REAL_SLICER: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: python -m pip install -c constraints.txt ".[test]"
+      - name: Install flatpak and xvfb
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q flatpak xvfb
+      - name: Cache the pinned OrcaSlicer bundle and runtime
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            ~/.cache/orcaslicer-v${{ env.ORCA_BUNDLE_VERSION }}.flatpak
+            ~/.local/share/flatpak
+          key: orcaslicer-flatpak-v${{ env.ORCA_BUNDLE_VERSION }}-${{ env.ORCA_RUNTIME_COMMIT }}-${{ runner.os }}-x86_64
+      - name: Install the pinned OrcaSlicer bundle and GNOME runtime
+        run: sh scripts/install-orca-flatpak.sh
+      - name: Generate the large painted model and the U1 and AD5X job records
+        run: |
+          mkdir -p large-painted
+          python -m tests.corpus.large_painted.make_model "$RUNNER_TEMP/large-painted.3mf" --size full | tee large-painted/model.json
+          for p in u1 ad5x; do python -m tests.corpus.large_painted.make_job "$p" "large-painted/JOB_$p.json"; done
+      - name: Bench link to Ready on both printers (real Orca, one copy)
+        run: |
+          # Both printers always run: a failed bench is recorded here and judged by the budget check below.
+          for p in u1 ad5x; do
+            rc=0
+            xvfb-run -a python scripts/bench/elf_ready_bench.py --source "$RUNNER_TEMP/large-painted.3mf" \
+              --job-record "large-painted/JOB_$p.json" --out "large-painted/$p.json" --copies 1 --timeout 1200 \
+              --workdir "$RUNNER_TEMP/bench-$p" || rc=$?
+            echo "$p bench exit $rc" | tee -a large-painted/bench-exits.txt
+          done
+      - name: Check every stage against the budgets
+        run: >-
+          python -m tests.corpus.large_painted.check_budget large-painted/u1.json large-painted/ad5x.json
+          --budgets tests/corpus/large_painted/budgets.toml --summary "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: large-painted-slice-budget
+          path: large-painted/
+
   dependency-audit:
     # Known-vulnerability check of the dependencies declared in pyproject.toml,
     # audited as installed (runtime plus the test extra). It does not upgrade anything.

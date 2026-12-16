@@ -1,0 +1,71 @@
+# Large painted slice budgets (#2147), read by check_budget.py in the CI job large-painted-slice-budget.
+#
+# RULES: these numbers must be re-recorded from the first green run of that job on main (its artifact
+# large-painted-slice-budget holds both bench reports). A budget is never loosened without a linked issue
+# that says why; tightening needs no issue.
+#
+# A stage passes when BOTH hold:   value <= ratio * slicer_s   AND   value <= ceiling_s
+# slicer_s is slices.first.slicer_s (Orca's own time) of the same run, so the ratio follows the runner's
+# speed and the ceiling stops a slow Orca from hiding a Python regression. A missing stage or a missing
+# slicer_s fails.
+#
+# Stages: audit = source_checked -> audit_done; inventory = slice_start -> inventory_done (first slice);
+# python_s = slices.first.python_s; printer_guard_s = slices.first.python_subphases_s.printer_guard_s
+# (U1 only; #2149 adds it); choice_to_ready_s (copies_to_ready_s, or for a multi-color job that is never
+# asked for copies, the first "Slicing." prompt -> Ready question) and total (= link_to_ready_s).
+#
+# Where the numbers come from: the synthetic full-size model, elf_ready_bench in the develop image on
+# 8 CPUs, with the four #2147 fixes (#2148-#2151) applied. Measured ratios to slicer_s (8.5-8.7 s):
+#   U1    audit 2.25  inventory 1.36  python_s 3.09  printer_guard_s 0.41  choice 7.6  total 12.7
+#   AD5X  audit 2.00  inventory 1.18  python_s 2.54                         choice 6.5  total 10.7
+# Each ratio below is that value plus about 30%. On the code before #2147 the same runs measured
+# U1 inventory 2.5x, choice 12x, total 18x and an untimed guard of about 44 s on the real file (5x),
+# and AD5X inventory 2.2x, so each #2147 cause trips at least one budget here.
+#
+# Not yet met: the #2147 target python_s <= 1.5 x slicer_s. Most of the remaining python_s is the
+# multicolor geometry export (python_subphases_s.geometry_s, about 20 s on this model), tracked in #2152;
+# tighten python_s when that lands.
+
+[u1.audit]
+ratio = 3.0
+ceiling_s = 60
+
+[u1.inventory]
+ratio = 1.8
+ceiling_s = 45
+
+[u1.python_s]
+ratio = 4.0
+ceiling_s = 90
+
+[u1.printer_guard_s]
+ratio = 0.6
+ceiling_s = 20
+
+[u1.choice_to_ready_s]
+ratio = 10.0
+ceiling_s = 240
+
+[u1.total]
+ratio = 16.0
+ceiling_s = 360
+
+[ad5x.audit]
+ratio = 2.7
+ceiling_s = 60
+
+[ad5x.inventory]
+ratio = 1.6
+ceiling_s = 45
+
+[ad5x.python_s]
+ratio = 3.4
+ceiling_s = 90
+
+[ad5x.choice_to_ready_s]
+ratio = 8.5
+ceiling_s = 180
+
+[ad5x.total]
+ratio = 14.0
+ceiling_s = 300

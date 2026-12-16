@@ -73,7 +73,7 @@ def ci():
 
 HEAVY = ["edit-corpus-offline", "edit-corpus-real", "offline-tests", "bounds-image-stage",
          "runtime-image-build", "native-bounds", "discord-timing", "slicer-timing-real",
-         "slicer-test-stable", "slicer-test-bambu", "webui-browser-smoke"]
+         "slicer-test-stable", "slicer-test-bambu", "webui-browser-smoke", "large-painted-slice-budget"]
 
 
 def test_heavy_jobs_skip_only_on_an_explicit_release_bump():
