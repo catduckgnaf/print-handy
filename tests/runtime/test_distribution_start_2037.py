@@ -431,16 +431,41 @@ def test_stale_or_foreign_failure_record_does_not_fail_current_start(world, prin
     })
     assert _assigned()["plate2"]["state"] == "started"
 
-    # A completion-only record (no started_at) from after the window is bounded the same way.
-    print_records.update_multipart_plan({
-        "multipart_plan_id": PLAN_ID, "part_id": "plate2", "printer_id": "u1-a",
-        "success": False, "completed_at": later,
-    })
-    assert _assigned()["plate2"]["state"] == "started"
+    # A completion-only record (no started_at) is placed by its duration: one that began after
+    # the start window, or has no usable duration, is not this start.
+    for orphan in (
+        {"completed_at": later, "print_duration_seconds": 600},
+        {"completed_at": later},
+        {"completed_at": print_records.utc_now(), "print_duration_seconds": 0},
+        {"completed_at": print_records.utc_now(), "print_duration_seconds": 10 ** 7},
+    ):
+        print_records.update_multipart_plan({
+            "multipart_plan_id": PLAN_ID, "part_id": "plate2", "printer_id": "u1-a",
+            "success": False, **orphan,
+        })
+        assert _assigned()["plate2"]["state"] == "started"
+
+    # A long print that began inside the window and failed hours later, with no started_at,
+    # is still this start's failure (see the next test).
 
     print_records.update_multipart_plan({
         "multipart_plan_id": PLAN_ID, "part_id": "plate2", "printer_id": "u1-a",
         "success": False, "started_at": print_records.utc_now(),
+    })
+    assert _assigned()["plate2"]["state"] == "print_failed"
+    assert _assigned()["plate2"]["approval"] == "pending"
+
+
+def test_long_print_completion_only_failure_record_still_fails_its_plate(world, printer, monkeypatch, capsys):
+    """A completion-only record from a print that ran hours is bounded by when it began (#2145)."""
+    _prepared(world, monkeypatch, capsys, "ad5x-a", "u1-a", "u1-b")
+    code, _out = _start(monkeypatch, capsys, "plate2", _sha("plate2"))
+    assert code is None and _assigned()["plate2"]["state"] == "started"
+
+    done = (datetime.now(timezone.utc) + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    print_records.update_multipart_plan({
+        "multipart_plan_id": PLAN_ID, "part_id": "plate2", "printer_id": "u1-a",
+        "success": False, "completed_at": done, "print_duration_seconds": 2 * 3600 - 30,
     })
     assert _assigned()["plate2"]["state"] == "print_failed"
     assert _assigned()["plate2"]["approval"] == "pending"

@@ -178,9 +178,14 @@ def _failure_matches_start(kept: Mapping[str, Any], data: Mapping[str, Any]) -> 
             if rec_start < approved or rec_start > ceiling:
                 return False
         elif rec_done is not None:
-            # No start time to place the print: the same window bounds its completion, so a
-            # later same-printer failure cannot fail this plate.
-            if rec_done < approved or rec_done > ceiling:
+            # No start time: place the print by its recorded duration. A print runs far longer
+            # than the start window, so the window bounds when it began, never when it ended.
+            duration = data.get("print_duration_seconds")
+            if isinstance(duration, bool) or not isinstance(duration, (int, float)) \
+                    or not 0 < duration < float("inf"):
+                return False
+            began = rec_done - float(duration)
+            if began < approved - _CLOCK_SKEW_S or began > ceiling:
                 return False
         else:
             return False
