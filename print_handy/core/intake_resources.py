@@ -4,12 +4,31 @@ These are refusal limits, not a promise that every accepted mesh fits in a
 particular RSS budget (component instancing and downstream slicers vary).
 """
 from pathlib import Path
+import functools
+import hashlib
+import hmac
+import json
+import logging
+import os
 import shutil
 import struct
+import tempfile
 import xml.parsers.expat
 import zipfile
 
+logger = logging.getLogger(__name__)
+
 MIB = 1024 * 1024
+# The version of check_source's rules. Bump it with ANY change to what
+# _check_source checks (a new check, a parser change, a refusal rule): a
+# receipt written under another version is ignored, so every source is
+# checked again under the new rules. The numeric limits below are recorded
+# in each receipt as well, so changing a limit alone also rechecks.
+CHECKER_VERSION = 1
+# Signed results of a source's checks, per job folder, keyed by the source's
+# SHA-256 (see check_source and source_colors.inventory).
+RECEIPTS = '.source-checks'
+_MAX_RECEIPT_BYTES = 16 * MIB
 # No byte-size download or per-STL cap. Geometry budgets (triangles, vertices,
 # estimated working storage) and zip-bomb / disk-space guards remain.
 # MAX_DOWNLOAD_BYTES and MAX_STL_BYTES removed: a model the slicer can handle
@@ -121,8 +140,161 @@ def _parse_chunk(parser, data, final):
         raise ParseError(str(exc)) from exc
 
 
+def _archive_root():
+    from .. import settings
+    return Path(settings.current()['paths']['archive'])
+
+
+def job_folder(path):
+    """The job folder (``<archive>/<job>``) that holds ``path``, or None.
+
+    Job sources live under their job folder (``source/<name>``,
+    ``source/parts/<n>/<name>``, ``source/original/<name>``), and every
+    process of a job (intake, audit, the slice worker) is handed a path in
+    it. A path outside the archive (a test fixture, an inbox file, a fix
+    workspace) has no job folder, so nothing is persisted or read for it.
+    """
+    try:
+        root = _archive_root().resolve()
+        relative = Path(path).resolve().relative_to(root)
+    except Exception:  # no settings, or not under the archive: never an error here
+        return None
+    if len(relative.parts) < 2:
+        return None
+    return root / relative.parts[0]
+
+
+def file_sha256(path):
+    with Path(path).open('rb') as source:
+        return hashlib.file_digest(source, 'sha256').hexdigest()
+
+
+def read_receipt(path, name, sha256):
+    """The record ``name`` this install signed in ``path``'s job folder for ``sha256``, or None.
+
+    Signed like the mesh sidecar (mesh_sidecar.KEY_NAME): a file that merely
+    sits in the folder (an extracted upload, a copied job) is not trusted.
+    Missing, unreadable, unsigned, corrupt or mismatched records are None and
+    the caller does the work again; this never raises.
+    """
+    folder = job_folder(path)
+    if folder is None:
+        return None
+    try:
+        from . import mesh_sidecar
+        target = folder / RECEIPTS / name
+        if target.stat().st_size > _MAX_RECEIPT_BYTES:
+            return None
+        envelope = json.loads(target.read_text(encoding='utf-8'))
+        body, signature = envelope['body'], envelope['signature']
+        key = mesh_sidecar._key(create=False)
+        if (key is None or not isinstance(body, str) or not isinstance(signature, str)
+                or not hmac.compare_digest(signature, mesh_sidecar._signature(key, body.encode('utf-8')))):
+            return None
+        record = json.loads(body)
+        if not isinstance(record, dict) or record.get('sha256') != sha256:
+            return None
+        return record
+    except Exception:
+        logger.debug('source check record %s not used', name, exc_info=True)
+        return None
+
+
+def write_receipt(path, name, record):
+    """Sign and store ``record`` as ``name`` in ``path``'s job folder; any failure is ignored.
+
+    A read-only or full folder only means the next process does the work again.
+    """
+    folder = job_folder(path)
+    if folder is None or code_fingerprint() is None:
+        return
+    try:
+        from . import mesh_sidecar
+        key = mesh_sidecar._key(create=True)
+        if key is None:
+            return
+        # Key order kept: a stored manifest reads back in the order _inventory built it.
+        body = json.dumps(record, separators=(',', ':'), ensure_ascii=False)
+        data = json.dumps({'body': body, 'signature': mesh_sidecar._signature(key, body.encode('utf-8'))})
+        target = folder / RECEIPTS / name
+        target.parent.mkdir(exist_ok=True)
+        fd, temp = tempfile.mkstemp(prefix='.receipt-', suffix='.partial', dir=target.parent)
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+                stream.write(data)
+            os.replace(temp, target)
+        finally:
+            Path(temp).unlink(missing_ok=True)
+    except Exception:
+        logger.debug('could not store source check record %s', name, exc_info=True)
+
+
+@functools.cache
+def code_fingerprint():
+    """SHA-256 over this install's ``print_handy/core`` sources and data files.
+
+    Receipts outlive the process and the container: a job folder written by
+    one release is read by the next. CHECKER_VERSION and INVENTORY_VERSION
+    are the explicit rule versions; this fingerprint is the backstop, so any
+    code change in the checking and inventory modules (and everything they
+    import from core) invalidates every stored record even when a version
+    bump was forgotten. About 3.5 MB of source, hashed once per process.
+    """
+    digest = hashlib.sha256()
+    try:
+        root = Path(__file__).resolve().parent
+        for item in sorted(root.iterdir()):
+            if item.is_file() and item.suffix in ('.py', '.json'):
+                digest.update(item.name.encode('utf-8') + b'\x00')
+                digest.update(item.read_bytes())
+                digest.update(b'\x00')
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
+def _rules():
+    """The checker version, code fingerprint and every limit in force, read now (a change rechecks)."""
+    return {'checker_version': CHECKER_VERSION, 'code': code_fingerprint(),
+            **{name: globals()[name] for name in (
+                'MAX_MEMBERS', 'MAX_ZIP_RATIO', 'ZIP_RATIO_FLOOR_BYTES', 'MAX_ESTIMATED_GEOMETRY_BYTES',
+                'MAX_TRIANGLES', 'MAX_VERTICES', 'MAX_XML_ELEMENTS', 'MAX_XML_ATTRIBUTE_BYTES',
+                'MAX_XML_PAYLOAD_BYTES', 'MAX_XML_GEOMETRY_ATTRIBUTE_BYTES', 'MAX_XML_TOKEN_BYTES')}}
+
+
 def check_source(path):
-    """Guard ZIP ratios, then stream geometry counts without building an XML DOM."""
+    """Guard ZIP ratios, then stream geometry counts without building an XML DOM.
+
+    A 3MF in a job folder is checked once per content (#2147): intake, the
+    audit, the color inventory and the slice worker (another process) each
+    asked again, about 14 s apiece on an 800k triangle model. A pass is
+    recorded as a signed receipt keyed by the file's SHA-256, size and the
+    rules in force (CHECKER_VERSION and the limits); a later call with the
+    same bytes and rules returns at once. A refusal is never recorded, and a
+    changed file hashes differently and is checked again. STL (a cheap,
+    bounded guard) and sources outside a job folder are checked every time.
+    """
+    path = Path(path)
+    if path.suffix.lower() != '.3mf' or job_folder(path) is None:
+        return _check_source(path)
+    digest = file_sha256(path)
+    size = path.stat().st_size
+    name = f'{digest}.json'
+    rules = _rules()
+    record = read_receipt(path, name, digest)
+    if (record is not None and record.get('ok') is True and record.get('size') == size
+            and record.get('checker_version') == CHECKER_VERSION and record.get('rules') == rules):
+        return
+    _check_source(path)
+    # Record only the bytes that were checked: a file replaced during the
+    # check is not vouched for.
+    if file_sha256(path) == digest:
+        write_receipt(path, name, {'sha256': digest, 'size': size, 'checker_version': CHECKER_VERSION,
+                                   'rules': rules, 'ok': True})
+
+
+def _check_source(path):
+    """The resource checks themselves; raises IntakeLimitExceeded on a refusal."""
     path = Path(path)
     size = path.stat().st_size
     # No overall file-size refusal. Geometry budgets and zip-bomb guards apply below.

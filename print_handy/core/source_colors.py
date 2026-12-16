@@ -707,7 +707,7 @@ def inventory(path):
     cache = _INVENTORY_SCOPE.get()
     if cache is None:
         check_source(path)
-        return _inventory(path)
+        return _persisted_inventory(path)
     import hashlib
     suffix = path.suffix.lower()
     if suffix == '.stl':
@@ -720,8 +720,93 @@ def inventory(path):
         check_source(path)
         cache[('checked',) + key] = True
     if key not in cache:
-        cache[key] = _inventory(path)
+        cache[key] = _persisted_inventory(path, digest)
     return copy.deepcopy(cache[key])
+
+
+# The version of the inventory manifest. Bump it with ANY change to what
+# _inventory returns (a new field, a changed rule): a manifest stored under
+# another version is ignored and the source is inventoried again.
+INVENTORY_VERSION = 1
+_TUPLE, _PAIRS = '\x00tuple', '\x00pairs'
+
+
+def _to_json(value):
+    """``value`` as JSON data that _from_json turns back into an equal object.
+
+    Tuples and dicts with non-string keys are tagged; anything else that JSON
+    would change (a set, a Path, a non-finite float, a subclass) raises, and
+    the manifest is then not stored.
+    """
+    kind = type(value)
+    if value is None or kind in (bool, int, str):
+        return value
+    if kind is float:
+        if not math.isfinite(value):
+            raise ValueError('non-finite float')
+        return value
+    if kind is tuple:
+        return {_TUPLE: [_to_json(item) for item in value]}
+    if kind is list:
+        return [_to_json(item) for item in value]
+    if kind is dict:
+        if all(type(k) is str and not k.startswith('\x00') for k in value):
+            return {k: _to_json(v) for k, v in value.items()}
+        return {_PAIRS: [[_to_json(k), _to_json(v)] for k, v in value.items()]}
+    raise TypeError(f'{kind.__name__} does not round-trip through JSON')
+
+
+def _from_json(value):
+    if isinstance(value, list):
+        return [_from_json(item) for item in value]
+    if isinstance(value, dict):
+        if len(value) == 1 and _TUPLE in value:
+            return tuple(_from_json(item) for item in value[_TUPLE])
+        if len(value) == 1 and _PAIRS in value:
+            return {_from_json(k): _from_json(v) for k, v in value[_PAIRS]}
+        return {k: _from_json(v) for k, v in value.items()}
+    return value
+
+
+def _persisted_inventory(path, digest=None):
+    """_inventory(path), stored in the source's job folder by content (#2147).
+
+    The intake's audit inventories the source, then the slice worker (a new
+    process, so no inventory_scope survives) and slice_model inventoried the
+    same bytes again: some 20 to 33 s each on an 800k triangle model. A
+    manifest is stored only when it round-trips through JSON exactly, under
+    the source's SHA-256 and INVENTORY_VERSION, signed like the source check
+    receipts (intake_resources.read_receipt); a missing, corrupt or stale
+    record means inventorying again. Sources outside a job folder, and STL,
+    are inventoried every time as before.
+    """
+    from . import intake_resources
+    if path.suffix.lower() != '.3mf' or intake_resources.job_folder(path) is None:
+        return _inventory(path)
+    digest = digest or intake_resources.file_sha256(path)
+    name = f'inventory-{digest}-v{INVENTORY_VERSION}.json'
+    record = intake_resources.read_receipt(path, name, digest)
+    code = intake_resources.code_fingerprint()
+    if record is not None and record.get('inventory_version') == INVENTORY_VERSION \
+            and code is not None and record.get('code') == code:
+        try:
+            manifest = _from_json(record['manifest'])
+        except (KeyError, TypeError, ValueError):
+            manifest = None
+        if isinstance(manifest, dict) and manifest.get('source_sha256') == digest:
+            return manifest
+    manifest = _inventory(path)
+    # The manifest names the bytes it read; store it only for the hash asked about.
+    if isinstance(manifest, dict) and manifest.get('source_sha256') == digest:
+        try:
+            encoded = _to_json(manifest)
+            exact = _from_json(json.loads(json.dumps(encoded))) == manifest
+        except (TypeError, ValueError, RecursionError):
+            exact = False
+        if exact:
+            intake_resources.write_receipt(path, name, {'sha256': digest, 'inventory_version': INVENTORY_VERSION,
+                                                        'code': code, 'manifest': encoded})
+    return manifest
 
 
 def _object_plates_from_settings(root):
