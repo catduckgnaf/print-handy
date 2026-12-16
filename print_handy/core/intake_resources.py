@@ -231,7 +231,7 @@ def write_receipt(path, name, record):
 
 
 @functools.cache
-def code_fingerprint():
+def code_fingerprint(root=None):
     """SHA-256 over this install's ``print_handy/core`` sources and data files.
 
     Receipts outlive the process and the container: a job folder written by
@@ -243,10 +243,10 @@ def code_fingerprint():
     """
     digest = hashlib.sha256()
     try:
-        root = Path(__file__).resolve().parent
-        for item in sorted(root.iterdir()):
+        source_root = Path(root) if root is not None else Path(__file__).resolve().parent
+        for item in sorted(source_root.rglob('*')):
             if item.is_file() and item.suffix in ('.py', '.json'):
-                digest.update(item.name.encode('utf-8') + b'\x00')
+                digest.update(item.relative_to(source_root).as_posix().encode('utf-8') + b'\x00')
                 digest.update(item.read_bytes())
                 digest.update(b'\x00')
     except OSError:

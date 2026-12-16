@@ -178,3 +178,17 @@ def test_records_from_other_code_are_not_used(job_source, checks, inventories, m
     intake_resources.check_source(job_source)
     source_colors.inventory(job_source)
     assert checks == ["model.3mf"] * 2 and inventories == ["model.3mf"] * 2
+
+
+def test_code_fingerprint_includes_nested_core_sources(tmp_path):
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    for root in (first, second):
+        (root / "checks").mkdir(parents=True)
+        (root / "checks" / "rules.py").write_text("LIMIT = 1\\n")
+        (root / "top.py").write_text("same = True\\n")
+
+    before = intake_resources.code_fingerprint(first)
+    assert before == intake_resources.code_fingerprint(second)
+    (second / "checks" / "rules.py").write_text("LIMIT = 2\\n")
+    assert before != intake_resources.code_fingerprint(second)
