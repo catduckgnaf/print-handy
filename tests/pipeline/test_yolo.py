@@ -328,6 +328,41 @@ def test_yolo_gcode_still_preparing_waits_for_the_printer_and_records_its_card(g
     assert recorded == [('hook.gcode', 'yolo-card')]
 
 
+def test_yolo_warming_start_records_target_printer_id(gcode_env, monkeypatch):
+    from print_handy import settings
+
+    async def start(target):
+        return True, ('MAPPED START READBACK {"phase": "preparing", "outcome": "preparing", "started": true, '
+                      '"accepted": true, "file": "hook.gcode"}\n')
+
+    store_file = gcode_env.tmp / 'start_messages.json'
+    monkeypatch.setattr(print_next, 'START_MESSAGES', store_file)
+    monkeypatch.setattr(print_next, 'start', start)
+    monkeypatch.setattr(settings, 'default_printer_id', lambda *a, **k: None)
+    calls = []
+    real_record = print_next.record_start_message
+
+    def spy(filename, message_id, **kw):
+        calls.append((filename, message_id, dict(kw)))
+        return real_record(filename, message_id, **kw)
+
+    monkeypatch.setattr(print_next, 'record_start_message', spy)
+
+    class Posted(Adapter):
+        async def send(self, chat_id, content, reply_to=None, metadata=None):
+            await super().send(chat_id, content, reply_to, metadata)
+            return S(success=True, message_id='yolo-card')
+
+    event = _gcode_event(gcode_env.tmp, 'yolo')
+    adapter = Posted([])
+    asyncio.run(prepared_intake.print_gcode_file(
+        event, adapter, gcode_env.root, event.media_urls[0], printer_id='u1-b'))
+    assert len(calls) == 1 and calls[0][2]['printer_id'] == 'u1-b'
+    stored = json.loads(store_file.read_text(encoding='utf-8'))
+    assert 'hook.gcode' not in stored
+    assert stored['_by_printer']['u1-b']['hook.gcode']['message_id'] == 'yolo-card'
+
+
 @pytest.mark.parametrize('platform', ['telegram', 'matrix', 'webui'])
 def test_yolo_gcode_still_preparing_off_discord_promises_no_later_edit(gcode_env, monkeypatch, platform):
     """#2087 review: only Discord edits the start post later, so elsewhere a preparing yolo

@@ -124,6 +124,21 @@ class StartTests(unittest.TestCase):
                                                         if k != "bed_clear_confirmed"})
         self.assertIn('"bed_clear_confirmed": true', payload["reason"])
 
+    def test_bed_below_one_degree_is_refused_in_api_and_job_override(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = enabled(tmp)
+            run = Runner()
+            code, payload = self.start(data, body={**BODY, "bed_c": 0.5}, run=run)
+            self.assertEqual(code, 400, payload)
+            self.assertIn("from 1 to 110", payload["reason"])
+            self.assertEqual(run.argv, [])
+            ok_run = Runner(SLICED, (0, "PRINT STARTED {}\n"))
+            code, payload = self.start(data, body={**BODY, "bed_c": 1}, run=ok_run)
+            self.assertEqual(code, 202, payload)
+        with self.assertRaisesRegex(ValueError, "1 to 300"):
+            printer_state.job_bed_override(0.5)
+        self.assertEqual(printer_state.job_bed_override(1), 1)
+
     def test_busy_printer_is_409(self):
         def printing(_printer_id):
             raise RuntimeError("printer is not idle (printing, other.gcode, Printing)")

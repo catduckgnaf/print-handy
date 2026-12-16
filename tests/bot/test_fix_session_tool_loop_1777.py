@@ -212,3 +212,35 @@ def test_fix_this_file_without_a_model_is_left_to_the_other_handlers(tmp_path, m
                             internal=False, metadata={})
     assert asyncio.run(handler.fix_dispatch(event, _gateway(_Recorder()))) is None
     assert not fix_session._SESSIONS
+
+
+@pytest.mark.parametrize('phrase', [
+    'fix it so it uses slot 2',
+    'fix it so the bed is hotter',
+    'fix this file so it uses slot 2',
+    'fix it so the nozzle is 220',
+    'fix it so infill is 30%',
+    'fix it so it prints in PETG',
+    'fix it so layer height is 0.12',
+])
+def test_fix_it_so_settings_phrasings_do_not_start_repair_session(tmp_path, monkeypatch, phrase):
+    from types import SimpleNamespace
+    from print_handy.bot.handlers import fix as handler
+
+    assert fix_session.is_fix_instruction(phrase) is False
+    _folder, _job_path, stl = _workspace(tmp_path)
+    monkeypatch.setattr(handler.ai_routes, 'ready', lambda _tier, *_a: True)
+    event = SimpleNamespace(source=_discord_source(), text=phrase, media_urls=[str(stl)],
+                            internal=False, metadata={})
+    assert asyncio.run(handler.fix_dispatch(event, _gateway(_Recorder()))) is None
+    assert not fix_session._SESSIONS
+
+
+@pytest.mark.parametrize('phrase', [
+    'fix it so there are no holes',
+    'fix it so it sits flat on the bed',
+    'fix it so it fits on the plate',
+    'fix it so the overhang bridges cleanly',
+])
+def test_fix_it_so_model_repair_phrasings_still_start_repair_session(phrase):
+    assert fix_session.is_fix_instruction(phrase) is True
