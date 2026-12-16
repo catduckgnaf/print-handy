@@ -155,16 +155,44 @@ def offer_label(ai_ready: bool) -> str | None:
 
 # A repair request about the attached file in the owner's own words, beyond
 # the #978 phrases: "fix this file", "fix this model so it prints without
-# supports" (the 2026-11-21 messages that became plain print intakes). A
-# session starts on it only with a model file attached (handlers/fix.py).
+# supports" (the 2026-11-21 messages that became plain print intakes). When a
+# "so ..." goal is given, it counts as a model repair only if the goal describes
+# the model (shape, supports, holes, fit) rather than printer or slicer
+# settings (#2145). A session starts on it only with a model file attached.
 _FILE_FIX_RE = re.compile(
     r"^\s*(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:fix|repair|mend)\s+"
     r"(?:this|it|that|the|my)"
     r"(?:\s+(?:file|model|mesh|part|stl|3mf|print))?"
     r"(?:\s+(?:for\s+(?:me|my\s+printer)|up))?"
-    r"(?:\s+so(?:\s+that)?\s+\S.*?)?"
+    r"(?:\s+so(?:\s+that)?\s+(?P<goal>\S.*?))?"
     r"(?:\s+please)?\s*[.!?]*\s*$",
     re.IGNORECASE | re.DOTALL)
+
+_MODEL_REPAIR_GOAL_RE = re.compile(
+    r"\b(?:supports?|overhangs?|bridg(?:e|es|ing)|floating|islands?|cantilevers?|"
+    r"flat|flush|level|upright|straight|base|bottom|underside|sits?|lies?|lays?|"
+    r"stands?|orient(?:ed|ation)?|tilt(?:ed|s)?|slant(?:ed|s)?|angl(?:e|ed|es)|"
+    r"holes?|gaps?|cracks?|splits?|broken|manifold|watertight|solids?|mesh(?:es)?|"
+    r"geometry|shapes?|walls?|thin|thick(?:en|ness)?|hollow|shells?|normals?|"
+    r"invert(?:ed)?|flipp(?:ed|s)?|inside[- ]out|intersect(?:s|ing|ion)?|"
+    r"detach(?:ed)?|disconnect(?:ed)?|separat(?:e|ed)|merg(?:e|ed|ing)|join(?:s|ed)?|"
+    r"bod(?:y|ies)|parts?|clearances?|tolerances?|printable|trim(?:med|s)?|"
+    r"cuts?|sinks?|sunk|chamfers?|fillets?|bevels?|slopes?|ramps?|shel(?:f|ves)|"
+    r"ledges?|lips?|tabs?|pegs?|pins?|joints?|snaps?|hinges?|recess(?:es)?|pockets?|"
+    r"fits?\s+(?:together|inside|onto|on(?:\s+the)?\s+(?:bed|plate)|the\s+(?:bed|plate)))\b",
+    re.IGNORECASE)
+
+_SETTINGS_GOAL_RE = re.compile(
+    r"\b(?:slots?\s*\d+|filament\s+slot|spools?(?:\s*#?\d+)?|tools?\s*\d+|extruders?\s*\d+|"
+    r"(?:use|uses|using|switch(?:es)?\s+to|pick)\s+(?:a\s+|the\s+)?(?:slot|spool|tool|filament|color|colour|extruder)|"
+    r"color|colour|pla|petg|abs|asa|tpu|nylon|"
+    r"(?:bed|hotend|hot\s*end|nozzle|extruder|chamber)\s+"
+    r"(?:temp(?:erature)?s?|heat|hotter|cooler|warmer|colder|gets?\s+|runs?\s+|"
+    r"(?:is|at|to|=)\s*(?:\d|hotter|cooler|warmer|colder|high|low|set))|"
+    r"hotter|cooler|warmer|colder|temp(?:erature)?s?|degrees?|fan\s+speed|cooling|"
+    r"infill|layer\s+height|brim|raft|skirt|retraction|flow\s+rate|z[- ]?offset|"
+    r"print\s+speed|faster|slower|copies)\b|°\s*[cf]\b",
+    re.IGNORECASE)
 
 
 def is_fix_instruction(text: str) -> bool:
@@ -172,9 +200,10 @@ def is_fix_instruction(text: str) -> bool:
 
     The shared #978 repair reading counts, and so does a request about the
     file itself ("fix this file", "fix this so it prints without supports").
-    The #985 guards hold for both: a question about a defect ("How do I fix
-    this layer shift?") and a request about the printer itself ("fix this
-    printer") are never repair requests.
+    A "fix it so ..." request counts only when the goal is about the model,
+    not printer or slicer settings. The #985 guards hold for both: a question
+    about a defect ("How do I fix this layer shift?") and a request about
+    the printer itself ("fix this printer") are never repair requests.
     """
     from print_handy.core import ai_fix
     is_repair, _ = ai_fix.split_repair_request(text)
@@ -183,7 +212,13 @@ def is_fix_instruction(text: str) -> bool:
     text = str(text or '').strip()
     if ai_fix._QUESTION_RE.match(text) or ai_fix._PRINTER_OBJECT_RE.search(text):
         return False
-    return bool(_FILE_FIX_RE.match(text))
+    match = _FILE_FIX_RE.match(text)
+    if not match:
+        return False
+    goal = match.group('goal')
+    if not goal:
+        return True
+    return bool(_MODEL_REPAIR_GOAL_RE.search(goal)) and not _SETTINGS_GOAL_RE.search(goal)
 
 
 # Only an explicit "accept" ends the session with the fixed file. "yes" and

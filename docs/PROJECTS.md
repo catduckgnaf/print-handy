@@ -241,10 +241,15 @@ If you verified it never started, record
 `model_job distribution-plan <plan id> --settle <plate> --not-started`;
 that one plate returns to prepared with approval pending, and its start claim
 is released. A new start needs a fresh bed-clear confirmation; it may instead
-be moved with `--reassign`. These commands record only the operator's answer
-and never contact a printer. A late answer after a print record, or a second
-answer, is refused, and so is any answer while the start's `print-now` may
-still be running, or `--not-started` after `print-now` reported the start.
+be moved with `--reassign`. If a plate is stuck in `started` because its
+print record never arrived, `model_job distribution-plan <plan id> --settle
+<plate> --failed` moves it to failed with approval pending and releases only
+its verified start claim so it can be re-prepared with `--prepare` and a new
+bed-clear confirmation, or moved with `--reassign`. These commands record only
+the operator's answer and never contact a printer. A late answer after a print
+record, or a second answer, is refused, and so is any answer while the start's
+`print-now` may still be running, or `--not-started` after `print-now` reported
+the start.
 
 When a printer goes offline or a plate's print fails,
 `model_job distribution-plan <plan id> --reassign <plate>` moves that one

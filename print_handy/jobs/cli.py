@@ -196,6 +196,7 @@ def _main():
     dp_answer=dp.add_mutually_exclusive_group()
     dp_answer.add_argument("--started", action="store_true", help="with --settle: record that the operator saw the plate reach the printer")
     dp_answer.add_argument("--not-started", action="store_true", help="with --settle: record that the operator saw the printer never start the plate; release only its start claim")
+    dp_answer.add_argument("--failed", action="store_true", help="with --settle: record that a started plate failed or its print record never arrived; release only its start claim so it can be re-prepared or moved")
     dp.add_argument("--bed-clear-sha256",help="with --start: the operator's bed-clear confirmation, the SHA256 of the plate's prepared G-code")
     dp.add_argument("--json",dest="as_json",action="store_true",help="print the proposal as JSON")
     r=sub.add_parser("record-start",help="after a confirmed print start: write the JSON print record"); r.add_argument("gcode"); r.add_argument("--moonraker-name"); r.add_argument("--started-at",help="ISO UTC, default now")
@@ -272,11 +273,14 @@ def _main():
         if a.started or a.not_started:
             if not a.settle:
                 raise SystemExit("REFUSED: --started and --not-started require --settle. Nothing changed.")
+        if a.failed and not a.settle:
+            raise SystemExit("REFUSED: --failed requires --settle. Nothing changed.")
         if a.settle:
             if a.bed_clear_sha256:
                 raise SystemExit("REFUSED: --bed-clear-sha256 only goes with --start. Nothing changed.")
             from ..runtime import distribution_settle
-            answer = "started" if a.started else "not-started" if a.not_started else None
+            answer = ("started" if a.started else "not-started" if a.not_started
+                      else "failed" if a.failed else None)
             try:
                 print(distribution_settle.command(a.plan_id, a.settle, answer, as_json=a.as_json))
             except plan_distribution.DistributionError as exc:

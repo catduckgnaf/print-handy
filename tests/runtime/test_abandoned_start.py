@@ -548,7 +548,7 @@ def test_failed_abandonment_edit_is_kept_and_retried_with_the_same_target(monkey
     assert mel.announce_start_abandoned(FILE) is False        # refused: card stays recorded
     mel.retry_abandoned_cards()                               # raised: still kept
     assert print_next.peek_start_message_target(FILE)[0] == "111"
-    mel.retry_abandoned_cards()                               # lands
+    mel.retry_abandoned_cards(now=time.time() + 60)              # lands
     assert [(mid, ch) for mid, ch, _t in calls] == [("111", "chan-A")] * 3
     assert print_next.peek_start_message_target(FILE) == (None, None, None)
     assert print_next.pending_abandoned_cards(AD5X_ID) == []
@@ -697,3 +697,73 @@ def test_mark_abandoned_never_flags_a_newer_launchs_card(monkeypatch, tmp_path):
 
 AD5X_ID = "ad5x"
 U1_ID = "u1"
+
+
+def test_deleted_discord_card_is_consumed_not_retried_every_poll(monkeypatch, tmp_path):
+    import urllib.error
+    import urllib.request
+    from print_handy.runtime import print_next
+
+    monkeypatch.setattr(print_next, "START_MESSAGES", tmp_path / "start_messages.json")
+    monkeypatch.setattr(instance, "printer_id", lambda: AD5X_ID)
+    monkeypatch.setattr(mel, "_bot_token", lambda: "token")
+    monkeypatch.setattr(mel, "_objects_line", lambda filename: "")
+    monkeypatch.setattr(mel, "log", lambda line: None)
+    monkeypatch.setattr(mel, "warn", lambda line: None)
+
+    http_calls = []
+
+    def gone(req, timeout=15):
+        http_calls.append(req.full_url)
+        raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, None)
+
+    monkeypatch.setattr(urllib.request, "urlopen", gone)
+
+    # Initial abandonment hitting 404 consumes the deleted card immediately instead of queuing retries.
+    print_next.record_start_message(FILE, "111", now=time.time(), chat_id="chan-A", printer_id=AD5X_ID)
+    assert mel.announce_start_abandoned(FILE) is False
+    assert len(http_calls) == 1
+    assert print_next.pending_abandoned_cards(AD5X_ID) == []
+    assert print_next.peek_start_message_target(FILE, printer_id=AD5X_ID) == (None, None, None)
+    mel.retry_abandoned_cards()
+    assert len(http_calls) == 1
+
+    # A previously queued abandoned card hitting 404 on retry is consumed and never retried again.
+    now = time.time()
+    print_next.record_start_message(FILE, "222", now=now, chat_id="chan-A", printer_id=AD5X_ID)
+    assert print_next.mark_start_message_abandoned(FILE, "222", now, printer_id=AD5X_ID) is True
+    mel.retry_abandoned_cards(now=now + 1)
+    assert len(http_calls) == 2
+    assert print_next.pending_abandoned_cards(AD5X_ID, now=now + 10_000) == []
+    assert print_next.peek_start_message_target(FILE, printer_id=AD5X_ID) == (None, None, None)
+    mel.retry_abandoned_cards(now=now + 10_000)
+    assert len(http_calls) == 2
+
+
+def test_transient_abandoned_card_retries_back_off_and_cap(monkeypatch, tmp_path):
+    print_next, calls, outcomes = _real_store(monkeypatch, tmp_path)
+    monkeypatch.setattr(instance, "printer_id", lambda: AD5X_ID)
+    t0 = 1_000_000.0
+    print_next.record_start_message(FILE, "111", now=t0, chat_id="chan-A", printer_id=AD5X_ID)
+    outcomes.extend([False] * (print_next.ABANDONED_RETRY_MAX + 2))
+    assert mel.announce_start_abandoned(FILE) is False
+    assert len(calls) == 1
+
+    now = t0 + 1.0
+    mel.retry_abandoned_cards(now=now)
+    assert len(calls) == 2
+    # Before the backoff window expires, idle polls make zero Discord calls.
+    mel.retry_abandoned_cards(now=now + 5.0)
+    assert len(calls) == 2
+
+    for attempt in range(1, print_next.ABANDONED_RETRY_MAX):
+        delay = min(print_next.ABANDONED_RETRY_BASE_S * (2 ** (attempt - 1)),
+                    print_next.ABANDONED_RETRY_MAX_BACKOFF_S)
+        now += delay + 1.0
+        mel.retry_abandoned_cards(now=now)
+
+    assert len(calls) == 1 + print_next.ABANDONED_RETRY_MAX
+    assert print_next.pending_abandoned_cards(AD5X_ID, now=now + 10_000.0) == []
+    assert print_next.peek_start_message_target(FILE, printer_id=AD5X_ID, now=now + 10_000.0) == (None, None, None)
+    mel.retry_abandoned_cards(now=now + 10_000.0)
+    assert len(calls) == 1 + print_next.ABANDONED_RETRY_MAX

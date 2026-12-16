@@ -144,6 +144,37 @@ def plan_link(job: Mapping[str, Any], gcode: Path) -> tuple[dict[str, Any], dict
     return None
 
 
+_UNKNOWN_PRINTERS = frozenset(("", "unknown", "Klipper 3D Printer"))
+
+
+def _failure_matches_start(kept: Mapping[str, Any], data: Mapping[str, Any]) -> bool:
+    """Whether a failed print record belongs to this plate's current start (#2145)."""
+    start = kept.get("start") if isinstance(kept.get("start"), Mapping) else {}
+    expected_id = str(start.get("printer_id") or kept.get("printer_id") or "").strip()
+    if expected_id:
+        rec_pid = str(data.get("printer_id") or "").strip()
+        rec_printer = str(data.get("printer") or "").strip()
+        if rec_pid:
+            if rec_pid != expected_id:
+                return False
+        elif rec_printer and rec_printer not in _UNKNOWN_PRINTERS:
+            if rec_printer.casefold() not in {expected_id.casefold(), _name(expected_id).casefold()}:
+                return False
+    approved = print_records._timestamp(start.get("approved_at"))
+    if approved is not None:
+        rec_start = print_records._timestamp(data.get("started_at"))
+        rec_done = print_records._timestamp(data.get("completed_at"))
+        if rec_start is not None:
+            if rec_start < approved:
+                return False
+        elif rec_done is not None:
+            if rec_done < approved:
+                return False
+        else:
+            return False
+    return True
+
+
 def note_print_failed(plan: dict[str, Any], part_id: str, data: Mapping[str, Any]) -> bool:
     """Mark a started plate whose print record failed; approval is pending again. True when changed."""
     for part in plan.get("parts") or ():
@@ -151,6 +182,8 @@ def note_print_failed(plan: dict[str, Any], part_id: str, data: Mapping[str, Any
             continue
         kept = part.get(ASSIGNMENT_KEY)
         if not isinstance(kept, dict) or kept.get("state") not in STARTED_STATES:
+            return False
+        if not _failure_matches_start(kept, data):
             return False
         part[ASSIGNMENT_KEY] = {**kept, "state": "print_failed", "approval": "pending",
                                 "print_failure": {"at": data.get("completed_at") or print_records.utc_now(),
@@ -233,17 +266,20 @@ def _source_claim(plan: Mapping[str, Any], part: Mapping[str, Any]) -> Path | No
 def _target(plan: Mapping[str, Any], part: Mapping[str, Any], artifact: Mapping[str, Any]) -> dict[str, Any]:
     """The start target for the plate's prepared G-code, in the shape print_next.start takes."""
     done = int(part.get("completed_quantity") or 0)
+    job_path = Path(str(artifact["job_json"])).expanduser().resolve()
+    sha = str(artifact["gcode_sha256"])
     try:
-        job = json.loads(Path(str(artifact["job_json"])).read_text(encoding="utf-8"))
+        job = json.loads(job_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise DistributionError(f"{part.get('id')}'s prepared job cannot be read ({exc})") from exc
     return {"plan_id": plan.get("plan_id"), "part_id": part["id"], "label": part.get("label") or part["id"],
-            "where": "", "title": job.get("title") or Path(str(artifact["job_json"])).parent.name,
-            # A later copy prints the same G-code again: print-now needs the reprint flag, with this
-            # copy's own bed-clear confirmation, as a next-plate copy does.
-            "copy": done + 1, "quantity": part.get("quantity") or 1, "reprint": done > 0,
+            "where": "", "title": job.get("title") or job_path.parent.name,
+            # Later copies and failed-copy retries print the same G-code again: print-now needs
+            # --reprint with this copy's fresh bed-clear confirmation when the approval was used.
+            "copy": done + 1, "quantity": part.get("quantity") or 1,
+            "reprint": done > 0 or print_next.retry_reprint_needed(plan, part, job_path, job, sha),
             "job_json": str(artifact["job_json"]), "gcode": str(artifact["gcode"]),
-            "gcode_sha256": artifact["gcode_sha256"]}
+            "gcode_sha256": sha}
 
 
 def _settle(plan_id: str, plate_id: str, sha: str, state: str, detail: str) -> dict[str, Any]:

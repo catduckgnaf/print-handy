@@ -2922,7 +2922,8 @@ async def _print_gcode_file_intake(event, adapter, root, path, timeout=None, pri
     if remote is not None and message_id and editable:
         try:
             print_next.record_start_message(remote, message_id, chat_id=str(source.chat_id),
-                                            thread_id=str(source.thread_id) if source.thread_id else None)
+                                            thread_id=str(source.thread_id) if source.thread_id else None,
+                                            printer_id=printer_id)
         except OSError:
             logger.debug("could not record the yolo start message", exc_info=True)
     return {'action': 'skip', 'reason': f'yolo G-code {outcome.status.lower()}'}

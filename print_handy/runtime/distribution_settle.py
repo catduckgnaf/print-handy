@@ -16,7 +16,7 @@ from typing import Any, Mapping
 from . import plan_distribution, print_next, print_records, state_file, distribution_prepare
 from .distribution_start import ASSIGNMENT_KEY, DistributionError, _load, _write
 
-ANSWERS = ("started", "not-started")
+ANSWERS = ("started", "not-started", "failed")
 # How long after its approval a start can still be running (#2037): print_next.start lets print-now
 # run START_TIMEOUT_S, then stops it with STOP_GRACE_S and reaps it within STOP_REAP_TIMEOUT_S. The
 # margin covers the fresh idle check before print-now and the final read of its output. A "starting"
@@ -27,12 +27,12 @@ LIVE_START_S = print_next.START_TIMEOUT_S + print_next.STOP_GRACE_S + print_next
 def command(plan_id: str, plate_id: str, answer: str | None = None, *, as_json: bool = False) -> str:
     """Show or settle one unresolved plate; ``answer`` is operator supplied."""
     if answer not in (None, *ANSWERS):
-        raise DistributionError("answer must be --started or --not-started")
+        raise DistributionError("answer must be --started, --not-started or --failed")
     path = plan_distribution._plan_path(plan_id)
     claim_released = False
     with state_file.locked(path, raise_on_timeout=True):
         plan = _load(plan_id)
-        part, assignment = _settleable(plan_id, plan, plate_id)
+        part, assignment = _settleable(plan_id, plan, plate_id, answer=answer)
         start = assignment.get("start") or {}
         output = str(start.get("detail") or "(no print-now output was recorded)")
         printer_id = assignment.get("printer_id")
@@ -44,7 +44,7 @@ def command(plan_id: str, plate_id: str, answer: str | None = None, *, as_json: 
                 record = None
                 if claim is not None:
                     locks.enter_context(state_file.locked(claim, raise_on_timeout=True))
-                    if answer == "not-started":
+                    if answer in ("not-started", "failed"):
                         record = _verify_own_claim(
                             claim, plan_id, plate_id, int(part.get("completed_quantity") or 0) + 1,
                             str((assignment.get("artifact") or {}).get("gcode_sha256") or ""))
@@ -67,6 +67,13 @@ def command(plan_id: str, plate_id: str, answer: str | None = None, *, as_json: 
                     part[ASSIGNMENT_KEY] = {**assignment, "state": "started", "approval": "approved",
                                             "start": {**start, "settled_by": "operator", "settled_at": now,
                                                       "outcome": "started"}}
+                elif answer == "failed":
+                    part[ASSIGNMENT_KEY] = {
+                        **{key: value for key, value in assignment.items() if key not in ("start", "last_start")},
+                        "state": "print_failed", "approval": "pending",
+                        "print_failure": {"at": now, "success": False, "settled_by": "operator"},
+                        "last_start": {**start, "settled_by": "operator", "settled_at": now,
+                                       "outcome": "failed", "detail": output}}
                 else:
                     part[ASSIGNMENT_KEY] = {
                         **{key: value for key, value in assignment.items() if key not in ("start", "last_start")},
@@ -84,20 +91,25 @@ def command(plan_id: str, plate_id: str, answer: str | None = None, *, as_json: 
         return json.dumps({"plan_id": plan_id, "plate_id": plate_id,
                            "printer_id": printer_id, "previous_state": state,
                            "answer": answer, "state": ("started" if answer == "started" else
+                                                         "print_failed" if answer == "failed" else
                                                          "prepared" if answer == "not-started" else state),
                            "approval": ("approved" if answer == "started" else
-                                        "pending" if answer == "not-started" else assignment.get("approval")),
+                                        "pending" if answer in ("not-started", "failed") else assignment.get("approval")),
                            "print_now_output": output,
-                           "claim_released": claim_released if answer == "not-started" else False}, indent=2)
+                           "claim_released": claim_released if answer in ("not-started", "failed") else False}, indent=2)
     summary = f"{plate_id} on {distribution_prepare._name(str(printer_id))}: {state}. Print-now: {output}"
     if answer == "started":
         return summary + "\nRecorded as started; its claim is kept and it will not be started again."
+    if answer == "failed":
+        return summary + "\nRecorded as failed with no print record; approval is pending. Run --prepare and confirm the bed before a new start, or move it with --reassign."
     if answer == "not-started":
         return summary + "\nRecorded as not started; it is prepared with approval pending. Confirm the bed again before starting."
+    if state == "started":
+        return summary + f"\nTo clear a started plate whose print record never arrived: --settle {plate_id} --failed. No state changed."
     return summary + f"\nTo record what you observed: --settle {plate_id} --started or --settle {plate_id} --not-started. No state changed."
 
 
-def _settleable(plan_id: str, plan: dict[str, Any], plate_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
+def _settleable(plan_id: str, plan: dict[str, Any], plate_id: str, *, answer: str | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
     block, problems = plan_distribution.recorded(plan)
     if block is None:
         raise DistributionError(f"plan {plan_id} has no recorded distribution proposal")
@@ -111,8 +123,14 @@ def _settleable(plan_id: str, plan: dict[str, Any], plate_id: str) -> tuple[dict
     if str(plate_id) not in remaining:
         raise DistributionError(f"plate {plate_id} is already settled by its print record")
     assignment = part.get(ASSIGNMENT_KEY)
-    if not isinstance(assignment, dict) or assignment.get("state") not in ("starting", "start_uncertain"):
-        state = assignment.get("state") if isinstance(assignment, dict) else "unassigned"
+    state = assignment.get("state") if isinstance(assignment, dict) else "unassigned"
+    if answer == "failed":
+        if not isinstance(assignment, dict) or state != "started":
+            raise DistributionError(
+                f"plate {plate_id} is {state}, not started; --failed only clears a started plate whose print record never arrived")
+        return part, assignment
+    allowed = ("starting", "start_uncertain", "started") if answer is None else ("starting", "start_uncertain")
+    if not isinstance(assignment, dict) or state not in allowed:
         raise DistributionError(f"plate {plate_id} is {state}, not starting or start_uncertain; it cannot be settled")
     return part, assignment
 

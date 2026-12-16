@@ -1931,9 +1931,13 @@ def _reconcile_locked(pid: str, result: dict[str, Any], *, client: Client, mr: C
         result["error"] = ("Spool reconcile: no hardware record is available; nothing was changed. "
                            "Restore or initialize the printer record before syncing slots")
         return result
-    except (OSError, ValueError):
+    except (OSError, json.JSONDecodeError):
         result["error"] = ("Spool reconcile: the local hardware record is unreadable; "
                            "nothing was changed. Restore or repair it before syncing slots")
+        return result
+    except ValueError as exc:
+        reason = " ".join(str(exc).split()) or "invalid hardware record data"
+        result["error"] = f"Spool reconcile refused: {reason}. Nothing was changed."
         return result
     if assignments is None:
         # Spoolman holds no claim for this printer: the cache seeds it, with no lock held.

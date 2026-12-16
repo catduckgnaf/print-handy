@@ -27,6 +27,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime
@@ -3193,16 +3194,32 @@ def _edit_abandoned_card(filename, message_id, channel_id, ts, printer_id=None):
     No store lock is held across the Discord call: the card is read, the edit runs unlocked,
     and consume_start_message re-checks the card's identity (message id and ts) under the
     lock, so a newer launch's card for the same file is never consumed by this late edit.
+    Returns ``"edited"``, ``"permanent"`` (permanent Discord refusal consumed) or ``"retry"``.
     """
     from . import print_alert_buttons as pab, print_next
+    pab.clear_edit_status()
+    status = None
     try:
         edited = pab.edit_message(_bot_token(), channel_id or announcer.DISCORD_CHAT_ID,
                                   message_id, _abandoned_card_text(filename))
+    except urllib.error.HTTPError as exc:
+        status = exc.code
+        warn(f"start message edit error id={message_id}: {exc!r}")
+        edited = False
     except Exception as exc:
         warn(f"start message edit error id={message_id}: {exc!r}")
         edited = False
     if not edited:
-        return False
+        status = status if status is not None else pab.last_edit_status()
+        if status in pab.PERMANENT_EDIT_STATUSES:
+            warn(f"start message edit permanently refused (HTTP {status}) id={message_id}; dropping retry")
+            try:
+                print_next.consume_start_message(filename, message_id, ts, printer_id=printer_id)
+            except Exception as exc:
+                warn(f"start message consume failed id={message_id}: {exc!r}; will retry")
+                return "retry"
+            return "permanent"
+        return "retry"
     log(f"start message edited (abandoned) id={message_id} file={filename!r}")
     try:
         print_next.consume_start_message(filename, message_id, ts, printer_id=printer_id)
@@ -3210,8 +3227,8 @@ def _edit_abandoned_card(filename, message_id, channel_id, ts, printer_id=None):
         # The edit landed but the card is still recorded (for example a state write failed):
         # report failure so the retry stays queued and consumes it on a later poll.
         warn(f"start message consume failed id={message_id}: {exc!r}; will retry")
-        return False
-    return True
+        return "retry"
+    return "edited"
 
 
 def announce_start_abandoned(filename):
@@ -3219,6 +3236,7 @@ def announce_start_abandoned(filename):
 
     The card is read without consuming it and dropped only after Discord accepted the edit
     (#2082), so a failed edit is kept for retry_abandoned_cards with its target preserved.
+    A permanent refusal (such as a deleted message) is consumed without queuing retries.
     With no recorded card the start post is left as is.
     """
     message_id = channel_id = ts = None
@@ -3232,8 +3250,11 @@ def announce_start_abandoned(filename):
     if not message_id:
         log(f"no recorded start message; abandoned start not edited file={filename!r}")
         return False
-    if _edit_abandoned_card(filename, message_id, channel_id, ts, printer_id=pid):
+    outcome = _edit_abandoned_card(filename, message_id, channel_id, ts, printer_id=pid)
+    if outcome == "edited":
         return True
+    if outcome == "permanent":
+        return False
     warn(f"start message edit failed id={message_id}; will retry")
     try:
         print_next.mark_start_message_abandoned(filename, message_id, ts, printer_id=pid)
@@ -3242,8 +3263,8 @@ def announce_start_abandoned(filename):
     return False
 
 
-def retry_abandoned_cards():
-    """Retry the abandoned-start edits Discord refused; each keeps its original target.
+def retry_abandoned_cards(now=None):
+    """Retry the abandoned-start edits Discord refused with backoff; drop permanent refusals.
 
     Pending cards are read from the start-message store (flagged by announce_start_abandoned),
     so a restart loses none. A card replaced by a newer launch carries no flag and is never
@@ -3255,12 +3276,21 @@ def retry_abandoned_cards():
     own = instance.printer_id()
     try:
         pending = print_next.pending_abandoned_cards(
-            own, include_unscoped=own == settings.default_printer_id())
+            own, include_unscoped=own == settings.default_printer_id(), now=now)
     except Exception as exc:
         warn(f"start message retry lookup failed: {exc!r}")
         return
     for filename, message_id, channel_id, ts in pending:
-        _edit_abandoned_card(filename, message_id, channel_id, ts, printer_id=own)
+        outcome = _edit_abandoned_card(filename, message_id, channel_id, ts, printer_id=own)
+        if outcome == "retry":
+            try:
+                status = print_next.record_abandoned_retry_failure(
+                    filename, message_id, ts, printer_id=own, now=now)
+            except Exception as exc:
+                warn(f"start message backoff update failed id={message_id}: {exc!r}")
+            else:
+                if status == "exhausted":
+                    warn(f"start message abandoned retry cap reached id={message_id}; dropping retry")
 
 
 def announce_warmup_done(filename):

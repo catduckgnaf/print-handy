@@ -526,7 +526,7 @@ def job_bed_override(value):
     if value is None:
         return None
     if isinstance(value, bool) or not isinstance(value, (int, float)) \
-            or not math.isfinite(float(value)) or not 0 < float(value) <= 300:
+            or not math.isfinite(float(value)) or not 1 <= float(value) <= 300:
         raise ValueError(f"invalid job bed temperature {value!r} °C; expected a finite value from 1 to 300 °C")
     value = float(value)
     return int(value) if value.is_integer() else value

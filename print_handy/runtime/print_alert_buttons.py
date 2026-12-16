@@ -13,6 +13,7 @@ import logging
 import math
 import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -578,6 +579,20 @@ def post_spool_question(token: str, channel_id: str, content: str, context: dict
         return None
 
 
+PERMANENT_EDIT_STATUSES = frozenset((400, 403, 404))
+_EDIT_STATUS = threading.local()
+
+
+def clear_edit_status() -> None:
+    """Clear the thread-local HTTP status recorded by :func:`edit_message`."""
+    _EDIT_STATUS.status = None
+
+
+def last_edit_status() -> int | None:
+    """HTTP status from the most recent :func:`edit_message` call on this thread, or None."""
+    return getattr(_EDIT_STATUS, "status", None)
+
+
 def edit_message(token: str, channel_id: str, message_id: str, content: str,
                  components: list | None = None) -> bool:
     """Replace the text of one bot message in place. False on any failure.
@@ -586,6 +601,7 @@ def edit_message(token: str, channel_id: str, message_id: str, content: str,
     list replaces the message's buttons ([] strips them), while the
     default leaves them untouched, as every pre-existing caller relies on.
     """
+    clear_edit_status()
     if not (token and channel_id and message_id):
         return False
     payload = {"content": content[:1990], "allowed_mentions": {"parse": []}}
@@ -598,8 +614,13 @@ def edit_message(token: str, channel_id: str, message_id: str, content: str,
                                  "User-Agent": rest.USER_AGENT})
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
+            _EDIT_STATUS.status = resp.status
             return 200 <= resp.status < 300
+    except urllib.error.HTTPError as exc:
+        _EDIT_STATUS.status = exc.code
+        return False
     except Exception:
+        _EDIT_STATUS.status = None
         return False
 
 

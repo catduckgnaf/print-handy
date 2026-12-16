@@ -171,7 +171,7 @@ def _validate(data, printer_id, body, adapter, slot_check):
     if bed_c is not None:
         adapter = adapter or printers.get(entry["model"], view)
         limit = controls_module.temperature_limit(adapter, view, "bed", entry["id"])
-        if not _number(bed_c) or not 0 < float(bed_c) <= limit:
+        if not _number(bed_c) or not 1 <= float(bed_c) <= limit:
             raise _Refused(400, f"bed_c must be a number from 1 to {limit:g} °C for this printer. "
                                 "Nothing started.")
     return entry, upload_module.inbox_dir(data) / name, slot, bed_c

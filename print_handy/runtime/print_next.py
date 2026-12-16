@@ -16,6 +16,7 @@ import hashlib
 import json
 import logging
 import os
+import sqlite3
 import sys
 import time
 from pathlib import Path
@@ -166,6 +167,50 @@ def distribution_elsewhere(plan: Mapping[str, Any], part: Mapping[str, Any]) -> 
             f"{part.get('id')} and its own bed-clear confirmation")
 
 
+def approval_used(job_path: Path, job: Mapping[str, Any], gcode_sha256: str) -> bool:
+    """Whether a bed-clear approval for ``gcode_sha256`` was already consumed (#2145)."""
+    for entry in job.get("approvals") or ():
+        if isinstance(entry, Mapping) and entry.get("gcode_sha256") == gcode_sha256 and entry.get("consumed_at"):
+            return True
+    from .. import state_layout
+    from ..core import launch_state
+    from ..jobs import store
+
+    try:
+        printer_id = store._job_printer_id(job)
+        db = launch_state.db_path(printer_id)
+    except (settings.SettingsError, state_layout.StrandedStateError):
+        return False
+    if not db.is_file():
+        return False
+    con = sqlite3.connect(db)
+    try:
+        row = con.execute(
+            "SELECT 1 FROM approvals WHERE job_json=? AND gcode_sha256=? LIMIT 1",
+            (str(job_path.resolve()), gcode_sha256),
+        ).fetchone()
+    except sqlite3.Error:
+        return False
+    finally:
+        con.close()
+    return bool(row)
+
+
+def retry_reprint_needed(plan: Mapping[str, Any], part: Mapping[str, Any],
+                         job_path: Path, job: Mapping[str, Any], gcode_sha256: str) -> bool:
+    """True when retrying a prepared plate whose prior copy consumed its approval (#2145)."""
+    own = next((p for p in plan.get("parts") or () if isinstance(p, dict) and str(p.get("id")) == str(part.get("id"))),
+               part)
+    kept = own.get("distribution_assignment") if isinstance(own, Mapping) else None
+    if not isinstance(kept, Mapping) or kept.get("state") != "prepared":
+        return False
+    last_start = kept.get("last_start")
+    had_prior = bool(kept.get("print_failure")) or (
+        isinstance(last_start, Mapping) and last_start.get("outcome") not in (None, "", "refused")
+    )
+    return had_prior and approval_used(job_path, job, gcode_sha256)
+
+
 def resolve_next(plan: Mapping[str, Any], archive: Path | None = None, part_id: str | None = None) -> dict[str, Any]:
     """Return the exact artifact (the next required plate, or ``part_id``), or raise NextPlateError. Read only."""
     archive = (archive or ARCHIVE).resolve()
@@ -201,13 +246,15 @@ def resolve_next(plan: Mapping[str, Any], archive: Path | None = None, part_id: 
               if isinstance(row, dict) and row.get("gcode")}
     if gcode not in known:
         raise NextPlateError("recorded G-code is not a current artifact of its JOB.json")
+    sha = _sha256(gcode)
     run, plate = part.get("run", part.get("run_id")), part.get("plate", part.get("plate_id"))
     where = ", ".join(x for x in (f"Run {run}" if run is not None else "",
                                   f"Plate {plate}" if plate is not None else "") if x)
     return {"plan_id": plan.get("plan_id"), "part_id": part["id"], "label": part["label"],
             "where": where, "title": job.get("title") or job_path.parent.name,
-            "copy": done + 1, "quantity": part["quantity"], "reprint": done > 0,
-            "job_json": str(job_path), "gcode": str(gcode), "gcode_sha256": _sha256(gcode)}
+            "copy": done + 1, "quantity": part["quantity"],
+            "reprint": done > 0 or retry_reprint_needed(plan, part, job_path, job, sha),
+            "job_json": str(job_path), "gcode": str(gcode), "gcode_sha256": sha}
 
 
 def describe_plate(part: Mapping[str, Any]) -> dict[str, Any]:
@@ -564,6 +611,21 @@ def consume_start_message(filename: str, message_id: str, ts: float,
     return True
 
 
+ABANDONED_RETRY_MAX = 5
+ABANDONED_RETRY_BASE_S = 30.0
+ABANDONED_RETRY_MAX_BACKOFF_S = 900.0
+
+
+def _retry_attempts(row: Mapping[str, Any]) -> int:
+    raw = row.get("abandoned_attempts")
+    if isinstance(raw, bool):
+        return 0
+    try:
+        return max(0, int(raw or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
 def mark_start_message_abandoned(filename: str, message_id: str, ts: float,
                                  printer_id: str | None = None) -> bool:
     """Record on the card itself that its abandonment edit still has to land (#2082).
@@ -581,15 +643,47 @@ def mark_start_message_abandoned(filename: str, message_id: str, ts: float,
         if not isinstance(row, dict) or str(row.get("message_id")) != str(message_id) \
                 or _timestamp(row.get("ts") or 0) != ts:
             return False
-        if row.get("abandoned") is not True:
+        if row.get("abandoned") is not True or "abandoned_attempts" not in row:
             row["abandoned"] = True
+            row.setdefault("abandoned_attempts", 0)
             state_file.write_atomic(START_MESSAGES, rows, indent=None)
     return True
 
 
+def record_abandoned_retry_failure(filename: str, message_id: str, ts: float,
+                                   printer_id: str | None = None, now: float | None = None) -> str:
+    """Record one failed retry attempt with exponential backoff, dropping after ABANDONED_RETRY_MAX."""
+    from .. import instance
+    now = time.time() if now is None else now
+    pid = printer_id or instance.printer_id()
+    with state_file.locked(START_MESSAGES):
+        rows = _read_start_messages()
+        holder, key, row = _locate_start_row(rows, filename, pid)
+        if not isinstance(row, dict) or str(row.get("message_id")) != str(message_id) \
+                or _timestamp(row.get("ts") or 0) != ts:
+            return "missing"
+        attempts = _retry_attempts(row) + 1
+        if attempts >= ABANDONED_RETRY_MAX:
+            del holder[key]
+            named = rows.get(START_MESSAGES_BY_PRINTER)
+            if isinstance(named, dict):
+                named = {k: v for k, v in named.items() if v}
+                if named:
+                    rows[START_MESSAGES_BY_PRINTER] = named
+                else:
+                    del rows[START_MESSAGES_BY_PRINTER]
+            state_file.write_atomic(START_MESSAGES, rows, indent=None)
+            return "exhausted"
+        delay = min(ABANDONED_RETRY_BASE_S * (2 ** (attempts - 1)), ABANDONED_RETRY_MAX_BACKOFF_S)
+        row["abandoned_attempts"] = attempts
+        row["next_retry_at"] = now + delay
+        state_file.write_atomic(START_MESSAGES, rows, indent=None)
+    return "backed_off"
+
+
 def pending_abandoned_cards(printer_id: str, include_unscoped: bool = False,
                             now: float | None = None) -> list[tuple[str, str, str | None, float]]:
-    """(filename, message id, channel id, ts) of this printer's fresh cards flagged for retry.
+    """(filename, message id, channel id, ts) of this printer's fresh cards ready for retry.
 
     Read from the store, never from process memory, so a restart loses no retry. A sibling
     printer's cards are not returned; unscoped legacy cards belong to the default printer.
@@ -605,6 +699,11 @@ def pending_abandoned_cards(printer_id: str, include_unscoped: bool = False,
         for key, row in (by_name.items() if isinstance(by_name, dict) else ()):
             if key == START_MESSAGES_BY_PRINTER or not isinstance(row, dict) \
                     or row.get("abandoned") is not True:
+                continue
+            if _retry_attempts(row) >= ABANDONED_RETRY_MAX:
+                continue
+            next_retry = _timestamp(row.get("next_retry_at"))
+            if next_retry is not None and now < next_retry:
                 continue
             ts = _timestamp(row.get("ts") or 0)
             message_id = str(row.get("message_id") or "")

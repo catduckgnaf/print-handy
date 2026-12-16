@@ -633,3 +633,30 @@ def test_outside_spoolman_sync_never_writes_over_a_stranded_hardware_record(tmp_
     assert message in (result.get("error") or "")
     assert saved == []
     assert not state.exists()
+
+
+@pytest.mark.parametrize("payload, expected_detail", [
+    ({"nozzle": {"diameter_mm": 0.4}, "filament_slots": []}, "filament_slots"),
+    ([], "json object"),
+])
+def test_reconcile_reports_validation_refusal_instead_of_unreadable(tmp_path, payload, expected_detail):
+    fake = FakeSpoolman([_spool(11, ph_slot=f"{PID}:1")])
+    state = tmp_path / "printer_hardware.json"
+    original = json.dumps(payload)
+    state.write_text(original)
+
+    result = spool_sync.reconcile(PID, client=fake, mr=_mr(), state_path=state,
+                                  pending_path=tmp_path / "pending.json")
+
+    assert result["ok"] is False
+    error = result["error"].lower()
+    assert "unreadable" not in error
+    assert expected_detail in error
+    assert "nothing was changed" in error
+    assert state.read_text() == original
+    assert fake.spools[11]["extra"]["ph_slot"] == f'"{PID}:1"'
+
+    state.write_text("not json")
+    bad_json = spool_sync.reconcile(PID, client=fake, mr=_mr(), state_path=state,
+                                    pending_path=tmp_path / "pending.json")
+    assert bad_json["ok"] is False and "unreadable" in bad_json["error"].lower()

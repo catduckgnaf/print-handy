@@ -103,6 +103,7 @@ class StartTests(unittest.TestCase):
             "slot text": {**BODY, "slot": "3"},
             "slot not on the printer": {**BODY, "slot": 7},
             "bed above limit": {**BODY, "bed_c": 111},
+            "bed below one": {**BODY, "bed_c": 0.5},
             "bed zero": {**BODY, "bed_c": 0},
             "bed text": {**BODY, "bed_c": "40"},
             "bed nan": {**BODY, "bed_c": float("nan")},
@@ -123,6 +124,21 @@ class StartTests(unittest.TestCase):
             _, payload = self.start(enabled(tmp), body={k: v for k, v in BODY.items()
                                                         if k != "bed_clear_confirmed"})
         self.assertIn('"bed_clear_confirmed": true', payload["reason"])
+
+    def test_bed_below_one_degree_is_refused_in_api_and_job_override(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = enabled(tmp)
+            run = Runner()
+            code, payload = self.start(data, body={**BODY, "bed_c": 0.5}, run=run)
+            self.assertEqual(code, 400, payload)
+            self.assertIn("from 1 to 110", payload["reason"])
+            self.assertEqual(run.argv, [])
+            ok_run = Runner(SLICED, (0, "PRINT STARTED {}\n"))
+            code, payload = self.start(data, body={**BODY, "bed_c": 1}, run=ok_run)
+            self.assertEqual(code, 202, payload)
+        with self.assertRaisesRegex(ValueError, "1 to 300"):
+            printer_state.job_bed_override(0.5)
+        self.assertEqual(printer_state.job_bed_override(1), 1)
 
     def test_busy_printer_is_409(self):
         def printing(_printer_id):
@@ -291,7 +307,7 @@ class BedOverrideTests(unittest.TestCase):
         self.assertIs(printer_state.with_job_bed_override(self.STATE, {}), self.STATE)
         self.assertEqual(printer_state.with_job_bed_override(self.STATE, {"bed_override_c": 40.0})
                          [printer_state.JOB_BED_OVERRIDE_KEY], 40)
-        for bad in (0, -5, 301, True, "40", float("inf")):
+        for bad in (0, 0.5, -5, 301, True, "40", float("inf")):
             with self.subTest(bad), self.assertRaises(ValueError):
                 printer_state.with_job_bed_override(self.STATE, {"bed_override_c": bad})
 

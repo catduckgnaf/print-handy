@@ -134,8 +134,9 @@ def test_a_failed_print_can_move_after_partial_success_and_a_second_move_at_the_
     for plate in ("plate1", "plate2"):
         code, _out = _start(monkeypatch, capsys, plate, _sha(plate))
         assert code is None
+    now = print_records.utc_now()
     done = {"multipart_plan_id": PLAN_ID, "part_id": "plate1", "success": True,
-            "started_at": "2026-12-12T21:00:00Z", "completed_at": "2026-12-12T22:00:00Z"}
+            "started_at": now, "completed_at": now}
     print_records.update_multipart_plan(done)
     print_records.update_multipart_plan({**done, "part_id": "plate2", "success": False})
     assert _assigned()["plate2"]["state"] == "print_failed"
