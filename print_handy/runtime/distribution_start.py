@@ -157,7 +157,9 @@ def _failure_matches_start(kept: Mapping[str, Any], data: Mapping[str, Any]) -> 
         if rec_pid:
             if rec_pid != expected_id:
                 return False
-        elif rec_printer and rec_printer not in _UNKNOWN_PRINTERS:
+        else:
+            if not rec_printer or rec_printer in _UNKNOWN_PRINTERS:
+                return False
             if rec_printer.casefold() not in {expected_id.casefold(), _name(expected_id).casefold()}:
                 return False
     approved = print_records._timestamp(start.get("approved_at"))

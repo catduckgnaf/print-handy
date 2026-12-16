@@ -416,6 +416,8 @@ def test_stale_or_foreign_failure_record_does_not_fail_current_start(world, prin
          "success": False, "started_at": print_records.utc_now()},
         {"multipart_plan_id": PLAN_ID, "part_id": "plate2", "printer_id": "u1-a",
          "success": False},
+        {"multipart_plan_id": PLAN_ID, "part_id": "plate2",
+         "success": False, "started_at": print_records.utc_now()},
     ):
         print_records.update_multipart_plan(stale)
         assert _assigned()["plate2"]["state"] == "started"
