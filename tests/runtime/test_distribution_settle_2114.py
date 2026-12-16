@@ -155,6 +155,22 @@ def test_failed_record_after_operator_saw_start_returns_to_pending(world, printe
     assert row["state"] == "print_failed" and row["approval"] == "pending"
 
 
+def test_completion_only_failure_after_start_window_does_not_fail_active_plate(world, printer, monkeypatch, capsys):
+    from datetime import datetime, timedelta, timezone
+
+    _uncertain(world, printer, monkeypatch, capsys)
+    _run(monkeypatch, capsys, "--settle", "plate2", "--started")
+    row = _assigned()["plate2"]
+    approved = print_records._timestamp(row["start"]["approved_at"])
+    assert approved is not None
+    later = datetime.fromtimestamp(approved, timezone.utc) + timedelta(seconds=distribution_start._START_WINDOW_S + 1)
+    completed_at = later.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    print_records.update_multipart_plan({"multipart_plan_id": PLAN_ID, "part_id": "plate2", "printer_id": "u1-a",
+                                         "success": False, "completed_at": completed_at})
+    assert _assigned()["plate2"]["state"] == "started"
+
+
 def test_settled_not_started_plate_can_be_reassigned(world, printer, down, monkeypatch, capsys):
     _prepared(world, monkeypatch, capsys, "ad5x-a", "u1-a", "u1-b")
     printer.says("UNCERTAIN: print-now timed out. Check the printer.", code=1)
