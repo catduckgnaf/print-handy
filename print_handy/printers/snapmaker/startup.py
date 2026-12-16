@@ -148,8 +148,37 @@ def _extrudes(line):
     return bool(match) and float(match.group(1)) > 0
 
 
+# The guard asks native_problems for one text twice (gcode_problems, then unverified_facts) and the
+# launch verify asks again; every pass is a full walk of a million commands. The answer depends only on
+# the text, the adapter's facts and the state, so the last answer is kept for the same three (#2147).
+_last_native = None
+
+
+def _state_key(state):
+    """A comparable snapshot of what native_problems reads from state, or None if it cannot be made."""
+    try:
+        return repr(sorted(((state or {}).get("snapmaker_live") or {}).items(), key=lambda kv: repr(kv[0])))
+    except Exception:  # noqa: BLE001 - an odd state is simply not cached
+        return None
+
+
 def native_problems(text, adapter, state=None):
-    """(problems, unverified) for a native U1 file. Both are lists of strings; [] when not native."""
+    """(problems, unverified) for a native U1 file. Both are lists of strings; [] when not native.
+
+    Each call returns new lists, so a caller may change its copy.
+    """
+    global _last_native
+    key = (adapter.label, adapter.tool_count, float(adapter.fact("max_hotend_c")), _state_key(state))
+    cached = _last_native
+    if key[-1] is not None and cached is not None and cached[1] == key and (cached[0] is text or cached[0] == text):
+        return list(cached[2][0]), list(cached[2][1])
+    result = _native_problems(text, adapter, state)
+    if key[-1] is not None:
+        _last_native = (text, key, (tuple(result[0]), tuple(result[1])))
+    return result
+
+
+def _native_problems(text, adapter, state=None):
     if not is_native(text):
         return [], []
     name, count = adapter.label, adapter.tool_count

@@ -24,9 +24,34 @@ _BED_ARGS = ("BED_TEMP", "BED_TEMPERATURE", "BED")
 _PLATE_KEYS = ("cool_plate_temp", "eng_plate_temp", "hot_plate_temp", "textured_plate_temp")
 
 
+# Every "; key = value" line of the last text read, first occurrence per key (#2147). A guard and the
+# verifier ask for about twenty keys of one file in turn, and each lookup was a regex search over the
+# whole text (tens of MB for a large print). The index holds the text it was built from and is used
+# only for that text (identity or equality, never id() alone).
+_CONFIG_LINE = re.compile(r"^; (.*?) = (.*)$", re.M)
+_last_config = None
+
+
+def _config_index(text):
+    global _last_config
+    cached = _last_config
+    if cached is not None and (cached[0] is text or cached[0] == text):
+        return cached[1]
+    index = {}
+    for match in _CONFIG_LINE.finditer(text):
+        index.setdefault(match.group(1), match.group(2))
+    _last_config = (text, index)
+    return index
+
+
 def _config(text, key):
-    match = re.search(rf"^; {re.escape(key)} = (.*)$", text, re.M)
-    return match.group(1).strip() if match else None
+    # The index splits a line at its first " = ", so it answers exactly what the search below would
+    # for a key that has no "=" and no edge space; any other key takes the search itself.
+    if "=" in key or key != key.strip() or "\n" in key or not key or not isinstance(text, str):
+        match = re.search(rf"^; {re.escape(key)} = (.*)$", text, re.M)
+        return match.group(1).strip() if match else None
+    value = _config_index(text).get(key)
+    return value.strip() if value is not None else None
 
 
 def _config_numbers(text, key):

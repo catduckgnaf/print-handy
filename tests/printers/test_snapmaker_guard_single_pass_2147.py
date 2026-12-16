@@ -30,6 +30,7 @@ def _large_native_file(moves=50_000):
 def fresh_cache(monkeypatch):
     # A text another test parsed last must not count as already parsed here.
     monkeypatch.setattr(startup, "_last_parsed", None, raising=False)
+    monkeypatch.setattr(startup, "_last_native", None, raising=False)
 
 
 def test_guard_and_launch_checks_parse_a_large_native_file_once(monkeypatch, fresh_cache):
@@ -119,3 +120,67 @@ def test_commands_stop_at_the_config_block_exactly(marker, cut, fresh_cache):
     text = f"PRINT_START\nT1\n{marker}\nT3\nPRINT_END\n"
     expected = [(1, "PRINT_START"), (2, "T1")] + ([] if cut else [(4, "T3"), (5, "PRINT_END")])
     assert list(startup._commands(text)) == expected
+
+
+def test_the_native_answer_is_worked_out_once_per_text_adapter_and_state(monkeypatch, fresh_cache):
+    """gcode_problems, unverified_facts and the launch verify ask native_problems for one text in turn."""
+    adapter = adapter_for("snapmaker.u1")
+    text = _large_native_file(2_000)
+    runs = []
+    inner = startup._native_problems
+
+    def counting(*args):
+        runs.append(args[2] if len(args) > 2 else None)
+        return inner(*args)
+
+    monkeypatch.setattr(startup, "_native_problems", counting)
+    first = guard.gcode_problems(text, adapter)
+    unverified = guard.unverified_facts(text, adapter)
+    again = guard.gcode_problems("".join(text), adapter)  # an equal text read again from disk
+    assert len(runs) == 1 and first == again
+    assert any("loaded material per head was not supplied" in line for line in unverified)
+
+
+def test_a_changed_live_state_or_text_is_checked_again(monkeypatch, fresh_cache):
+    adapter = adapter_for("snapmaker.u1")
+    text = _large_native_file(200)
+    calm = startup.native_problems(text, adapter, {"snapmaker_live": {}})
+    # A live read now reports a different material on T1: the answer must change, not be reused.
+    live = {"snapmaker_live": {"tool_materials": {"1": "PETG"}}}
+    changed = startup.native_problems(text, adapter, live)
+    assert calm != changed
+    assert any("printer reports 'PETG'" in line for line in changed[0])
+    other = text.replace("M109 S220", "M109 S300")
+    assert any("300" in line for line in startup.native_problems(other, adapter, live)[0])
+
+
+def test_each_caller_gets_its_own_lists(fresh_cache):
+    adapter = adapter_for("snapmaker.u1")
+    text = _large_native_file(200)
+    problems, unverified = startup.native_problems(text, adapter)
+    problems.append("changed by a caller")
+    unverified.clear()
+    again = startup.native_problems(text, adapter)
+    assert "changed by a caller" not in again[0] and again[1]
+
+
+CONFIG_LINES = ("; nozzle_temperature = 220,225\n; nozzle_temperature = 999\n; a = b = c\n"
+                "; spaced key = 7 \n;no_space = 1\n; empty = \n; crlf = 5\r\n")
+
+
+@pytest.mark.parametrize("key", ["nozzle_temperature", "a", "a = b", "spaced key", "no_space", "empty", "crlf",
+                                 "missing", " a", "nozzle_temperature_initial_layer"])
+def test_config_lookups_answer_as_the_text_search_did(key):
+    """job_checks._config reads an index of the last text; every key must get what the old search gave."""
+    import re
+
+    from print_handy.printers import job_checks
+    text = "G1 X1\n" + CONFIG_LINES
+    match = re.search(rf"^; {re.escape(key)} = (.*)$", text, re.M)
+    assert job_checks._config(text, key) == (match.group(1).strip() if match else None)
+
+
+def test_config_index_is_never_served_for_another_text():
+    from print_handy.printers import job_checks
+    assert job_checks._config("; filament_type = PLA\n", "filament_type") == "PLA"
+    assert job_checks._config("; filament_type = PETG\n", "filament_type") == "PETG"
