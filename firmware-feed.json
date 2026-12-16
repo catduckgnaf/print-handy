@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generated_at": "2026-12-16T04:25:41Z",
+ "generated_at": "2026-12-16T19:31:17Z",
  "source": "https://github.com/catduckgnaf/print-handy",
  "firmware": [
   {
@@ -112,10 +112,10 @@
     "url": "https://github.com/prestonbrown/helixscreen/releases/tag/v1.1.4"
    },
    "latest_prerelease": {
-    "version": "1.2.0-alpha.11",
-    "tag": "v1.2.0-alpha.11",
-    "published_at": "2026-12-12T23:46:37Z",
-    "url": "https://github.com/prestonbrown/helixscreen/releases/tag/v1.2.0-alpha.11",
+    "version": "1.2.0-alpha.12",
+    "tag": "v1.2.0-alpha.12",
+    "published_at": "2026-12-16T15:50:50Z",
+    "url": "https://github.com/prestonbrown/helixscreen/releases/tag/v1.2.0-alpha.12",
     "track": "alpha"
    },
    "audited": null,
