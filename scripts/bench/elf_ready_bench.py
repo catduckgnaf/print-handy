@@ -163,14 +163,18 @@ def slice_rows(timing_rows):
     """One record per slice that finished: the slicer/Python split and its prepare breakdown.
 
     The intake's own slice has no ``variant`` key; the with-supports slice rows carry
-    ``variant: supports`` (BackgroundSlice merges them in).
+    ``variant: supports`` (BackgroundSlice merges them in). ``plan_s`` (inventory_done ->
+    plan_done) and ``geometry_s`` (plan_done, else inventory_done -> geometry_done) appear only
+    when the slice wrote those stages; ``printer_guard_s`` is slice_model's own subphase for the
+    printer's G-code guard (#2147).
     """
     out = {}
     for row in timing_rows:
         key = row.get('variant') or 'first'
         rec = out.setdefault(key, {})
         stage = row.get('stage')
-        if stage in ('slice_start', 'inventory_done', 'orca_begin', 'slice_done', 'verify_begin', 'verify_done'):
+        if stage in ('slice_start', 'inventory_done', 'orca_begin', 'slice_done', 'verify_begin', 'verify_done',
+                     'plan_done', 'geometry_done'):
             rec.setdefault(stage, row['t'])
         elif stage == 'orca_finalize_done':
             rec['orca_finalize_done'] = row['t']
@@ -185,8 +189,18 @@ def slice_rows(timing_rows):
         rec['wall_s'] = round(t1 - t0, 3) if t0 and t1 else None
         a, b = rec.get('verify_begin'), rec.get('verify_done')
         rec['verify_s'] = round(b - a, 3) if a and b else None
+        # #2147: the merged multi-plate path's own steps, reported only when the slice wrote them.
+        inv, plan, geo = rec.get('inventory_done'), rec.get('plan_done'), rec.get('geometry_done')
+        if inv is not None and plan is not None:
+            rec['plan_s'] = round(plan - inv, 3)
+        before_geo = plan if plan is not None else inv
+        if geo is not None and before_geo is not None:
+            rec['geometry_s'] = round(geo - before_geo, 3)
+        guard = (rec.get('python_subphases_s') or {}).get('printer_guard_s')
+        if guard is not None:
+            rec['printer_guard_s'] = guard
         for k in ('slice_start', 'inventory_done', 'orca_begin', 'orca_finalize_done', 'slice_done',
-                  'verify_begin', 'verify_done'):
+                  'verify_begin', 'verify_done', 'plan_done', 'geometry_done'):
             rec.pop(k, None)
     return out
 
