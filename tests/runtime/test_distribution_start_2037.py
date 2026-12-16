@@ -444,3 +444,19 @@ def test_stale_or_foreign_failure_record_does_not_fail_current_start(world, prin
     })
     assert _assigned()["plate2"]["state"] == "print_failed"
     assert _assigned()["plate2"]["approval"] == "pending"
+
+
+def test_approval_used_is_false_when_the_launch_database_cannot_be_opened(tmp_path, monkeypatch):
+    """The database can vanish or lock after is_file() passes; that is unknown, never an exception."""
+    import sqlite3
+
+    db = tmp_path / "launch.db"
+    db.write_bytes(b"")
+    monkeypatch.setenv("PRINT_HANDY_LAUNCH_DB", str(db))
+
+    def refuse(*_a, **_k):
+        raise sqlite3.OperationalError("unable to open database file")
+
+    monkeypatch.setattr(print_next.sqlite3, "connect", refuse)
+    job_path = tmp_path / "JOB.json"
+    assert print_next.approval_used(job_path, {"approvals": []}, "abc123") is False

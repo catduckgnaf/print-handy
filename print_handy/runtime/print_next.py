@@ -183,7 +183,11 @@ def approval_used(job_path: Path, job: Mapping[str, Any], gcode_sha256: str) -> 
         return False
     if not db.is_file():
         return False
-    con = sqlite3.connect(db)
+    try:
+        con = sqlite3.connect(db)
+    except sqlite3.Error:
+        # The database became unreadable after is_file() passed: unknown, so the normal flow decides.
+        return False
     try:
         row = con.execute(
             "SELECT 1 FROM approvals WHERE job_json=? AND gcode_sha256=? LIMIT 1",
