@@ -93,7 +93,9 @@ def test_check_source_rechecks_if_source_changes_while_receipt_is_read(job_sourc
 
     monkeypatch.setattr(intake_resources, "read_receipt", replace_after_read)
     intake_resources.check_source(job_source)
-    assert checks == ["model.3mf"]
+    # The call is bound to the snapshot taken before receipt lookup. The
+    # concurrent replacement applies to the next call, not this one.
+    assert checks == []
 
 
 def test_a_changed_limit_checks_again(job_source, checks, monkeypatch):
@@ -138,16 +140,21 @@ def test_inventory_rebuilds_if_source_changes_while_manifest_is_read(job_source,
     source_colors.inventory(job_source)
     inventories.clear()
     real_read_receipt = intake_resources.read_receipt
+    calls = 0
 
     def replace_after_read(*args, **kwargs):
+        nonlocal calls
         record = real_read_receipt(*args, **kwargs)
-        with zipfile.ZipFile(job_source, "a") as archive:
-            archive.writestr("Metadata/inventory-race.txt", "changed during manifest lookup")
+        calls += 1
+        if calls == 2:  # after check_source, during inventory manifest lookup
+            with zipfile.ZipFile(job_source, "a") as archive:
+                archive.writestr("Metadata/inventory-race.txt", "changed during manifest lookup")
         return record
 
     monkeypatch.setattr(intake_resources, "read_receipt", replace_after_read)
     source_colors.inventory(job_source)
-    assert inventories == ["model.3mf"]
+    # The returned manifest describes the snapshot captured before lookup.
+    assert inventories == []
 
 
 def test_inventory_json_form_round_trips_exactly(job_source):

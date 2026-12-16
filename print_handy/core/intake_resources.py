@@ -13,6 +13,7 @@ import os
 import shutil
 import struct
 import tempfile
+import contextlib
 import xml.parsers.expat
 import zipfile
 
@@ -170,6 +171,17 @@ def file_sha256(path):
         return hashlib.file_digest(source, 'sha256').hexdigest()
 
 
+@contextlib.contextmanager
+def source_snapshot(path):
+    """Copy one opened source file to a private path for stable processing."""
+    path = Path(path)
+    with tempfile.TemporaryDirectory(prefix='source-snapshot-') as directory:
+        snapshot = Path(directory) / path.name
+        with path.open('rb') as source, snapshot.open('wb') as target:
+            shutil.copyfileobj(source, target, CHUNK)
+        yield snapshot
+
+
 def read_receipt(path, name, sha256):
     """The record ``name`` this install signed in ``path``'s job folder for ``sha256``, or None.
 
@@ -292,27 +304,18 @@ def check_source(path):
     path = Path(path)
     if path.suffix.lower() != '.3mf' or job_folder(path) is None:
         return _check_source(path)
-    digest = file_sha256(path)
-    size = path.stat().st_size
-    name = f'{digest}.json'
-    rules = _rules()
-    record = read_receipt(path, name, digest)
-    if (record is not None and record.get('ok') is True and record.get('size') == size
-            and record.get('checker_version') == CHECKER_VERSION and record.get('rules') == rules):
-        # The path may have been replaced since the first hash, while the
-        # receipt was being read. Never accept a cached pass for stale bytes.
-        current_digest = file_sha256(path)
-        if current_digest == digest:
-            return
-        digest = current_digest
-        size = path.stat().st_size
+    with source_snapshot(path) as snapshot:
+        digest = file_sha256(snapshot)
+        size = snapshot.stat().st_size
         name = f'{digest}.json'
-    _check_source(path)
-    # Record only the bytes that were checked: a file replaced during the
-    # check is not vouched for.
-    if file_sha256(path) == digest:
+        rules = _rules()
+        record = read_receipt(path, name, digest)
+        if (record is not None and record.get('ok') is True and record.get('size') == size
+                and record.get('checker_version') == CHECKER_VERSION and record.get('rules') == rules):
+            return
+        _check_source(snapshot)
         write_receipt(path, name, {'sha256': digest, 'size': size, 'checker_version': CHECKER_VERSION,
-                                   'rules': rules, 'ok': True})
+                                  'rules': rules, 'ok': True})
 
 
 def _check_source(path):

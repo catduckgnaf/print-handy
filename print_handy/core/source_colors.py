@@ -769,7 +769,16 @@ def _from_json(value):
 
 
 def _persisted_inventory(path, digest=None):
-    """_inventory(path), stored in the source's job folder by content (#2147).
+    """Inventory a stable snapshot, reusing a signed job-folder manifest."""
+    from . import intake_resources
+    if path.suffix.lower() != '.3mf' or intake_resources.job_folder(path) is None:
+        return _inventory(path)
+    with intake_resources.source_snapshot(path) as snapshot:
+        return _persisted_inventory_snapshot(path, snapshot)
+
+
+def _persisted_inventory_snapshot(path, snapshot, digest=None):
+    """_inventory(snapshot), stored in the source's job folder by content (#2147).
 
     The intake's audit inventories the source, then the slice worker (a new
     process, so no inventory_scope survives) and slice_model inventoried the
@@ -783,7 +792,7 @@ def _persisted_inventory(path, digest=None):
     from . import intake_resources
     if path.suffix.lower() != '.3mf' or intake_resources.job_folder(path) is None:
         return _inventory(path)
-    digest = digest or intake_resources.file_sha256(path)
+    digest = digest or intake_resources.file_sha256(snapshot)
     name = f'inventory-{digest}-v{INVENTORY_VERSION}.json'
     record = intake_resources.read_receipt(path, name, digest)
     code = intake_resources.code_fingerprint()
@@ -801,7 +810,7 @@ def _persisted_inventory(path, digest=None):
                 return manifest
             digest = current_digest
             name = f'inventory-{digest}-v{INVENTORY_VERSION}.json'
-    manifest = _inventory(path)
+    manifest = _inventory(snapshot)
     # The manifest names the bytes it read; store it only for the hash asked about.
     if isinstance(manifest, dict) and manifest.get('source_sha256') == digest:
         try:
