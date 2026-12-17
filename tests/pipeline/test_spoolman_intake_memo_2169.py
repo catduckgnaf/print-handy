@@ -434,6 +434,65 @@ def test_a_write_in_another_process_is_seen_at_the_next_file_read(tmp_path, monk
         assert spoolman_client.get_spool(12, base_url=BASE)["remaining_weight"] == 300.0
 
 
+def test_a_local_hit_is_not_served_after_another_process_wrote(tmp_path, monkeypatch):
+    # Review finding on #2178: a local cache hit returned before the shared file
+    # was checked, so the intake served spool 12 as it was before the worker's
+    # write. The very next lookup of the same spool, with no miss in between,
+    # must see the write.
+    records = _four_spool_records()
+    calls = []
+    monkeypatch.setattr(urllib.request, "urlopen", _counting_urlopen(records, calls, lock=threading.Lock()))
+    scope_file = tmp_path / "stale-hit.spoolman_scope.json"
+    now = [1000.0]
+
+    def clock():
+        now[0] += 0.001
+        return now[0]
+
+    with spoolman_client.read_scope(cache_file=scope_file, clock=clock, cleanup=True):
+        assert spoolman_client.get_spool(12, base_url=BASE)["remaining_weight"] == 315.0
+
+        def worker_writes():
+            with spoolman_client.read_scope(cache_file=scope_file, clock=clock):
+                records[12] = {**records[12], "remaining_weight": 300.0}
+                spoolman_client.request("PATCH", "/api/v1/spool/12", {"remaining_weight": 300.0}, base_url=BASE)
+        contextvars.Context().run(worker_writes)
+        assert spoolman_client.get_spool(12, base_url=BASE)["remaining_weight"] == 300.0
+
+    assert [(m, u.replace(BASE, "")) for m, u in calls] == [
+        ("GET", "/api/v1/spool/12"), ("PATCH", "/api/v1/spool/12"), ("GET", "/api/v1/spool/12")]
+
+
+def test_a_local_hit_takes_a_fresher_record_another_process_read(tmp_path, monkeypatch):
+    # The worker wrote and then read spool 12 again: the intake takes that newer
+    # record from the shared file instead of its own older copy, without asking
+    # Spoolman a third time.
+    records = _four_spool_records()
+    calls = []
+    monkeypatch.setattr(urllib.request, "urlopen", _counting_urlopen(records, calls, lock=threading.Lock()))
+    scope_file = tmp_path / "fresh-hit.spoolman_scope.json"
+    now = [1000.0]
+
+    def clock():
+        now[0] += 0.001
+        return now[0]
+
+    with spoolman_client.read_scope(cache_file=scope_file, clock=clock, cleanup=True):
+        assert spoolman_client.get_spool(12, base_url=BASE)["remaining_weight"] == 315.0
+
+        def worker_writes_then_reads():
+            with spoolman_client.read_scope(cache_file=scope_file, clock=clock):
+                records[12] = {**records[12], "remaining_weight": 300.0}
+                spoolman_client.request("PATCH", "/api/v1/spool/12", {"remaining_weight": 300.0}, base_url=BASE)
+                return spoolman_client.get_spool(12, base_url=BASE)
+        assert contextvars.Context().run(worker_writes_then_reads)["remaining_weight"] == 300.0
+        assert spoolman_client.get_spool(12, base_url=BASE)["remaining_weight"] == 300.0
+        # Nothing changed since: the hit is local again.
+        assert spoolman_client.get_spool(12, base_url=BASE)["remaining_weight"] == 300.0
+
+    assert [m for m, _ in calls] == ["GET", "PATCH", "GET"]
+
+
 def test_notice_claim_is_one_file_lock_for_intake_and_worker(tmp_path):
     # Review finding on #2178: the intake and a worker can meet the outage at
     # the same moment. The worker's claim lands as soon as the intake lets go of

@@ -171,6 +171,9 @@ class _SpoolReadScope:
         # that time are never served, in this process or one sharing the file.
         self._dropped: dict[str, float] = {}
         self._notice_shown = False
+        # (inode, mtime_ns, size) of the shared file when this scope last read
+        # or wrote it; a different one means another process wrote since.
+        self._seen_signature: tuple[int, int, int] | None = None
         # Set when the scope is exited. A thread or task that still holds the
         # scope then reads Spoolman directly and writes no cache file.
         self.closed = False
@@ -238,7 +241,26 @@ class _SpoolReadScope:
             out["tripped"][str(base)] = (float(ts), str(entry.get("reason") or ""))
         return out
 
+    def _file_signature(self) -> tuple[int, int, int] | None:
+        """Identity of the cache file as it stands: every write replaces it with a new inode."""
+        if self.cache_file is None:
+            return None
+        try:
+            st = os.stat(self.cache_file)
+        except OSError:
+            return None
+        return st.st_ino, st.st_mtime_ns, st.st_size
+
+    def _file_changed(self) -> bool:
+        """True when another process wrote the shared file since this scope last read or wrote it."""
+        if self.cache_file is None or self.closed:
+            return False
+        return self._file_signature() != self._seen_signature
+
     def _merge_from_disk_locked(self, now: float) -> None:
+        # Taken before the read, under the file lock: a write after this point
+        # changes the signature and is merged at the next lookup.
+        self._seen_signature = self._file_signature()
         disk = self._read_disk_locked(now)
         if not disk:
             return
@@ -305,6 +327,7 @@ class _SpoolReadScope:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 json.dump(payload, fh)
             os.replace(tmp_name, self.cache_file)
+            self._seen_signature = self._file_signature()
         except OSError:
             if os.path.exists(tmp_name):
                 os.unlink(tmp_name)
@@ -314,13 +337,22 @@ class _SpoolReadScope:
         now = float(self.clock())
         key = (base, int(spool_id))
         with self._lock:
+            # A local hit is served only while the shared file is the one this
+            # scope last saw: a worker's write (or fresher read) since then is
+            # merged first, so a dropped or replaced record is never served
+            # stale (#2178 review). One stat() per hit; the file is read only
+            # when it changed.
+            synced = self._file_changed()
+            if synced:
+                self._sync_from_file(now)
             entry = self._spools.get(key)
             if entry is not None and now - entry[0] <= self.ttl:
                 return True, copy.deepcopy(entry[1])
-            self._sync_from_file(now)
-            entry = self._spools.get(key)
-            if entry is not None and now - entry[0] <= self.ttl:
-                return True, copy.deepcopy(entry[1])
+            if not synced:
+                self._sync_from_file(now)
+                entry = self._spools.get(key)
+                if entry is not None and now - entry[0] <= self.ttl:
+                    return True, copy.deepcopy(entry[1])
             return False, None
 
     def store(self, base: str, spool_id: int, record: dict[str, Any] | None, *,
