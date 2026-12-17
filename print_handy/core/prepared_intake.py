@@ -3052,15 +3052,20 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
     inspection_scope = None
     path = None
 
+    clearance_applied = False
+
     async def _finish_clearance(target_job):
-        nonlocal clearance_rep, clearance_task
+        """Await the overlapped clearance analysis once and record it on ``target_job`` (#2167)."""
+        nonlocal clearance_rep, clearance_task, clearance_applied
+        if clearance_applied:
+            # Recorded at the inspection step already; later pose refreshes own the report.
+            return
         if clearance_task is not None:
-            if clearance_task.done():
-                clearance_rep = await clearance_task
-            else:
-                clearance_rep = await _with_stop(
-                    adapter, source, key, metadata, 'Checking support clearance.',
-                    clearance_task, allow_stop=True)
+            # The same Stop prompt as before the overlap, whether or not the
+            # analysis already finished beside the audit.
+            clearance_rep = await _with_stop(
+                adapter, source, key, metadata, 'Checking support clearance.',
+                clearance_task, allow_stop=True)
             if await asyncio.to_thread(gcode_artifact.file_sha256, path) != actual_sha:
                 raise ValueError('Model source changed during inspection; retry intake.')
             await asyncio.to_thread(intake_inspection_cache.put, cache_root, 'clearance', actual_sha,
@@ -3069,6 +3074,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
             clearance_task = None
         if clearance_rep:
             target_job['support_clearance'] = clearance_rep
+        clearance_applied = True
 
     try:
         if reuse:

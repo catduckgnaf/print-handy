@@ -194,10 +194,16 @@ def audit(path, printer_model=None, checked_sha256=None):
     path = Path(path)
     with open(path, "rb") as source:
         digest = hashlib.file_digest(source, "sha256").hexdigest()
-    if not (checked_sha256 and digest == checked_sha256):
+    # The color inventory below may skip its own check_source only for bytes
+    # known to be checked: the caller's verified digest, or the same digest
+    # on both sides of the check run here (#2167).
+    verified = bool(checked_sha256 and digest == checked_sha256)
+    if not verified:
+        before = digest
         check_source(path)
         with open(path, "rb") as source:
             digest = hashlib.file_digest(source, "sha256").hexdigest()
+        verified = digest == before
     out={"path":path.name,"bytes":path.stat().st_size,"sha256":digest,"kind":path.suffix.lower()}
     if path.suffix.lower()==".3mf":
         with zipfile.ZipFile(path) as z:
@@ -224,7 +230,7 @@ def audit(path, printer_model=None, checked_sha256=None):
                         logger.debug("Unable to read optional 3MF metadata member %s", n, exc_info=True)
             out["objects"]=len(re.findall(r'<(?:\w+:)?object\b',text)); out["components"]=len(re.findall(r'<(?:\w+:)?component\b',text)); out["build_items"]=len(re.findall(r'<(?:\w+:)?item\b',text)); out["named_parts"]=re.findall(r'<metadata key="name" value="([^"]+)',text)[:30]
     from ..core.source_colors import inventory, prompts
-    manifest = inventory(path, **_checked_kwargs(inventory, digest))
+    manifest = inventory(path, **(_checked_kwargs(inventory, digest) if verified else {}))
     out['color_manifest'] = manifest
     out['color_prompts'] = prompts(manifest)
     try:

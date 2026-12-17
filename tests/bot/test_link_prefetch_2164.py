@@ -10,6 +10,7 @@ from types import SimpleNamespace as S
 
 import pytest
 
+from print_handy import settings
 from print_handy.bot import runtime
 from print_handy.core import (
     orca_adapter,
@@ -41,6 +42,9 @@ def two_printers(tmp_path, monkeypatch):
     workshop = {**base, "id": WORKSHOP, "name": "Workshop AD5X", "chat_id": HOME}
     data["printers"] = [garage, workshop]
     monkeypatch.setattr(_config, "_override", data)
+    # The intake stamps the picked printer on the job through settings.by_id,
+    # which reads the settings override rather than the runtime one.
+    monkeypatch.setattr(settings, "_override", data)
     monkeypatch.setattr(_config, "state_dir", lambda: tmp_path / "state")
     monkeypatch.setattr(_config, "cache_dir", lambda: tmp_path / "cache")
     setattr_bound(monkeypatch, jobs_common, "ARCHIVE", tmp_path / "archive")
@@ -88,25 +92,38 @@ def _tiny_3mf(path: Path) -> Path:
 
 
 def _printer_state():
+    # The shape printer_state.load() returns: loaded filament is keyed by slot.
     return {
-        "printer_model": "flashforge_ad5x",
-        "bed_mm": [220, 220],
-        "max_print_height_mm": 220,
-        "slots": [{"slot": 1, "color": "Black", "material": "PLA", "spoolman_id": None}],
+        "nozzle": {"diameter_mm": 0.6, "type": "brass"},
+        "z_offset_mm": 0.0,
+        "temps_c": {"nozzle": 220, "bed": 60},
+        "spool": {"material": "PLA", "spoolman_id": 10, "name": "white"},
+        "filament_slots": {
+            "1": {"color": "white", "material": "PLA", "spoolman_id": 10},
+            "3": {"color": "black", "material": "PLA", "spoolman_id": 12},
+        },
     }
 
 
 def test_candidate_statuses_reads_two_printers_in_parallel(two_printers, monkeypatch):
+    # Both reads must be inside status() at the same moment to pass the
+    # barrier. A sequential reader leaves the first read alone at the barrier,
+    # which then breaks and fails the assertion below.
     barrier = threading.Barrier(2, timeout=3.0)
     seen = []
+    overlapped = []
 
     def fake_status(**kwargs):
         pid = kwargs.get("printer_id") or GARAGE
         seen.append(pid)
-        barrier.wait()
+        try:
+            barrier.wait()
+            overlapped.append(pid)
+        except threading.BrokenBarrierError:
+            pass
         if pid == WORKSHOP:
             raise TimeoutError("printer offline")
-        return {"state": "standby"}
+        return {"state": "printing", "filename": "bench.gcode"}
 
     monkeypatch.setattr(print_control, "status", fake_status)
     monkeypatch.setattr(jobs_sources, "inventory_for_url", lambda url: {
@@ -126,8 +143,14 @@ def test_candidate_statuses_reads_two_printers_in_parallel(two_printers, monkeyp
 
     out = asyncio.run(plugin.model_link_dispatch(_shared_event(), _SharedGateway(_Adapter())))
     assert out == {"action": "skip", "reason": "shared channel: no printer chosen for intake"}
-    assert set(seen) == {GARAGE, WORKSHOP}
-    assert any("Workshop AD5X" in c and "status unknown" in c for _q, choices in questions for c in choices)
+    assert sorted(seen) == sorted([GARAGE, WORKSHOP])
+    assert sorted(overlapped) == sorted([GARAGE, WORKSHOP]), "status reads did not overlap"
+    assert not barrier.broken
+    # The unreachable printer stays in the picker with no status suffix, as
+    # before; the reachable one keeps its busy label.
+    assert [choices for _q, choices in questions] == [
+        ["Garage AD5X \u2014 printing bench.gcode", "Workshop AD5X"]
+    ]
 
 
 def test_shared_channel_link_prefetches_before_pick_and_reuses_file_and_audit(two_printers, monkeypatch):
@@ -257,7 +280,7 @@ def test_login_needed_site_asks_only_after_printer_pick(two_printers, monkeypatc
     def fake_inventory(url):
         if not logged_in["ok"]:
             login_attempted.set()
-            raise site_accounts.SiteLoginNeeded("makerworld", "missing")
+            raise site_accounts.SiteLoginNeeded("makerworld", "missing", "MakerWorld needs a saved login")
         return {
             "site": "makerworld",
             "slug": "login-test",

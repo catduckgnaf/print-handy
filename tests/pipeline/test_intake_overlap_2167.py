@@ -57,11 +57,16 @@ def _tiny_stl(path: Path) -> Path:
 
 
 def _printer_state():
+    # The shape printer_state.load() returns: loaded filament is keyed by slot.
     return {
-        "printer_model": "flashforge_ad5x",
-        "bed_mm": [220, 220],
-        "max_print_height_mm": 220,
-        "slots": [{"slot": 1, "color": "Black", "material": "PLA", "spoolman_id": None}],
+        "nozzle": {"diameter_mm": 0.6, "type": "brass"},
+        "z_offset_mm": 0.0,
+        "temps_c": {"nozzle": 220, "bed": 60},
+        "spool": {"material": "PLA", "spoolman_id": 10, "name": "white"},
+        "filament_slots": {
+            "1": {"color": "white", "material": "PLA", "spoolman_id": 10},
+            "3": {"color": "black", "material": "PLA", "spoolman_id": 12},
+        },
     }
 
 
@@ -89,8 +94,16 @@ class _CancelAdapter:
         if self._on_question is not None:
             self._on_question(kw)
         import tools.clarify_gateway as cm
-        cm.resolve_gateway_clarify(kw["clarify_id"], prompts.CANCELLED)
+        cm.resolve_gateway_clarify(kw["clarify_id"], _cancel_answer(kw))
         return S(success=True)
+
+
+def _cancel_answer(kw):
+    """The question's own Cancel button; a Stop status prompt is left unpressed."""
+    for choice in kw.get("choices") or []:
+        if str(choice).startswith("Cancel"):
+            return choice
+    return prompts.CANCELLED
 
 
 @pytest.mark.parametrize("ext,builder", [(".3mf", _tiny_3mf), (".stl", _tiny_stl)])
@@ -106,6 +119,17 @@ def test_intake_runs_check_source_once_per_unchanged_source(tmp_path, monkeypatc
     setattr_bound(monkeypatch, jobs_common, "ARCHIVE", tmp_path / "archive")
     monkeypatch.setattr(runtime_config, "cache_dir", lambda: tmp_path / "cache")
     monkeypatch.setattr(intake_resources, "check_source", counted_check)
+    # The intake runs the real audit in a child process, where this counter
+    # cannot see it. A same-signature wrapper is not the offloaded callable,
+    # so the real audit runs in a thread of this process and is counted.
+    real_audit = jobs_audit.audit
+
+    def in_process_audit(path, printer_model=None, checked_sha256=None):
+        audits.append(checked_sha256)
+        return real_audit(path, printer_model=printer_model, checked_sha256=checked_sha256)
+
+    audits = []
+    setattr_bound(monkeypatch, jobs_audit, "audit", in_process_audit)
     monkeypatch.setattr(jobs_audit, "mesh_audit", lambda path, printer_model=None: {"triangles": 4})
     monkeypatch.setattr(jobs_audit, "model_info_output", lambda path: "size_x = 10\nsize_y = 10\nsize_z = 10\n")
     monkeypatch.setattr(jobs_sources, "inventory_for_url", lambda url: {
@@ -124,13 +148,17 @@ def test_intake_runs_check_source_once_per_unchanged_source(tmp_path, monkeypatc
     monkeypatch.setattr(support_clearance, "safe_analyze", lambda path, **kw: {"ok": True})
     monkeypatch.setattr(orca_adapter, "orca_plate_capacity", lambda path, st, **kw: 1)
 
+    adapter = _CancelAdapter()
     asyncio.run(prepared_intake.prepare_link(
-        _event(f"single-{ext}"), _CancelAdapter(), _printer_state(), tmp_path / "receipts", timeout=5
+        _event(f"single-{ext}"), adapter, _printer_state(), tmp_path / "receipts", timeout=5
     ))
+    # The intake reached its first question: the audit and its color inventory ran.
+    assert adapter.questions, "the intake ended before its first question"
+    assert len(audits) == 1 and audits[0], "the intake's audit did not get the checked SHA-256"
     assert len(check_calls) == 1
 
     # Mismatched checked_sha256 still forces check_source to run again.
-    jobs_audit.audit(src, checked_sha256="0" * 64)
+    real_audit(src, checked_sha256="0" * 64)
     assert len(check_calls) == 2
     source_colors.inventory(src, checked_sha256="0" * 64)
     assert len(check_calls) == 3
@@ -174,6 +202,8 @@ def test_audit_and_clearance_overlap_and_first_question_does_not_wait_for_slow_c
     ))
 
     # Next verify a slow clearance never delays the first question, and still lands before slice_job.
+    # A fresh inspection cache: the first intake stored its clearance report for this exact source.
+    monkeypatch.setattr(runtime_config, "cache_dir", lambda: tmp_path / "cache-b")
     release_clearance = threading.Event()
     clearance_done_before_question = []
     clearance_at_slice = []
@@ -207,13 +237,23 @@ def test_audit_and_clearance_overlap_and_first_question_does_not_wait_for_slow_c
 
         async def send_clarify(self, **kw):
             self.questions.append(kw)
-            if len(self.questions) == 1:
+            choices = list(kw["choices"])
+            if choices == [prepared_intake.STOP_LABEL]:
+                # A status prompt: never press Stop, the step retires it itself.
+                return S(success=True)
+            if len([q for q in self.questions if list(q["choices"]) != [prepared_intake.STOP_LABEL]]) == 1:
                 clearance_done_before_question.append(release_clearance.is_set())
                 release_clearance.set()
-            if kw["question"].startswith("Ready") or len(self.questions) > 5:
-                choice = prompts.CANCELLED
+                choice = choices[0]
             else:
-                choice = kw["choices"][0]
+                cancel = [c for c in choices if c.startswith("Cancel")]
+                if cancel:
+                    # The confirm question goes up while the early slice runs; let it read the job first.
+                    for _ in range(300):
+                        if clearance_at_slice:
+                            break
+                        await asyncio.sleep(0.01)
+                choice = cancel[0] if cancel else choices[0]
             import tools.clarify_gateway as cm
             cm.resolve_gateway_clarify(kw["clarify_id"], choice)
             return S(success=True)
@@ -275,7 +315,7 @@ def test_abandoned_intake_cancels_fit_probe_and_frees_slicer_lane(tmp_path, monk
         async def send_clarify(self, **kw):
             await asyncio.wait_for(fit_started.wait(), timeout=3.0)
             import tools.clarify_gateway as cm
-            cm.resolve_gateway_clarify(kw["clarify_id"], prompts.CANCELLED)
+            cm.resolve_gateway_clarify(kw["clarify_id"], _cancel_answer(kw))
             return S(success=True)
 
     async def run_test():
