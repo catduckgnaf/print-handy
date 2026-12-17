@@ -15,7 +15,7 @@ from print_handy.core import (
     prepared_intake,
     preview_parallel,
 )
-from print_handy.core import intake_resources
+from print_handy.core import intake_resources, owned_worker
 from print_handy.gcode import artifact as gcode_artifact
 from print_handy.jobs import prompts as jobs_prompts
 from print_handy.jobs import slice as jobs_slice
@@ -61,11 +61,8 @@ class _StopAdapter:
             await asyncio.sleep(0.03)
             self.pressed.append(prompts.gateway().resolve_gateway_clarify(
                 kw["clarify_id"], prepared_intake.STOP_LABEL))
-            # Release the blocked downloads only after the press has landed:
-            # releasing them first let the work finish before the Stop was
-            # read, so the step returned instead of raising Stopped.
             if self.on_stop_posted is not None:
-                asyncio.get_running_loop().call_later(0.05, self.on_stop_posted)
+                self.on_stop_posted()
 
         self.presses.append(asyncio.get_running_loop().create_task(_press_stop()))
         return S(success=True)
@@ -191,7 +188,18 @@ def test_fetch_parts_stop_cancels_all_concurrent_downloads(tmp_path, monkeypatch
     monkeypatch.setattr(prepared_intake, "STOP_SENDER", None)
     monkeypatch.setattr(prepared_intake, "STEP_PROGRESS_TICK_S", 5.0)
     monkeypatch.setattr(prepared_intake, "_tick_step_prompt", lambda *a, **kw: asyncio.sleep(5.0))
-    adapter = _StopAdapter(on_stop_posted=stop_flag.set)
+    # Release the blocked downloads only once Stop is cancelling them:
+    # owned_worker.settle runs exactly when a cancelled in_thread waits its
+    # thread out. Releasing on the press itself raced the prompt poll
+    # (prompts.POLL_S), so the batch could finish before Stop was read.
+    real_settle = owned_worker.settle
+
+    async def settle_after_release(fut):
+        stop_flag.set()
+        await real_settle(fut)
+
+    monkeypatch.setattr(owned_worker, "settle", settle_after_release)
+    adapter = _StopAdapter()
 
     started = time.monotonic()
     stopped = None
