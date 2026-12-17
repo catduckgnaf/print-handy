@@ -1056,12 +1056,39 @@ def _parse_canonical_member(data, want_triangles=True, values=None):
     if isinstance(data, (bytes, bytearray, memoryview)):
         if len(data) <= _CANONICAL_BUFFER_MAX_BYTES:
             raw = data if isinstance(data, bytes) else bytes(data)
-            return _parse_canonical_buffer(raw)
+            return _parse_canonical_buffer(raw, values)
         return _parse_canonical_chunked(_RewindReader(data), values)
     return None
 
 
-def _parse_canonical_buffer(raw):
+def _read_buffer_values(v_joined: bytes, t_joined: bytes, n_verts: int, n_tris: int):
+    """``(vertices, triangles)`` parsed from one mesh's joined values, or None."""
+    try:
+        v_arr = np.fromstring(v_joined.decode('ascii') + '\n0', dtype=np.float64, sep='\n')
+        if len(v_arr) != 3 * n_verts + 1:
+            return None
+        vertices = v_arr[:-1].reshape((n_verts, 3))
+
+        tris64 = np.fromstring(t_joined.decode('ascii') + '\n0', dtype=np.int64, sep='\n')
+        if len(tris64) != 3 * n_tris + 1:
+            return None
+    except ValueError:
+        return None
+    tris64 = tris64[:-1].reshape((n_tris, 3))
+    if int(tris64.min()) < 0 or int(tris64.max()) >= n_verts or int(tris64.max()) > 2_147_483_647:
+        return None
+    return vertices, tris64.astype(np.int32)
+
+
+def _parse_canonical_buffer(raw, values=None):
+    """One split of the buffer; see ``_parse_canonical_member``.
+
+    ``values`` is the member's meshes as the native reader already read them
+    (#2168), or None. A mesh whose native arrays have the shape this parse
+    counted takes them in place of its own value parse: the native reader
+    passes a member only when every value parses and every index is in range,
+    which is all that parse adds to the checks above it.
+    """
     # Entities are refused per mesh body below. Outside the meshes they stay
     # in the skeleton, which ``ET.fromstring`` decodes like the reference.
     if b'\x00' in raw or b'<!' in raw:
@@ -1123,7 +1150,9 @@ def _parse_canonical_buffer(raw):
 
     tables = {}
     vertex_total = face_total = 0
-    for oid, raw_body in zip(mesh_order, bodies, strict=True):
+    if values is not None and (painted or len(values) != len(bodies)):
+        values = None
+    for index, (oid, raw_body) in enumerate(zip(mesh_order, bodies, strict=True)):
         # Match Expat XML 1.0 newline normalization so mixed CRLF/LF sources
         # keep uniform separator layout without changing coordinates.
         body = raw_body.replace(b'\r\n', b'\n').replace(b'\r', b'\n') if b'\r' in raw_body else raw_body
@@ -1224,21 +1253,15 @@ def _parse_canonical_buffer(raw):
         if over_vertices or over_faces:
             raise ValueError('3MF source geometry exceeds hard safety ceiling')
 
-        try:
-            v_arr = np.fromstring(v_joined.decode('ascii') + '\n0', dtype=np.float64, sep='\n')
-            if len(v_arr) != 3 * n_verts + 1:
+        native = values[index] if values is not None else None
+        if (native is not None and native[0].shape == (n_verts, 3)
+                and native[1].shape == (n_tris, 3)):
+            vertices, triangles = native
+        else:
+            parsed = _read_buffer_values(v_joined, t_joined, n_verts, n_tris)
+            if parsed is None:
                 return None
-            vertices = v_arr[:-1].reshape((n_verts, 3))
-
-            tris64 = np.fromstring(t_joined.decode('ascii') + '\n0', dtype=np.int64, sep='\n')
-            if len(tris64) != 3 * n_tris + 1:
-                return None
-        except ValueError:
-            return None
-        tris64 = tris64[:-1].reshape((n_tris, 3))
-        if int(tris64.min()) < 0 or int(tris64.max()) >= n_verts or int(tris64.max()) > 2_147_483_647:
-            return None
-        triangles = tris64.astype(np.int32)
+            vertices, triangles = parsed
 
         layout = (
             (mesh_text.decode('ascii'), verts_text.decode('ascii'), verts_tail.decode('ascii'),

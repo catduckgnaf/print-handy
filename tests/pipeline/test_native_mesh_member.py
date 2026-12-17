@@ -301,10 +301,29 @@ def test_a_large_member_without_paint_takes_the_native_values_and_keeps_its_layo
     assert not fills
 
 
-def test_native_values_that_do_not_fit_the_layout_are_not_used(native, monkeypatch):
-    data = painted.big_member(painted=False, triangles=2000)
+def test_a_small_member_without_paint_takes_the_native_values_on_the_buffer_path(native, monkeypatch):
+    data = model(painted.MESH.replace(' paint_color="4"', '').replace(' paint_color="0C"', ''))
+    assert len(data) <= mesh_fast._CANONICAL_BUFFER_MAX_BYTES
     with impl('python'):
-        oracle = outcome(data, True)
+        oracle = outcome(data, False)
+    parses = []
+    real = mesh_fast._read_buffer_values
+    monkeypatch.setattr(mesh_fast, '_read_buffer_values', lambda *a: parses.append(1) or real(*a))
+    with impl('native'):
+        got = outcome(data, False)
+    assert got == oracle
+    assert all(row[7] and row[8] is not None for row in got[1][1])
+    # The native reader's values stood in for the buffer parser's value parse.
+    assert not parses
+
+
+@pytest.mark.parametrize('stream', [False, True], ids=['bytes', 'stream'])
+def test_native_values_that_do_not_fit_the_layout_are_not_used(native, monkeypatch, stream):
+    data = painted.big_member(painted=False, triangles=2000)
+    if not stream:
+        data = model(painted.MESH.replace(' paint_color="4"', '').replace(' paint_color="0C"', ''))
+    with impl('python'):
+        oracle = outcome(data, stream)
     real = mesh_fast._read_native
 
     def short(source):
@@ -312,7 +331,7 @@ def test_native_values_that_do_not_fit_the_layout_are_not_used(native, monkeypat
         return skeleton, [(vertices[:-1], triangles) for vertices, triangles in meshes], was_painted
     monkeypatch.setattr(mesh_fast, '_read_native', short)
     with impl('native'):
-        assert outcome(data, True) == oracle
+        assert outcome(data, stream) == oracle
 
 
 @pytest.mark.parametrize('stream', [False, True], ids=['bytes', 'stream'])
