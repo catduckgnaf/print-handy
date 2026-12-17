@@ -1642,7 +1642,78 @@ def _recorded_nozzle_or_refuse(state, printer):
 
 @painted_geometry.decode_scoped
 @source_colors.inventory_scope()
-def slice_model(source, folder, state, brim=None, first_layer=False, color_decisions=None, preserve_layout=False, filament_slot=None, item_shifts=None, fit_by_object=None, copies=None, scale=None, rotation=None, supports=None, object_ids=None, adapter=None, brim_policy=None, edits=None, towerless=False, printer_id=None):
+def export_per_part_for_slice(source, folder, state, color_decisions, *, item_shifts=None,
+                              object_ids=None, scale=None, fit_by_object=None, rotation=None,
+                              adapter=None, towerless=False, preserve_layout=False, printer_id=None):
+    """Export one per-part 3MF package ahead of Orca slicing (#2170)."""
+    started = time.monotonic()
+    source, folder = Path(source), Path(folder)
+    if scale is not None:
+        scale = float(scale)
+        if not scale > 0:
+            raise ValueError('scale must be greater than 0')
+    rotation = _check_rotation(rotation)
+    if rotation is not None and (preserve_layout or item_shifts or fit_by_object is not None):
+        raise ValueError('rotation is only supported for whole-model slicing')
+    printer = adapter or printers.current()
+    _geometry_kw = {'printer_id': printer_id, 'adapter': adapter} if printer_id else {'adapter': printer}
+    nozzle_dia = _recorded_nozzle_or_refuse(state, printer)
+    from .color_geometry import effective_tower_mm
+    from .nozzle import UntunedNozzleError, get_tuned_nozzle_profile
+    from .printer_geometry import resolve_printer_geometry
+    from .slice_route import export_per_part
+    from .source_colors import inventory
+    from ..jobs.filament import resolve_filament_selection
+
+    templates = printer.templates_dir() if adapter is not None else TEMPLATES
+    machine = json.loads((templates / 'machine.json').read_text())
+    template_nozzle_dia = float(machine.get('nozzle_diameter', [NOZZLE_MM])[0]
+                                if isinstance(machine.get('nozzle_diameter'), list)
+                                else machine.get('nozzle_diameter', NOZZLE_MM))
+    tuned_profile = get_tuned_nozzle_profile(nozzle_dia)
+    supported_sizes = getattr(printer.model, 'supported_nozzle_sizes', (NOZZLE_MM,))
+    if nozzle_dia not in supported_sizes or tuned_profile is None:
+        raise UntunedNozzleError(
+            f'Orca templates are tuned for a {template_nozzle_dia:g} mm nozzle; '
+            f'no tuned profile exists for {nozzle_dia:g} mm on printer {printer.label!r}')
+    tower_mm = effective_tower_mm(nozzle_dia)
+    manifest = inventory(source)
+    validated = _validate_slice_decisions(
+        manifest, color_decisions, state, resolve_filament_selection, object_ids=object_ids)
+    if getattr(printer, 'has_native_screen', False):
+        from . import purge
+        purge_plan = purge.resolve(state=state, adapter=printer, live=True)
+        if purge_plan.refusal and not towerless:
+            raise RuntimeError(purge_plan.refusal)
+        tower_mm = purge.tower_mm(nozzle_dia, purge_plan)
+    if towerless:
+        tower_mm = 0.0
+    multi_tool = bool(getattr(printer, 'tool_based', False))
+    route_slicer = ('flash_studio' if printer.config.get('slicer', {}).get('flash_studio_path')
+                    else slicer_choice(printer))
+    job_geometry = resolve_printer_geometry(**_geometry_kw)
+    folder.mkdir(parents=True, exist_ok=True)
+    input_path = folder / 'geometry.3mf'
+    mapping, geometry = export_per_part(
+        source, input_path, validated, item_shifts=item_shifts,
+        object_ids=object_ids, scale=scale, fit_by_object=fit_by_object,
+        identity_tools=multi_tool, tower_mm=tower_mm, slicer=route_slicer,
+        printer_geometry=job_geometry, preserve_layout=preserve_layout,
+        **({'rotation': rotation} if rotation is not None else {}))
+    if towerless and len(set((mapping or {}).values())) > 1:
+        raise RuntimeError('a slice fit without a prime tower changes tools; refit it with a tower')
+    return {
+        'input_path': input_path,
+        'mapping': mapping,
+        'geometry': geometry,
+        'export_s': time.monotonic() - started,
+    }
+
+
+_orig_export_per_part_for_slice = export_per_part_for_slice
+
+
+def slice_model(source, folder, state, brim=None, first_layer=False, color_decisions=None, preserve_layout=False, filament_slot=None, item_shifts=None, fit_by_object=None, copies=None, scale=None, rotation=None, supports=None, object_ids=None, adapter=None, brim_policy=None, edits=None, towerless=False, printer_id=None, preexported=None):
     _slice_started = time.monotonic()
     _slicer_runs = []  # elapsed seconds of each slicer subprocess, for the provenance timing split (#952)
     source, folder = Path(source), Path(folder)
@@ -1767,27 +1838,35 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
                       and (color_decisions.get('mode') == 'per_part' or identity_single))
     _geometry_started = time.monotonic()
     if color_decisions and color_decisions.get('mode') == 'per_part':
-        # Two routes (#1279, slice_route): a job that keeps the source project
-        # and only renumbers its filaments slices the source package remapped
-        # by package_remap.remap_package; every other per-part job slices the
-        # package export_color_geometry rebuilds. geometry['slice_route'] names
-        # the route taken and why.
-        from .slice_route import export_per_part
-        input_path = folder / 'geometry.3mf'
-        # The remap route is verified with OrcaSlicer only: a configured Flash
-        # Studio or a Bambu Studio primary keeps the rebuild.
-        route_slicer = ('flash_studio' if printer.config.get('slicer', {}).get('flash_studio_path')
-                        else slicer_choice(printer))
-        from .printer_geometry import resolve_printer_geometry
-        job_geometry = resolve_printer_geometry(**_geometry_kw)
-        mapping, geometry = export_per_part(source, input_path, color_decisions, item_shifts=item_shifts,
-                                            object_ids=object_ids, scale=scale, fit_by_object=fit_by_object,
-                                            identity_tools=multi_tool, tower_mm=tower_mm, slicer=route_slicer,
-                                            printer_geometry=job_geometry, preserve_layout=preserve_layout,
-                                            **({'rotation': rotation} if rotation is not None else {}))
-        if towerless and len(set((mapping or {}).values())) > 1:
-            raise RuntimeError('a slice fit without a prime tower changes tools; refit it with a tower')
-        author = project['author']
+        if preexported is not None:
+            input_path = Path(preexported['input_path'])
+            mapping = preexported['mapping']
+            geometry = preexported['geometry']
+            if towerless and len(set((mapping or {}).values())) > 1:
+                raise RuntimeError('a slice fit without a prime tower changes tools; refit it with a tower')
+            author = project['author']
+        else:
+            # Two routes (#1279, slice_route): a job that keeps the source project
+            # and only renumbers its filaments slices the source package remapped
+            # by package_remap.remap_package; every other per-part job slices the
+            # package export_color_geometry rebuilds. geometry['slice_route'] names
+            # the route taken and why.
+            from .slice_route import export_per_part
+            input_path = folder / 'geometry.3mf'
+            # The remap route is verified with OrcaSlicer only: a configured Flash
+            # Studio or a Bambu Studio primary keeps the rebuild.
+            route_slicer = ('flash_studio' if printer.config.get('slicer', {}).get('flash_studio_path')
+                            else slicer_choice(printer))
+            from .printer_geometry import resolve_printer_geometry
+            job_geometry = resolve_printer_geometry(**_geometry_kw)
+            mapping, geometry = export_per_part(source, input_path, color_decisions, item_shifts=item_shifts,
+                                                object_ids=object_ids, scale=scale, fit_by_object=fit_by_object,
+                                                identity_tools=multi_tool, tower_mm=tower_mm, slicer=route_slicer,
+                                                printer_geometry=job_geometry, preserve_layout=preserve_layout,
+                                                **({'rotation': rotation} if rotation is not None else {}))
+            if towerless and len(set((mapping or {}).values())) > 1:
+                raise RuntimeError('a slice fit without a prime tower changes tools; refit it with a tower')
+            author = project['author']
     elif identity_single:
         # Expand the one pick to a per-part view in memory (the persisted
         # decision stays single_color) and export every part onto the picked
@@ -3116,6 +3195,9 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
                     **slice_warnings.provenance_fields(folder, process, supports),
                     'sanitized_author_settings': sanitized,
                     'offline_geometry_and_slicer': True}, configs
+
+
+_orig_slice_model = slice_model
 
 
 def _orca_slicing_rejected(folder: Path) -> bool:

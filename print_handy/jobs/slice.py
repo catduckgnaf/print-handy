@@ -1,6 +1,10 @@
 """Slicing a job: slice_job and its single, merged, per-plate, painted and full-size split paths,
 the fit and painted-scale searches, the filament fallbacks and warnings the slice enforces.
 """
+import concurrent.futures
+import contextvars
+import copy
+import inspect
 import json, logging, math, os, re, time, zipfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -848,7 +852,7 @@ def _gcode_object_count(text):
     return len(set(re.findall(r'^; printing object (.+?)(?: id:\d+)?(?: copy \d+)?\s*$', text, re.M)))
 
 
-def _orca_timing(job_path, provenance):
+def _orca_timing(job_path, provenance, **extra):
     """``orca_finalize_done`` (and ``python_overhead``) for a merged slice, as the single-plate path writes them.
 
     The multi-plate paths went dark after ``inventory_done`` (#2147): a live job showed no
@@ -857,9 +861,9 @@ def _orca_timing(job_path, provenance):
     """
     split = provenance.get('timing_s') if isinstance(provenance, dict) else None
     split = split if isinstance(split, dict) else {}
-    _timing(job_path, 'orca_finalize_done', **{k: split[k] for k in ('slicer_s', 'python_s') if k in split})
+    _timing(job_path, 'orca_finalize_done', **extra, **{k: split[k] for k in ('slicer_s', 'python_s') if k in split})
     if 'python_s' in split:
-        _timing(job_path, 'python_overhead', python_s=split['python_s'],
+        _timing(job_path, 'python_overhead', **extra, python_s=split['python_s'],
                 subphases_s=split.get('python_subphases_s') or {})
 
 
@@ -1387,6 +1391,96 @@ def painted_fit_for_job(src, decisions, state=None):
         return _painted_fit_for_job(src, decisions, state)
 
 
+def painted_fit_record(src, decisions, state, fit, *, scale=None, source_sha256=None):
+    """Serializable intake painted_fit record for reuse by _slice_painted_plates (#2170)."""
+    if not isinstance(fit, dict) or fit.get('scale') is None:
+        return None
+    resolved_scale = fit['scale'] if scale is None else scale
+    return {
+        'source_sha256': source_sha256 or file_sha256(src),
+        'decisions_sha256': decisions_digest(decisions),
+        'scale': round(float(resolved_scale), 6),
+        'tower_mm': round(float(_painted_tower_mm(state)), 4),
+        'result': copy.deepcopy(fit),
+    }
+
+
+def _reusable_painted_fit(job, source_sha, decision_sha, requested_scale, tower_mm, plates):
+    """Return a copy of the intake's painted_fit result when every input matches (#2170)."""
+    record = (job or {}).get('painted_fit')
+    if not isinstance(record, dict):
+        return None
+    result = record.get('result')
+    if not isinstance(result, dict) or result.get('scale') is None:
+        return None
+    if record.get('source_sha256') != source_sha or record.get('decisions_sha256') != decision_sha:
+        return None
+    try:
+        if abs(float(record.get('scale')) - float(requested_scale)) > 1e-6:
+            return None
+        if abs(float(result.get('scale')) - float(requested_scale)) > 1e-6:
+            return None
+        if abs(float(record.get('tower_mm')) - float(tower_mm)) > 1e-4:
+            return None
+    except (TypeError, ValueError):
+        return None
+    layouts = result.get('layouts')
+    if not isinstance(layouts, dict) or set(layouts) != {str(p['id']) for p in plates}:
+        return None
+    if not isinstance(result.get('yaw_by_plate'), dict):
+        return None
+    return copy.deepcopy(result)
+
+
+def _run_plate_pipeline(items, export_fn, slice_fn, *, slicer_workers=1):
+    """One-deep export ahead of bounded Orca slicing, returning results in ``items`` order (#2170)."""
+    if not items:
+        return []
+    if len(items) == 1:
+        exported = export_fn(items[0])
+        return [slice_fn(items[0], exported)]
+    workers = max(1, int(slicer_workers))
+    results = [None] * len(items)
+
+    def _run_in(ctx, fn, *args):
+        return ctx.run(fn, *args)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as export_pool, \
+            concurrent.futures.ThreadPoolExecutor(max_workers=workers) as slice_pool:
+        export_futs: dict[int, concurrent.futures.Future] = {}
+        slice_futs: dict[concurrent.futures.Future, int] = {}
+        active: set[concurrent.futures.Future] = set()
+        export_futs[0] = export_pool.submit(
+            _run_in, contextvars.copy_context(), export_fn, items[0])
+        try:
+            for index, item in enumerate(items):
+                exported = export_futs[index].result()
+                while len(active) >= workers:
+                    done, active = concurrent.futures.wait(
+                        active, return_when=concurrent.futures.FIRST_COMPLETED)
+                    for fut in done:
+                        done_index = slice_futs[fut]
+                        results[done_index] = fut.result()
+                if index + 1 < len(items):
+                    export_futs[index + 1] = export_pool.submit(
+                        _run_in, contextvars.copy_context(), export_fn, items[index + 1])
+                fut = slice_pool.submit(
+                    _run_in, contextvars.copy_context(), slice_fn, item, exported)
+                slice_futs[fut] = index
+                active.add(fut)
+            while active:
+                done, active = concurrent.futures.wait(
+                    active, return_when=concurrent.futures.FIRST_COMPLETED)
+                for fut in done:
+                    done_index = slice_futs[fut]
+                    results[done_index] = fut.result()
+        except BaseException:
+            for fut in list(export_futs.values()) + list(active):
+                fut.cancel()
+            raise
+    return results
+
+
 def _painted_fit_for_job(src, decisions, state=None):
     from ..core.source_colors import inventory
     manifest = inventory(src)
@@ -1408,34 +1502,66 @@ def _slice_painted_plates(job, job_path, src, manifest, decisions, view, plates,
     is the largest ladder scale at which every plate and its prime tower fit.
     """
     import uuid
-    from ..core.orca_adapter import _yaw, slice_model
+    from ..core import orca_adapter, preview_parallel
+    from ..core.orca_adapter import _yaw
     source_sha = file_sha256(src); decision_sha = decisions_digest(decisions)
     adapter = _job_adapter(job)
-    fit = painted_fit(src, view, plates, float(job.get('scale') or 1.0), tower_mm=_painted_tower_mm(st))
+    requested_scale = float(job.get('scale') or 1.0)
+    tower_mm = _painted_tower_mm(st)
+    fit = _reusable_painted_fit(job, source_sha, decision_sha, requested_scale, tower_mm, plates)
+    if fit is None:
+        fit = painted_fit(src, view, plates, requested_scale, tower_mm=tower_mm)
     scale = fit['scale']
     if scale is None:
         raise RuntimeError(f"painted plate {fit['blocking_plate']} does not fit the bed with a prime tower at 50% or larger; no slicing attempted")
-    artifacts = []
     _timing(job_path, 'plan_done', mode='painted_split')
+    active_plates = []
     for plate in plates:
         ids = {str(o) for o in plate['object_ids']}
         keys = [p['key'] for p in manifest['parts'] if str(p['object_id']) in ids]
-        if not keys:
-            continue
-        slice_dir = work / 'sliced' / 'orca' / uuid.uuid4().hex
+        if keys:
+            active_plates.append((plate, ids, keys, work / 'sliced' / 'orca' / uuid.uuid4().hex))
+    sig = inspect.signature(orca_adapter.slice_model)
+    accepts_preexported = (
+        'preexported' in sig.parameters
+        or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+    )
+    use_preexport = len(active_plates) > 1 and accepts_preexported and (
+        orca_adapter.slice_model is orca_adapter._orig_slice_model
+        or orca_adapter.export_per_part_for_slice is not orca_adapter._orig_export_per_part_for_slice
+    )
+    slicer_workers = preview_parallel.MAX_SLICER_RUNS if preview_parallel.enabled() else 1
+
+    def _export_plate(item):
+        plate, ids, _keys, slice_dir = item
         yaw = float((fit.get('yaw_by_plate') or {}).get(str(plate['id'])) or 0.0)
-        # A plate the fit measured with no tower (one slot) is sliced with none,
-        # so the slice places exactly what the fit accepted.
         layout = (fit.get('layouts') or {}).get(str(plate['id'])) or {}
         towerless = layout.get('tower_mm') == 0.0
+        _timing(job_path, 'geometry_begin', path='painted_plate', plate_id=plate['id'])
+        preexported = None
+        if use_preexport:
+            preexported = orca_adapter.export_per_part_for_slice(
+                src, slice_dir, st, view,
+                object_ids=ids, scale=None if scale == 1.0 else scale,
+                rotation=_yaw(yaw) if yaw else None, adapter=adapter,
+                towerless=towerless)
         _timing(job_path, 'geometry_done', path='painted_plate', plate_id=plate['id'])
+        return preexported
+
+    def _slice_plate(item, preexported):
+        plate, ids, keys, slice_dir = item
+        yaw = float((fit.get('yaw_by_plate') or {}).get(str(plate['id'])) or 0.0)
+        layout = (fit.get('layouts') or {}).get(str(plate['id'])) or {}
+        towerless = layout.get('tower_mm') == 0.0
         _timing(job_path, 'orca_begin', path='painted_plate', plate_id=plate['id'])
-        out, provenance, configs = slice_model(src, slice_dir, st, brim_override, color_decisions=view,
-                                               object_ids=ids, scale=None if scale == 1.0 else scale,
-                                               rotation=_yaw(yaw) if yaw else None, adapter=adapter,
-                                               **({'towerless': True} if towerless else {}),
-                                               **_support_kw(job), **_edit_kw(job))
-        _orca_timing(job_path, provenance)
+        out, provenance, configs = orca_adapter.slice_model(
+            src, slice_dir, st, brim_override, color_decisions=view,
+            object_ids=ids, scale=None if scale == 1.0 else scale,
+            rotation=_yaw(yaw) if yaw else None, adapter=adapter,
+            **({'towerless': True} if towerless else {}),
+            **({'preexported': preexported} if preexported is not None else {}),
+            **_support_kw(job), **_edit_kw(job))
+        _orca_timing(job_path, provenance, path='painted_plate', plate_id=plate['id'])
         geometry = provenance.get('geometry') or {}
         if sorted(r['part_key'] for r in geometry.get('parts', [])) != sorted(keys):
             raise RuntimeError(f"painted plate {plate['id']} dropped or duplicated a source part")
@@ -1443,11 +1569,15 @@ def _slice_painted_plates(job, job_path, src, manifest, decisions, view, plates,
         check = verify_gcode_offline(out, st, adapter)
         _timing(job_path, 'verify_done', path='painted_plate', plate_id=plate['id'])
         tools = provenance.get('tool_mapping') or {}
-        artifacts.append({'plate_id': plate['id'], 'slot': sorted(set(tools.values())),
-                          'binding_key': f"{plate['id']}:painted", 'part_keys': keys,
-                          'scale': scale, 'yaw_deg': yaw, 'gcode': str(out), 'offline_check': check,
-                          'estimate_s': gcode_estimate_s(Path(out).read_text(errors='ignore')),
-                          'provenance': provenance, 'slice_config': [str(p) for p in configs]})
+        return {
+            'plate_id': plate['id'], 'slot': sorted(set(tools.values())),
+            'binding_key': f"{plate['id']}:painted", 'part_keys': keys,
+            'scale': scale, 'yaw_deg': yaw, 'gcode': str(out), 'offline_check': check,
+            'estimate_s': gcode_estimate_s(Path(out).read_text(errors='ignore')),
+            'provenance': provenance, 'slice_config': [str(p) for p in configs],
+        }
+
+    artifacts = _run_plate_pipeline(active_plates, _export_plate, _slice_plate, slicer_workers=slicer_workers)
     if not artifacts:
         raise RuntimeError('painted source produced no plates')
     latest = json.loads(Path(job_path).read_text())
@@ -1735,12 +1865,12 @@ def _slice_merged_multi_tool(job, job_path, src, manifest, decisions, view, verd
 
 
 def _slice_per_plate(job, job_path, src, manifest, decisions, view, plates, st, brim_override, work):
+    from ..core import orca_adapter, preview_parallel
+    from ..core.color_geometry import export_single_color_plate
     from ..core.slice_failure import SliceFailure
     from ..core.slice_refusal import SliceRefusal
     import uuid
     fit, supports, brim_override = _job_fit(job, brim_override)
-    from ..core.color_geometry import export_single_color_plate
-    from ..core.orca_adapter import slice_model
     object_plate = {str(o): plate['id'] for plate in plates for o in plate['object_ids']}
     if fit is not None and len(plates) <= 1:
         # The chosen fit was verified for the whole model on one bed, so the
@@ -1753,11 +1883,13 @@ def _slice_per_plate(job, job_path, src, manifest, decisions, view, plates, st, 
     derived = work / 'derived'; derived.mkdir(exist_ok=True)
     source_sha = file_sha256(src); decision_sha = decisions_digest(decisions)
     single_plate = len({plate for plate, _ in groups}) == 1
-    artifacts = []
-    refused = []
     _timing(job_path, 'plan_done', mode='per_plate_split')
     plate_scales = job.get('plate_scales') or {}
-    for (plate_id, slot), keys in sorted(groups.items()):
+    items = sorted(groups.items())
+    slicer_workers = preview_parallel.MAX_SLICER_RUNS if preview_parallel.enabled() else 1
+
+    def _export_plate(item):
+        (plate_id, slot), keys = item
         current_fit = fit
         if str(plate_id) in plate_scales:
             psc = float(plate_scales[str(plate_id)])
@@ -1766,29 +1898,44 @@ def _slice_per_plate(job, job_path, src, manifest, decisions, view, plates, st, 
         try:
             if not st.get('filament_slots', {}).get(str(slot), {}).get('material'):
                 raise SliceRefusal(f'derived plate physical IFS slot {slot} has no verified material', plain=f'The spool material for slot {slot} is not set in Spoolman.', next_step=f'Set the material for the spool loaded in slot {slot} in Spoolman, then prepare the model again.')
+            _timing(job_path, 'geometry_begin', path='per_plate', plate_id=plate_id, slot=slot)
             report = export_single_color_plate(src, plate, view, keys, slot_colors=st.get('filament_slots') or {}, geometry=_export_geometry(st), **({'fit': current_fit} if current_fit is not None else {}))
             _timing(job_path, 'geometry_done', path='per_plate', plate_id=plate_id, slot=slot)
+            return ('ok', (plate, report))
+        except RuntimeError as exc:
+            return ('refused', {'slot': slot, 'plate_id': plate_id, 'binding_key': f'{plate_id}:{slot}',
+                                'part_keys': keys, 'reason': ' '.join(str(exc).split())[:500]})
+
+    def _slice_plate(item, exported):
+        status, payload = exported
+        if status == 'refused':
+            print(f"REFUSED plate {payload['plate_id']} slot {payload['slot']}: {payload['reason'][:300]}")
+            return exported
+        (plate_id, slot), keys = item
+        plate, report = payload
+        try:
             slice_dir = work / 'sliced' / 'orca' / uuid.uuid4().hex
             _timing(job_path, 'orca_begin', path='per_plate', plate_id=plate_id, slot=slot)
-            out, provenance, configs = slice_model(plate, slice_dir, st, brim_override, preserve_layout=True, filament_slot=slot, **_support_kw(job, supports), **_edit_kw(job))
-            _orca_timing(job_path, provenance)
+            out, provenance, configs = orca_adapter.slice_model(plate, slice_dir, st, brim_override, preserve_layout=True, filament_slot=slot, **_support_kw(job, supports), **_edit_kw(job))
+            _orca_timing(job_path, provenance, path='per_plate', plate_id=plate_id, slot=slot)
             # A derived plate file: the source plate it prints is this one (#1525).
             provenance = {**(provenance or {}), 'selected_plates': [str(plate_id)]}
             _timing(job_path, 'verify_begin', path='per_plate', plate_id=plate_id, slot=slot)
             finalize_multicolor(out, None, st, {'0': slot}, adapter=_job_adapter(job))
             check = verify_gcode_offline(out, st, _job_adapter(job), slot=slot)
             _timing(job_path, 'verify_done', path='per_plate', plate_id=plate_id, slot=slot)
+            return ('ok', {'slot': slot, 'plate_id': plate_id, 'binding_key': f'{plate_id}:{slot}', 'part_keys': keys,
+                           'plate': str(plate), 'gcode': str(out), 'offline_check': check, 'plate_report': report,
+                           'provenance': provenance, 'slice_config': [str(path) for path in configs]})
         except RuntimeError as exc:
-            # One plate failing a safety guard (e.g. an off-bed move) must not discard the
-            # other plates that sliced and verified cleanly. The failed plate is recorded,
-            # never published, and never launchable; it needs its own fix and reslice.
-            refused.append({'slot': slot, 'plate_id': plate_id, 'binding_key': f'{plate_id}:{slot}',
-                            'part_keys': keys, 'reason': ' '.join(str(exc).split())[:500]})
+            row = {'slot': slot, 'plate_id': plate_id, 'binding_key': f'{plate_id}:{slot}',
+                   'part_keys': keys, 'reason': ' '.join(str(exc).split())[:500]}
             print(f'REFUSED plate {plate_id} slot {slot}: {" ".join(str(exc).split())[:300]}')
-            continue
-        artifacts.append({'slot': slot, 'plate_id': plate_id, 'binding_key': f'{plate_id}:{slot}', 'part_keys': keys,
-                          'plate': str(plate), 'gcode': str(out), 'offline_check': check, 'plate_report': report,
-                          'provenance': provenance, 'slice_config': [str(path) for path in configs]})
+            return ('refused', row)
+
+    outcomes = _run_plate_pipeline(items, _export_plate, _slice_plate, slicer_workers=slicer_workers)
+    artifacts = [payload for status, payload in outcomes if status == 'ok']
+    refused = [payload for status, payload in outcomes if status == 'refused']
     if refused:
         # A split plan is one approved layout. Returning a partial set of verified
         # plates would make it appear usable even though the plan as a whole failed.

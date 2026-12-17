@@ -386,7 +386,7 @@ async def _tick_step_prompt(edit, text, started, clock=time.monotonic, tick_s=No
 
 
 async def _with_stop(adapter, source, key, metadata, text, work, *, allow_stop=False, refusal_context=None,
-                     quiet_s=None, start_progress=None):
+                     quiet_s=None, start_progress=None, stage_text=None):
     """Run work with plain progress by default; opt in to Stop only when cancellation is safe.
 
     ``quiet_s`` (with ``allow_stop``) holds the Stop prompt back: the step
@@ -479,13 +479,13 @@ async def _with_stop(adapter, source, key, metadata, text, work, *, allow_stop=F
     if job is not None and job.cancellable:
         cancel_waiter = asyncio.ensure_future(job.cancel_event.wait())
     prompt_edit = _step_prompt_editor(adapter, stop_msg, sent, cid)
-    stage_text = None
+    resolved_stage_text = stage_text
     if start_progress is not None and stop_msg is not None and prompt_edit is not None:
         # The Discord Stop message is the progress message. Its ticker is the only
         # writer until it is awaited during teardown, before the terminal edit.
         start_progress['stop_message'] = stop_msg
-        stage_text = start_progress['stage_text']
-    ticker = (asyncio.ensure_future(_tick_step_prompt(prompt_edit, text, started, stage_text=stage_text))
+        resolved_stage_text = start_progress['stage_text']
+    ticker = (asyncio.ensure_future(_tick_step_prompt(prompt_edit, text, started, stage_text=resolved_stage_text))
               if prompt_edit is not None else None)
     finished = False  # the work returned on its own (no Stop, no cancel)
     result = None
@@ -2327,35 +2327,85 @@ def _combined_source(job, rows, paths, combined):
             'project_source_kind': source_kind}
 
 
-async def _fetch_parts(adapter, source, key, metadata, timeout, job, parts, folder, fetch, state):
-    """Download each chosen file once and combine them into one project; returns its path.
+FETCH_PARTS_CONCURRENCY = 3
 
-    Every file goes to its own folder (two files may share a name), through the
-    same site-login and Stop wrapping as a single download. The combined 3MF has
-    one object per part, so fit, rearrange, split and per-part colors treat it
-    like any multi-object 3MF. JOB.json keeps every file in selected_sources.
+
+async def _fetch_parts(adapter, source, key, metadata, timeout, job, parts, folder, fetch, state):
+    """Download each chosen file once (up to 3 concurrently) and combine them into one project.
+
+    Every file goes to its own folder (two files may share a name), runs
+    ``check_source`` and ``intake_working_copy`` as soon as it lands, and shares
+    the same site-login and Stop cancellation across the batch (#2170).
     """
     from . import model_parts
     from .intake_resources import check_source
-    paths = []
-    for n, row in enumerate(parts, 1):
-        dest = folder / 'source' / 'parts' / str(n)
-        path = await _with_connect(
-            adapter, source, key, metadata, timeout,
-            lambda row=row, dest=dest, n=n: _with_stop(
-                adapter, source, key, metadata, f'Downloading file {n} of {len(parts)}.',
-                owned_worker.in_thread(fetch, job, row, dest), allow_stop=True, quiet_s=STEP_QUIET_S))
+    results: list[Path | None] = [None] * len(parts)
+    states = ['queued'] * len(parts)
 
-        paths.append(Path(path))
+    def _progress_text():
+        total = len(parts)
+        if total == 1:
+            if states[0] == 'checking':
+                return 'Checking file 1 of 1.'
+            return 'Downloading file 1 of 1.'
+        done = sum(1 for item in states if item == 'done')
+        summary = ', '.join(f'{i}:{item}' for i, item in enumerate(states, 1))
+        return f'Downloading and checking {done}/{total} files ({summary}).'
+
+    async def _download_and_check_all():
+        sem = asyncio.Semaphore(FETCH_PARTS_CONCURRENCY)
+
+        async def _one(index, row):
+            if results[index] is not None:
+                states[index] = 'done'
+                return
+            dest = folder / 'source' / 'parts' / str(index + 1)
+            async with sem:
+                states[index] = 'downloading'
+                path = Path(await owned_worker.in_thread(fetch, job, row, dest))
+                states[index] = 'checking'
+                await owned_worker.in_thread(check_source, path)
+                await owned_worker.in_thread(intake_working_copy, path)
+                states[index] = 'done'
+                results[index] = path
+
+        pending = {
+            asyncio.create_task(_one(index, row))
+            for index, row in enumerate(parts)
+            if results[index] is None
+        }
+        try:
+            while pending:
+                done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+                for task in done:
+                    exc = task.exception()
+                    if exc is not None:
+                        raise exc
+        except BaseException:
+            for task in pending:
+                if not task.done():
+                    task.cancel()
+            for task in pending:
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    logger.debug('cancelled sibling multi-file download after abort/stop')
+                except Exception as exc:
+                    logger.debug('sibling multi-file download also failed: %s', exc)
+            raise
+
+    await _with_connect(
+        adapter, source, key, metadata, timeout,
+        lambda: _with_stop(
+            adapter, source, key, metadata, _progress_text(),
+            _download_and_check_all(), allow_stop=True, quiet_s=STEP_QUIET_S,
+            stage_text=_progress_text,
+        ),
+    )
+    paths = [p for p in results if p is not None]
     # Every file is here: say once when they are big enough that the checks
     # and the combine take minutes (#1779), before that work starts.
     large = await _post_large_source_notice(adapter, source, metadata, paths)
-    for path in paths:
-        async def _checked(path=path):
-            await owned_worker.in_thread(check_source, path)
-            await owned_worker.in_thread(intake_working_copy, path)
-        await _with_stop(adapter, source, key, metadata, 'Checking the downloaded files.',
-                         _checked(), allow_stop=True, quiet_s=STEP_QUIET_S)
     from ..jobs import prompts as jobs_prompts
     from ..jobs import slice as jobs_slice
     from ..jobs import store as jobs_store
@@ -3801,6 +3851,11 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
             # is still the color-mode label list); painted_fit carries no brim
             # policy, so there is nothing to record (P1-27).
             latest['scale'] = row['scale']
+            fit_record = jobs_slice.painted_fit_record(
+                path, latest.get('color_decisions'), state, fit,
+                scale=row['scale'], source_sha256=decisions.get('source_sha256'))
+            if fit_record is not None:
+                latest['painted_fit'] = fit_record
             receipt['scale'] = row['scale']
             receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
             jobs_store.write_job(folder, latest)
