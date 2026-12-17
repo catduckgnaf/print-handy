@@ -528,6 +528,7 @@ jobs:
           PRINT_HANDY_SUPPORT_REQUIRE_NATIVE: "1"
           PRINT_HANDY_U1_GCODE_REQUIRE_NATIVE: "1"
           PRINT_HANDY_XML_COUNTS_REQUIRE_NATIVE: "1"
+          PRINT_HANDY_COVERAGE_REQUIRE_NATIVE: "1"
         # test_native_xml_counts.py is the resource guard XML counter's
         # differential against the Expat oracle (#2154), and
         # test_intake_resources.py runs the guard's own suite with it serving.
@@ -543,6 +544,9 @@ jobs:
         # the ElementTree reader and the numpy raster.
         # test_native_u1_gcode.py is the U1 G-code reader's differential
         # (#2154); the U1 guard suites then run with the reader serving them.
+        # test_native_coverage_scan.py is the support coverage scan's
+        # differential (#2171); test_coverage_scan_parity.py then holds the
+        # scan to the legacy per-function scans with the kernel serving it.
         run: >-
           python -m pytest -q -rs
           tests/pipeline/test_native_bounds.py tests/pipeline/test_native_bed_scan.py
@@ -556,6 +560,7 @@ jobs:
           tests/printers/test_snapmaker.py tests/printers/test_snapmaker_guard_single_pass_2147.py
           tests/printers/test_snapmaker_live_verify.py tests/printers/test_u1_offline_verification.py
           tests/pipeline/test_native_support_clearance.py
+          tests/pipeline/test_native_coverage_scan.py tests/pipeline/test_coverage_scan_parity.py
 
   discord-timing:
     needs: scope

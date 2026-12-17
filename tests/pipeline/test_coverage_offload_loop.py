@@ -178,3 +178,37 @@ def test_source_extent_matches_the_inline_computation():
     assert got['height'] == (float(tris[:, 2].max()) or None)
     assert got['part_count'] == (len({p.get('item', i) for i, p in enumerate(found) if not p.get('support')}) or None)
     json.dumps(got)  # plain JSON for the worker's reply
+
+
+def _extent_reuse_run(env, monkeypatch):
+    from pathlib import Path
+    result = {'checked': True, 'ok': False, 'unverified': [], 'plate_mode': 'single', 'plates': [],
+              'regions': [{'coverage': 0.0, 'part': 'Body', 'z_mm': {'min': 5.0}}]}
+    plates_seen = []
+
+    def verify(regions, plates):
+        plates_seen.append(plates)
+        return result
+    _setup(env, monkeypatch, verify)
+    reads = []
+
+    def extent(path):
+        reads.append(str(path))
+        return {'bounds': [0.0, 0.0, 30.0, 20.0], 'height': 10.0, 'part_count': 1}
+    monkeypatch.setattr(support_clearance, 'source_extent', extent)
+    adapter, _res, receipt, _gaps = _run_with_ticker(env, [2, 0, 0, 1])
+    timing = Path(receipt['job_json']).with_name('TIMING.jsonl').read_text()
+    return reads, timing, receipt, plates_seen
+
+
+def test_the_coverage_step_after_the_press_does_not_read_the_source_extent_again(env, monkeypatch):
+    """#2171: "With supports" keeps the extent with the source's SHA-256, and the coverage
+    step after the press takes it from there while the source bytes are the same. (A source
+    that changes is read again: tests/core/test_source_extent_reuse.py. In this flow a changed
+    source ends the intake before coverage, at the slice approval guard.)"""
+    reads, timing, receipt, _plates = _extent_reuse_run(env, monkeypatch)
+    assert 'preview_support_coverage_done' in timing  # the preview coverage ran, and read the extent
+    assert len(reads) == 1, f'the source extent was read {len(reads)} times for one unchanged source'
+    assert 'support_coverage_extent_reuse' in timing
+    assert receipt['status'] == 'SLICED_NOT_STARTED' and not env.starts
+

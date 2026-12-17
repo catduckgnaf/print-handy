@@ -5595,8 +5595,11 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
             extent = None
             bounds_note = None
             try:
-                # Source geometry and G-code reads stay off the chat loop.
-                extent = await _heavy(support_clearance.source_extent, path)
+                # Source geometry and G-code reads stay off the chat loop. The extent the
+                # preview coverage read is reused while the source bytes are the same (#2171).
+                extent, extent_reused = await coverage_reuse.source_extent_for(early, path, _heavy)
+                if extent_reused:
+                    jobs_store._timing(jp, 'support_coverage_extent_reuse')
             except Exception as exc:  # noqa: BLE001 - named below, not silent
                 bounds_note = (f'source bounds unreadable ({exc}); coverage compared '
                                'without a source-to-slice mapping')
