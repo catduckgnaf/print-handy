@@ -529,6 +529,7 @@ jobs:
           PRINT_HANDY_U1_GCODE_REQUIRE_NATIVE: "1"
           PRINT_HANDY_XML_COUNTS_REQUIRE_NATIVE: "1"
           PRINT_HANDY_COVERAGE_REQUIRE_NATIVE: "1"
+          PRINT_HANDY_MESH_MEMBER_REQUIRE_NATIVE: "1"
         # test_native_xml_counts.py is the resource guard XML counter's
         # differential against the Expat oracle (#2154), and
         # test_intake_resources.py runs the guard's own suite with it serving.
@@ -547,6 +548,11 @@ jobs:
         # test_native_coverage_scan.py is the support coverage scan's
         # differential (#2171); test_coverage_scan_parity.py then holds the
         # scan to the legacy per-function scans with the kernel serving it.
+        # test_native_mesh_member.py is the 3MF mesh member reader's
+        # differential (#2168) against the Python readers;
+        # test_mesh_fast_painted_2168.py holds the plain reader's painted
+        # form to Expat, and the mesh_fast suites above run with the reader
+        # serving them.
         run: >-
           python -m pytest -q -rs
           tests/pipeline/test_native_bounds.py tests/pipeline/test_native_bed_scan.py
@@ -561,6 +567,8 @@ jobs:
           tests/printers/test_snapmaker_live_verify.py tests/printers/test_u1_offline_verification.py
           tests/pipeline/test_native_support_clearance.py
           tests/pipeline/test_native_coverage_scan.py tests/pipeline/test_coverage_scan_parity.py
+          tests/pipeline/test_native_mesh_member.py tests/core/test_mesh_fast_painted_2168.py
+          tests/core/test_mesh_fast_metadata_entities_2147.py
 
   discord-timing:
     needs: scope

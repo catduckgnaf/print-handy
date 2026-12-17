@@ -53,11 +53,12 @@ use pyo3::buffer::PyBuffer;
 use pyo3::create_exception;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyDict, PyTuple};
+use pyo3::types::{PyByteArray, PyBytes, PyDict, PyTuple};
 
 mod bed_scan;
 mod coverage;
 mod mesh;
+mod mesh_member;
 mod paint;
 mod support;
 mod u1_gcode;
@@ -858,6 +859,79 @@ impl XmlCounter {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Painted 3MF mesh member reader (#2168; the contract is in mesh_member.rs)
+// ---------------------------------------------------------------------------
+
+create_exception!(
+    _bounds_native,
+    MeshMemberDecline,
+    PyValueError,
+    "The member is outside the painted mesh reader's exact contract; the Python readers decide it."
+);
+
+type MeshArrays<'py> = (Bound<'py, PyByteArray>, Bound<'py, PyByteArray>);
+
+/// The streaming reader for one 3MF `.model` member, built from the Python
+/// ceilings `(vertices, triangles, source_bytes)`. `feed` takes the member's
+/// bytes in pieces; `finish` returns `(structure, meshes, painted)`: the
+/// bytes outside the meshes with each mesh body replaced by `<mesh/>`, per
+/// mesh in document order a bytearray of native float64 coordinates (three
+/// per vertex) and one of native int32 indices (three per triangle), and
+/// whether any vertex or triangle carries an attribute beyond its three.
+/// Either raises `MeshMemberDecline` when the Python readers must decide the
+/// member, and `RuntimeError` on a panic (the dispatcher then disables the
+/// reader).
+#[pyclass(module = "print_handy.core._bounds_native")]
+struct MeshMemberReader {
+    inner: mesh_member::Reader,
+}
+
+fn member_outcome<T>(outcome: std::thread::Result<Result<T, String>>) -> PyResult<T> {
+    match outcome {
+        Ok(result) => result.map_err(MeshMemberDecline::new_err),
+        Err(_) => Err(PyRuntimeError::new_err("native mesh member reader panicked")),
+    }
+}
+
+#[pymethods]
+impl MeshMemberReader {
+    #[new]
+    fn new(limits: (u64, u64, u64)) -> Self {
+        let limits = mesh_member::Limits { vertices: limits.0, triangles: limits.1, source_bytes: limits.2 };
+        MeshMemberReader { inner: mesh_member::Reader::new(limits) }
+    }
+
+    fn feed(&mut self, py: Python<'_>, data: &[u8]) -> PyResult<()> {
+        // Reading touches no Python object: release the GIL meanwhile.
+        let inner = &mut self.inner;
+        member_outcome(py.detach(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| inner.feed(data)))))
+    }
+
+    fn finish<'py>(&mut self, py: Python<'py>) -> PyResult<(Bound<'py, PyBytes>, Vec<MeshArrays<'py>>, bool)> {
+        let inner = &mut self.inner;
+        let out = member_outcome(py.detach(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| inner.finish()))))?;
+        let mut meshes = Vec::with_capacity(out.meshes.len());
+        for mesh in out.meshes {
+            // One copy, straight into the buffer numpy will wrap.
+            let vertices = PyByteArray::new_with(py, mesh.vertices.len() * 8, |bytes| {
+                for (slot, value) in bytes.chunks_exact_mut(8).zip(&mesh.vertices) {
+                    slot.copy_from_slice(&value.to_ne_bytes());
+                }
+                Ok(())
+            })?;
+            let triangles = PyByteArray::new_with(py, mesh.triangles.len() * 4, |bytes| {
+                for (slot, value) in bytes.chunks_exact_mut(4).zip(&mesh.triangles) {
+                    slot.copy_from_slice(&value.to_ne_bytes());
+                }
+                Ok(())
+            })?;
+            meshes.push((vertices, triangles));
+        }
+        Ok((PyBytes::new(py, &out.skeleton), meshes, out.painted))
+    }
+}
+
 #[pymodule]
 fn _bounds_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("API_VERSION", API_VERSION)?;
@@ -865,6 +939,7 @@ fn _bounds_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("COVERAGE_SCAN_VERSION", coverage::COVERAGE_SCAN_VERSION)?;
     m.add("PAINT_CENSUS_VERSION", paint::PAINT_CENSUS_VERSION)?;
     m.add("MESH_KERNEL_VERSION", mesh::MESH_KERNEL_VERSION)?;
+    m.add("MESH_MEMBER_VERSION", mesh_member::MESH_MEMBER_VERSION)?;
     m.add("U1_GCODE_VERSION", u1_gcode::U1_GCODE_VERSION)?;
     m.add("XML_COUNTS_VERSION", xml_counts::XML_COUNTS_VERSION)?;
     m.add_function(wrap_pyfunction!(parse_bounds, m)?)?;
@@ -884,6 +959,8 @@ fn _bounds_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     support::register(m)?;
     m.add_class::<XmlCounter>()?;
     m.add("XmlCountsDecline", m.py().get_type::<XmlCountsDecline>())?;
+    m.add_class::<MeshMemberReader>()?;
+    m.add("MeshMemberDecline", m.py().get_type::<MeshMemberDecline>())?;
     Ok(())
 }
 
