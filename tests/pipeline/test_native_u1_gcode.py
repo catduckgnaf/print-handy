@@ -278,8 +278,11 @@ def _texts_the_u1_tests_check(tmp_path):
     """Every text the existing U1 test files hand to startup, recorded by running them in a subprocess."""
     (tmp_path / "u1_text_recorder.py").write_text(RECORDER)
     record = tmp_path / "texts.json"
-    env = {**os.environ, "U1_RECORDED_TEXTS": str(record), "PRINT_HANDY_BOUNDS_IMPL": "python",
-           "PYTHONPATH": os.pathsep.join(filter(None, [str(tmp_path), str(ROOT), os.environ.get("PYTHONPATH")]))}
+    # CI runs this file inside a shard (PRINT_HANDY_TEST_SHARD); the child run must collect every U1 test,
+    # not that shard's slice of them.
+    env = {key: value for key, value in os.environ.items() if key != "PRINT_HANDY_TEST_SHARD"}
+    env.update({"U1_RECORDED_TEXTS": str(record), "PRINT_HANDY_BOUNDS_IMPL": "python",
+                "PYTHONPATH": os.pathsep.join(filter(None, [str(tmp_path), str(ROOT), os.environ.get("PYTHONPATH")]))})
     run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "u1_text_recorder",
                           *U1_TEST_FILES], cwd=ROOT, env=env, capture_output=True, text=True, timeout=110)
     assert run.returncode == 0, run.stdout[-3000:] + run.stderr[-3000:]
