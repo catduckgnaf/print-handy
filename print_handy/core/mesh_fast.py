@@ -132,6 +132,16 @@ _CORE_URI_BYTES = _CORE_URI.encode('ascii')
 _VERTEX_ALLOWED = bytes(range(256)).translate(None, b'0123456789.-+eE\n')
 _TRIANGLE_ALLOWED = bytes(range(256)).translate(None, b'0123456789\n')
 _PREFIX_MARKS = (b':mesh', b':vertex', b':triangle', b':vertices', b':triangles')
+# Triangle paint (#2168). One ``paint_color`` after ``v3`` is the form Bambu
+# and Orca write; with it removed the triangle is the plain grammar. Anchoring
+# on ``v3`` and the element end keeps a repeated or misplaced attribute in the
+# text, so such a member still declines to Expat.
+_PAINT_MARK = b' paint_color="'
+_PAINT_COLOR_RE = re.compile(rb'( v3="[0-9]{1,10}") paint_color="[0-9A-Fa-f]*"(?=[ \t\r\n]*/>)')
+# A vertex or triangle element outside every mesh, in any namespace: the
+# Expat reader has rules for it that the structure parse does not repeat.
+_PRIMITIVE_TAG_RE = re.compile(rb'<(?:[^\s<>/:]+:)?(?:vertex|triangle)(?=[\s/>])')
+_XML_ENCODING_RE = re.compile(rb'<\?xml[^>]*?encoding[ \t\r\n]*=[ \t\r\n]*["\x27]([^"\x27]*)["\x27]')
 _BOM = (b'\xff\xfe', b'\xfe\xff', b'\xef\xbb\xbf')
 _MESH_CLOSE = b'</mesh>'
 _OVERLAP = 24
@@ -208,7 +218,7 @@ class _MeshParts:
     __slots__ = (
         'mesh_text', 'verts_text', 'v_mid', 'v_raw', 'v_have', 'v_uniform', 'v_tail', 'v_pending_pre',
         'verts_tail', 'tris_text', 't_mid', 't_raw', 't_have', 't_uniform', 't_tail', 't_pending_pre',
-        'tris_tail', 'n_verts', 'n_tris',
+        'tris_tail', 'n_verts', 'n_tris', 'painted',
     )
 
     def __init__(self):
@@ -231,6 +241,7 @@ class _MeshParts:
         self.tris_tail = b''
         self.n_verts = 0
         self.n_tris = 0
+        self.painted = False
 
 
 class _DeclGate:
@@ -354,6 +365,13 @@ def _analyze_run(block: bytes, kind: str, extract_only: bool = False):
         sep_a, sep_b = b' v2=', b' v3='
         allowed = b'0123456789'
         limit = 10
+    painted = False
+    if kind == 't' and _PAINT_MARK in block:
+        # Painted triangles (#2168): read the indices as the plain grammar.
+        # The member's tables then carry no layout, as from Expat.
+        plain = _PAINT_COLOR_RE.sub(rb'\1', block)
+        painted = len(plain) != len(block)
+        block = plain
     if not block.endswith(b'/>') or (not extract_only and b"'" in block):
         return None
     parts = block.split(b'"')
@@ -363,7 +381,7 @@ def _analyze_run(block: bytes, kind: str, extract_only: bool = False):
     if extract_only:
         return {
             'n': count, 'vals': parts[1::2], 'leading': b'', 'opener': opener,
-            'tail_pre': b'', 'raw_gap': None, 'force_nonuniform': False,
+            'tail_pre': b'', 'raw_gap': None, 'force_nonuniform': False, 'painted': painted,
         }
     if not parts[0].endswith(opener):
         return None
@@ -405,7 +423,7 @@ def _analyze_run(block: bytes, kind: str, extract_only: bool = False):
         return None
     return {
         'n': count, 'leading': leading, 'vals': vals, 'opener': opener, 'tail_pre': pre,
-        'raw_gap': raw_gap, 'force_nonuniform': force_nonuniform,
+        'raw_gap': raw_gap, 'force_nonuniform': force_nonuniform, 'painted': painted,
     }
 
 
@@ -499,6 +517,8 @@ def _accept_run(acc: _MeshParts, info, kind: str, target, filling: bool = False)
         return False
     if target is not None and not _store_values(target, kind, info['vals']):
         return False
+    if info['painted']:
+        acc.painted = True
     if kind == 'v':
         acc.n_verts += info['n']
     else:
@@ -601,6 +621,100 @@ def _decoded_text_has_cr(skeleton: bytes, root) -> bool:
     if b'&#' not in skeleton:
         return False
     return any('\r' in (elem.text or '') or '\r' in (elem.tail or '') for elem in root.iter())
+
+
+def _painted_structure_refused(skeleton: bytes) -> bool:
+    """True when Expat would decline a painted member for something outside its meshes.
+
+    A painted member's reference is the Expat reader (#2168). These are its
+    rules about the structure that the plain reader's own checks do not
+    repeat: ``skeleton`` is the member with each mesh body cut to ``<mesh/>``.
+    """
+    declared = _XML_ENCODING_RE.match(skeleton)
+    if declared is not None and declared.group(1).lower() != b'utf-8':
+        return True
+    if _PRIMITIVE_TAG_RE.search(skeleton):
+        return True
+    # The mesh bodies hold no ``&``; an empty body keeps each mesh region's
+    # start and end where the scan over the whole member finds them.
+    return b'&' in skeleton and _MeshEntityScan().feed(skeleton.replace(b'<mesh/>', b'<mesh></mesh>'))
+
+
+def _bind_painted(skeleton: bytes, meshes: list):
+    """``(tables, structure)`` as Expat returns them for a painted member, or None.
+
+    ``meshes`` holds ``(vertices, triangles)`` arrays in document order, read
+    by the native reader. A ceiling that would be crossed is a decline too:
+    Expat then raises its own error.
+    """
+    if _painted_structure_refused(skeleton) or _xmlns_refused(skeleton):
+        return None
+    try:
+        root = ET.fromstring(skeleton)
+    except ET.ParseError:
+        return None
+    if _decoded_text_has_cr(skeleton, root):
+        return None
+    ordered = _canonical_mesh_order(root)
+    if ordered is None or len(ordered[0]) != len(meshes):
+        return None
+    mesh_order, element_total = ordered
+    vertex_total = face_total = 0
+    tables = {}
+    for oid, (vertices, triangles) in zip(mesh_order, meshes, strict=True):
+        if not len(vertices) or not len(triangles):
+            return None
+        element_total += 2 + len(vertices) + len(triangles)
+        vertex_total += len(vertices)
+        face_total += len(triangles)
+        if (element_total > _MAX_ELEMENTS or vertex_total > _MAX_VERTICES or face_total > _MAX_TRIANGLES
+                or (vertex_total + face_total) * 32 > _MAX_SOURCE_BUFFER_BYTES):
+            return None
+        tables[oid] = MeshTable(vertices, triangles)
+    return tables, ET.tostring(root, encoding='utf-8', xml_declaration=True)
+
+
+def _read_native(data):
+    """``(skeleton, meshes, painted)`` from the native reader (#2168), or None for the Python readers.
+
+    ``meshes`` holds ``(vertices, triangles)`` arrays in document order.
+    """
+    from . import mesh_member_native
+    read = mesh_member_native.read(data, (_MAX_VERTICES, _MAX_TRIANGLES, _MAX_SOURCE_BUFFER_BYTES))
+    if read is None:
+        return None
+    skeleton, arrays, painted = read
+    meshes = [
+        (np.frombuffer(vertices, dtype=np.float64).reshape((-1, 3)),
+         np.frombuffer(triangles, dtype=np.int32).reshape((-1, 3)))
+        for vertices, triangles in arrays
+    ]
+    return skeleton, meshes, painted
+
+
+def _native_first(data):
+    """``(result, values)`` from the native reader's one pass over ``data`` (#2168).
+
+    ``result`` is the finished ``(tables, structure)`` of a painted member, or
+    None. ``values`` is the meshes of a member without paint, for the plain
+    reader to take in place of its fill pass (it still decides the member and
+    records its layout), or None.
+    """
+    native = _read_native(data)
+    if native is None:
+        return None, None
+    skeleton, meshes, painted = native
+    if painted:
+        return _bind_painted(skeleton, meshes), None
+    return None, meshes
+
+
+def _values_fit(specs, values) -> bool:
+    """True when the native reader's meshes are the ones the counting pass laid out."""
+    return len(values) == len(specs) and all(
+        vertices.shape == spec[1].shape and triangles.shape == spec[2].shape
+        for spec, (vertices, triangles) in zip(specs, values, strict=True)
+    )
 
 
 def _layout_of(acc: _MeshParts):
@@ -852,20 +966,42 @@ def _drive(reader: _RewindReader, targets):
         raw = reader.read()
 
 
-def _parse_canonical_chunked(reader: _RewindReader):
+def _parse_canonical_chunked(reader: _RewindReader, values=None):
     """Two streaming passes: count and lay out, then fill preallocated arrays.
 
     Each pass cuts the mesh body on ``/>`` so a chunk boundary inside an
     element stays in a bounded carry buffer instead of the whole member.
+
+    ``values`` is the member's meshes as the native reader already read them
+    (#2168), or None. They stand in for the fill pass when they are the meshes
+    the counting pass laid out: the native reader passes a member only when
+    every value parses and every index is in range, which is all the fill
+    pass adds to the counting pass.
     """
     scanned = _drive(reader, None)
     if scanned is None:
         return None
     skeleton, meshes = scanned
-    bound = _bind_chunked_meshes(skeleton, meshes)
+    # One painted mesh makes the whole member Expat's to match (#2168): its
+    # structure rules apply, its ceilings raise from Expat, and no table
+    # carries a layout.
+    painted = any(acc.painted for acc in meshes)
+    if painted and _painted_structure_refused(skeleton):
+        return None
+    try:
+        bound = _bind_chunked_meshes(skeleton, meshes)
+    except ValueError:
+        if painted:
+            return None
+        raise
     if bound is None:
         return None
     structure, specs = bound
+    if values is not None and not painted and _values_fit(specs, values):
+        return {
+            oid: MeshTable(vertices, triangles, plain_xml=True, xml_layout=layout)
+            for (oid, _v, _t, layout), (vertices, triangles) in zip(specs, values, strict=True)
+        }, structure
     if not reader.rewind():
         return None
     targets = [[vertices, triangles, 0, 0] for _oid, vertices, triangles, _layout in specs]
@@ -875,12 +1011,15 @@ def _parse_canonical_chunked(reader: _RewindReader):
     for (oid, vertices, triangles, layout), target in zip(specs, targets, strict=True):
         if not _close_filled_mesh(target):
             return None
-        tables[oid] = MeshTable(vertices, triangles, plain_xml=True, xml_layout=layout)
+        if painted:
+            tables[oid] = MeshTable(vertices, triangles)
+        else:
+            tables[oid] = MeshTable(vertices, triangles, plain_xml=True, xml_layout=layout)
     return tables, structure
 
 
-def _parse_canonical_stream(data):
-    return _parse_canonical_chunked(_RewindReader(data))
+def _parse_canonical_stream(data, values=None):
+    return _parse_canonical_chunked(_RewindReader(data), values)
 
 
 def _stream_is_rewindable(data) -> bool:
@@ -893,7 +1032,7 @@ def _stream_is_rewindable(data) -> bool:
         return False
 
 
-def _parse_canonical_member(data, want_triangles=True):
+def _parse_canonical_member(data, want_triangles=True, values=None):
     """Parse canonical ASCII 3MF mesh payloads without per-tag Expat callbacks (#1779).
 
     Members up to ``_CANONICAL_BUFFER_MAX_BYTES`` use one split of the buffer.
@@ -905,20 +1044,51 @@ def _parse_canonical_member(data, want_triangles=True):
     Returns ``(tables, structure_bytes)`` identical to Expat ``_parse_member``
     for plain double-quoted ``<vertex x= y= z=/><triangle v1= v2= v3=/>`` bodies,
     or ``None`` when any non-canonical construct appears (entities inside a mesh, comments,
-    non-ASCII, single quotes, extra/painted attributes, unexpected elements) so
+    non-ASCII, single quotes, extra attributes, unexpected elements) so
     the Expat path decides identically. Safety ceilings still raise ``ValueError``.
+
+    A triangle may carry one ``paint_color`` after ``v3`` (#2168). Such a member
+    returns what Expat returns for it: tables without the plain layout. Anything
+    Expat would decline or raise for a painted member is a decline here.
     """
     if not want_triangles:
         return None
     if isinstance(data, (bytes, bytearray, memoryview)):
         if len(data) <= _CANONICAL_BUFFER_MAX_BYTES:
             raw = data if isinstance(data, bytes) else bytes(data)
-            return _parse_canonical_buffer(raw)
-        return _parse_canonical_chunked(_RewindReader(data))
+            return _parse_canonical_buffer(raw, values)
+        return _parse_canonical_chunked(_RewindReader(data), values)
     return None
 
 
-def _parse_canonical_buffer(raw):
+def _read_buffer_values(v_joined: bytes, t_joined: bytes, n_verts: int, n_tris: int):
+    """``(vertices, triangles)`` parsed from one mesh's joined values, or None."""
+    try:
+        v_arr = np.fromstring(v_joined.decode('ascii') + '\n0', dtype=np.float64, sep='\n')
+        if len(v_arr) != 3 * n_verts + 1:
+            return None
+        vertices = v_arr[:-1].reshape((n_verts, 3))
+
+        tris64 = np.fromstring(t_joined.decode('ascii') + '\n0', dtype=np.int64, sep='\n')
+        if len(tris64) != 3 * n_tris + 1:
+            return None
+    except ValueError:
+        return None
+    tris64 = tris64[:-1].reshape((n_tris, 3))
+    if int(tris64.min()) < 0 or int(tris64.max()) >= n_verts or int(tris64.max()) > 2_147_483_647:
+        return None
+    return vertices, tris64.astype(np.int32)
+
+
+def _parse_canonical_buffer(raw, values=None):
+    """One split of the buffer; see ``_parse_canonical_member``.
+
+    ``values`` is the member's meshes as the native reader already read them
+    (#2168), or None. A mesh whose native arrays have the shape this parse
+    counted takes them in place of its own value parse: the native reader
+    passes a member only when every value parses and every index is in range,
+    which is all that parse adds to the checks above it.
+    """
     # Entities are refused per mesh body below. Outside the meshes they stay
     # in the skeleton, which ``ET.fromstring`` decodes like the reference.
     if b'\x00' in raw or b'<!' in raw:
@@ -958,6 +1128,11 @@ def _parse_canonical_buffer(raw):
         return None
     skeleton_parts.append(raw[pos:])
     skeleton = b''.join(skeleton_parts)
+    # A body the plain grammar accepts holds this mark only as the paint
+    # attribute the triangle read removes.
+    painted = any(_PAINT_MARK in body for body in bodies)
+    if painted and _painted_structure_refused(skeleton):
+        return None
 
     if _xmlns_refused(skeleton):
         return None
@@ -975,7 +1150,9 @@ def _parse_canonical_buffer(raw):
 
     tables = {}
     vertex_total = face_total = 0
-    for oid, raw_body in zip(mesh_order, bodies, strict=True):
+    if values is not None and (painted or len(values) != len(bodies)):
+        values = None
+    for index, (oid, raw_body) in enumerate(zip(mesh_order, bodies, strict=True)):
         # Match Expat XML 1.0 newline normalization so mixed CRLF/LF sources
         # keep uniform separator layout without changing coordinates.
         body = raw_body.replace(b'\r\n', b'\n').replace(b'\r', b'\n') if b'\r' in raw_body else raw_body
@@ -994,6 +1171,8 @@ def _parse_canonical_buffer(raw):
             return None
         v_block = body[v_open + 10:v_close]
         t_block = body[t_open + 11:t_close]
+        if _PAINT_MARK in t_block:
+            t_block = _PAINT_COLOR_RE.sub(rb'\1', t_block)
         if b"\x27" in v_block or b"\x27" in t_block:
             return None
 
@@ -1063,30 +1242,26 @@ def _parse_canonical_buffer(raw):
             return None
 
         element_total += 2 + n_verts + n_tris
+        vertex_total += n_verts
+        over_vertices = vertex_total > _MAX_VERTICES or (vertex_total + face_total) * 32 > _MAX_SOURCE_BUFFER_BYTES
+        face_total += n_tris
+        over_faces = face_total > _MAX_TRIANGLES or (vertex_total + face_total) * 32 > _MAX_SOURCE_BUFFER_BYTES
+        if painted and (element_total > _MAX_ELEMENTS or over_vertices or over_faces):
+            return None
         if element_total > _MAX_ELEMENTS:
             raise ValueError('3MF XML element count exceeds hard safety ceiling')
-        vertex_total += n_verts
-        if vertex_total > _MAX_VERTICES or (vertex_total + face_total) * 32 > _MAX_SOURCE_BUFFER_BYTES:
-            raise ValueError('3MF source geometry exceeds hard safety ceiling')
-        face_total += n_tris
-        if face_total > _MAX_TRIANGLES or (vertex_total + face_total) * 32 > _MAX_SOURCE_BUFFER_BYTES:
+        if over_vertices or over_faces:
             raise ValueError('3MF source geometry exceeds hard safety ceiling')
 
-        try:
-            v_arr = np.fromstring(v_joined.decode('ascii') + '\n0', dtype=np.float64, sep='\n')
-            if len(v_arr) != 3 * n_verts + 1:
+        native = values[index] if values is not None else None
+        if (native is not None and native[0].shape == (n_verts, 3)
+                and native[1].shape == (n_tris, 3)):
+            vertices, triangles = native
+        else:
+            parsed = _read_buffer_values(v_joined, t_joined, n_verts, n_tris)
+            if parsed is None:
                 return None
-            vertices = v_arr[:-1].reshape((n_verts, 3))
-
-            tris64 = np.fromstring(t_joined.decode('ascii') + '\n0', dtype=np.int64, sep='\n')
-            if len(tris64) != 3 * n_tris + 1:
-                return None
-        except ValueError:
-            return None
-        tris64 = tris64[:-1].reshape((n_tris, 3))
-        if int(tris64.min()) < 0 or int(tris64.max()) >= n_verts or int(tris64.max()) > 2_147_483_647:
-            return None
-        triangles = tris64.astype(np.int32)
+            vertices, triangles = parsed
 
         layout = (
             (mesh_text.decode('ascii'), verts_text.decode('ascii'), verts_tail.decode('ascii'),
@@ -1095,7 +1270,10 @@ def _parse_canonical_buffer(raw):
              t_tail_mid.decode('ascii'), t_tail_last.decode('ascii'))
             if (v_uniform and t_uniform) else None
         )
-        tables[oid] = MeshTable(vertices, triangles, plain_xml=True, xml_layout=layout)
+        if painted:
+            tables[oid] = MeshTable(vertices, triangles)
+        else:
+            tables[oid] = MeshTable(vertices, triangles, plain_xml=True, xml_layout=layout)
 
     return tables, ET.tostring(root, encoding='utf-8', xml_declaration=True)
 
@@ -1142,13 +1320,28 @@ class _MeshEntityScan:
 def _parse_member(data, want_triangles=True):
     """Parse a byte string or readable stream; never retain mesh XML nodes."""
     if want_triangles and isinstance(data, (bytes, bytearray, memoryview)):
-        canonical = _parse_canonical_member(data, want_triangles=want_triangles)
+        painted, values = _native_first(data)
+        if painted is not None:
+            return painted
+        canonical = _parse_canonical_member(data, want_triangles=want_triangles, values=values)
         if canonical is not None:
             return canonical
     elif want_triangles and hasattr(data, 'read') and _stream_is_rewindable(data):
         # Chunked fast path for a seekable ZIP member. A decline rewinds so
         # Expat still sees the member; a non-seekable stream never enters here.
-        canonical = _parse_canonical_stream(data)
+        from . import mesh_member_native
+        values = None
+        if mesh_member_native.available():
+            # Only an available reader reads the stream, so a host without
+            # the extension reads the member exactly as often as before.
+            painted, values = _native_first(data)
+            if painted is not None:
+                return painted
+            try:
+                data.seek(0)
+            except (OSError, AttributeError, ValueError):
+                return None
+        canonical = _parse_canonical_stream(data, values)
         if canonical is not None:
             return canonical
         try:

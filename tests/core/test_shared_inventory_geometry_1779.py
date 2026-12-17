@@ -121,13 +121,25 @@ def test_canonical_parser_matches_expat_and_export_matches_elementtree_bytes(tmp
         assert mesh_sidecar.tables(out_fast, info) is not None
 
 
-def test_painted_triangles_decline_canonical_fast_path_for_expat(tmp_path):
+def test_painted_triangles_read_as_expat_reads_them(tmp_path, monkeypatch):
+    # Until #2168 the plain reader declined a painted member and Expat read it. It now takes one
+    # paint_color itself; what a caller sees stays what Expat returns: tables not marked plain XML.
     src = _write_3mf(tmp_path / 'painted.3mf', tri_extra=' paint_color="4"')
     with zipfile.ZipFile(src) as archive:
         raw = archive.read('3D/3dmodel.model')
-    assert mesh_fast._parse_canonical_member(raw) is None
-    tables, _struct = mesh_fast._parse_member(raw)
+    tables, struct = mesh_fast._parse_member(raw)
     assert '1' in tables
+    assert not tables['1'].plain_xml
+    assert tables['1'].xml_layout is None
+    with monkeypatch.context() as expat_only:
+        expat_only.setattr(mesh_fast, '_native_first', lambda data: (None, None))
+        expat_only.setattr(mesh_fast, '_parse_canonical_member', lambda *a, **k: None)
+        expat_tables, expat_struct = mesh_fast._parse_member(raw)
+    assert struct == expat_struct
+    assert list(tables) == list(expat_tables)
+    for oid, table in tables.items():
+        assert table.vertices.tobytes() == expat_tables[oid].vertices.tobytes()
+        assert table.triangles.tobytes() == expat_tables[oid].triangles.tobytes()
 
 
 def test_inventory_and_geometry_share_one_parse_without_full_et(tmp_path, monkeypatch):
