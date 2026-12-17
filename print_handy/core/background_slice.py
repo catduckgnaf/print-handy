@@ -683,12 +683,13 @@ class BackgroundSlice:
             moved = []
             merged = _rebase_paths(merged, spec_folder, Path(self.job_path).parent, moved)
             result = _rebase_paths(outcome['result'], spec_folder, Path(self.job_path).parent, moved)
-            spec_sliced = spec_folder / 'sliced'
+            own_records = {spec_folder / 'JOB.json', spec_folder / 'TIMING.jsonl'}
             for src, dest in dict.fromkeys(moved):
                 src_path = Path(src)
-                # Only slice outputs move; a reference to the speculative JOB.json or TIMING.jsonl
-                # is rebased onto the intake's own record and must never overwrite it.
-                if spec_sliced in src_path.parents and src_path.is_file():
+                # Slice outputs (G-code, the profiles it was sliced with) move; a reference to the
+                # speculative JOB.json or TIMING.jsonl is rebased onto the intake's own record and
+                # must never overwrite it.
+                if src_path not in own_records and src_path.is_file():
                     Path(dest).parent.mkdir(parents=True, exist_ok=True)
                     os.replace(src_path, dest)
             paths = result if isinstance(result, (list, tuple)) else [result]
@@ -954,10 +955,16 @@ def _spec_failed(task):
 
 
 def _rebase_paths(value, old_root, new_root, moved):
-    """``value`` with every path string under ``old_root`` moved to ``new_root``; pairs go to ``moved``."""
+    """``value`` with every path string under ``old_root`` moved to ``new_root``; pairs go to ``moved``.
+
+    Dict keys are paths too: provenance keys config_sha256 (and a multi-plate gcode_sha256) by file
+    path, and the post-slice guard reads the filament profiles from those keys. A key left pointing
+    into the removed folder made the guard call the job's own filament presets foreign.
+    """
     old_root, new_root = str(old_root), str(new_root)
     if isinstance(value, dict):
-        return {k: _rebase_paths(v, old_root, new_root, moved) for k, v in value.items()}
+        return {_rebase_paths(k, old_root, new_root, moved) if isinstance(k, str) else k:
+                _rebase_paths(v, old_root, new_root, moved) for k, v in value.items()}
     if isinstance(value, list):
         return [_rebase_paths(v, old_root, new_root, moved) for v in value]
     if isinstance(value, tuple):

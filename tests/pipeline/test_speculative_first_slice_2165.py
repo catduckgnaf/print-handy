@@ -772,3 +772,43 @@ def test_cancelling_the_color_watcher_never_cancels_the_shared_fit_probe():
         return await probe
 
     assert asyncio.run(run()) == 3
+
+
+def test_adoption_rebases_path_keys_so_the_post_slice_guard_finds_its_profiles(tmp_path):
+    """Slicer test (real Orca) on #2177: provenance keys config_sha256 by profile path. Those keys
+    kept pointing into the removed speculative folder, so the post-slice guard read no filament
+    profiles and blocked the job's own presets as foreign. Keys are rebased and the files move."""
+    folder, job_path = _intake_folder(tmp_path)
+
+    async def slice_func(job_path_, work, _runner, **kw):
+        jp = Path(job_path_)
+        run = Path(work) / "orca" / "run1"
+        run.mkdir(parents=True, exist_ok=True)
+        gcode = run / "plate_1.gcode"
+        gcode.write_text("G1 X1\n", encoding="utf-8")
+        profile = run / "filament_1.json"
+        profile.write_text('{"name": "Generic PLA [slot 1]"}', encoding="utf-8")
+        data = json.loads(jp.read_text(encoding="utf-8"))
+        data["gcode"] = str(gcode)
+        data["provenance"] = {"config_sha256": {str(profile): "abc"}}
+        data["artifact_binding"] = {"gcode_sha256": {str(gcode): "def"}}
+        jp.write_text(json.dumps(data), encoding="utf-8")
+        return [gcode]
+
+    async def run():
+        runner = background_slice.BackgroundSlice()
+        await runner.start_speculative(job_path, {"copies": 1}, "binding", slice_func)
+        await runner.spec_task
+        await runner.start(job_path, "binding", slice_func)
+        await runner.settle()
+        return runner
+
+    runner = asyncio.run(run())
+    assert runner.error is None
+    record = json.loads(job_path.read_text(encoding="utf-8"))
+    run_dir = folder / "sliced" / "orca" / "run1"
+    assert record["gcode"] == str(run_dir / "plate_1.gcode")
+    assert list(record["provenance"]["config_sha256"]) == [str(run_dir / "filament_1.json")]
+    assert (run_dir / "filament_1.json").is_file()
+    assert list(record["artifact_binding"]["gcode_sha256"]) == [str(run_dir / "plate_1.gcode")]
+    assert not (folder / "speculative_first").exists()
