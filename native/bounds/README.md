@@ -93,6 +93,28 @@ the same answers bit for bit, and the CI job sets
 `PRINT_HANDY_MESH_REQUIRE_NATIVE=1` for it. The large-mesh corpus tier
 (`tests/corpus/large_mesh/`) times both paths on real multi-MB sources.
 
+The crate also carries the intake resource guard's XML counts
+(`src/xml_counts.rs`, the `XmlCounter` class and `XML_COUNTS_VERSION`,
+#2154): a streaming counter over one `.model` member that returns the same
+totals as `intake_resources._stream_counts` (elements, vertices, triangles,
+estimated geometry bytes, non-geometry payload bytes, geometry attribute
+bytes), continuing from the totals the earlier members left. It never
+refuses: whenever the Python guard would refuse (any limit crossed, a
+document type declaration) or the member is outside its exact subset of
+Expat's behavior (a non-ASCII name, an encoding other than UTF-8, malformed
+XML, a markup construct longer than the token bound the Python side derives
+from `MAX_XML_TOKEN_BYTES` and its read chunk, and the other cases listed in
+the module docs), it declines and the Python Expat path reads that member,
+so every refusal and parse error is the Python one. The dispatcher is
+`print_handy/core/xml_counts_native.py`, under the same rules (version
+handshake, golden self-check, Python fallback, the same
+`PRINT_HANDY_BOUNDS_IMPL` setting); a decline takes Python under every
+setting, `native` included, and only a fault disables the counter.
+`tests/pipeline/test_native_xml_counts.py` holds the two to the same
+outcomes on every 3MF fixture, the large painted gate model, adversarial
+members and a seeded fuzz, and the CI job sets
+`PRINT_HANDY_XML_COUNTS_REQUIRE_NATIVE=1` for it.
+
 Without the extension, `print_handy/core/mesh_numpy.py` does the same mesh
 work (topology, measures, welding, 3MF text) in whole-array numpy steps under
 the same exact contract, for meshes of `MIN_TRIANGLES` (2048) and up;

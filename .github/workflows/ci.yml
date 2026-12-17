@@ -525,6 +525,10 @@ jobs:
           PRINT_HANDY_BOUNDS_REQUIRE_NATIVE: "1"
           PRINT_HANDY_PAINT_REQUIRE_NATIVE: "1"
           PRINT_HANDY_MESH_REQUIRE_NATIVE: "1"
+          PRINT_HANDY_XML_COUNTS_REQUIRE_NATIVE: "1"
+        # test_native_xml_counts.py is the resource guard XML counter's
+        # differential against the Expat oracle (#2154), and
+        # test_intake_resources.py runs the guard's own suite with it serving.
         # test_native_mesh.py is the mesh kernel's differential (#1790); the
         # mesh_fast, topology and layout suites then run their own
         # old-loop comparisons with the kernel serving them, and the layer
@@ -541,6 +545,7 @@ jobs:
           tests/core/test_large_stl_fast_paths_1790.py tests/core/test_compact_topology.py
           tests/core/test_compact_stl.py tests/core/test_geometry_layout.py tests/pipeline/test_model_parts.py
           tests/core/test_layer_scan.py
+          tests/pipeline/test_native_xml_counts.py tests/test_intake_resources.py
 
   discord-timing:
     needs: scope

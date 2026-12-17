@@ -58,6 +58,7 @@ use pyo3::types::{PyBytes, PyDict};
 mod bed_scan;
 mod mesh;
 mod paint;
+mod xml_counts;
 
 /// Version handshake between this extension and the Python dispatcher.
 /// Bump on any semantic change; the dispatcher falls back to the Python
@@ -736,12 +737,79 @@ fn stl_parse<'py>(py: Python<'py>, data: &[u8]) -> PyResult<(&'static str, Bound
     Ok((name, f64_bytes(py, coords.into_iter())))
 }
 
+// ---------------------------------------------------------------------------
+// Resource guard XML counts (#2154; the contract is in xml_counts.rs)
+// ---------------------------------------------------------------------------
+
+create_exception!(
+    _bounds_native,
+    XmlCountsDecline,
+    PyValueError,
+    "The member is outside the XML counter's exact contract or would be refused; the Python guard decides it."
+);
+
+type CountsTuple = (u64, u64, u64, u64, u64, u64);
+type LimitsTuple = (u64, u64, u64, u64, u64, u64, u64, u64);
+
+/// The streaming resource-guard counter for one `.model` member: built from
+/// the totals the earlier members left `(triangle, vertex, elements,
+/// estimated_bytes, payload_bytes, geometry_attribute_bytes)` and the limits
+/// `(elements, vertices, triangles, estimated_bytes, attribute_bytes,
+/// payload_bytes, geometry_attribute_bytes, token_bound)`. `feed` takes the
+/// member's bytes in pieces; `finish` returns the new totals. Either raises
+/// `XmlCountsDecline` when the Python guard must decide the member, and
+/// `RuntimeError` on a panic (the dispatcher then disables the counter).
+#[pyclass(module = "print_handy.core._bounds_native")]
+struct XmlCounter {
+    inner: xml_counts::Counter,
+}
+
+fn counter_outcome<T>(outcome: std::thread::Result<Result<T, String>>) -> PyResult<T> {
+    match outcome {
+        Ok(result) => result.map_err(XmlCountsDecline::new_err),
+        Err(_) => Err(PyRuntimeError::new_err("native XML counter panicked")),
+    }
+}
+
+#[pymethods]
+impl XmlCounter {
+    #[new]
+    fn new(counts: CountsTuple, limits: LimitsTuple) -> Self {
+        let (triangle, vertex, elements, estimated_bytes, payload_bytes, geometry_attribute_bytes) = counts;
+        let counts = xml_counts::Counts { triangle, vertex, elements, estimated_bytes, payload_bytes, geometry_attribute_bytes };
+        let limits = xml_counts::Limits {
+            elements: limits.0,
+            vertices: limits.1,
+            triangles: limits.2,
+            estimated_bytes: limits.3,
+            attribute_bytes: limits.4,
+            payload_bytes: limits.5,
+            geometry_attribute_bytes: limits.6,
+            token_bytes: limits.7,
+        };
+        XmlCounter { inner: xml_counts::Counter::new(counts, limits) }
+    }
+
+    fn feed(&mut self, py: Python<'_>, data: &[u8]) -> PyResult<()> {
+        // Counting touches no Python object: release the GIL meanwhile.
+        let inner = &mut self.inner;
+        counter_outcome(py.detach(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| inner.feed(data)))))
+    }
+
+    fn finish(&mut self, py: Python<'_>) -> PyResult<CountsTuple> {
+        let inner = &mut self.inner;
+        let c = counter_outcome(py.detach(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| inner.finish()))))?;
+        Ok((c.triangle, c.vertex, c.elements, c.estimated_bytes, c.payload_bytes, c.geometry_attribute_bytes))
+    }
+}
+
 #[pymodule]
 fn _bounds_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("API_VERSION", API_VERSION)?;
     m.add("BED_SCAN_VERSION", bed_scan::BED_SCAN_VERSION)?;
     m.add("PAINT_CENSUS_VERSION", paint::PAINT_CENSUS_VERSION)?;
     m.add("MESH_KERNEL_VERSION", mesh::MESH_KERNEL_VERSION)?;
+    m.add("XML_COUNTS_VERSION", xml_counts::XML_COUNTS_VERSION)?;
     m.add_function(wrap_pyfunction!(parse_bounds, m)?)?;
     m.add_function(wrap_pyfunction!(first_off_bed, m)?)?;
     m.add_function(wrap_pyfunction!(paint_census, m)?)?;
@@ -753,6 +821,8 @@ fn _bounds_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(stl_parse, m)?)?;
     m.add("BoundsRefusal", m.py().get_type::<BoundsRefusal>())?;
     m.add("MeshDecline", m.py().get_type::<MeshDecline>())?;
+    m.add_class::<XmlCounter>()?;
+    m.add("XmlCountsDecline", m.py().get_type::<XmlCountsDecline>())?;
     Ok(())
 }
 
