@@ -1687,9 +1687,14 @@ def _start_spool_weights_prefetch(job, manifest, state):
         if not ids or not base:
             return None
         fetch = _spool_weights_batch_fetch(ids, base)
-        task = asyncio.get_running_loop().create_task(
-            _heavy(jobs_prompts.intake_spool_weights, state, ids, fetch))
-        return (tuple(ids), base, task)
+        read = {}
+
+        async def _read():
+            weights = await _heavy(jobs_prompts.intake_spool_weights, state, ids, fetch)
+            read['at'] = time.monotonic()
+            return weights
+        task = asyncio.get_running_loop().create_task(_read())
+        return (tuple(ids), base, task, read)
     except Exception as exc:
         logger.debug("spool weights prefetch skipped: %s", exc)
         return None
@@ -1718,9 +1723,15 @@ async def _spool_projection_text(job, manifest, state, copies, shortages=None, s
             fetch = _spool_weights_batch_fetch(ids, base)
         weights = None
         if prefetched_weights is not None:
-            pf_ids, pf_base, pf_task = prefetched_weights
-            if tuple(ids) == pf_ids and base == pf_base:
+            pf_ids, pf_base, pf_task, pf_read = prefetched_weights
+            if tuple(ids) == pf_ids and base == pf_base and not pf_task.cancelled():
                 weights = await pf_task
+                # The Ready question is composed again after a Scale or Reorient
+                # answer, however long the first one stood. Weights read longer
+                # ago than the read memo keeps a record are read again.
+                from . import spoolman_client
+                if time.monotonic() - pf_read.get('at', float('-inf')) > spoolman_client.READ_SCOPE_TTL:
+                    weights = None
             elif not pf_task.done():
                 pf_task.cancel()
         if weights is None:
