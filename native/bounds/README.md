@@ -155,6 +155,39 @@ CI job sets `PRINT_HANDY_COVERAGE_REQUIRE_NATIVE=1` for it. Setting
 1.28 million line G-code the native scan takes at most a tenth of the
 Python scan's time.
 
+The crate also carries the 3MF mesh member reader (`src/mesh_member.rs`,
+the `MeshMemberReader` class and `MESH_MEMBER_VERSION`, #2168). A painted
+triangle carries `paint_color`, which the plain byte reader in
+`print_handy/core/mesh_fast.py` did not take, so every vertex and triangle
+of a painted model cost one Expat callback into Python. The reader streams
+a `.model` member once and returns its bytes outside the meshes (each mesh
+body cut to `<mesh/>`), each mesh's coordinates and indices, and whether any
+vertex or triangle carries an attribute beyond its three. It reads one exact
+subset (bare `<mesh>`, self-closing `vertex` and `triangle` elements,
+unprefixed attributes with plain values, no entity, comment or other markup
+inside a mesh) and declines everything else; it never refuses a member by
+itself. The dispatcher is `print_handy/core/mesh_member_native.py`, under
+the same rules (version handshake, golden self-check, Python fallback, the
+same `PRINT_HANDY_BOUNDS_IMPL` setting; a decline takes the Python readers
+under every setting). `mesh_fast._parse_member` asks it first: a painted
+member is bound to its objects with the same structure rules as the Expat
+reader and returned as Expat returns it; for a member without paint the
+plain reader still makes its counting pass (it decides the member and
+records its layout) and takes the values in place of its fill pass. A
+stream is read by the reader only when it can rewind and the reader is
+available, so a host without the extension reads a member exactly as often
+as before. Without the extension the plain reader now also takes one
+`paint_color` after `v3` and returns what Expat returns for the member.
+`tests/pipeline/test_native_mesh_member.py` holds `_parse_member` with the
+reader to `_parse_member` under `PRINT_HANDY_BOUNDS_IMPL=python` (the same
+structure bytes and tables, or the same exception) on every 3MF fixture,
+the large painted gate model, hand-written members, each ceiling, every
+split and a seeded fuzz, and `tests/core/test_mesh_fast_painted_2168.py`
+holds the plain reader's painted form to Expat; the CI job sets
+`PRINT_HANDY_MESH_MEMBER_REQUIRE_NATIVE=1` for it. Setting
+`PRINT_HANDY_MESH_MEMBER_BENCH=1` as well runs the timing bar: the gate
+model's mesh member reads in at most a quarter of the Expat reader's time.
+
 Without the extension, `print_handy/core/mesh_numpy.py` does the same mesh
 work (topology, measures, welding, 3MF text) in whole-array numpy steps under
 the same exact contract, for meshes of `MIN_TRIANGLES` (2048) and up;
