@@ -2120,9 +2120,25 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
     # slot 2 sliced at the printer-wide 210 °C left by an earlier PLA spool, not 220 °C).
     from .printer_state import slice_temperatures, spoolman_url as _spoolman_url
     from . import spoolman_client as _spoolman
+    _base = _spoolman_url(state)
+    _prefetch_ids = []
+    if _base:
+        active_sid = (state.get('spool') or {}).get('spoolman_id')
+        if isinstance(active_sid, int) and not isinstance(active_sid, bool) and active_sid > 0:
+            _prefetch_ids.append(active_sid)
+        if mapping and slots:
+            for position in mapping.values():
+                rec = slots.get(str(position)) or slots.get(position) or {}
+                sid = rec.get('spoolman_id')
+                if isinstance(sid, int) and not isinstance(sid, bool) and sid > 0 and sid not in _prefetch_ids:
+                    _prefetch_ids.append(sid)
+        if len(_prefetch_ids) > 1:
+            _spoolman.get_spools(_prefetch_ids, base_url=_base)
 
     def _fetch_filament(spool_id):
-        record = _spoolman.get_spool(spool_id, base_url=_spoolman_url(state))
+        record = _spoolman.get_spool(spool_id, base_url=_base)
+        if record is None and _base and _spoolman.is_base_tripped(_base):
+            _spoolman.note_unavailable_once()
         return None if not record or record.get('archived') else record.get('filament')
     # Explicit adapters can target a different model from the process-wide
     # default. Carry the actual model through the shared temperature resolver.
