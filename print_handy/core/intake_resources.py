@@ -408,11 +408,68 @@ def _recorded_counts(path, model_members):
     return counts
 
 
-def _stream_counts(archive, models, *, path=None):
-    """Stream every model member's XML, refusing at the first limit crossed; returns the totals."""
-    counts = {'triangle': 0, 'vertex': 0, 'elements': 0, 'estimated_bytes': 0,
-              'payload_bytes': 0, 'geometry_attribute_bytes': 0}
+def _new_counts():
+    return {'triangle': 0, 'vertex': 0, 'elements': 0, 'estimated_bytes': 0,
+            'payload_bytes': 0, 'geometry_attribute_bytes': 0}
 
+
+# The native counter (#2154) declines any markup construct (a tag, comment,
+# processing instruction, CDATA section, reference or XML declaration) longer
+# than this bound, and the Python path then reads the member. The Python
+# token check below compares the bytes fed with Expat's CurrentByteIndex,
+# which on such input is the start of the one unfinished construct (text is
+# reported as it arrives): with every construct shorter than a quarter of
+# CHUNK, each CHUNK fed completes the construct it continues, so Expat never
+# defers a reparse (Expat 2.6+, which would leave the index stale or -1) and
+# the unfinished token stays shorter than the bound. A bound no larger than
+# MAX_XML_TOKEN_BYTES therefore means the native pass can never skip a
+# refusal of this check.
+_NATIVE_TOKEN_BOUND = 16 * 1024
+_U64_MAX = 2 ** 64 - 1
+
+
+def _native_limits():
+    """The limits in force as the native counter takes them, or None (Python decides)."""
+    limits = (MAX_XML_ELEMENTS, MAX_VERTICES, MAX_TRIANGLES, MAX_ESTIMATED_GEOMETRY_BYTES,
+              MAX_XML_ATTRIBUTE_BYTES, MAX_XML_PAYLOAD_BYTES, MAX_XML_GEOMETRY_ATTRIBUTE_BYTES,
+              min(_NATIVE_TOKEN_BOUND, MAX_XML_TOKEN_BYTES, CHUNK // 4))
+    if any(type(value) is not int or not 0 <= value <= _U64_MAX for value in limits):
+        return None
+    return limits
+
+
+def _stream_counts(archive, models, *, path=None):
+    """Stream every model member's XML, refusing at the first limit crossed; returns the totals.
+
+    Each member is counted by the native counter when it is available and
+    takes the member (#2154): it passes only with the exact totals the
+    Python handlers reach, and declines everything else (a refusal, a parse
+    error, input outside its exact subset). A declined member is read by
+    the Python Expat path from the totals the earlier members left, so the
+    refusal or ParseError is the one _stream_counts_python gives.
+    """
+    from . import xml_counts_native
+    counts = _new_counts()
+    for member in models:
+        limits = _native_limits()
+        native = None if limits is None else xml_counts_native.member_counts(archive, member, counts, limits)
+        if native is not None:
+            counts.update(native)
+        else:
+            _stream_member_python(archive, member, counts, path)
+    return counts
+
+
+def _stream_counts_python(archive, models, *, path=None):
+    """_stream_counts with the Python Expat path for every member: the oracle and fallback."""
+    counts = _new_counts()
+    for member in models:
+        _stream_member_python(archive, member, counts, path)
+    return counts
+
+
+def _stream_member_python(archive, member, counts, path):
+    """Stream one model member's XML with Expat, adding to ``counts``; refuses at the first limit crossed."""
     def add_payload(size):
         counts['payload_bytes'] += size
         if counts['payload_bytes'] > MAX_XML_PAYLOAD_BYTES:
@@ -474,20 +531,18 @@ def _stream_counts(archive, models, *, path=None):
     def doctype(*args):
         _refuse('XML document type declarations are not supported', path=path)
 
-    for member in models:
-        parser = xml.parsers.expat.ParserCreate(namespace_separator='}')
-        parser.StartElementHandler = start
-        parser.CharacterDataHandler = text
-        parser.StartDoctypeDeclHandler = doctype
-        with archive.open(member) as source:
-            fed = 0
-            while chunk := source.read(CHUNK):
-                fed += len(chunk)
-                _parse_chunk(parser, chunk, False)
-                # Expat reports the byte offset of an unfinished token. Stop
-                # feeding before a long name/attribute can grow without bound.
-                if fed - parser.CurrentByteIndex > MAX_XML_TOKEN_BYTES:
-                    _refuse(f'XML token exceeds {MAX_XML_TOKEN_BYTES // MIB} MiB limit',
-                            path=path)
-            _parse_chunk(parser, b'', True)
-    return counts
+    parser = xml.parsers.expat.ParserCreate(namespace_separator='}')
+    parser.StartElementHandler = start
+    parser.CharacterDataHandler = text
+    parser.StartDoctypeDeclHandler = doctype
+    with archive.open(member) as source:
+        fed = 0
+        while chunk := source.read(CHUNK):
+            fed += len(chunk)
+            _parse_chunk(parser, chunk, False)
+            # Expat reports the byte offset of an unfinished token. Stop
+            # feeding before a long name/attribute can grow without bound.
+            if fed - parser.CurrentByteIndex > MAX_XML_TOKEN_BYTES:
+                _refuse(f'XML token exceeds {MAX_XML_TOKEN_BYTES // MIB} MiB limit',
+                        path=path)
+        _parse_chunk(parser, b'', True)
