@@ -46,6 +46,30 @@ def test_a_run_with_no_variant_rows_has_only_the_first_slice():
     assert set(bench.slice_rows([r for r in _rows() if 'variant' not in r])) == {'first'}
 
 
+def test_a_merged_slice_reports_its_plan_geometry_guard_and_verify_steps():
+    """#2147: the merged multi-plate path's own stages become per-step seconds."""
+    rows = [
+        {'stage': 'slice_start', 't': 100.0}, {'stage': 'inventory_done', 't': 106.0},
+        {'stage': 'plan_done', 't': 110.0, 'mode': 'merge'}, {'stage': 'geometry_done', 't': 115.5},
+        {'stage': 'orca_begin', 't': 115.5},
+        {'stage': 'orca_finalize_done', 't': 300.0, 'slicer_s': 150.0, 'python_s': 34.5},
+        {'stage': 'python_overhead', 't': 300.0, 'python_s': 34.5,
+         'subphases_s': {'geometry_s': 20.0, 'printer_guard_s': 1.25}},
+        {'stage': 'verify_begin', 't': 301.25}, {'stage': 'verify_done', 't': 309.0},
+        {'stage': 'slice_done', 't': 310.0, 'path': 'multi_plate'},
+    ]
+    rec = bench.slice_rows(rows)['first']
+    assert (rec['plan_s'], rec['geometry_s'], rec['printer_guard_s'], rec['verify_s']) == (4.0, 5.5, 1.25, 7.75)
+    assert rec['wall_s'] == 210.0 and rec['slicer_s'] == 150.0 and rec['python_s'] == 34.5
+    assert not {'plan_done', 'geometry_done'} & set(rec)  # raw stamps are not report fields
+
+
+def test_a_slice_without_the_new_stages_keeps_its_old_report_fields():
+    rec = bench.slice_rows([r for r in _rows() if 'variant' not in r])['first']
+    assert not {'plan_s', 'geometry_s', 'printer_guard_s'} & set(rec)
+    assert set(rec) == {'slicer_s', 'python_s', 'python_subphases_s', 'prepare_s', 'wall_s', 'verify_s'}
+
+
 def test_normalized_digest_ignores_the_per_run_header_lines(tmp_path):
     a, b = tmp_path / 'a.gcode', tmp_path / 'b.gcode'
     body = 'G1 X1 Y1\n; enable_support = 1\nG1 X2\n'

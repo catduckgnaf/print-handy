@@ -113,8 +113,10 @@ CASES = [
     ('self_closing_mesh_before_real_mesh',
      model('<resources><object id="1"><mesh/></object><object id="2">' + MESH + '</object></resources>',
            build='<build><item objectid="2"/></build>'), False),
+    # An entity outside every mesh is decoded by the skeleton's own XML parse, so the fast path
+    # takes it since #2147 and must still match the reference (an entity in a mesh declines).
     ('gt_inside_attribute_before_id',
-     model('<resources><object name="a&gt;b" id="1">' + MESH + '</object></resources>'), False),
+     model('<resources><object name="a&gt;b" id="1">' + MESH + '</object></resources>'), True),
     ('object_without_id_attribute',
      model('<resources><object>' + MESH + '</object></resources>'), False),
     ('comment_between_every_tag',
