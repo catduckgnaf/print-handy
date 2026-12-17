@@ -102,7 +102,7 @@ def _setup_multifile_mocks(monkeypatch, tmp_path, *, parts, fetch_fn, check_fn=N
     folder = tmp_path / "job"
     folder.mkdir(parents=True, exist_ok=True)
     source = S(chat_id="1", thread_id=None, user_id="u1", platform=S(value="discord"))
-    job = {"slug": "widget", "title": "Widget"}
+    job = {"slug": "widget", "title": "Widget", "intake_id": "intake-2170"}
     parts_copy = list(parts)
     return folder, source, job, parts_copy, checked, copied, combined_calls
 
@@ -209,7 +209,7 @@ def test_fetch_parts_retries_after_site_login_without_redownloading_finished_fil
             count = attempts[name]
         if name == "b.stl" and count == 1:
             time.sleep(0.05)
-            raise jobs_sources.SiteLoginNeeded("site")
+            raise jobs_sources.SiteLoginNeeded("site", "missing", "site needs a saved login")
         dest = Path(dest)
         dest.mkdir(parents=True, exist_ok=True)
         out = dest / name
@@ -477,3 +477,56 @@ def test_slice_painted_plates_reuses_matching_painted_fit_and_recomputes_on_mism
     jobs_slice._slice_painted_plates(
         dict(job_match), job_path, src, manifest, decisions, {}, plates, st, None, tmp_path)
     assert len(fit_calls) == 4
+
+
+def test_painted_fit_record_keeps_the_configured_tower_none_and_reuses_it(tmp_path, monkeypatch):
+    """#2179 review: every printer that keeps its configured tower resolves the
+    painted tower width to None. Recording the fit must not coerce it with
+    float() (that crashed every painted oversize intake), and reuse must match
+    None only against None."""
+    src, _job_path, _job, _manifest, decisions, plates, st, fit_result = _painted_job_setup(
+        tmp_path, monkeypatch, plates_count=1, reused_scale=0.8)
+    monkeypatch.setattr(jobs_slice, "_painted_tower_mm", lambda state: None)
+    record = jobs_slice.painted_fit_record(src, decisions, st, fit_result, scale=0.8)
+    assert record is not None and record["tower_mm"] is None
+    record = json.loads(json.dumps(record))  # JOB.json round trip
+    src_sha = gcode_artifact.file_sha256(src)
+    dec_sha = jobs_slice.decisions_digest(decisions)
+    job = {"painted_fit": record}
+    assert jobs_slice._reusable_painted_fit(job, src_sha, dec_sha, 0.8, None, plates) == fit_result
+    assert jobs_slice._reusable_painted_fit(job, src_sha, dec_sha, 0.8, 0.0, plates) is None
+    towerless = {"painted_fit": {**record, "tower_mm": 0.0}}
+    assert jobs_slice._reusable_painted_fit(towerless, src_sha, dec_sha, 0.8, None, plates) is None
+    assert jobs_slice._reusable_painted_fit(towerless, src_sha, dec_sha, 0.8, 0.0, plates) == fit_result
+    no_tower_key = {"painted_fit": {k: v for k, v in record.items() if k != "tower_mm"}}
+    assert jobs_slice._reusable_painted_fit(no_tower_key, src_sha, dec_sha, 0.8, None, plates) is None
+
+
+def test_fetch_parts_progress_counts_finished_files_in_plain_words(tmp_path, monkeypatch):
+    parts = [{"name": "a.stl"}, {"name": "b.stl"}]
+    texts = []
+
+    def fetch(job, row, dest):
+        dest = Path(dest)
+        dest.mkdir(parents=True, exist_ok=True)
+        out = dest / row["name"]
+        out.write_bytes(b"stl")
+        return out
+
+    folder, source, job, _, _, _, _ = _setup_multifile_mocks(
+        monkeypatch, tmp_path, parts=parts, fetch_fn=fetch)
+    real_with_stop = prepared_intake._with_stop
+
+    async def recording_with_stop(adapter, source, key, metadata, text, work, **kw):
+        texts.append(text)
+        if kw.get("stage_text") is not None:
+            result = await real_with_stop(adapter, source, key, metadata, text, work, **kw)
+            texts.append(kw["stage_text"]())
+            return result
+        return await real_with_stop(adapter, source, key, metadata, text, work, **kw)
+
+    monkeypatch.setattr(prepared_intake, "_with_stop", recording_with_stop)
+    asyncio.run(prepared_intake._fetch_parts(
+        _FastAdapter(), source, "k", None, 60, job, parts, folder, fetch, {}))
+    assert texts[0] == "Downloading and checking 2 files."
+    assert texts[1] == "Downloading and checking 2 files (2 done)."

@@ -2807,8 +2807,10 @@ def test_parts_without_versions_offer_all_or_choose_files(env, monkeypatch, ask_
                                            [0, 1, 0, 3])
     assert adapter.questions[0]['choices'][:2] == ['Print all 3', 'Choose files']
     assert 'arm left, arm right and base' in adapter.questions[0]['question']
-    assert downloads == ['arm_left.stl', 'arm_right.stl', 'base.stl']
-    assert len(job['selected_sources']) == 3
+    # The files download in parallel (#2170), so the download calls may land
+    # in any order; the job keeps the files in the model's order.
+    assert sorted(downloads) == ['arm_left.stl', 'arm_right.stl', 'base.stl']
+    assert [r['name'] for r in job['selected_sources']] == ['arm_left.stl', 'arm_right.stl', 'base.stl']
 
 
 def _unit_questions(adapter):
@@ -2844,7 +2846,7 @@ def test_choose_files_takes_typed_numbers(env, monkeypatch):
     adapter, downloads, job = _parts_model(env, monkeypatch, UNO_FILES, [2, 1, 0, 3], typed='2 3')
     assert adapter.questions[1]['question'].startswith('Which files should I print?')
     assert '4. UNO - cap-nosign-1.stl' in adapter.questions[1]['question']
-    assert downloads == ['UNO - container-1.stl', 'UNO - uno-latch-1.stl']
+    assert sorted(downloads) == ['UNO - container-1.stl', 'UNO - uno-latch-1.stl']  # parallel (#2170)
     assert [r['name'] for r in job['selected_sources']] == ['UNO - container-1.stl', 'UNO - uno-latch-1.stl']
 
 

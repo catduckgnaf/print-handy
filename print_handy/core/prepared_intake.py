@@ -2345,17 +2345,24 @@ async def _fetch_parts(adapter, source, key, metadata, timeout, job, parts, fold
     from . import model_parts
     from .intake_resources import check_source
     results: list[Path | None] = [None] * len(parts)
+    # A file whose download finished is kept even when a sibling's failure
+    # (a site login, say) cancels its check: the retry checks it again but
+    # never downloads it twice.
+    downloaded: list[Path | None] = [None] * len(parts)
     states = ['queued'] * len(parts)
 
     def _progress_text():
+        # Plain words for the Discord prompt: the files download in parallel,
+        # so it counts the finished ones rather than naming one in flight.
         total = len(parts)
         if total == 1:
             if states[0] == 'checking':
                 return 'Checking file 1 of 1.'
             return 'Downloading file 1 of 1.'
         done = sum(1 for item in states if item == 'done')
-        summary = ', '.join(f'{i}:{item}' for i, item in enumerate(states, 1))
-        return f'Downloading and checking {done}/{total} files ({summary}).'
+        if done == 0:
+            return f'Downloading and checking {total} files.'
+        return f'Downloading and checking {total} files ({done} done).'
 
     async def _download_and_check_all():
         sem = asyncio.Semaphore(FETCH_PARTS_CONCURRENCY)
@@ -2365,9 +2372,16 @@ async def _fetch_parts(adapter, source, key, metadata, timeout, job, parts, fold
                 states[index] = 'done'
                 return
             dest = folder / 'source' / 'parts' / str(index + 1)
+
+            def _download():
+                downloaded[index] = Path(fetch(job, row, dest))
+                return downloaded[index]
+
             async with sem:
-                states[index] = 'downloading'
-                path = Path(await owned_worker.in_thread(fetch, job, row, dest))
+                path = downloaded[index]
+                if path is None:
+                    states[index] = 'downloading'
+                    path = await owned_worker.in_thread(_download)
                 states[index] = 'checking'
                 await owned_worker.in_thread(check_source, path)
                 await owned_worker.in_thread(intake_working_copy, path)
@@ -2382,10 +2396,12 @@ async def _fetch_parts(adapter, source, key, metadata, timeout, job, parts, fold
         try:
             while pending:
                 done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
-                for task in done:
-                    exc = task.exception()
-                    if exc is not None:
-                        raise exc
+                # Retrieve every finished task's error (so none is reported as
+                # unretrieved) and raise one of them.
+                errors = [task.exception() for task in done]
+                first = next((exc for exc in errors if exc is not None), None)
+                if first is not None:
+                    raise first
         except BaseException:
             for task in pending:
                 if not task.done():

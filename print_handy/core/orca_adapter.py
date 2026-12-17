@@ -1713,6 +1713,12 @@ def export_per_part_for_slice(source, folder, state, color_decisions, *, item_sh
 _orig_export_per_part_for_slice = export_per_part_for_slice
 
 
+# Both scopes wrap every slice, preexported or not: inventory, the export's
+# parse and per-part paint and the governing-rule scan share one decompression,
+# one block index and one inventory per slice (#1155, #2170). Scopes nest, so
+# a caller's outer scope (slice_job) still owns the caches.
+@painted_geometry.decode_scoped
+@source_colors.inventory_scope()
 def slice_model(source, folder, state, brim=None, first_layer=False, color_decisions=None, preserve_layout=False, filament_slot=None, item_shifts=None, fit_by_object=None, copies=None, scale=None, rotation=None, supports=None, object_ids=None, adapter=None, brim_policy=None, edits=None, towerless=False, printer_id=None, preexported=None):
     _slice_started = time.monotonic()
     _slicer_runs = []  # elapsed seconds of each slicer subprocess, for the provenance timing split (#952)

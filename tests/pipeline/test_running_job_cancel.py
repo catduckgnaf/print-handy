@@ -482,8 +482,7 @@ def test_owner_cancel_during_combine_ends_the_intake_cleanly(tmp_path, monkeypat
     stop_texts = [q["question"] for q in adapter.questions
                   if list(q.get("choices") or []) == ["Stop"]]
     assert "Reading the model page." not in stop_texts
-    assert "Downloading file 1 of 2." not in stop_texts
-    assert "Checking the downloaded files." not in stop_texts
+    assert not any(t.startswith("Downloading and checking 2 files") for t in stop_texts)
     assert "Putting the 2 files together as one project." in stop_texts
 
 
@@ -544,7 +543,7 @@ def test_owner_cancel_during_download_waits_for_the_download_thread(tmp_path, mo
         task = asyncio.create_task(prepared_intake.prepare_link(
             event, adapter, state(), receipts, timeout=30))
         for _ in range(600):
-            if any(q["question"].startswith("Downloading file 1 of 2.")
+            if any(q["question"].startswith("Downloading and checking 2 files")
                    for q in adapter.questions):
                 break
             await asyncio.sleep(0.05)

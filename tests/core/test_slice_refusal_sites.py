@@ -779,7 +779,7 @@ SITE_CASES = [
      "recipe", None, "saved job or printer settings changed", False, _setup_merged_recipe_changed, False),
     ("_slice_merged_multi_tool", "SliceFailure", "source, decisions or slice recipe changed during slicing; artifa",
      "recipe", None, "saved job or printer settings changed", False, _setup_merged_multi_tool_recipe_changed, False),
-    ("_slice_per_plate", "SliceRefusal", "derived plate physical IFS slot {} has no verified material",
+    ("_export_slot_plate", "SliceRefusal", "derived plate physical IFS slot {} has no verified material",
      None, None, "spool material for slot 2 is not set", False, _setup_per_plate_slot_unverified, True),
     ("_slice_per_plate", "SliceFailure", "source, decisions or slice recipe changed during slicing; artifa",
      "recipe", None, "saved job or printer settings changed", False, _setup_per_plate_recipe_changed, False),

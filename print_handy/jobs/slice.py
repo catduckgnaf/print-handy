@@ -1396,13 +1396,24 @@ def painted_fit_record(src, decisions, state, fit, *, scale=None, source_sha256=
     if not isinstance(fit, dict) or fit.get('scale') is None:
         return None
     resolved_scale = fit['scale'] if scale is None else scale
+    # _painted_tower_mm is None for every printer that keeps its configured
+    # tower (only a towerless Z-Mod resolves to 0.0); that None is recorded as
+    # is and must match at reuse, never coerced to a number.
+    tower_mm = _painted_tower_mm(state)
     return {
         'source_sha256': source_sha256 or file_sha256(src),
         'decisions_sha256': decisions_digest(decisions),
         'scale': round(float(resolved_scale), 6),
-        'tower_mm': round(float(_painted_tower_mm(state)), 4),
+        'tower_mm': None if tower_mm is None else round(float(tower_mm), 4),
         'result': copy.deepcopy(fit),
     }
+
+
+def _same_tower_mm(recorded, current):
+    """True when a recorded painted-fit tower width matches the current one (None = configured tower)."""
+    if recorded is None or current is None:
+        return recorded is None and current is None
+    return abs(float(recorded) - float(current)) <= 1e-4
 
 
 def _reusable_painted_fit(job, source_sha, decision_sha, requested_scale, tower_mm, plates):
@@ -1415,12 +1426,14 @@ def _reusable_painted_fit(job, source_sha, decision_sha, requested_scale, tower_
         return None
     if record.get('source_sha256') != source_sha or record.get('decisions_sha256') != decision_sha:
         return None
+    if 'tower_mm' not in record:
+        return None
     try:
         if abs(float(record.get('scale')) - float(requested_scale)) > 1e-6:
             return None
         if abs(float(result.get('scale')) - float(requested_scale)) > 1e-6:
             return None
-        if abs(float(record.get('tower_mm')) - float(tower_mm)) > 1e-4:
+        if not _same_tower_mm(record.get('tower_mm'), tower_mm):
             return None
     except (TypeError, ValueError):
         return None
@@ -1888,7 +1901,7 @@ def _slice_per_plate(job, job_path, src, manifest, decisions, view, plates, st, 
     items = sorted(groups.items())
     slicer_workers = preview_parallel.MAX_SLICER_RUNS if preview_parallel.enabled() else 1
 
-    def _export_plate(item):
+    def _export_slot_plate(item):
         (plate_id, slot), keys = item
         current_fit = fit
         if str(plate_id) in plate_scales:
@@ -1933,7 +1946,7 @@ def _slice_per_plate(job, job_path, src, manifest, decisions, view, plates, st, 
             print(f'REFUSED plate {plate_id} slot {slot}: {" ".join(str(exc).split())[:300]}')
             return ('refused', row)
 
-    outcomes = _run_plate_pipeline(items, _export_plate, _slice_plate, slicer_workers=slicer_workers)
+    outcomes = _run_plate_pipeline(items, _export_slot_plate, _slice_plate, slicer_workers=slicer_workers)
     artifacts = [payload for status, payload in outcomes if status == 'ok']
     refused = [payload for status, payload in outcomes if status == 'refused']
     if refused:
