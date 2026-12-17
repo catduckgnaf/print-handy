@@ -173,12 +173,31 @@ def file_sha256(path):
 
 @contextlib.contextmanager
 def source_snapshot(path):
-    """Copy one opened source file to a private path for stable processing."""
+    """Copy one opened source file to a private path for stable processing.
+
+    Yields None when no snapshot can be made (temporary storage full or not
+    writable): the caller then does its work on the source itself, as before
+    #2147, and records nothing. A snapshot problem never blocks intake.
+    """
     path = Path(path)
-    with tempfile.TemporaryDirectory(prefix='source-snapshot-') as directory:
-        snapshot = Path(directory) / path.name
-        with path.open('rb') as source, snapshot.open('wb') as target:
-            shutil.copyfileobj(source, target, CHUNK)
+    try:
+        directory = tempfile.TemporaryDirectory(prefix='source-snapshot-')
+    except OSError:
+        logger.warning('no snapshot of %s: temporary storage unavailable; checking the source itself', path.name,
+                       exc_info=True)
+        yield None
+        return
+    with directory as folder:
+        snapshot = Path(folder) / path.name
+        try:
+            with path.open('rb') as source, snapshot.open('wb') as target:
+                shutil.copyfileobj(source, target, CHUNK)
+        except OSError as exc:
+            # The source itself unreadable is the caller's error to report, from its own read.
+            if not path.is_file():
+                raise
+            logger.warning('no snapshot of %s (%s); checking the source itself', path.name, exc)
+            snapshot = None
         yield snapshot
 
 
@@ -305,6 +324,8 @@ def check_source(path):
     if path.suffix.lower() != '.3mf' or job_folder(path) is None:
         return _check_source(path)
     with source_snapshot(path) as snapshot:
+        if snapshot is None:
+            return _check_source(path)
         digest = file_sha256(snapshot)
         size = snapshot.stat().st_size
         name = f'{digest}.json'

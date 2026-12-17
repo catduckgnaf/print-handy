@@ -231,3 +231,35 @@ def test_code_fingerprint_includes_nested_core_sources(tmp_path):
     assert before == intake_resources.code_fingerprint(second)
     (second / "checks" / "rules.py").write_text("LIMIT = 2\\n")
     assert before != intake_resources.code_fingerprint(second)
+
+
+@pytest.mark.parametrize("where", ["tempdir", "copy"])
+def test_no_snapshot_falls_back_to_the_source_itself(job_source, checks, inventories, monkeypatch, where):
+    """Temporary storage full or unwritable must not block intake: the work runs on the source, as before."""
+    import tempfile
+
+    expected = source_colors._inventory(job_source)
+    inventories.clear()
+    if where == "tempdir":
+        def no_tempdir(*args, **kwargs):
+            raise OSError(28, "No space left on device")
+        monkeypatch.setattr(tempfile, "TemporaryDirectory", no_tempdir)
+    else:
+        real_copy = shutil.copyfileobj
+
+        def full_disk(source, target, *args):
+            if str(getattr(target, "name", "")).find("source-snapshot-") != -1:
+                raise OSError(28, "No space left on device")
+            return real_copy(source, target, *args)
+        monkeypatch.setattr(intake_resources.shutil, "copyfileobj", full_disk)
+    intake_resources.check_source(job_source)
+    assert source_colors.inventory(job_source) == expected
+    # As before #2147: inventory() runs its own guard, so without a snapshot the check runs twice.
+    assert checks == ["model.3mf"] * 2 and inventories == ["model.3mf"]
+    assert not _receipts(job_source).exists()  # nothing recorded without a snapshot
+
+
+def test_a_missing_source_still_raises(job_source):
+    job_source.unlink()
+    with pytest.raises(OSError):
+        intake_resources.check_source(job_source)

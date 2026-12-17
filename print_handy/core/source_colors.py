@@ -774,6 +774,8 @@ def _persisted_inventory(path, digest=None):
     if path.suffix.lower() != '.3mf' or intake_resources.job_folder(path) is None:
         return _inventory(path)
     with intake_resources.source_snapshot(path) as snapshot:
+        if snapshot is None:
+            return _inventory(path)
         return _persisted_inventory_snapshot(path, snapshot)
 
 
