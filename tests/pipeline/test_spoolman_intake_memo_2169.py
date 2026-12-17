@@ -338,7 +338,8 @@ def test_slice_job_uses_heavy_worker_scope_and_shares_with_parent(tmp_path, monk
     async def fake_run(argv, payload, **kwargs):
         req = json.loads(payload.decode("utf-8"))
         captured["spool_scope_file"] = req.get("spool_scope_file")
-        proc = subprocess.run(
+        proc = await asyncio.to_thread(
+            subprocess.run,
             [sys.executable, "-c",
              "import json, sys; from print_handy.core import spoolman_client; "
              "req = json.loads(sys.stdin.read()); "
