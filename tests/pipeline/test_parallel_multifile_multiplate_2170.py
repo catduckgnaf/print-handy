@@ -7,7 +7,6 @@ import time
 from pathlib import Path
 from types import SimpleNamespace as S
 
-import pytest
 
 from print_handy.core import (
     color_geometry,
@@ -46,6 +45,8 @@ class _StopAdapter:
         self.sent = []
         self.questions = []
         self.on_stop_posted = on_stop_posted
+        self.presses = []  # strong references: an unreferenced task can be garbage collected mid-sleep
+        self.pressed = []
 
     async def send(self, chat_id, content, reply_to=None, metadata=None):
         self.sent.append(content)
@@ -53,18 +54,20 @@ class _StopAdapter:
 
     async def send_clarify(self, **kw):
         self.questions.append(kw)
-        import tools.clarify_gateway as cm
+        # The one registry _with_stop waits on, not a test stand-in module.
+        from print_handy.core import prompts
 
         async def _press_stop():
             await asyncio.sleep(0.03)
-            cm.resolve_gateway_clarify(kw["clarify_id"], prepared_intake.STOP_LABEL)
+            self.pressed.append(prompts.gateway().resolve_gateway_clarify(
+                kw["clarify_id"], prepared_intake.STOP_LABEL))
             # Release the blocked downloads only after the press has landed:
             # releasing them first let the work finish before the Stop was
             # read, so the step returned instead of raising Stopped.
             if self.on_stop_posted is not None:
                 asyncio.get_running_loop().call_later(0.05, self.on_stop_posted)
 
-        asyncio.get_running_loop().create_task(_press_stop())
+        self.presses.append(asyncio.get_running_loop().create_task(_press_stop()))
         return S(success=True)
 
 
@@ -191,10 +194,15 @@ def test_fetch_parts_stop_cancels_all_concurrent_downloads(tmp_path, monkeypatch
     adapter = _StopAdapter(on_stop_posted=stop_flag.set)
 
     started = time.monotonic()
-    with pytest.raises(prepared_intake.Stopped):
+    stopped = None
+    try:
         asyncio.run(prepared_intake._fetch_parts(
             adapter, source, "stop-key", None, 60, job, parts, folder, blocked_fetch, {}))
+    except prepared_intake.Stopped as exc:
+        stopped = exc
     elapsed = time.monotonic() - started
+    assert stopped is not None, (
+        "Stop did not stop the batch", [q.get("question") for q in adapter.questions], adapter.pressed)
 
     assert elapsed < 1.0
     assert set(started_names) == {"a.stl", "b.stl", "c.stl"}
