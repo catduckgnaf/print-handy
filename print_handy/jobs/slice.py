@@ -6,7 +6,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from .. import printers
-from ..core import material_accept, printer_state, purge
+from ..core import material_accept, printer_state, purge, spoolman_client
 from ..core import slice_warnings as _slice_warnings
 from ..core.filament_warnings import FilamentWarningPending
 from ..gcode.artifact import file_sha256
@@ -2397,7 +2397,12 @@ def slice_job(job_path, brim_override=None, copies=None, scale=None, recipe_sha2
         _drop_reused_marker(job_path)
         from ..core import painted_geometry
         from ..core.source_colors import inventory_scope
-        with painted_geometry.decode_scope(), inventory_scope(), material_accept.accepting(_accepted_slice_abrasive(job_path)):
+        with (
+            painted_geometry.decode_scope(),
+            inventory_scope(),
+            spoolman_client.read_scope(),
+            material_accept.accepting(_accepted_slice_abrasive(job_path)),
+        ):
             return _slice_job(job_path, brim_override=brim_override, copies=copies, scale=scale,
                               recipe_sha256=recipe_sha256)
     finally:

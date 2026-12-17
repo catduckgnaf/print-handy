@@ -54,6 +54,16 @@ _confirm_clock = time.monotonic
 _confirm_sleep = time.sleep
 
 
+def _moonraker_lacks_spoolman(exc):
+    """Whether an active-spool read failed because Moonraker has no Spoolman component.
+
+    Moonraker serves ``/server/spoolman/spool_id`` only with the component
+    loaded; without it the route is a plain 404 (core.spoolman_link reads it
+    the same way). Any other failure is a real Moonraker failure.
+    """
+    return isinstance(exc, urllib.error.HTTPError) and exc.code == 404
+
+
 def _sync_active_spool(st, slot, printer_id=None):
     """Point Moonraker and the hardware record at the launching slot's spool.
 
@@ -74,15 +84,24 @@ def _sync_active_spool(st, slot, printer_id=None):
     warning (#1336): Spoolman is usage accounting, the slot record is what
     the operator loaded and the slice used, so the record is kept and the
     print goes ahead (#235).
+
+    A Moonraker without the Spoolman component (the Snapmaker U1's stock
+    Moonraker) answers the active-spool read with 404: there is no pointer
+    to move, which is not a Moonraker failure. The hardware record still
+    moves to the slot's spool and the result carries ``spool_id`` None, so
+    the launch records the spool to charge when the print ends (#1570).
     """
     configured = st.get('filament_slots', {}).get(str(slot), {})
     sid = configured.get('spoolman_id')
     if not isinstance(sid, int) or isinstance(sid, bool):
         raise RuntimeError(f'IFS slot {slot} has no mapped Spoolman spool; nothing uploaded or started')
+    unlinked = False
     try:
         current = _mr(st, '/server/spoolman/spool_id')['result'].get('spool_id')
     except Exception as exc:
-        raise RuntimeError(f'Moonraker active spool read failed: {exc}; nothing uploaded or started') from exc
+        if not _moonraker_lacks_spoolman(exc):
+            raise RuntimeError(f'Moonraker active spool read failed: {exc}; nothing uploaded or started') from exc
+        current, unlinked = None, True
     if current == sid and st.get('spool', {}).get('spoolman_id') == sid:
         return {'spool_id': sid, 'changed': False}
     spool = spoolman_client.get_spool(sid, base_url=printer_state.spoolman_url(st))
@@ -103,8 +122,11 @@ def _sync_active_spool(st, slot, printer_id=None):
                     "until Spoolman is corrected.", flush=True)
             filament = {}
     try:
-        _mr(st, '/server/spoolman/spool_id', data={'spool_id': sid})
-        back = _mr(st, '/server/spoolman/spool_id')['result'].get('spool_id')
+        if unlinked:
+            back = sid  # no pointer on this printer: nothing to write or read back
+        else:
+            _mr(st, '/server/spoolman/spool_id', data={'spool_id': sid})
+            back = _mr(st, '/server/spoolman/spool_id')['result'].get('spool_id')
     except Exception as exc:
         # The pointer write is Spoolman accounting routed through Moonraker;
         # its failure must not refuse the launch (#387). Usage may charge
@@ -130,6 +152,14 @@ def _sync_active_spool(st, slot, printer_id=None):
         fresh['temperature_resolution'] = {'source': 'spool changed by launch sync; resolved per slice'}
         printer_state.save(fresh, target_id)
     st['spool'] = dict(fresh['spool'])
+    if unlinked:
+        print(f'RECORDED SPOOL: #{sid} (slot {slot}); the printer\'s Moonraker has no Spoolman '
+              'component, so Print Handy charges this spool when the print ends', flush=True)
+        result = {'spool_id': None, 'recorded_spool_id': sid, 'previous': None, 'changed': True,
+                  'moonraker_unlinked': True}
+        if pending:
+            result['spoolman_pending'] = True
+        return result
     print(f'ACTIVE SPOOL SYNCED: #{current} -> #{sid} (slot {slot})', flush=True)
     result = {'spool_id': sid, 'previous': current, 'changed': True}
     if pending:
@@ -427,6 +457,9 @@ def _clear_active_spool(st):
     try:
         current = _mr(st, '/server/spoolman/spool_id')['result'].get('spool_id')
     except Exception as exc:
+        if _moonraker_lacks_spoolman(exc):
+            # No Spoolman component: Moonraker charges no spool, nothing to clear.
+            return {'spool_id': None, 'previous': None, 'changed': False, 'moonraker_unlinked': True}
         raise RuntimeError(f'Moonraker active spool read failed: {exc}; nothing uploaded or started') from exc
     if current is None:
         return {'spool_id': None, 'previous': None, 'changed': False}
