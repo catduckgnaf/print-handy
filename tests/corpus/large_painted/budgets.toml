@@ -14,58 +14,61 @@
 # (U1 only; #2149 adds it); choice_to_ready_s (copies_to_ready_s, or for a multi-color job that is never
 # asked for copies, the first "Slicing." prompt -> Ready question) and total (= link_to_ready_s).
 #
-# Where the numbers come from: the synthetic full-size model, elf_ready_bench in the develop image on
-# 8 CPUs, with the four #2147 fixes (#2148-#2151) applied. Measured ratios to slicer_s (8.5-8.7 s):
-#   U1    audit 2.25  inventory 1.36  python_s 3.09  printer_guard_s 0.41  choice 7.6  total 12.7
-#   AD5X  audit 2.00  inventory 1.18  python_s 2.54                         choice 6.5  total 10.7
-# Each ratio below is that value plus about 30%. On the code before #2147 the same runs measured
-# U1 inventory 2.5x, choice 12x, total 18x and an untimed guard of about 44 s on the real file (5x),
-# and AD5X inventory 2.2x, so each #2147 cause trips at least one budget here.
+# Where the numbers come from: four green runs of the CI job on hosted runners after the native kernels
+# for #2152 and #2154 landed (the gate builds and times the kernel the release image ships, #2155):
+# main e7d2014 (after #2158) and 184c2e4 (after #2159), and the last PR runs of #2158 and #2159.
+# Ratios to slicer_s (8.8-13.9 s), highest of the four runs:
+#   U1    audit 0.71  inventory 0.48  python_s 0.66  printer_guard_s 0.060  choice 3.39  total 5.30
+#   AD5X  audit 0.00  inventory 0.53  python_s 0.68                          choice 3.45  total 4.17
+# Each ratio below is that value plus about 30%, rounded up to a tenth. Each ceiling is about three
+# times the slowest value of the four runs (U1 total 70 s on the 13.9 s runner), so a slow Orca still
+# cannot hide a Python regression and a slow runner does not fail the gate on its own.
+# The #2147 target python_s <= 1.5 x slicer_s is met on both printers (#2152, #2154).
 #
-# Not yet met: the #2147 target python_s <= 1.5 x slicer_s. Most of the remaining python_s is the
-# multicolor geometry export (python_subphases_s.geometry_s, about 20 s on this model), tracked in #2152;
-# tighten python_s when that lands.
+# Before #2152 and #2154 (same model, ratios to slicer_s of 11.9-13.8 s on the PR #2153 run): U1 audit
+# 1.56, inventory 1.00, python_s 1.91, printer_guard_s 0.26, choice 5.1, total 8.3; AD5X inventory
+# 1.18, python_s 2.03, choice 5.5, total 6.6. Both printers breach several budgets here on that code.
 
 [u1.audit]
-ratio = 3.0
-ceiling_s = 60
+ratio = 1.0
+ceiling_s = 30
 
 [u1.inventory]
-ratio = 1.8
-ceiling_s = 45
-
-[u1.python_s]
-ratio = 4.0
-ceiling_s = 90
-
-[u1.printer_guard_s]
-ratio = 0.6
+ratio = 0.7
 ceiling_s = 20
 
+[u1.python_s]
+ratio = 0.9
+ceiling_s = 25
+
+[u1.printer_guard_s]
+ratio = 0.1
+ceiling_s = 3
+
 [u1.choice_to_ready_s]
-ratio = 10.0
-ceiling_s = 240
+ratio = 4.5
+ceiling_s = 130
 
 [u1.total]
-ratio = 16.0
-ceiling_s = 360
+ratio = 7.0
+ceiling_s = 210
 
 [ad5x.audit]
-ratio = 2.7
-ceiling_s = 60
+ratio = 0.1
+ceiling_s = 5
 
 [ad5x.inventory]
-ratio = 1.6
-ceiling_s = 45
+ratio = 0.7
+ceiling_s = 20
 
 [ad5x.python_s]
-ratio = 3.4
-ceiling_s = 90
+ratio = 0.9
+ceiling_s = 25
 
 [ad5x.choice_to_ready_s]
-ratio = 8.5
-ceiling_s = 180
+ratio = 4.5
+ceiling_s = 120
 
 [ad5x.total]
-ratio = 14.0
-ceiling_s = 300
+ratio = 5.5
+ceiling_s = 150

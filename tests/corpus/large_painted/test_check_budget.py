@@ -139,10 +139,12 @@ def test_the_committed_budgets_cover_both_printers():
     from pathlib import Path
     budgets = tomllib.loads((Path(check_budget.__file__).parent / 'budgets.toml').read_text())
     assert set(budgets) == {'u1', 'ad5x'}
-    # Loosening needs a linked issue (budgets.toml). These ceilings are the current recorded ones:
-    # python_s waits on #2152 to come down toward 1.5 x slicer_s; the U1 guard stays under 0.6 x.
-    assert budgets['u1']['python_s']['ratio'] <= 4.0 and budgets['ad5x']['python_s']['ratio'] <= 3.4
-    assert budgets['u1']['printer_guard_s']['ratio'] <= 0.6
+    # Loosening needs a linked issue (budgets.toml). These ceilings are the current recorded ones,
+    # set after #2152 and #2154: python_s holds the #2147 target of 1.5 x slicer_s on both printers.
+    assert all(budgets[label]['python_s']['ratio'] <= 1.5 for label in ('u1', 'ad5x'))
+    assert budgets['u1']['python_s']['ratio'] <= 0.9 and budgets['ad5x']['python_s']['ratio'] <= 0.9
+    assert budgets['u1']['printer_guard_s']['ratio'] <= 0.1
+    assert budgets['u1']['total']['ratio'] <= 7.0 and budgets['ad5x']['total']['ratio'] <= 5.5
     assert all({'audit', 'inventory', 'python_s', 'choice_to_ready_s', 'total'} <= set(stages)
                for stages in budgets.values())
     assert 'printer_guard_s' in budgets['u1']

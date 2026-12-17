@@ -85,8 +85,10 @@ against a budget. It is blocking.
   writing rows (any missing stage fails); a large painted model getting slower anywhere
   (`choice_to_ready_s`, `total`).
 - **Re-recording**: take both reports from the artifact of the first green run on main
-  (`large-painted-slice-budget`) and set each ceiling and ratio from them with about 30%
-  headroom. Never loosen a budget without a linked issue.
+  (`large-painted-slice-budget`) and set each ratio from them with about 30% headroom, and
+  each ceiling at about three times the slowest value seen, so a slow runner does not fail on
+  its own. Never loosen a budget without a linked issue. The budgets were last re-recorded
+  after the native kernels for #2152 and #2154; the comment in `budgets.toml` lists the runs.
 
 Run it locally in the image (no network, the image's own `/app` code and native kernel;
 mount a checkout for the gate scripts):
