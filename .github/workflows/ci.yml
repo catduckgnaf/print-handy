@@ -721,6 +721,7 @@ jobs:
     # main, and a budget is never loosened without a linked issue. The gate reads the per-stage slice rows #2149
     # adds (orca_finalize_done and python_overhead with printer_guard_s on the U1 merged route) and its budgets
     # were recorded with #2148-#2151 applied, so it lands after those four.
+    # Since #2154 it builds and times the native kernel too, as the release image ships it.
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -738,7 +739,7 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: pyproject.toml
-      - run: python -m pip install -c constraints.txt ".[test]"
+      - run: python -m pip install -c constraints.txt ".[test]" "maturin==1.16.0"
       - name: Install flatpak and xvfb
         run: |
           sudo apt-get update -q
@@ -752,6 +753,27 @@ jobs:
           key: orcaslicer-flatpak-v${{ env.ORCA_BUNDLE_VERSION }}-${{ env.ORCA_RUNTIME_COMMIT }}-${{ runner.os }}-x86_64
       - name: Install the pinned OrcaSlicer bundle and GNOME runtime
         run: sh scripts/install-orca-flatpak.sh
+      - name: Cache the pinned Rust toolchain and crates
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.rust-pinned
+          key: rust-1.99.1-hosted-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/bounds/Cargo.lock', 'scripts/ci_install_rust.sh') }}
+          restore-keys: rust-1.99.1-hosted-${{ runner.os }}-${{ runner.arch }}-
+      - name: Install the pinned Rust toolchain
+        run: sh scripts/ci_install_rust.sh
+      - name: Build the native kernel as the release image does
+        # The release image ships the native kernel (Dockerfile), so the gate times the path users get. Built
+        # and mirrored into the checkout as the native-bounds job does it; the import check fails the job when
+        # the extension is missing, so a broken build can never quietly time the Python fallback instead.
+        run: |
+          mkdir -p native/bounds/print_handy/core
+          cp print_handy/__init__.py native/bounds/print_handy/__init__.py
+          cp print_handy/core/__init__.py native/bounds/print_handy/core/__init__.py
+          (cd native/bounds && maturin build --release --locked)
+          python -m pip install native/bounds/target/wheels/*.whl
+          PURELIB="$(python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
+          cp "$PURELIB"/print_handy/core/_bounds_native*.so print_handy/core/
+          python -c "from print_handy.core import _bounds_native as m; print('native kernel API', m.API_VERSION)"
       - name: Generate the large painted model and the U1 and AD5X job records
         run: |
           mkdir -p large-painted
