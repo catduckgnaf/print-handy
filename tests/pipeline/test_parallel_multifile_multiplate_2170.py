@@ -183,6 +183,9 @@ def test_fetch_parts_stop_cancels_all_concurrent_downloads(tmp_path, monkeypatch
     folder, source, job, _, checked, copied, combined = _setup_multifile_mocks(
         monkeypatch, tmp_path, parts=parts, fetch_fn=blocked_fetch)
     monkeypatch.setattr(prepared_intake, "STEP_QUIET_S", 0.005)
+    # Another test (or the bot runtime import) can leave a plugin STOP_SENDER
+    # installed, which would post the Stop prompt past this fake adapter.
+    monkeypatch.setattr(prepared_intake, "STOP_SENDER", None)
     monkeypatch.setattr(prepared_intake, "STEP_PROGRESS_TICK_S", 5.0)
     monkeypatch.setattr(prepared_intake, "_tick_step_prompt", lambda *a, **kw: asyncio.sleep(5.0))
     adapter = _StopAdapter(on_stop_posted=stop_flag.set)
