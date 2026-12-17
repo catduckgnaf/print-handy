@@ -321,13 +321,19 @@ def _busy_label(status):
 
 async def _candidate_statuses(candidates, status_fn):
     """{roster id: status dict or None} for picker candidates, best effort."""
-    out = {}
-    for pid in candidates:
+    pids = list(candidates)
+    if not pids:
+        return {}
+
+    async def _one(pid):
         try:
-            out[pid] = await asyncio.to_thread(status_fn, **_pkw(_routed_form(pid)))
-        except Exception:
-            out[pid] = None
-    return out
+            return pid, await asyncio.to_thread(status_fn, **_pkw(_routed_form(pid)))
+        except Exception as exc:
+            logger.debug("candidate status read failed for %s: %s", pid, exc)
+            return pid, None
+
+    pairs = await asyncio.gather(*(_one(pid) for pid in pids))
+    return dict(pairs)
 
 
 async def _pick_by_status(source, gateway, adapter, metadata, candidates, status_fn, eligible, *,

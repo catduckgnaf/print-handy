@@ -693,7 +693,7 @@ def inventory_scope():
         _INVENTORY_SCOPE.reset(token)
 
 
-def inventory(path):
+def inventory(path, *, checked_sha256=None):
     """The color/part manifest of the source at path (see _inventory).
 
     Inside an inventory_scope the resource guard (check_source) runs once per
@@ -701,22 +701,31 @@ def inventory(path):
     on the 716k triangle elf source each pass streams about 1M XML elements
     (18 s). A changed or different file hashes differently and is checked
     again; a refusal is never cached, so every later call raises it again.
+    When ``checked_sha256`` matches the current file's SHA-256, ``check_source``
+    was already verified on these exact bytes in this intake (#2167).
     """
+    import hashlib
     from .intake_resources import check_source
     path = Path(path)
     cache = _INVENTORY_SCOPE.get()
     if cache is None:
+        if checked_sha256:
+            with path.open('rb') as source:
+                digest = hashlib.file_digest(source, 'sha256').hexdigest()
+            if digest == checked_sha256:
+                return _persisted_inventory(path, digest)
         check_source(path)
         return _persisted_inventory(path)
-    import hashlib
     suffix = path.suffix.lower()
-    if suffix == '.stl':
-        # The STL guard is cheap and bounded; keep it on every call.
-        check_source(path)
     with path.open('rb') as source:
         digest = hashlib.file_digest(source, 'sha256').hexdigest()
     key = (suffix, digest)
-    if suffix != '.stl' and ('checked',) + key not in cache:
+    if checked_sha256 and digest == checked_sha256:
+        cache[('checked',) + key] = True
+    elif suffix == '.stl':
+        # The STL guard is cheap and bounded; keep it on every call unless verified above.
+        check_source(path)
+    elif ('checked',) + key not in cache:
         check_source(path)
         cache[('checked',) + key] = True
     if key not in cache:
