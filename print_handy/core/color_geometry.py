@@ -10,11 +10,14 @@ from pathlib import Path
 import posixpath
 import xml.etree.ElementTree as ET
 import zipfile
+from operator import itemgetter
+
+import numpy as np
 
 from .. import settings
 from . import painted_geometry, source_colors
 from .source_colors import inventory
-from .orca_adapter import PROCESS_KEYS, _check_rotation, _rotate, digest, transform_mirrors
+from .orca_adapter import PROCESS_KEYS, _check_rotation, digest, transform_mirrors
 from .threemf_canonical import require_millimeter
 
 _LOG = logging.getLogger(__name__)
@@ -183,8 +186,106 @@ def _volume_leaves(manifest, key, mesh, points):
             for v in ('v1', 'v2', 'v3'):
                 node.set(v, str(renumber[int(tri.get(v))]))
             sub_triangles.append(node)
-        out.append((row['instance_key'], sub, [points[i] for i in used]))
+        if isinstance(points, np.ndarray):
+            sub_points = points[np.asarray(used, dtype=np.intp)].reshape((-1, 3))
+        else:
+            sub_points = [points[i] for i in used]
+        out.append((row['instance_key'], sub, sub_points))
     return out
+
+
+def _sum3(a, b, c):
+    """CPython's ``sum((a, b, c))`` of float columns, elementwise and bit for bit (#2152).
+
+    Since Python 3.12, sum() of floats is compensated: it starts from
+    ``0 + a``, adds the rest with Neumaier's correction and adds the
+    correction at the end when it is nonzero and finite. A plain
+    ``a + b + c`` rounds differently for about one triple in five, so the
+    vectorized transforms use this instead.
+    """
+    with np.errstate(all='ignore'):
+        total = 0.0 + a
+        correction = np.zeros_like(total)
+        for x in (b, c):
+            t = total + x
+            correction = correction + np.where(np.abs(total) >= np.abs(x), (total - t) + x, (x - t) + total)
+            total = t
+        return np.where((correction != 0) & np.isfinite(correction), total + correction, total)
+
+
+def _transform_points(points, m):
+    """A 3MF 12-value transform of float64 (N, 3) points, bit-identical to the scalar
+    ``tuple(sum(p[j] * m[j * 3 + i] for j in range(3)) + m[9 + i] for i in range(3))``."""
+    x, y, z = points[:, 0], points[:, 1], points[:, 2]
+    with np.errstate(all='ignore'):
+        return np.stack([_sum3(x * m[i], y * m[3 + i], z * m[6 + i]) + m[9 + i] for i in range(3)], axis=1)
+
+
+def _rotate_points(points, m):
+    """orca_adapter._rotate of float64 (N, 3) points, bit-identical to it."""
+    x, y, z = points[:, 0], points[:, 1], points[:, 2]
+    with np.errstate(all='ignore'):
+        return np.stack((m[0] * x + m[1] * y + m[2] * z,
+                         m[3] * x + m[4] * y + m[5] * z,
+                         m[6] * x + m[7] * y + m[8] * z), axis=1)
+
+
+def _leaf_points_scalar(vertices, chain):
+    """The per-vertex world points loop, kept for its exact refusals (first bad vertex first)."""
+    points = []
+    for vertex in vertices:
+        point = tuple(float(vertex.get(k)) for k in ('x', 'y', 'z'))
+        for matrix in chain:
+            point = tuple(sum(point[j] * matrix[j * 3 + i] for j in range(3)) + matrix[9 + i] for i in range(3))
+        if not all(math.isfinite(v) for v in point):
+            raise RuntimeError('nonfinite 3MF vertex')
+        points.append(point)
+    return np.asarray(points, dtype=np.float64).reshape((-1, 3))
+
+
+def _leaf_points(vertices, chain):
+    """float64 (N, 3) world points of a mesh's ``<vertex>`` elements through ``chain`` (#2152).
+
+    Every coordinate is parsed with float() exactly as before and every
+    transform is applied in numpy with the scalar loop's arithmetic, so the
+    values are bit-identical. A coordinate that does not parse or a
+    nonfinite result reruns the scalar loop, which raises for the same
+    vertex with the same error.
+    """
+    try:
+        flat = [float(v) for vertex in vertices for v in (vertex.get('x'), vertex.get('y'), vertex.get('z'))]
+    except (TypeError, ValueError):
+        return _leaf_points_scalar(vertices, chain)
+    points = np.asarray(flat, dtype=np.float64).reshape((-1, 3))
+    for matrix in chain:
+        points = _transform_points(points, matrix)
+    if not np.isfinite(points).all():
+        return _leaf_points_scalar(vertices, chain)
+    return points
+
+
+def _axis_extremes(arrays, axis):
+    """(min, max) of one coordinate over float64 (N, 3) arrays, as Python's min()/max()
+    over the same values in order would give (#2152).
+
+    numpy and Python agree on a finite nonzero extreme; for a zero extreme
+    (``-0.0`` and ``0.0`` compare equal and Python keeps the first) or a
+    nonfinite or empty column the Python builtins run over the values.
+    """
+    lows, highs = [], []
+    for points in arrays:
+        if not len(points):
+            break
+        column = points[:, axis]
+        low, high = float(column.min()), float(column.max())
+        if not (math.isfinite(low) and math.isfinite(high)) or low == 0.0 or high == 0.0:
+            break
+        lows.append(low)
+        highs.append(high)
+    else:
+        return min(lows), max(highs)
+    values = [value for points in arrays for value in points[:, axis].tolist()]
+    return min(values), max(values)
 
 
 def _write_part_settings(pc, settings, features=()):
@@ -535,15 +636,9 @@ def export_color_geometry(source, target, decisions, item_shifts=None, object_id
                 mesh = next((n for n in obj if n.tag.split('}')[-1] == 'mesh'), None)
                 if mesh is not None:
                     vertices = next(n for n in mesh if n.tag.split('}')[-1] == 'vertices')
-                    points = []
-                    for vertex in vertices:
-                        point = tuple(float(vertex.get(k)) for k in ('x', 'y', 'z'))
-                        for matrix in chain:
-                            point = tuple(sum(point[j] * matrix[j * 3 + i] for j in range(3)) + matrix[9 + i] for i in range(3))
-                        if not all(math.isfinite(v) for v in point):
-                            raise RuntimeError('nonfinite 3MF vertex')
-                        points.append(point)
-                    if not points:
+                    # float64 (N, 3), bit-identical to the scalar loop (#2152).
+                    points = _leaf_points(vertices, chain)
+                    if not len(points):
                         raise RuntimeError('empty part geometry')
                     # Paint subdivision trees depend on triangle vertex order.
                     # Refuse rather than emit an inside-out solid or guess a
@@ -572,17 +667,21 @@ def export_color_geometry(source, target, decisions, item_shifts=None, object_id
                 path = next((v for k, v in item.attrib.items() if k.split('}')[-1] == 'path'), None)
                 path = path.lstrip('/') if path and path.startswith('/') else posixpath.normpath(posixpath.join('3D', path)) if path else '3D/3dmodel.model'
                 visit(path, item.get('objectid'), [transform(item)], f'build:{i}')
+        for _key, _mesh, points in leaves:
+            # Shared within a decode scope: read-only, every later step makes a new array.
+            points.flags.writeable = False
         return tuple(leaves)
 
     # One parse per decode scope (#1246): a painted fit measures several
     # scales of one plate, and the parsed leaves do not depend on the scale.
-    # The meshes are never changed in place (every writer deep-copies), so
-    # sharing them is safe.
+    # The meshes and point arrays are never changed in place (the writers
+    # read them or deep-copy them, and each placement step below makes new
+    # arrays), so sharing them is safe.
     leaves = list(painted_geometry.scoped(
         ('geometry_leaves', frozenset(object_ids) if object_ids is not None else None, painted),
         read_leaves, source=source))
     if scale != 1.0:
-        leaves[:] = [(k, m, [tuple(c * scale for c in pt) for pt in pts]) for k, m, pts in leaves]
+        leaves[:] = [(k, m, pts * scale) for k, m, pts in leaves]
     if rotation is not None:
         if item_shifts is not None or fit_by_object is not None:
             raise RuntimeError('a whole-assembly rotation cannot be combined with per-object placement')
@@ -593,7 +692,7 @@ def export_color_geometry(source, target, decisions, item_shifts=None, object_id
         if assembly_turn is not None:
             # One matrix for every leaf (cutters included): the assembly
             # turns as one rigid body, and the bed centering below places it.
-            leaves[:] = [(k, m, [_rotate(pt, assembly_turn) for pt in pts]) for k, m, pts in leaves]
+            leaves[:] = [(k, m, _rotate_points(pts, assembly_turn)) for k, m, pts in leaves]
     rotations = {}
     if fit_by_object is not None:
         if item_shifts is None:
@@ -625,7 +724,7 @@ def export_color_geometry(source, target, decisions, item_shifts=None, object_id
         object_of_leaf = {p['instance_key']: str(p['object_id']) for p in manifest['parts']}
         object_of_leaf.update({c['instance_key']: str(c['object_id'])
                                for c in manifest.get('cutters', [])})
-        leaves[:] = [(key, mesh, [_rotate(point, rotations[object_of_leaf[key]]) for point in points]
+        leaves[:] = [(key, mesh, _rotate_points(points, rotations[object_of_leaf[key]])
                       if object_of_leaf.get(key) in rotations else points)
                      for key, mesh, points in leaves]
     # Negative/modifier volumes ride along inside their own object, never as a
@@ -636,7 +735,7 @@ def export_color_geometry(source, target, decisions, item_shifts=None, object_id
     leaves[:] = [leaf for leaf in leaves if leaf[0] not in cutter_rows]
     if len(leaves) != len(manifest['parts']):
         raise RuntimeError('geometry and selection inventory disagree')
-    bounds = [(min(p[a] for _, _, ps in leaves for p in ps), max(p[a] for _, _, ps in leaves for p in ps)) for a in range(3)]
+    bounds = [_axis_extremes([ps for _, _, ps in leaves], a) for a in range(3)]
     from .printer_geometry import bed_xy
     if printer_geometry is None:
         bed, tower_bed, exclusions = (220.0, 220.0), None, ()
@@ -689,8 +788,11 @@ def export_color_geometry(source, target, decisions, item_shifts=None, object_id
         # shifts can move touching items apart or together.
         leaf_move = ([float(v) for v in item_shifts[str(part_by_key[key]['object_id'])]]
                      if item_shifts is not None else delta)
-        leaf_boxes.setdefault(item_of(key), []).append(
-            [(min(p[a] for p in points) + leaf_move[a], max(p[a] for p in points) + leaf_move[a]) for a in (0, 1)])
+        footprint = []
+        for a in (0, 1):
+            low, high = _axis_extremes([points], a)
+            footprint.append((low + leaf_move[a], high + leaf_move[a]))
+        leaf_boxes.setdefault(item_of(key), []).append(footprint)
     # Orca's conflict checker uses extrusion paths, so touching or near-touching
     # footprints (within one perimeter-ish gap) also count as overlapping.
     touch = lambda a, b: all(a[i][0] < b[i][1] + 1 and b[i][0] < a[i][1] + 1 for i in (0, 1))
@@ -729,6 +831,27 @@ def export_color_geometry(source, target, decisions, item_shifts=None, object_id
             shared = {'name': lead.get('object_name') or lead['name'], 'parts': [], 'cutters': [], 'root': root}
             for item in items:
                 group_of[item] = shared
+    remapped = {}
+
+    def remap(code):
+        """painted_geometry.remap_code through this export's table, once per distinct code (#2152)."""
+        value = remapped.get(code)
+        if value is None:
+            value = remapped[code] = painted_geometry.remap_code(code, paint_table)
+        return value
+
+    # Mesh text written directly (#2152), keyed by placeholder index: each
+    # placeholder <mesh> holds its token until _splice_mesh_text puts the
+    # text in its place in the serialized model.
+    mesh_text = {}
+
+    def place_mesh_text(obj, mesh, text):
+        token = f'\x00MESH{len(mesh_text)}\x00'
+        placeholder = ET.SubElement(obj, tag('mesh'))
+        placeholder.text = token
+        placeholder.tail = mesh.tail
+        mesh_text[len(mesh_text)] = text
+
     for i, ((key, mesh, points), part) in enumerate(zip(leaves, manifest['parts']), 1):
         # inventory metadata may reorder parts: match resolved build instance.
         part = next(p for p in manifest['parts'] if p['instance_key'] == key)
@@ -756,41 +879,51 @@ def export_color_geometry(source, target, decisions, item_shifts=None, object_id
                      tuple(sorted(paint_table.items()))),
                     lambda: _check_paint_remap(mesh, paint_table), source=source)
             move = [float(v) for v in item_shifts[str(part['object_id'])]] if item_shifts is not None else delta
-            placed = [tuple(point[a] + move[a] for a in range(3)) for point in points]
+            placed = points + np.asarray(move, dtype=np.float64)
         else:
-            new_mesh = copy.deepcopy(mesh)
-            for node in new_mesh.iter():
-                node.tag = tag(node.tag.split('}')[-1])
-            for tri in new_mesh.find(tag('triangles')):
-                # Core per-triangle material properties name resources this rebuilt
-                # package does not carry; leaving them would emit a dangling
-                # reference. The face colors themselves stay disclosed through the
-                # inventory's face_colors_ignored note (Phase C, #1110 C10).
-                for attr in ('pid', 'p1', 'p2', 'p3'):
-                    tri.attrib.pop(attr, None)
-                mmu_key = next((k for k in tri.attrib if k.split('}')[-1] == 'mmu_segmentation'), None)
-                if painted:
-                    code = tri.get('paint_color')
-                    if code:
-                        tri.set('paint_color', painted_geometry.remap_code(code, paint_table))
-                    elif mmu_key is not None:
-                        # PrusaSlicer paint, translated to the paint_color form the
-                        # Orca destination reads, remapped through the same table
-                        # (registry rule mmu-segmentation-paint-translation).
-                        tri.set('paint_color', painted_geometry.remap_code(tri.get(mmu_key), paint_table))
-                else:
-                    tri.attrib.pop('paint_color', None)
-                if mmu_key is not None:
-                    del tri.attrib[mmu_key]
-            placed = []
             move = [float(v) for v in item_shifts[str(part['object_id'])]] if item_shifts is not None else delta
-            for vertex, point in zip(new_mesh.find(tag('vertices')), points):
-                xyz = tuple(point[a] + move[a] for a in range(3))
-                placed.append(xyz)
-                for a, axis in enumerate(('x', 'y', 'z')):
-                    vertex.set(axis, repr(xyz[a]))
-            obj.append(new_mesh)
-            triangle_count = len(new_mesh.find(tag('triangles')))
+            placed = points + np.asarray(move, dtype=np.float64)
+            # Core per-triangle material properties name resources this rebuilt
+            # package does not carry; leaving them would emit a dangling
+            # reference. The face colors themselves stay disclosed through the
+            # inventory's face_colors_ignored note (Phase C, #1110 C10).
+            # PrusaSlicer paint is translated to the paint_color form the Orca
+            # destination reads, remapped through the same table (registry rule
+            # mmu-segmentation-paint-translation).
+            direct = _color_mesh_xml(mesh, placed, 'painted' if painted else 'plain', remap)
+            if direct is not None:
+                # #2152: the mesh text is written straight from the parsed
+                # element (no deep copy, no ElementTree serialization of
+                # its vertices and triangles), byte for byte what the
+                # rewrite below produces.
+                text, triangle_count = direct
+                place_mesh_text(obj, mesh, text)
+            else:
+                new_mesh = copy.deepcopy(mesh)
+                for node in new_mesh.iter():
+                    node.tag = tag(node.tag.split('}')[-1])
+                for tri in new_mesh.find(tag('triangles')):
+                    for attr in _TRIANGLE_MATERIAL_ATTRS:
+                        tri.attrib.pop(attr, None)
+                    mmu_key = next((k for k in tri.attrib if k.split('}')[-1] == 'mmu_segmentation'), None)
+                    if painted:
+                        code = tri.get('paint_color')
+                        if code:
+                            tri.set('paint_color', remap(code))
+                        elif mmu_key is not None:
+                            tri.set('paint_color', remap(tri.get(mmu_key)))
+                    else:
+                        tri.attrib.pop('paint_color', None)
+                    if mmu_key is not None:
+                        del tri.attrib[mmu_key]
+                count = 0
+                for vertex, xyz in zip(new_mesh.find(tag('vertices')), placed.tolist()):
+                    count += 1
+                    for a, axis in enumerate(('x', 'y', 'z')):
+                        vertex.set(axis, repr(xyz[a]))
+                placed = placed[:count]
+                obj.append(new_mesh)
+                triangle_count = len(new_mesh.find(tag('triangles')))
         if group is not None:
             # Volumes of one source object stay one Orca object (assembly of
             # parts); separate objects would overlap and fail as G-code conflicts.
@@ -807,7 +940,7 @@ def export_color_geometry(source, target, decisions, item_shifts=None, object_id
             ET.SubElement(instance, 'metadata', key='object_id', value=mesh_id)
             ET.SubElement(instance, 'metadata', key='instance_id', value='0')
             ET.SubElement(build, tag('item'), objectid=mesh_id, printable='1')
-        box = [(min(p[a] for p in placed), max(p[a] for p in placed)) for a in range(3)]
+        box = [_axis_extremes([placed], a) for a in range(3)]
         if printer_geometry is not None:
             # Check the exact transformed vertices, not source or assembly bounds.
             # This also applies to towerless jobs and pre-planned item shifts.
@@ -815,7 +948,7 @@ def export_color_geometry(source, target, decisions, item_shifts=None, object_id
             max_z = float(dims[2]) if isinstance(dims, (list, tuple)) and len(dims) > 2 else None
             if max_z is not None and (not math.isfinite(max_z) or max_z <= 0):
                 raise RuntimeError('target printer height is invalid')
-            if (any(not math.isfinite(v) for point in placed for v in point)
+            if (not np.isfinite(placed).all()
                     or any(box[a][0] < -1e-6 or box[a][1] > bed[a] + 1e-6 for a in (0, 1))
                     or box[2][0] < -1e-3
                     or (max_z is not None and box[2][1] > max_z + 1e-6)):
@@ -823,7 +956,8 @@ def export_color_geometry(source, target, decisions, item_shifts=None, object_id
             if exclusions:
                 from .orca_adapter import _hull
                 from .printer_geometry import check_exclusions_for_hulls
-                check_exclusions_for_hulls({part['key']: _hull([(p[0], p[1]) for p in placed])}, exclusions)
+                check_exclusions_for_hulls({part['key']: _hull([tuple(p) for p in placed[:, :2].tolist()])},
+                                           exclusions)
         part_bounds.append(box)
         records.append({'part_key': part['key'], 'build_key': key, 'tool': tool, 'slot': slot,
                         'vertices': len(points), 'triangles': triangle_count,
@@ -837,21 +971,23 @@ def export_color_geometry(source, target, decisions, item_shifts=None, object_id
         cut_id = str(next_id)
         next_id += 1
         obj = ET.SubElement(resources, tag('object'), id=cut_id, type='model', name=row['name'])
-        if measure:
-            placed = [tuple(point[a] + move[a] for a in range(3)) for point in points]
-        else:
+        placed = points + np.asarray(move, dtype=np.float64)
+        direct = None if measure else _color_mesh_xml(mesh, placed, 'cutter')
+        if direct is not None:
+            place_mesh_text(obj, mesh, direct[0])
+        elif not measure:
             new_mesh = copy.deepcopy(mesh)
             for node in new_mesh.iter():
                 node.tag = tag(node.tag.split('}')[-1])
                 node.attrib.pop('paint_color', None)
-            placed = []
-            for vertex, point in zip(new_mesh.find(tag('vertices')), points):
-                xyz = tuple(point[a] + move[a] for a in range(3))
-                placed.append(xyz)
+            count = 0
+            for vertex, xyz in zip(new_mesh.find(tag('vertices')), placed.tolist()):
+                count += 1
                 for a, axis in enumerate(('x', 'y', 'z')):
                     vertex.set(axis, repr(xyz[a]))
+            placed = placed[:count]
             for tri in new_mesh.find(tag('triangles')):
-                for attr in ('pid', 'p1', 'p2', 'p3'):
+                for attr in _TRIANGLE_MATERIAL_ATTRS:
                     tri.attrib.pop(attr, None)
                 for key in [k for k in tri.attrib if k.split('}')[-1] == 'mmu_segmentation']:
                     del tri.attrib[key]
@@ -877,7 +1013,7 @@ def export_color_geometry(source, target, decisions, item_shifts=None, object_id
         # the merged-placement proof compared part-only landed bounds
         # against all-volume authored bounds and refused sound exports
         # whose cutter reaches past the body (P2-85).
-        box = [(min(p[a] for p in placed), max(p[a] for p in placed)) for a in range(3)]
+        box = [_axis_extremes([placed], a) for a in range(3)]
         oid = str(row['object_id'])
         prev = cutter_bounds.get(oid)
         cutter_bounds[oid] = box if prev is None else [
@@ -988,7 +1124,8 @@ def export_color_geometry(source, target, decisions, item_shifts=None, object_id
                          'prime_tower_candidates_mm': [list(t) for t in towers]}
     payload = {'[Content_Types].xml': '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>',
                '_rels/.rels': '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>',
-               '3D/3dmodel.model': ET.tostring(model, encoding='utf-8', xml_declaration=True),
+               '3D/3dmodel.model': _splice_mesh_text(ET.tostring(model, encoding='utf-8', xml_declaration=True),
+                                                     mesh_text),
                'Metadata/model_settings.config': ET.tostring(config, encoding='utf-8', xml_declaration=True)}
     if layer_payload is not None:
         payload[_layer_gcode_module.MEMBER] = layer_payload
@@ -1332,6 +1469,11 @@ _UNSAFE_ATTR = re.compile('[&<>"\r\n\t]')
 _DROPPED_TRIANGLE_ATTRS = frozenset(('paint_color', 'pid', 'p1', 'p2', 'p3'))
 
 
+def _plain_text(text):
+    """Indentation only: ElementTree writes whitespace text as is (cdata escapes just & < >)."""
+    return text is None or not text.strip()
+
+
 class _TableMesh:
     """Shared MeshTable leaf proxy for direct 3MF volume-plate writing (#1779)."""
 
@@ -1372,29 +1514,25 @@ def _plain_mesh_xml(mesh, pts, delta):
     def local(node):
         return node.tag.split('}')[-1]
 
-    def plain(text):
-        # Indentation only. ElementTree writes whitespace text as is (cdata escapes just & < >).
-        return text is None or not text.strip()
-
     kids = list(mesh)
     if mesh.attrib or len(kids) != 2 or [local(k) for k in kids] != ['vertices', 'triangles']:
         return None
     verts, tris = kids
     if verts.attrib or tris.attrib or not len(verts) or not len(tris) or len(verts) != len(pts):
         return None
-    if not all(plain(t) for t in (mesh.text, verts.text, verts.tail, tris.text, tris.tail)):
+    if not all(_plain_text(t) for t in (mesh.text, verts.text, verts.tail, tris.text, tris.tail)):
         return None
     d0, d1, d2 = delta
     vertex_parts = []
     for vertex, pt in zip(verts, pts):
-        if len(vertex) or vertex.text or list(vertex.attrib) != ['x', 'y', 'z'] or not plain(vertex.tail):
+        if len(vertex) or vertex.text or list(vertex.attrib) != ['x', 'y', 'z'] or not _plain_text(vertex.tail):
             return None
         tail = vertex.tail or ''
         vertex_parts.append(f'<vertex x="{pt[0] + d0!r}" y="{pt[1] + d1!r}" z="{pt[2] + d2!r}" />{tail}')
     triangle_parts = []
     faces = []
     for tri in tris:
-        if len(tri) or tri.text or not plain(tri.tail):
+        if len(tri) or tri.text or not _plain_text(tri.tail):
             return None
         try:
             faces.append((int(tri.attrib['v1']), int(tri.attrib['v2']), int(tri.attrib['v3'])))
@@ -1411,6 +1549,142 @@ def _plain_mesh_xml(mesh, pts, delta):
     text = (f'{mesh.text or ""}<vertices>{verts.text or ""}{"".join(vertex_parts)}</vertices>{verts.tail or ""}'
             f'<triangles>{tris.text or ""}{"".join(triangle_parts)}</triangles>{tris.tail or ""}')
     return text, faces
+
+
+_TRIANGLE_MATERIAL_ATTRS = ('pid', 'p1', 'p2', 'p3')
+_PAINT_IN_PLACE, _PAINT_TRANSLATED = 1, 2
+
+
+def _color_triangle_plan(keys, mode):
+    """How export_color_geometry's ElementTree rewrite treats a triangle with these
+    attribute names, in this order, as ``(format, getter, paint kind, paint arg)``;
+    None when the direct writer does not reproduce it (#2152).
+
+    The rewrite drops the core material ids (``pid``, ``p1``-``p3``) and the
+    first ``mmu_segmentation`` (any namespace). A painted export remaps
+    ``paint_color`` in place, or translates the PrusaSlicer code into a new
+    ``paint_color`` written last; an unpainted one drops ``paint_color``. A
+    cutter drops ``paint_color`` and every ``mmu_segmentation``. A kept
+    namespaced attribute, or a triangle carrying both paint spellings (the
+    rewrite then depends on the value), takes the ElementTree path.
+    """
+    mmu = [key for key in keys if key.split('}')[-1] == 'mmu_segmentation']
+    drop = set(_TRIANGLE_MATERIAL_ATTRS)
+    kind, arg = None, None
+    if mode == 'cutter':
+        drop.update(mmu)
+        drop.add('paint_color')
+    else:
+        if mmu:
+            drop.add(mmu[0])
+        if mode == 'plain':
+            drop.add('paint_color')
+        elif 'paint_color' in keys:
+            if mmu:
+                return None
+            kind = _PAINT_IN_PLACE
+        elif mmu:
+            kind, arg = _PAINT_TRANSLATED, mmu[0]
+    kept = [key for key in keys if key not in drop]
+    if len(kept) < 2 or any('{' in key or '}' in key for key in kept):
+        return None
+    if kind == _PAINT_IN_PLACE:
+        arg = kept.index('paint_color')
+    names = kept + (['paint_color'] if kind == _PAINT_TRANSLATED else [])
+    fmt = '<triangle' + ''.join(f' {name}="{{}}"' for name in names) + ' />{}'
+    return fmt, itemgetter(*kept), kind, arg
+
+
+def _color_mesh_xml(mesh, placed, mode, remap=None):
+    """The text ElementTree writes between ``<mesh>`` and ``</mesh>`` for
+    export_color_geometry's rewrite of one leaf, as ``(text, triangle count)``,
+    or None (#2152).
+
+    The rewrite deep-copied the mesh, retagged it to the core namespace,
+    edited each triangle's attributes (``_color_triangle_plan``; ``mode`` is
+    'painted', 'plain' or 'cutter', ``remap`` the painted export's
+    ``paint_color`` remap) and set each vertex to ``repr`` of its ``placed``
+    row, then serialized it through ElementTree. This writes the same bytes
+    from the parsed element without copying it, the way ``_plain_mesh_xml``
+    does for the volume plate (#1940): ``<vertices>`` and ``<triangles>`` only,
+    bare ``x y z`` vertices, triangle attributes in the rewrite's order.
+    Anything else (extra children or attributes, text or values that need
+    escaping, an empty body) returns None and the caller keeps the
+    ElementTree path.
+    """
+    def local(tag):
+        return tag.split('}')[-1]
+
+    kids = list(mesh)
+    if mesh.attrib or len(kids) != 2 or [local(k.tag) for k in kids] != ['vertices', 'triangles']:
+        return None
+    verts, tris = kids
+    if verts.attrib or tris.attrib or not len(verts) or not len(tris) or len(verts) != len(placed):
+        return None
+    if not all(_plain_text(t) for t in (mesh.text, verts.text, verts.tail, tris.text, tris.tail)):
+        return None
+    if any(local(t) != 'vertex' for t in {v.tag for v in verts}) or \
+            any(local(t) != 'triangle' for t in {t.tag for t in tris}):
+        return None
+    vertex_tails = []
+    for vertex in verts:
+        if len(vertex) or vertex.text or tuple(vertex.attrib) != ('x', 'y', 'z'):
+            return None
+        vertex_tails.append(vertex.tail or '')
+    if not all(_plain_text(t) for t in set(vertex_tails)):
+        return None
+    vertex_body = ''.join([f'<vertex x="{x!r}" y="{y!r}" z="{z!r}" />{tail}'
+                           for (x, y, z), tail in zip(placed.tolist(), vertex_tails)])
+    plans = {}
+    written = []
+    triangle_tails = set()
+    triangle_parts = []
+    for tri in tris:
+        if len(tri) or tri.text:
+            return None
+        attrib = tri.attrib
+        keys = tuple(attrib)
+        plan = plans.get(keys)
+        if plan is None:
+            plan = plans[keys] = _color_triangle_plan(keys, mode) or False
+        if plan is False:
+            return None
+        fmt, get, kind, arg = plan
+        values = get(attrib)
+        if kind == _PAINT_IN_PLACE:
+            code = values[arg]
+            if code:
+                values = values[:arg] + (remap(code),) + values[arg + 1:]
+        elif kind == _PAINT_TRANSLATED:
+            values = values + (remap(attrib[arg]),)
+        written.extend(values)
+        tail = tri.tail
+        triangle_tails.add(tail)
+        triangle_parts.append(fmt.format(*values, tail or ''))
+    if not all(_plain_text(t) for t in triangle_tails) or _UNSAFE_ATTR.search('\x00'.join(written)):
+        return None
+    text = (f'{mesh.text or ""}<vertices>{verts.text or ""}{vertex_body}</vertices>{verts.tail or ""}'
+            f'<triangles>{tris.text or ""}{"".join(triangle_parts)}</triangles>{tris.tail or ""}')
+    return text, len(tris)
+
+
+def _splice_mesh_text(model_bytes, mesh_text):
+    """Put each directly written mesh text where its placeholder ``<mesh>`` was serialized (#2152).
+
+    ``mesh_text`` maps placeholder index n (token ``\\x00MESH<n>\\x00``) to the
+    mesh's text; the placeholders were made in document order, so they must
+    appear in the serialized model in that order, exactly once each.
+    """
+    if not mesh_text:
+        return model_bytes
+    pieces = re.split(rb'<mesh>\x00MESH(\d+)\x00</mesh>', model_bytes)
+    order = [int(n) for n in pieces[1::2]]
+    if order != list(range(len(mesh_text))):
+        raise RuntimeError('rebuilt model lost a mesh placeholder; refusing to write it')
+    out = [pieces[0]]
+    for n, after in zip(order, pieces[2::2]):
+        out += (b'<mesh>', mesh_text[n].encode('utf-8'), b'</mesh>', after)
+    return b''.join(out)
 
 
 PROD = 'http://schemas.microsoft.com/3dmanufacturing/production/2015/06'
