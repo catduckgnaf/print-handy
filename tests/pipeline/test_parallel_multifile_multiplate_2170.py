@@ -57,9 +57,12 @@ class _StopAdapter:
 
         async def _press_stop():
             await asyncio.sleep(0.03)
-            if self.on_stop_posted is not None:
-                self.on_stop_posted()
             cm.resolve_gateway_clarify(kw["clarify_id"], prepared_intake.STOP_LABEL)
+            # Release the blocked downloads only after the press has landed:
+            # releasing them first let the work finish before the Stop was
+            # read, so the step returned instead of raising Stopped.
+            if self.on_stop_posted is not None:
+                asyncio.get_running_loop().call_later(0.05, self.on_stop_posted)
 
         asyncio.get_running_loop().create_task(_press_stop())
         return S(success=True)
