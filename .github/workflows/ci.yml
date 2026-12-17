@@ -726,7 +726,8 @@ jobs:
     env:
       ORCA_FLATPAK_APP_ID: com.orcaslicer.OrcaSlicer
       PRINT_HANDY_REAL_SLICER: "1"
-      PRINT_HANDY__LAYOUT__SPACING: medium
+      # No PRINT_HANDY__LAYOUT__SPACING override: the budgets were recorded at the default spacing, and
+      # "medium" leaves the AD5X prime tower no room beside this model (Orca: WipeTower conflict).
       # The bench is a script, so its own folder (not the checkout) leads sys.path; without this the
       # installed wheel is imported and it has no config/ beside it.
       PYTHONPATH: ${{ github.workspace }}
