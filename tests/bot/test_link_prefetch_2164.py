@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import copy
-import json
 import threading
 import zipfile
 from pathlib import Path
@@ -13,8 +12,6 @@ import pytest
 
 from print_handy.bot import runtime
 from print_handy.core import (
-    intake_inspection_cache,
-    intake_resources,
     orca_adapter,
     prompts,
     site_accounts,
