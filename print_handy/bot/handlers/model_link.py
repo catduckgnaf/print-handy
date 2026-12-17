@@ -226,76 +226,92 @@ async def model_link_dispatch(event, gateway, **kwargs):
     root = _state_dir() / 'model-link-intakes'
     pid = _routed_printer_id(source, gateway)
     candidates = _undecided_printer_ids(source, gateway)
-    if candidates:
-        # A shared channel decides nothing (#536): ask BEFORE any printer
-        # state loads — pid=None here has always meant the default printer,
-        # and falling through would silently print on it. A reprint reuses
-        # an archived job, and the job already knows its printer.
-        chosen = None
-        if reuse is not None:
-            try:
-                from ...jobs import store as jobs_store
-                chosen = jobs_store._job_printer_id(reuse)
-            except Exception:
-                chosen = None
-            if chosen not in candidates:
-                chosen = None
-        if chosen is None:
-            from print_handy.runtime import print_control as _print_control
-            statuses = await _candidate_statuses(candidates, _print_control.status)
-
-            def _picker_label(candidate, _statuses=statuses):
-                return _busy_label(_statuses.get(candidate))
-
-            chosen = await _ask_which_printer(source, gateway, adapter, candidates,
-                                              question='Which printer should I print this on?',
-                                              label_for=_picker_label,
-                                              metadata={'thread_id': source.thread_id}
-                                              if source.thread_id else None)
-        if chosen is None:
-            await adapter.send(chat_id=source.chat_id,
-                content='No printer chosen, so nothing was sliced or sent anywhere.',
-                metadata={'thread_id': source.thread_id} if source.thread_id else None)
-            return {'action': 'skip', 'reason': 'shared channel: no printer chosen for intake'}
-        pid = _routed_form(chosen)
-        try:
-            source.printer_id = chosen
-        except Exception:
-            logger.debug("printer selection update failed", exc_info=True)
-        # The intake's questions register under a printer-scoped session key
-        # so a second intake in this channel can never take their answers.
-        event.metadata['live_session_key'] = _live_key_for(source, gateway, chosen)
+    can_prefetch = bool(
+        candidates and reuse is None and gcode_drop is None and linked and not followup_link
+        and getattr(collect_link, '_supports_link_prefetch', False)
+    )
+    prefetch = None
     try:
-        # The intake channel's printer owns the job end to end (#335): its
-        # state record feeds the flow and its id is stamped on the job.
-        # A link or file plus an instruction in one message (#903): an edit
-        # applies inside the intake, after the job is prepared and before any
-        # slice is armed or a start is offered; a question is answered after.
-        if gcode_drop is not None:
-            from print_handy.core.prepared_intake import print_gcode_file
-            return await print_gcode_file(event, adapter, root, gcode_drop, **_pkw(pid))
-        # "yolo" is a mode, not an edit or a question about the model.
-        instruction = None if reuse is not None else _model_instruction(_yolo.strip(text), linked)
-        edit_hook = _instruction_edit_hook(event, gateway, source, adapter, instruction)
-        result = await collect_link(event, adapter, printer_state.load(**_pkw(pid)), root,
-                                    reuse=reuse, **_pkw(pid),
-                                    **({'before_start': edit_hook} if edit_hook else {}),
-                                    **({'confirm_target': True} if followup_link else {}))
-    except PromptCancelled:
-        await adapter.send(chat_id=source.chat_id,
-            content='Cancelled. Nothing sliced, nothing uploaded, nothing started. '
-                    'The colors and job are saved if you want to resume.',
-            metadata={'thread_id': source.thread_id} if source.thread_id else None)
-        return {'action': 'skip', 'reason': 'operator cancelled intake'}
-    except Exception:
-        logger.exception('New model intake failed; original event must not reach stale agent context')
+        if candidates:
+            # A shared channel decides nothing (#536): ask BEFORE any printer
+            # state loads — pid=None here has always meant the default printer,
+            # and falling through would silently print on it. A reprint reuses
+            # an archived job, and the job already knows its printer.
+            chosen = None
+            if reuse is not None:
+                try:
+                    from ...jobs import store as jobs_store
+                    chosen = jobs_store._job_printer_id(reuse)
+                except Exception:
+                    chosen = None
+                if chosen not in candidates:
+                    chosen = None
+            if chosen is None:
+                if can_prefetch:
+                    from print_handy.intake import link_prefetch
+                    prefetch = link_prefetch.start(linked, root)
+                from print_handy.runtime import print_control as _print_control
+                statuses = await _candidate_statuses(candidates, _print_control.status)
+
+                def _picker_label(candidate, _statuses=statuses):
+                    return _busy_label(_statuses.get(candidate))
+
+                chosen = await _ask_which_printer(source, gateway, adapter, candidates,
+                                                  question='Which printer should I print this on?',
+                                                  label_for=_picker_label,
+                                                  metadata={'thread_id': source.thread_id}
+                                                  if source.thread_id else None)
+            if chosen is None:
+                await adapter.send(chat_id=source.chat_id,
+                    content='No printer chosen, so nothing was sliced or sent anywhere.',
+                    metadata={'thread_id': source.thread_id} if source.thread_id else None)
+                return {'action': 'skip', 'reason': 'shared channel: no printer chosen for intake'}
+            pid = _routed_form(chosen)
+            try:
+                source.printer_id = chosen
+            except Exception:
+                logger.debug("printer selection update failed", exc_info=True)
+            # The intake's questions register under a printer-scoped session key
+            # so a second intake in this channel can never take their answers.
+            event.metadata['live_session_key'] = _live_key_for(source, gateway, chosen)
         try:
+            # The intake channel's printer owns the job end to end (#335): its
+            # state record feeds the flow and its id is stamped on the job.
+            # A link or file plus an instruction in one message (#903): an edit
+            # applies inside the intake, after the job is prepared and before any
+            # slice is armed or a start is offered; a question is answered after.
+            if gcode_drop is not None:
+                from print_handy.core.prepared_intake import print_gcode_file
+                return await print_gcode_file(event, adapter, root, gcode_drop, **_pkw(pid))
+            # "yolo" is a mode, not an edit or a question about the model.
+            instruction = None if reuse is not None else _model_instruction(_yolo.strip(text), linked)
+            edit_hook = _instruction_edit_hook(event, gateway, source, adapter, instruction)
+            if prefetch is not None:
+                event.metadata['_link_prefetch'] = prefetch
+            result = await collect_link(event, adapter, printer_state.load(**_pkw(pid)), root,
+                                        reuse=reuse, **_pkw(pid),
+                                        **({'before_start': edit_hook} if edit_hook else {}),
+                                        **({'confirm_target': True} if followup_link else {}))
+        except PromptCancelled:
             await adapter.send(chat_id=source.chat_id,
-                content='New model color intake failed. No previous job was resumed and nothing started.',
+                content='Cancelled. Nothing sliced, nothing uploaded, nothing started. '
+                        'The colors and job are saved if you want to resume.',
                 metadata={'thread_id': source.thread_id} if source.thread_id else None)
+            return {'action': 'skip', 'reason': 'operator cancelled intake'}
         except Exception:
-            logger.exception('New model intake failure delivery also failed')
-        return {'action': 'skip', 'reason': _INTAKE_UNAVAILABLE_REASON}
+            logger.exception('New model intake failed; original event must not reach stale agent context')
+            try:
+                await adapter.send(chat_id=source.chat_id,
+                    content='New model color intake failed. No previous job was resumed and nothing started.',
+                    metadata={'thread_id': source.thread_id} if source.thread_id else None)
+            except Exception:
+                logger.exception('New model intake failure delivery also failed')
+            return {'action': 'skip', 'reason': _INTAKE_UNAVAILABLE_REASON}
+    finally:
+        if isinstance(getattr(event, 'metadata', None), dict):
+            event.metadata.pop('_link_prefetch', None)
+        if prefetch is not None:
+            await prefetch.cleanup()
     # A failed uploaded-model slice can offer the same repair session from
     # this requester's own file. The confirmation is handled by the shared
     # cross-platform adapter; unrelated archived jobs are never guessed.
