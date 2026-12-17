@@ -156,10 +156,10 @@ _last_native = None
 
 def _state_key(state):
     """A comparable snapshot of what native_problems reads from state, or None if it cannot be made."""
-    try:
-        return repr(sorted(((state or {}).get("snapmaker_live") or {}).items(), key=lambda kv: repr(kv[0])))
-    except Exception:  # noqa: BLE001 - an odd state is simply not cached
-        return None
+    live = (state or {}).get("snapmaker_live") if isinstance(state, dict) or state is None else None
+    if live is not None and not isinstance(live, dict):
+        return None  # an odd state is simply not cached; native_problems reads it as before
+    return repr(sorted((live or {}).items(), key=lambda kv: repr(kv[0])))
 
 
 def native_problems(text, adapter, state=None):
