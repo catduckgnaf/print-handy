@@ -58,6 +58,7 @@ use pyo3::types::{PyBytes, PyDict};
 mod bed_scan;
 mod mesh;
 mod paint;
+mod support;
 
 /// Version handshake between this extension and the Python dispatcher.
 /// Bump on any semantic change; the dispatcher falls back to the Python
@@ -753,6 +754,7 @@ fn _bounds_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(stl_parse, m)?)?;
     m.add("BoundsRefusal", m.py().get_type::<BoundsRefusal>())?;
     m.add("MeshDecline", m.py().get_type::<MeshDecline>())?;
+    support::register(m)?;
     Ok(())
 }
 

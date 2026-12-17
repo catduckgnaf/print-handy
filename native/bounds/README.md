@@ -100,6 +100,31 @@ the same exact contract, for meshes of `MIN_TRIANGLES` (2048) and up;
 oracle. `tests/pipeline/test_numpy_mesh.py` holds numpy to the Python results
 bit for bit, and to the kernel's where the wheel is built.
 
+The crate also carries the support clearance kernel (`src/support.rs`,
+`SUPPORT_KERNEL_VERSION`, #2154) behind
+`print_handy/core/support_clearance.py`. `support_read_model` reads one 3MF
+model part: it cuts the bytes between each `<mesh>` and `</mesh>` out of the
+document (ElementTree in Python then parses the small remainder for the
+object tree, components and transforms) and returns each mesh's vertices as
+little-endian float64 triples and its triangles as int64 triples, numbers
+parsed like Python's `float()` and `int()`. Anything outside a strict subset
+of XML (a DTD, an entity or character reference, an encoding other than
+UTF-8, an attribute on `<mesh>`, a namespace redeclared below the root, a
+number outside the plain decimal grammar, ...) returns `None`, and the
+`mesh_fast` reader or the ElementTree reader takes that part instead.
+`support_raster` is the ray raster of `support_clearance._raster`: the
+dispatcher `print_handy/core/support_native.py` keeps the numpy steps that
+pick and order the triangles' cells, and the kernel walks them with the
+same float64 operations in the same order, so the hit cells, heights and
+triangle ids match the numpy oracle bit for bit. The dispatcher follows the
+same rules (version handshake, golden self-check, Python fallback, the
+`PRINT_HANDY_BOUNDS_IMPL` setting); a decline keeps the kernel, a fault
+disables it. `tests/pipeline/test_native_support_clearance.py` holds the
+reports, leaves and rasters to the ElementTree and numpy answers over the
+test fixtures, a painted large model and generated documents at the edge of
+the contract, and the CI job sets `PRINT_HANDY_SUPPORT_REQUIRE_NATIVE=1` for
+it.
+
 Without the built extension everything still works — the Python parser
 handles every input. Set `PRINT_HANDY_BOUNDS_IMPL=python` to force the
 fallback, or `=native` to make a missing/broken extension an error.

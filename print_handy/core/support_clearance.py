@@ -130,6 +130,43 @@ def leaves(source):
     ``tris`` is (n, 3, 3). Components and build transforms are composed, a
     mirroring transform keeps outward normals, Orca/Bambu cutter and modifier
     volumes and non-printable items are left out.
+
+    A 3MF's meshes are read without an ElementTree DOM of their vertices and
+    triangles (#2154): from the native kernel's model reader, else from
+    ``mesh_fast``'s tables. Each reader answers exactly what the ElementTree
+    reader below (``_leaves_python``, the oracle) answers, or declines; a
+    decline, or any error on the fast path, runs the oracle, which then
+    returns or raises exactly as it always has.
+    """
+    if str(source).lower().endswith('.stl'):
+        return _leaves_python(source)
+    from . import support_native
+    for reader in support_native.leaf_readers():
+        try:
+            return _collect_leaves(source, reader)
+        except support_native.Decline as exc:
+            logger.debug('%s declined %s (%s); trying the next reader', reader.__name__, source, exc)
+        except support_native.NativeRequired:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the ElementTree oracle raises or answers
+            logger.debug('%s failed on %s (%r); the ElementTree reader decides', reader.__name__, source, exc)
+            break
+    return _leaves_python(source)
+
+
+def _leaves_python(source):
+    """leaves() through the ElementTree reader: the oracle and the fallback (#2154)."""
+    return _collect_leaves(source, None)
+
+
+def _collect_leaves(source, reader):
+    """The leaves() traversal; ``reader(archive, name)`` serves a model member's tree.
+
+    ``reader`` None parses each member with ElementTree and reads vertices
+    and triangles from the DOM (the original reader). Otherwise it returns
+    ``(root, meshes)``: the member's tree without mesh bodies and a callable
+    that gives ``(vertices (n, 3) float64, faces (m, 3) int)`` for a mesh
+    element, raising for any mesh it cannot serve exactly.
     """
     from print_handy.core import source_colors
     out = []
@@ -162,14 +199,17 @@ def leaves(source):
         def model(name):
             name = name.lstrip('/')
             if name not in models:
-                root = ET.fromstring(archive.read(name))
+                if reader is None:
+                    root, meshes = ET.fromstring(archive.read(name)), None
+                else:
+                    root, meshes = reader(archive, name)
                 if root.get('unit', 'millimeter') != 'millimeter':
                     raise ValueError('3MF unit is not millimeter')
                 objs = {}
                 for res in _kids(root, 'resources'):
                     for obj in _kids(res, 'object'):
                         objs[obj.get('id')] = obj
-                models[name] = (root, objs)
+                models[name] = (root, objs, meshes)
             return models[name]
 
         def collect(name, oid, matrix, item, top, top_oid, support, active):
@@ -187,12 +227,16 @@ def leaves(source):
             if mesh is not None:
                 if (top_oid, oid) in cutters:
                     return
-                verts = np.array([[float(v.get('x')), float(v.get('y')), float(v.get('z'))]
-                                  for vs in _kids(mesh, 'vertices') for v in _kids(vs, 'vertex')],
-                                 float).reshape(-1, 3)
-                faces = np.array([[int(t.get('v1')), int(t.get('v2')), int(t.get('v3'))]
-                                  for ts in _kids(mesh, 'triangles') for t in _kids(ts, 'triangle')],
-                                 int).reshape(-1, 3)
+                meshes = model(name)[2]
+                if meshes is None:
+                    verts = np.array([[float(v.get('x')), float(v.get('y')), float(v.get('z'))]
+                                      for vs in _kids(mesh, 'vertices') for v in _kids(vs, 'vertex')],
+                                     float).reshape(-1, 3)
+                    faces = np.array([[int(t.get('v1')), int(t.get('v2')), int(t.get('v3'))]
+                                      for ts in _kids(mesh, 'triangles') for t in _kids(ts, 'triangle')],
+                                     int).reshape(-1, 3)
+                else:
+                    verts, faces = meshes(obj, mesh)
                 if name.lstrip('/') == '3D/3dmodel.model' and oid == top_oid and oid in prusa_keep:
                     from print_handy.core.orca_adapter import _printed_faces
                     faces = _printed_faces(faces, prusa_keep[oid])
@@ -223,7 +267,20 @@ def leaves(source):
 
 
 def _raster(tris, lo, cell, w, h):
-    """Rays at cell centers that hit each triangle: (cell index, z, triangle index)."""
+    """Rays at cell centers that hit each triangle: (cell index, z, triangle index).
+
+    The native kernel's loop when it serves the input (#2154), else
+    ``_raster_python``; both return the same arrays in the same order.
+    """
+    from . import support_native
+    hits = support_native.raster(tris, lo, cell, w, h)
+    if hits is not None:
+        return hits
+    return _raster_python(tris, lo, cell, w, h)
+
+
+def _raster_python(tris, lo, cell, w, h):
+    """``_raster`` in numpy: the oracle and the fallback (#2154)."""
     xy = tris[:, :, :2]
     i0 = np.ceil((xy[:, :, 0].min(1) - lo[0]) / cell - 0.5).astype(np.int64)
     i1 = np.floor((xy[:, :, 0].max(1) - lo[0]) / cell - 0.5).astype(np.int64)
