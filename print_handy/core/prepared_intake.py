@@ -4579,12 +4579,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                     # rotation must not become supports=False decided); this
                     # branch does not duplicate it.
                     from . import edit_plan
-                    try:
-                        tris = [tuple(map(tuple, tri)) for p in support_clearance.leaves(path)
-                                for tri in p['tris']]
-                    except Exception:
-                        tris = []
-                    found = edit_plan.lay_flat_rotation(tris) if tris else None
+                    found = await _heavy(edit_plan.lay_flat_for_source, path)
                     already_flat = found is not None and edit_plan.lies_flat_already(found[0])
                     if found is None or already_flat:
                         # Nothing to turn: no orientation is recorded. A

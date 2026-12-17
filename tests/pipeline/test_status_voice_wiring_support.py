@@ -26,9 +26,14 @@ def test_reorient_notice_carries_the_rotation_quip(env, monkeypatch, speak):
     # The fixture already lies flat (its lay-flat turn is identity, which
     # records nothing), so the search is pinned to a real turn. The repeated
     # question no longer offers Reorient, so cancel is index 7.
-    from print_handy.core import edit_plan
+    from print_handy.core import edit_plan, support_clearance
     on_side = edit_plan.rotation_matrix('x', 90)
-    monkeypatch.setattr(edit_plan, 'lay_flat_rotation', lambda tris: (on_side, edit_plan.mesh_envelope(on_side, tris)))
+
+    def _lay_flat_on_side(source_path):
+        tris = [tuple(map(tuple, tri)) for p in support_clearance.leaves(str(source_path)) for tri in p['tris']]
+        return on_side, edit_plan.mesh_envelope(on_side, tris)
+
+    monkeypatch.setattr(edit_plan, 'lay_flat_for_source', _lay_flat_on_side)
     adapter, _result, _receipt = run_flow(env, [2, 0, 4, 7])
     assert (REORIENTED + (' [rotation quip]' if speak else '')) in adapter.sent
 

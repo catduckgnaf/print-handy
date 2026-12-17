@@ -24,6 +24,7 @@ ALLOWED = {
     ('model_parts', 'combine'), ('jobs.slice', 'painted_fit_for_job'),
     ('support_clearance', 'source_extent'), ('support_clearance', 'verify_coverage_by_plate'),
     ('coverage_reuse', 'check_for_preview'), ('coverage_reuse', 'coverage_identity'),
+    ('edit_plan', 'lay_flat_for_source'),
 }
 
 
