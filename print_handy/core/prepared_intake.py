@@ -3643,7 +3643,9 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                         _job=proposed_job, _binding=spec_binding, _recipe=spec_recipe
                     ):
                         try:
-                            cap = await fit_probe
+                            # Shielded: cancelling this watcher (any non-accept answer, a rebind)
+                            # must not cancel the shared fit probe the intake awaits next (#2165).
+                            cap = await asyncio.shield(fit_probe)
                         except Exception as exc:
                             logger.debug('speculative color fit_probe wait ended: %s', exc)
                             return

@@ -162,6 +162,13 @@ def test_elf_ready_bench_exits_zero_for_multicolor_without_copies_question(tmp_p
         }
 
     monkeypatch.setattr(elf_ready_bench, "run_bench", fake_run_bench)
+    # main() turns the whole process offline (socket.getaddrinfo, connect) and never
+    # undoes it: in a pytest worker that broke every later loopback test in the shard.
+    # Restore the socket hooks when this test ends; the exit code is what is tested here.
+    import socket
+    monkeypatch.setattr(socket.socket, "connect", socket.socket.connect)
+    monkeypatch.setattr(socket.socket, "connect_ex", socket.socket.connect_ex)
+    monkeypatch.setattr(socket, "getaddrinfo", socket.getaddrinfo)
     monkeypatch.setattr(
         sys,
         "argv",

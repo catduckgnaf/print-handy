@@ -608,3 +608,167 @@ def test_posed_clearance_is_in_the_job_record_before_a_parallel_first_slice(tmp_
     ))
     assert seen_at_slice_start and seen_at_slice_start[0] is not None
     assert seen_at_slice_start[0]["pose"] == support_clearance.pose_key(None, 0.8)
+
+
+def _counting_slice(calls, *, fail_speculative=False, hold=None):
+    """A slice that writes G-code into ``work`` and records it in the job, like slice_job."""
+
+    async def slice_func(job_path, work, _runner, **kw):
+        jp = Path(job_path)
+        speculative = jp.parent.name == "speculative_first"
+        calls.append("speculative" if speculative else "normal")
+        if speculative and hold is not None:
+            await hold.wait()
+        if speculative and fail_speculative:
+            raise RuntimeError("speculative slicer crashed")
+        work = Path(work)
+        work.mkdir(parents=True, exist_ok=True)
+        gcode = work / "plate_1.gcode"
+        gcode.write_text("; estimated printing time (normal mode) = 1m 0s\nG1 X1\n", encoding="utf-8")
+        data = json.loads(jp.read_text(encoding="utf-8"))
+        data["gcode"] = str(gcode)
+        data["sliced_at"] = "now"
+        jp.write_text(json.dumps(data), encoding="utf-8")
+        return [gcode]
+
+    return slice_func
+
+
+def _intake_folder(tmp_path):
+    folder = tmp_path / "archive" / "intake"
+    folder.mkdir(parents=True)
+    job_path = folder / "JOB.json"
+    job_path.write_text(json.dumps({"copies": 1}), encoding="utf-8")
+    return folder, job_path
+
+
+def test_adopting_a_finished_speculative_slice_keeps_its_gcode_and_record(tmp_path):
+    """Review PRRT_kwDOU-A2Dc7FwYSz / CI #2177: start() used to call discard(), which reset the
+    speculative result, job and error after the task was detached, so adoption moved nothing and
+    the G-code's own folder held no JOB.json. The adopted slice now lands in the intake's own
+    sliced/ folder with the record pointing at it, and the intake's later writes survive."""
+    folder, job_path = _intake_folder(tmp_path)
+    calls = []
+
+    async def run():
+        runner = background_slice.BackgroundSlice()
+        slice_func = _counting_slice(calls)
+        await runner.start_speculative(job_path, {"copies": 1}, "binding", slice_func)
+        await runner.spec_task  # finished before the answer arrives
+        # The intake writes its record while the question is up.
+        job = json.loads(job_path.read_text(encoding="utf-8"))
+        job["color_decisions"] = {"mode": "single_color"}
+        job_path.write_text(json.dumps(job), encoding="utf-8")
+        await runner.start(job_path, "binding", slice_func)
+        await runner.first_slice_done.wait()
+        await runner.settle()
+        return runner
+
+    runner = asyncio.run(run())
+    assert calls == ["speculative"]
+    assert runner.error is None
+    gcode = Path(runner.result[0])
+    assert gcode == folder / "sliced" / "plate_1.gcode"
+    assert gcode.is_file()
+    record = json.loads(job_path.read_text(encoding="utf-8"))
+    assert record["gcode"] == str(gcode)
+    assert record["sliced_at"] == "now"
+    assert record["color_decisions"] == {"mode": "single_color"}
+    assert (gcode.parents[1] / "JOB.json").is_file()
+    assert not (folder / "speculative_first").exists()
+    assert not list(folder.glob("adopted_speculative_*"))
+
+
+def test_adopting_a_still_running_speculative_slice_waits_for_it(tmp_path):
+    folder, job_path = _intake_folder(tmp_path)
+    calls = []
+
+    async def run():
+        hold = asyncio.Event()
+        runner = background_slice.BackgroundSlice()
+        slice_func = _counting_slice(calls, hold=hold)
+        await runner.start_speculative(job_path, {"copies": 1}, "binding", slice_func)
+        await asyncio.sleep(0.01)
+        await runner.start(job_path, "binding", slice_func)
+        hold.set()
+        await runner.settle()
+        return runner
+
+    runner = asyncio.run(run())
+    assert calls == ["speculative"]
+    assert runner.error is None
+    assert Path(runner.result[0]) == folder / "sliced" / "plate_1.gcode"
+    assert json.loads(job_path.read_text(encoding="utf-8"))["gcode"] == str(folder / "sliced" / "plate_1.gcode")
+    assert not (folder / "speculative_first").exists()
+
+
+def test_a_failed_adopted_speculative_slice_falls_back_to_the_normal_slice(tmp_path):
+    """Fail safe: a speculative slice that fails after it was adopted never fails the intake."""
+    folder, job_path = _intake_folder(tmp_path)
+    calls = []
+
+    async def run():
+        hold = asyncio.Event()
+        runner = background_slice.BackgroundSlice()
+        slice_func = _counting_slice(calls, fail_speculative=True, hold=hold)
+        await runner.start_speculative(job_path, {"copies": 1}, "binding", slice_func)
+        await asyncio.sleep(0.01)
+        await runner.start(job_path, "binding", slice_func)
+        hold.set()
+        await runner.settle()
+        return runner
+
+    runner = asyncio.run(run())
+    assert calls == ["speculative", "normal"]
+    assert runner.error is None
+    assert Path(runner.result[0]) == folder / "sliced" / "plate_1.gcode"
+    assert Path(runner.result[0]).is_file()
+    assert not (folder / "speculative_first").exists()
+
+
+def test_a_speculative_slice_that_already_failed_is_not_adopted(tmp_path):
+    folder, job_path = _intake_folder(tmp_path)
+    calls = []
+
+    async def run():
+        runner = background_slice.BackgroundSlice()
+        slice_func = _counting_slice(calls, fail_speculative=True)
+        await runner.start_speculative(job_path, {"copies": 1}, "binding", slice_func)
+        await runner.spec_task
+        await runner.start(job_path, "binding", slice_func)
+        await runner.settle()
+        return runner
+
+    runner = asyncio.run(run())
+    assert calls == ["speculative", "normal"]
+    assert runner.error is None
+    assert Path(runner.result[0]).is_file()
+    assert not (folder / "speculative_first").exists()
+
+
+def test_cancelling_the_color_watcher_never_cancels_the_shared_fit_probe():
+    """discord-timing (#2177): the color watcher awaited the fit probe directly, so cancelling the
+    watcher on a non-accept answer cancelled the probe and the intake then failed on it."""
+    import inspect
+
+    source = inspect.getsource(prepared_intake._prepare_link)
+    assert "cap = await asyncio.shield(fit_probe)" in source
+
+    async def run():
+        probe = asyncio.get_running_loop().create_future()
+
+        async def watcher():
+            await asyncio.shield(probe)
+
+        task = asyncio.create_task(watcher())
+        await asyncio.sleep(0)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        assert not probe.cancelled()
+        probe.set_result(3)
+        return await probe
+
+    assert asyncio.run(run()) == 3
