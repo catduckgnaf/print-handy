@@ -188,9 +188,11 @@ async def _heavy(func, *args, **kwargs):
         return await owned_worker.in_thread(func, *args, **kwargs)
     def plain(v):
         return str(v) if isinstance(v, Path) else v
+    from ..core import spoolman_client
     payload = json.dumps({'module': short, 'func': name, 'args': [plain(a) for a in args],
                           'kwargs': {k: plain(v) for k, v in kwargs.items()},
-                          'log_context': logs.bound_context()}).encode()
+                          'log_context': logs.bound_context(),
+                          'spool_scope_file': spoolman_client.active_scope_file()}).encode()
     slicer = (short, name) in _SLICER_STEPS
     # A slice worker leaves a record in its intake folder, so a restart mid-slice can be explained.
     record = Path(args[0]).parent / owned_worker.RECORD if (short, name) == ('jobs.slice', 'slice_job') else None

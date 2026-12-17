@@ -1661,7 +1661,52 @@ def _sliced_spool_manifest(job, manifest, variant_jobs):
         return manifest, False
 
 
-async def _spool_projection_text(job, manifest, state, copies, shortages=None, sliced_variants=()):
+def _spool_weights_batch_fetch(ids, base):
+    """Spool fetcher that warms the active intake scope concurrently before reading weights (#2169)."""
+    from . import spool_lifecycle, spoolman_client
+    valid_ids = [sid for sid in dict.fromkeys(ids)
+                 if isinstance(sid, int) and not isinstance(sid, bool) and sid > 0]
+    warmed = {'done': False}
+
+    def fetch(sid):
+        if not warmed['done'] and len(valid_ids) > 1:
+            warmed['done'] = True
+            spoolman_client.get_spools(valid_ids, base_url=base)
+        try:
+            return spool_lifecycle.fetch_spoolman_spool(sid, base_url=base)
+        except Exception:
+            if spoolman_client.is_base_tripped(base):
+                spoolman_client.note_unavailable_once()
+            raise
+
+    return fetch
+
+
+def _start_spool_weights_prefetch(job, manifest, state):
+    """Start fetching the Ready projection's spool weights concurrently once slicing is armed (#2169)."""
+    try:
+        from ..jobs import prompts as jobs_prompts
+        from .printer_state import spoolman_url
+        ids = [sel.get('spoolman_id') for sel, _ in jobs_prompts.filament_usage_by_selection(job, manifest)]
+        base = spoolman_url(state)
+        if not ids or not base:
+            return None
+        fetch = _spool_weights_batch_fetch(ids, base)
+        read = {}
+
+        async def _read():
+            weights = await _heavy(jobs_prompts.intake_spool_weights, state, ids, fetch)
+            read['at'] = time.monotonic()
+            return weights
+        task = asyncio.get_running_loop().create_task(_read())
+        return (tuple(ids), base, task, read)
+    except Exception as exc:
+        logger.debug("spool weights prefetch skipped: %s", exc)
+        return None
+
+
+async def _spool_projection_text(job, manifest, state, copies, shortages=None, sliced_variants=(),
+                                 prefetched_weights=None):
     """Display only: filament needed vs the chosen spool's grams. Never blocks the intake.
 
     ``shortages``, when given, collects the filament-shortage warning keys
@@ -1680,11 +1725,22 @@ async def _spool_projection_text(job, manifest, state, copies, shortages=None, s
         from .printer_state import spoolman_url
         base = spoolman_url(state)
         if base:
-            from . import spool_lifecycle
-
-            def fetch(sid):
-                return spool_lifecycle.fetch_spoolman_spool(sid, base_url=base)
-        weights = await _heavy(jobs_prompts.intake_spool_weights, state, ids, fetch)
+            fetch = _spool_weights_batch_fetch(ids, base)
+        weights = None
+        if prefetched_weights is not None:
+            pf_ids, pf_base, pf_task, pf_read = prefetched_weights
+            if tuple(ids) == pf_ids and base == pf_base and not pf_task.cancelled():
+                weights = await pf_task
+                # The Ready question is composed again after a Scale or Reorient
+                # answer, however long the first one stood. Weights read longer
+                # ago than the read memo keeps a record are read again.
+                from . import spoolman_client
+                if time.monotonic() - pf_read.get('at', float('-inf')) > spoolman_client.READ_SCOPE_TTL:
+                    weights = None
+            elif not pf_task.done():
+                pf_task.cancel()
+        if weights is None:
+            weights = await _heavy(jobs_prompts.intake_spool_weights, state, ids, fetch)
         rows = jobs_prompts.intake_spool_projection(job, weights, manifest, copies=copies)
         if shortages is not None and not getattr(weights, 'fetch_failed', False):
             from . import material_accept
@@ -3098,6 +3154,9 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
     # the buffer is bound to the job folder when it is created below.
     front_token = jobs_store.front_begin()
     log_token = logs.bind(intake=iid, job_correlation_id=iid)
+    from . import spoolman_client
+    spool_scope_handle = spoolman_client.enter_read_scope(cache_file=root / f'.{iid}.spoolman_scope.json')
+    spool_weights_prefetch = None
     logger.info('intake started origin=%s', logs.redact(str(origin)))
     metadata = {'thread_id': source.thread_id} if source.thread_id else None
     # The owner's plain text reaches this job while it prepares (#1789):
@@ -4352,6 +4411,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                           _heavy(jobs_slice.slice_job, str(job_path), recipe_sha256=kwargs.get('recipe_sha256', recipe_sha), **(
                               {'copies': copies} if copies and int(copies) > 1 else {})))
         await early.started.wait()  # armed before the question goes up
+        spool_weights_prefetch = _start_spool_weights_prefetch(latest, manifest, state)
         multi = len(manifest['parts']) > 1
         def _color_of(sel):
             sel = sel or {}
@@ -4636,7 +4696,8 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                                   else early.job_with_supports if getattr(early, 'supports_result', None)
                                   else early.job_no_supports,)
             spool_text = await _spool_projection_text(latest, manifest, state, chosen_quantity,
-                                                      shortages=shown_shortages, sliced_variants=spool_variants)
+                                                      shortages=shown_shortages, sliced_variants=spool_variants,
+                                                      prefetched_weights=spool_weights_prefetch)
             if color_text:
                 spool_text = (spool_text + '\n' + color_text) if spool_text else color_text
             # Off by default: the line only appears when [cost] ready_card_estimate is on.
@@ -6698,12 +6759,23 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
         await adapter.send(chat_id=source.chat_id, content=content, metadata=metadata)
         return {'action': 'skip', 'reason': 'source-first intake failed closed'}
     finally:
+        if spool_weights_prefetch is not None:
+            _pf_task = spool_weights_prefetch[2]
+            if not _pf_task.done():
+                _pf_task.cancel()
+            try:
+                await _pf_task
+            except asyncio.CancelledError:
+                logger.debug("spool weights prefetch cancelled on intake cleanup")
+            except Exception as exc:
+                logger.debug("spool weights prefetch cleanup failed: %s", exc)
         for task in prefetches:
             await _cancel_prefetch(task)
         if prefetch is not None:
             await prefetch.cleanup()
         if jp is not None:
             drop_runner(jp)
+        spoolman_client.exit_read_scope(spool_scope_handle, cleanup=True)
         running_jobs.unregister(_running_job)
         _LIVE_KEY.reset(live_token)
         jobs_store.front_end(front_token)

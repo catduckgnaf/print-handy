@@ -79,7 +79,13 @@ def main(argv=None):
     args = list(request.get('args', []))
     if key != ('jobs.slice', 'slice_job') and args and isinstance(args[0], str):
         args[0] = Path(args[0])  # these take a Path source file; JSON carried it as a string
-    result = func(*args, **request.get('kwargs', {}))
+    scope_file = request.get('spool_scope_file')
+    if isinstance(scope_file, str) and scope_file:
+        from print_handy.core import spoolman_client
+        with spoolman_client.read_scope(cache_file=scope_file):
+            result = func(*args, **request.get('kwargs', {}))
+    else:
+        result = func(*args, **request.get('kwargs', {}))
     sys.stdout.write('\n' + json.dumps({'ok': True, 'path': isinstance(result, Path), 'result': _plain(result)}))
 
 

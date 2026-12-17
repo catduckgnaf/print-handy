@@ -200,13 +200,38 @@ def _with_gcode_temperatures(state, text, recorded=None, lines=None):
     if own is not None:
         return {**state, 'temps_c': own}
 
-    def fetch(spool_id):
-        record = spoolman_client.get_spool(spool_id, base_url=printer_state.spoolman_url(state))
-        return None if not record or record.get('archived') else record.get('filament')
-    try:
-        temps = printer_state.gcode_temperatures(state, materials, fetch, text, lines=lines)
-    except (RuntimeError, ValueError) as exc:
-        raise RuntimeError(f"G-code temperature check failed: {exc}") from exc
+    base = printer_state.spoolman_url(state)
+    with spoolman_client.read_scope():
+        if base and materials:
+            try:
+                prefetch_ids = printer_state._job_map_spool_ids(state, text, lines)
+            except printer_state.tool_map.StaleToolMap:
+                prefetch_ids = []
+            if not prefetch_ids:
+                slots = (state.get('filament_slots') or {}).values()
+                prefetch_ids = [
+                    rec.get('spoolman_id') for rec in slots
+                    if isinstance(rec, dict) and any(
+                        printer_state.same_material(rec.get('material'), m) for m in materials
+                    )
+                ]
+                active_sid = (state.get('spool') or {}).get('spoolman_id')
+                if active_sid is not None:
+                    prefetch_ids.append(active_sid)
+            valid_ids = [
+                sid for sid in dict.fromkeys(prefetch_ids)
+                if isinstance(sid, int) and not isinstance(sid, bool) and sid > 0
+            ]
+            if len(valid_ids) > 1:
+                spoolman_client.get_spools(valid_ids, base_url=base)
+
+        def fetch(spool_id):
+            record = spoolman_client.get_spool(spool_id, base_url=base)
+            return None if not record or record.get('archived') else record.get('filament')
+        try:
+            temps = printer_state.gcode_temperatures(state, materials, fetch, text, lines=lines)
+        except (RuntimeError, ValueError) as exc:
+            raise RuntimeError(f"G-code temperature check failed: {exc}") from exc
     return {**state, 'temps_c': temps}
 
 
