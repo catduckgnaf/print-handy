@@ -1275,20 +1275,9 @@ def export_volume_plate(source, target, scale=1.0, rotation=None, bed=None):
                     table = model_tables[oid]
                     pts_arr = np.asarray(table.vertices, dtype=np.float64).reshape((-1, 3))
                     for m in chain:
-                        x, y, z = pts_arr[:, 0], pts_arr[:, 1], pts_arr[:, 2]
-                        pts_arr = np.stack((
-                            0.0 + x * m[0] + y * m[3] + z * m[6] + m[9],
-                            0.0 + x * m[1] + y * m[4] + z * m[7] + m[10],
-                            0.0 + x * m[2] + y * m[5] + z * m[8] + m[11],
-                        ), axis=1)
+                        pts_arr = _transform_points(pts_arr, m)
                     if rotation is not None:
-                        r = rotation
-                        x, y, z = pts_arr[:, 0], pts_arr[:, 1], pts_arr[:, 2]
-                        pts_arr = np.stack((
-                            r[0] * x + r[1] * y + r[2] * z,
-                            r[3] * x + r[4] * y + r[5] * z,
-                            r[6] * x + r[7] * y + r[8] * z,
-                        ), axis=1)
+                        pts_arr = _rotate_points(pts_arr, rotation)
                     if scale != 1.0:
                         pts_arr = pts_arr * scale
                     mirrored = transform_mirrors(chain)

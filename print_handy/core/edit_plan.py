@@ -628,14 +628,8 @@ def finite_triangles(triangles):
                for tri in triangles for point in tri for coord in point)
 
 
-def lay_flat_rotation(triangles):
-    """The rotation that puts the largest face of a mesh on the build plate.
-
-    Picks the direction with the largest area on its outermost supporting
-    plane and returns (matrix, result_dims) rotating that normal to -Z, or
-    None when the mesh is empty. Parallel terraces away from that plane
-    cannot contribute bed contact.
-    """
+def _lay_flat_rotation_reference(triangles):
+    """Reference scalar implementation of lay_flat_rotation, kept as the oracle and non-finite fallback."""
     from . import geometry_layout
     described = geometry_layout.describe_triangles(triangles)
     if not described.get("faces"):
@@ -711,6 +705,177 @@ def lay_flat_rotation(triangles):
     # Measure the rotated vertices, not the rotated bounding box: the box
     # overstates any face that is not axis-aligned (Codex P2 on #908).
     return matrix, mesh_envelope(matrix, triangles)
+
+
+def _round2_cent(q):
+    """Exact ``round(round(float(v), 2) * 100)`` for a float64 array ``q`` in [-1, 1]."""
+    import numpy as np
+    scaled = q * 100.0
+    k = np.rint(scaled).astype(np.int64)
+    abs_scaled = np.abs(scaled)
+    border = np.abs(abs_scaled - np.floor(abs_scaled) - 0.5) < 1e-6
+    if border.any():
+        idx = np.flatnonzero(border)
+        k[idx] = [round(round(float(q[i]), 2) * 100) for i in idx]
+    return k
+
+
+def lay_flat_rotation(triangles):
+    """The rotation that puts the largest face of a mesh on the build plate.
+
+    Picks the direction with the largest area on its outermost supporting
+    plane and returns (matrix, result_dims) rotating that normal to -Z, or
+    None when the mesh is empty. Parallel terraces away from that plane
+    cannot contribute bed contact.
+
+    Vectorized (#2163) to match the scalar reference, except the supporting
+    plane comes from BLAS on deduplicated points and can differ from the old
+    ``points @ normal`` in the last bit; with the 0.01 tolerance that only
+    matters on a measure-zero border.
+    """
+    import numpy as np
+    T = np.asarray(triangles, dtype=float).reshape(-1, 3, 3)
+    if len(T) == 0:
+        return None
+    if not np.isfinite(T).all():
+        return _lay_flat_rotation_reference(triangles)
+    a, b, c = T[:, 0], T[:, 1], T[:, 2]
+    u = b - a
+    v = c - a
+    ux, uy, uz = u[:, 0], u[:, 1], u[:, 2]
+    vx, vy, vz = v[:, 0], v[:, 1], v[:, 2]
+    nx = uy * vz - uz * vy
+    ny = uz * vx - ux * vz
+    nz = ux * vy - uy * vx
+    length = np.sqrt(nx * nx + ny * ny + nz * nz)
+    if not np.isfinite(length).all():
+        return _lay_flat_rotation_reference(triangles)
+    valid = length != 0.0
+    if not valid.any():
+        return None
+    T_v = T[valid]
+    nx, ny, nz, length = nx[valid], ny[valid], nz[valid], length[valid]
+    areas = length / 2.0
+    inv_nx, inv_ny, inv_nz = nx / length, ny / length, nz / length
+    kx = _round2_cent(inv_nx)
+    ky = _round2_cent(inv_ny)
+    kz = _round2_cent(inv_nz)
+    codes = (kx + 100) * 40401 + (ky + 100) * 201 + (kz + 100)
+    _uniq_codes, first_idx, inverse = np.unique(codes, return_index=True, return_inverse=True)
+    order = np.argsort(first_idx, kind='stable')
+    remap = np.empty_like(order)
+    remap[order] = np.arange(len(order), dtype=order.dtype)
+    group_of = remap[inverse]
+    first_tri = first_idx[order]
+    normals = [(float(inv_nx[i]), float(inv_ny[i]), float(inv_nz[i])) for i in first_tri]
+    tri_order = np.argsort(group_of, kind='stable')
+    sorted_groups = group_of[tri_order]
+    sorted_areas = areas[tri_order]
+    sorted_T = T_v[tri_order]
+    splits = np.flatnonzero(np.diff(sorted_groups)) + 1
+    area_chunks = np.split(sorted_areas, splits)
+    tri_chunks = np.split(sorted_T, splits)
+    raw = [sum(chunk.tolist()) for chunk in area_chunks]
+    P = np.unique(T.reshape(-1, 3), axis=0)
+    candidates = sorted(range(len(raw)), key=raw.__getitem__, reverse=True)
+    block_size = 64
+    row_chunk = max(1, 8_000_000 // block_size)
+    proj_max = {}
+    proj_min = {}
+
+    def _compute_block(start):
+        block = candidates[start:start + block_size]
+        n_mat = np.asarray([normals[g] for g in block], dtype=np.float64).T
+        bmax = np.full(len(block), -np.inf, dtype=np.float64)
+        bmin = np.full(len(block), np.inf, dtype=np.float64)
+        for r0 in range(0, len(P), row_chunk):
+            dots = P[r0:r0 + row_chunk] @ n_mat
+            bmax = np.maximum(bmax, dots.max(axis=0))
+            bmin = np.minimum(bmin, dots.min(axis=0))
+        for idx, g in enumerate(block):
+            proj_max[g] = float(bmax[idx])
+            proj_min[g] = float(bmin[idx])
+
+    from .color_geometry import _sum3
+    totals = {}
+    best = 0.0
+    for pos, g in enumerate(candidates):
+        if raw[g] < best:
+            break
+        if g not in proj_max:
+            _compute_block(pos)
+        n0, n1, n2 = normals[g]
+        C = tri_chunks[g]
+        group_areas = area_chunks[g]
+        with np.errstate(all='ignore'):
+            d = _sum3(n0 * C[:, :, 0], n1 * C[:, :, 1], n2 * C[:, :, 2])
+        for sign, plane in ((1.0, proj_max[g]), (-1.0, proj_min[g])):
+            mask = (np.abs(d - plane) <= 0.01).all(axis=1)
+            if mask.any():
+                area = sum(group_areas[mask].tolist())
+                if area > 0:
+                    totals[(g, sign)] = area
+                    if area > best:
+                        best = area
+    if not totals:
+        return None
+    g, sign = max(
+        (cand for cand_g in range(len(raw)) for cand in ((cand_g, 1.0), (cand_g, -1.0)) if cand in totals),
+        key=totals.get,
+    )
+    nx_f, ny_f, nz_f = (sign * v for v in normals[g])
+    norm_f = math.sqrt(nx_f * nx_f + ny_f * ny_f + nz_f * nz_f)
+    nx_f, ny_f, nz_f = nx_f / norm_f, ny_f / norm_f, nz_f / norm_f
+    if abs(nz_f + 1) < 1e-9:
+        matrix = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+    elif abs(nz_f - 1) < 1e-9:
+        matrix = rotation_matrix("x", 180)
+    else:
+        r3 = (-nx_f, -ny_f, -nz_f)
+        helper = (0.0, 0.0, 1.0) if abs(r3[2]) < 0.9 else (1.0, 0.0, 0.0)
+        r2 = (r3[1] * helper[2] - r3[2] * helper[1],
+              r3[2] * helper[0] - r3[0] * helper[2],
+              r3[0] * helper[1] - r3[1] * helper[0])
+        norm2 = math.sqrt(sum(v * v for v in r2))
+        r2 = tuple(v / norm2 for v in r2)
+        r1 = (r2[1] * r3[2] - r2[2] * r3[1],
+              r2[2] * r3[0] - r2[0] * r3[2],
+              r2[0] * r3[1] - r2[1] * r3[0])
+        matrix = [r1[0], r1[1], r1[2], r2[0], r2[1], r2[2], r3[0], r3[1], r3[2]]
+    matrix = [float(v) for v in matrix]
+    px, py, pz = P[:, 0], P[:, 1], P[:, 2]
+    rx = matrix[0] * px + matrix[1] * py + matrix[2] * pz
+    ry = matrix[3] * px + matrix[4] * py + matrix[5] * pz
+    rz = matrix[6] * px + matrix[7] * py + matrix[8] * pz
+    dims = (
+        round(float(rx.max() - rx.min()), 4),
+        round(float(ry.max() - ry.min()), 4),
+        round(float(rz.max() - rz.min()), 4),
+    )
+    return matrix, dims
+
+
+def lay_flat_for_source(path):
+    """Read a source model's printed triangles and compute its lay-flat rotation (#2163)."""
+    import logging
+    import numpy as np
+    from . import support_clearance
+    try:
+        parts = support_clearance.leaves(str(path))
+    except Exception as exc:
+        logging.getLogger(__name__).debug('lay_flat_for_source failed reading %s: %r', path, exc)
+        return None
+    chunks = [np.asarray(p['tris'], dtype=float).reshape(-1, 3, 3) for p in parts if len(p['tris'])]
+    if not chunks:
+        return None
+    tris = chunks[0] if len(chunks) == 1 else np.concatenate(chunks, axis=0)
+    if not len(tris):
+        return None
+    result = lay_flat_rotation(tris)
+    if result is None:
+        return None
+    matrix, dims = result
+    return [float(v) for v in matrix], tuple(float(v) for v in dims)
 
 
 FLAT_TOLERANCE_DEG = 0.5

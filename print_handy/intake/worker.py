@@ -26,7 +26,8 @@ _OFFLOAD = {('jobs.audit', 'audit'), ('jobs.slice', 'slice_job'), ('support_clea
             # Inline it blocked the gateway heartbeat for a minute; the gate result is unchanged.
             ('support_clearance', 'source_extent'), ('support_clearance', 'verify_coverage_by_plate'),
             ('support_clearance', 'posed_report'),
-            ('coverage_reuse', 'check_for_preview'), ('coverage_reuse', 'coverage_identity')}
+            ('coverage_reuse', 'check_for_preview'), ('coverage_reuse', 'coverage_identity'),
+            ('edit_plan', 'lay_flat_for_source')}
 # Each step is keyed by its module as the heavy worker names it: under print_handy.core
 # when it has no dot ('source_colors'), else under print_handy ('jobs.slice').
 # Steps that run the slicer share one lane; the geometry-only steps share a small general lane.
@@ -41,7 +42,8 @@ _STEP_LABELS = {'slice_job': 'slicing', 'audit': 'the model check', 'inventory':
                 'check_source_against_split_plan': 'the split check', 'prepare_cad_split': 'the split',
                 'painted_fit_for_job': 'the bed fit check', 'safe_analyze': 'the support clearance check',
                 'posed_report': 'the support clearance check',
-                'source_extent': 'the support coverage check', 'verify_coverage_by_plate': 'the support coverage check'}
+                'source_extent': 'the support coverage check', 'verify_coverage_by_plate': 'the support coverage check',
+                'lay_flat_for_source': 'the reorientation'}
 
 
 SPECULATIVE_SLICE = contextvars.ContextVar('speculative_slice', default=False)

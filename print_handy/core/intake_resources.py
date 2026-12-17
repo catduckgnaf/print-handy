@@ -416,14 +416,13 @@ def _new_counts():
 # The native counter (#2154) declines any markup construct (a tag, comment,
 # processing instruction, CDATA section, reference or XML declaration) longer
 # than this bound, and the Python path then reads the member. The Python
-# token check below compares the bytes fed with Expat's CurrentByteIndex,
-# which on such input is the start of the one unfinished construct (text is
-# reported as it arrives): with every construct shorter than a quarter of
-# CHUNK, each CHUNK fed completes the construct it continues, so Expat never
-# defers a reparse (Expat 2.6+, which would leave the index stale or -1) and
-# the unfinished token stays shorter than the bound. A bound no larger than
-# MAX_XML_TOKEN_BYTES therefore means the native pass can never skip a
-# refusal of this check.
+# token check below turns off Expat reparse deferral (#2162) and compares the
+# bytes fed with CurrentByteIndex, which tracks the start of the one
+# unfinished construct (text is reported as it arrives): with every construct
+# shorter than a quarter of CHUNK, each CHUNK fed completes the construct it
+# continues and the unfinished token stays shorter than the bound. A bound no
+# larger than MAX_XML_TOKEN_BYTES therefore means the native pass can never
+# skip a refusal of this check.
 _NATIVE_TOKEN_BOUND = 16 * 1024
 _U64_MAX = 2 ** 64 - 1
 
@@ -532,6 +531,12 @@ def _stream_member_python(archive, member, counts, path):
         _refuse('XML document type declarations are not supported', path=path)
 
     parser = xml.parsers.expat.ParserCreate(namespace_separator='}')
+    # Expat 2.6+ defers reparsing a long token, leaving CurrentByteIndex at the last event while `fed` grows,
+    # so the token check below refused valid files with a >=64 KiB tag deep in the member (#2162). With deferral
+    # off the index tracks the unfinished token. The quadratic rescan deferral guards against is bounded here:
+    # this check refuses any token over MAX_XML_TOKEN_BYTES, so one token costs at most ~(4 MiB)^2 / (2*CHUNK).
+    if hasattr(parser, 'SetReparseDeferralEnabled'):
+        parser.SetReparseDeferralEnabled(False)
     parser.StartElementHandler = start
     parser.CharacterDataHandler = text
     parser.StartDoctypeDeclHandler = doctype

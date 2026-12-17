@@ -167,9 +167,9 @@ def test_five_million_triangles_exceeding_old_expanded_and_xml_caps(tmp_path):
     limits.check_source(source)
 
 
-def _model_3mf(tmp_path, name, body):
+def _model_3mf(tmp_path, name, body, *, compression=zipfile.ZIP_DEFLATED):
     source = tmp_path / name
-    with zipfile.ZipFile(source, 'w', zipfile.ZIP_DEFLATED) as archive:
+    with zipfile.ZipFile(source, 'w', compression) as archive:
         archive.writestr('3D/3dmodel.model', b'<model><resources>' + body + b'</resources></model>')
     return source
 
@@ -228,6 +228,35 @@ def test_unfinished_xml_token_bounded_before_callback(tmp_path):
     with patch.object(limits, 'MAX_XML_TOKEN_BYTES', limits.CHUNK):
         with pytest.raises(limits.IntakeLimitExceeded, match='XML token exceeds'):
             limits.check_source(source)
+
+
+def test_long_tag_deep_in_the_member_is_not_a_token_overflow(tmp_path, monkeypatch):
+    """A >=64 KiB tag after ~5 MiB of XML must not trip the 4 MiB token limit under Expat 2.6+ (#2162)."""
+    import xml.parsers.expat
+    if not hasattr(xml.parsers.expat.ParserCreate(), 'SetReparseDeferralEnabled'):
+        pytest.skip('Expat build lacks SetReparseDeferralEnabled')
+    unit = b'<metadata name="k">v</metadata>'
+    prefix = unit * ((5 * limits.MIB) // len(unit))
+    long_tag = b'<metadata name="' + b'n' * (70 * 1024) + b'">x</metadata>'
+    suffix = unit * ((6 * limits.MIB) // len(unit))
+    source = _model_3mf(tmp_path, 'deep-tag.3mf', prefix + long_tag + suffix, compression=zipfile.ZIP_STORED)
+
+    monkeypatch.setenv('PRINT_HANDY_BOUNDS_IMPL', 'python')
+    limits.check_source(source)
+
+    monkeypatch.delenv('PRINT_HANDY_BOUNDS_IMPL', raising=False)
+    limits.check_source(source)
+
+
+def test_token_over_the_limit_after_much_xml_is_still_refused(tmp_path, monkeypatch):
+    unit = b'<metadata name="k">v</metadata>'
+    prefix = unit * ((5 * limits.MIB) // len(unit))
+    over = b'<' + b'a' * (limits.MAX_XML_TOKEN_BYTES + limits.CHUNK * 2) + b'/>'
+    source = _model_3mf(tmp_path, 'deep-over-token.3mf', prefix + over, compression=zipfile.ZIP_STORED)
+
+    monkeypatch.setenv('PRINT_HANDY_BOUNDS_IMPL', 'python')
+    with pytest.raises(limits.IntakeLimitExceeded, match='XML token exceeds'):
+        limits.check_source(source)
 
 
 def test_normal_metadata_and_indentation_allowed(tmp_path):

@@ -450,8 +450,14 @@ def test_flagged_v12_reorient_records_rotation_and_clears_decision(env, monkeypa
     # is identity, which is now answered without recording anything), so
     # the lay-flat search is pinned to a real turn: on its side.
     from print_handy.core import edit_plan as _ep
+    from print_handy.core import support_clearance as _sc
     on_side = _ep.rotation_matrix('x', 90)
-    monkeypatch.setattr(_ep, 'lay_flat_rotation', lambda tris: (on_side, _ep.mesh_envelope(on_side, tris)))
+
+    def _lay_flat_on_side(source_path):
+        tris = [tuple(map(tuple, tri)) for p in _sc.leaves(str(source_path)) for tri in p['tris']]
+        return on_side, _ep.mesh_envelope(on_side, tris)
+
+    monkeypatch.setattr(_ep, 'lay_flat_for_source', _lay_flat_on_side)
     # slice only(6), scale(7), cancel(8). Pick reorient, then cancel the
     # repeated question, which no longer offers Reorient: pressing it again
     # would record the same turn and change nothing (cancel is now 7).
