@@ -428,10 +428,10 @@ CATALOG = (
            "Print Handy never downloads or bundles Flash Studio.",
            validator="settings slicer path check", level="advanced"),
     _field("slicer", "parallel_preview", "Slice both previews at once", "toggle",
-           "Opt in: slices the with-supports and without-supports previews at "
-           "the same time on a host with at least 4 CPUs, never more than two slicer "
-           "runs at once. Off (the default), a Flatpak slicer, or a host with fewer or unknown CPUs "
-           "slices one preview at a time.", level="advanced"),
+           "On (the default): slices the with-supports and without-supports previews at "
+           "the same time on a non-Flatpak host with at least 4 CPUs and 4 GiB RAM, never "
+           "more than two slicer runs at once. Set Off, a Flatpak slicer, or a host with "
+           "fewer resources to slice one preview at a time.", level="advanced"),
     _field("printer", "build_plate", "Build plate", "picker",
            "The plate on this printer. Empty means unknown: nothing warns and the slicer's default "
            "plate stands. Set, the slicer uses that plate's bed type and temperature, and the "

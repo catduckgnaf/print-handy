@@ -481,7 +481,11 @@ def main(argv=None):
     Path(args.out).write_text(json.dumps(report, indent=2) + '\n')
     summary = {k: report[k] for k in ('reached_ready', 'copies_to_ready_s', 'link_to_ready_s', 'error')}
     print(json.dumps(summary))
-    return 0 if report['reached_ready'] and report['copies_to_ready_s'] is not None else 1
+    asked_copies = any('how many copies' in str(q.get('question') or '').lower()
+                       for q in (report.get('questions') or []))
+    ok = bool(report['reached_ready'] and not report.get('error')
+              and (not asked_copies or report['copies_to_ready_s'] is not None))
+    return 0 if ok else 1
 
 
 if __name__ == '__main__':

@@ -64,6 +64,14 @@ class BackgroundSlice:
         # (source SHA-256, source extent): bound to the source bytes, so it outlives a restart (#2171).
         self.source_extent_held = None
         self.variant = None  # isolated folder of a concurrent supports slice (#1779)
+        self.spec_folder = None  # isolated folder of a speculative first slice (#2165)
+        self.spec_task = None
+        self.spec_binding = None
+        self.spec_result = None
+        self.spec_job = None
+        self.spec_error = None
+        self.spec_adopted = None
+        self.posed_clearance_task = None
         self._reset_nosupports(forget_first=True)
         self.flagged = False
         self.finding = None
@@ -84,10 +92,74 @@ class BackgroundSlice:
         return any(task is not None and not task.done()
                    for task in (self.task, self.supports_task, self.nosup_finish))
 
-    async def start(self, job_path, binding, slice_func):
-        """Start a slice for this binding, replacing any slice bound to something else."""
-        if self.matches(binding) and self.error is None:
+    async def start_speculative(self, job_path, proposed_job, binding, slice_func):
+        """Start an isolated first slice before the user answers (#2165); never touches JOB.json."""
+        if self.spec_task is not None and self.spec_binding == binding and self.spec_error is None:
             return
+        await self.discard_speculative()
+        spec_folder = Path(job_path).parent / 'speculative_first'
+        shutil.rmtree(spec_folder, ignore_errors=True)
+        (spec_folder / 'sliced').mkdir(parents=True, exist_ok=True)
+        spec_job_path = spec_folder / 'JOB.json'
+        spec_job_path.write_text(json.dumps(proposed_job, indent=2) + "\n")
+        self.spec_folder = spec_folder
+        self.spec_binding = binding
+        self.spec_result = None
+        self.spec_job = None
+        self.spec_error = None
+        kw = self._recipe_kw(slice_func, binding)
+
+        async def _run_speculative():
+            from ..intake import worker as intake_worker
+            await self.release.wait()
+            token = intake_worker.SPECULATIVE_SLICE.set(True)
+            try:
+                self.spec_result = await slice_func(str(spec_job_path), spec_folder / 'sliced', self, **kw)
+                self.spec_job = _read_job(spec_job_path)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - recorded on spec_error; start() falls back or surfaces it
+                logger.debug('speculative first slice failed: %s', exc)
+                self.spec_error = exc
+            finally:
+                intake_worker.SPECULATIVE_SLICE.reset(token)
+
+        self.spec_task = asyncio.get_running_loop().create_task(_run_speculative())
+
+    async def discard_speculative(self, *, keep_adopted=False):
+        """Cancel any in-flight speculative first slice and delete its isolated folders."""
+        task = getattr(self, 'spec_task', None)
+        self.spec_task = None
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await owned_worker.settle(task)
+            except asyncio.CancelledError:
+                logger.debug('speculative first slice cancelled')
+        attrs = ('spec_folder',) if keep_adopted else ('spec_folder', 'spec_adopted')
+        for attr in attrs:
+            folder = getattr(self, attr, None)
+            setattr(self, attr, None)
+            if folder is not None:
+                shutil.rmtree(folder, ignore_errors=True)
+        self.spec_binding = None
+        self.spec_result = None
+        self.spec_job = None
+        self.spec_error = None
+
+    async def start(self, job_path, binding, slice_func, *, posed_clearance_task=None):
+        """Start a slice for this binding, adopting a matching speculative run or replacing any mismatch."""
+        if self.matches(binding) and self.error is None:
+            if posed_clearance_task is not None and self.posed_clearance_task is None:
+                self.posed_clearance_task = posed_clearance_task
+            return
+        adopted_spec = None
+        if (getattr(self, 'spec_task', None) is not None and self.spec_binding == binding
+                and self.spec_error is None):
+            adopted_spec = (self.spec_task, self.spec_folder)
+            self.spec_task = None
+            self.spec_folder = None
+            self.spec_binding = None
         await self.discard()
         self.binding = binding
         self.job_path = str(job_path)
@@ -109,13 +181,14 @@ class BackgroundSlice:
         self.supports_coverage = None
         self.supports_coverage_identity = None
         self.variant = None
+        self.posed_clearance_task = posed_clearance_task
         self._reset_nosupports(forget_first=True)
         self.flagged = False
         self.finding = None
         self.clearance = None
         self.first_slice_done = asyncio.Event()
         self.flag_decided = asyncio.Event()
-        self.task = asyncio.get_running_loop().create_task(self._run(slice_func))
+        self.task = asyncio.get_running_loop().create_task(self._run(slice_func, adopted_spec=adopted_spec))
 
     def _variant_dir(self, name='variant_supports'):
         return Path(self.job_path).parent / name
@@ -215,12 +288,13 @@ class BackgroundSlice:
             with (Path(self.job_path).parent / 'TIMING.jsonl').open('a') as out:
                 for line in lines:
                     row = json.loads(line)
-                    row['variant'] = tag
+                    if tag is not None:
+                        row['variant'] = tag
                     out.write(json.dumps(row) + "\n")
         except (OSError, ValueError):
             logger.debug('variant timing was not merged', exc_info=True)
 
-    async def _run(self, slice_func):
+    async def _run(self, slice_func, adopted_spec=None):
         self.started.set()
         await self.release.wait()
         # The with-supports slice starts beside the first slice when the geometry report already
@@ -233,22 +307,52 @@ class BackgroundSlice:
         # discard() cancels this task. Pass the cancel on to the slice and wait until it has
         # settled: a child process is stopped and reaped (owned_worker), a thread (tests) cannot
         # be stopped and is waited for. Otherwise a write could land after discard deletes it.
-        work = asyncio.ensure_future(slice_func(self.job_path, self.work, self))
-        try:
-            self.result = await asyncio.shield(work)
-        except asyncio.CancelledError:
-            work.cancel()
-            await owned_worker.settle(work)
-            await self._stop_concurrent(concurrent)
-            raise
-        except Exception as exc:  # the caller decides whether a failed early slice is fatal
-            self.error = exc
-            await self._stop_concurrent(concurrent)
-            self.flag_decided.set()
-            return
-        finally:
-            self.finished_at = time.time()
-            self.first_slice_done.set()
+        if adopted_spec is not None:
+            spec_task, spec_folder = adopted_spec
+            try:
+                await asyncio.shield(spec_task)
+                if self.spec_error is not None:
+                    raise self.spec_error
+                spec_job = self.spec_job or _read_job(spec_folder / 'JOB.json')
+                self._merge_variant_timing(spec_folder / 'JOB.json', tag=None)
+                adopted_job, self.result, self.spec_adopted = self._adopt_folder(
+                    spec_folder, spec_job, self.spec_result, 'adopted_speculative_')
+                self.spec_result = None
+                self.spec_job = None
+                self._write_slice_job(adopted_job)
+            except asyncio.CancelledError:
+                if not spec_task.done():
+                    spec_task.cancel()
+                    await owned_worker.settle(spec_task)
+                shutil.rmtree(spec_folder, ignore_errors=True)
+                await self._stop_concurrent(concurrent)
+                raise
+            except Exception as exc:  # the caller decides whether a failed early slice is fatal
+                shutil.rmtree(spec_folder, ignore_errors=True)
+                self.error = exc
+                await self._stop_concurrent(concurrent)
+                self.flag_decided.set()
+                return
+            finally:
+                self.finished_at = time.time()
+                self.first_slice_done.set()
+        else:
+            work = asyncio.ensure_future(slice_func(self.job_path, self.work, self))
+            try:
+                self.result = await asyncio.shield(work)
+            except asyncio.CancelledError:
+                work.cancel()
+                await owned_worker.settle(work)
+                await self._stop_concurrent(concurrent)
+                raise
+            except Exception as exc:  # the caller decides whether a failed early slice is fatal
+                self.error = exc
+                await self._stop_concurrent(concurrent)
+                self.flag_decided.set()
+                return
+            finally:
+                self.finished_at = time.time()
+                self.first_slice_done.set()
 
         job_data = _read_job(self.job_path)
         if job_data is None:
@@ -256,6 +360,32 @@ class BackgroundSlice:
             self.flag_decided.set()
             return
         self.job_no_supports = copy.deepcopy(job_data)
+
+        if self.posed_clearance_task is not None:
+            posed_task = self.posed_clearance_task
+            self.posed_clearance_task = None
+            try:
+                posed = await asyncio.shield(posed_task)
+            except asyncio.CancelledError:
+                if not posed_task.done():
+                    posed_task.cancel()
+                    await owned_worker.settle(posed_task)
+                await self._stop_concurrent(concurrent)
+                raise
+            except Exception as exc:  # noqa: BLE001 - clearance fallback runs below if unreadable
+                logger.debug('posed clearance task failed: %s', exc)
+                posed = None
+            if posed is not None:
+                job_data['support_clearance'] = posed
+                self.job_no_supports['support_clearance'] = copy.deepcopy(posed)
+                target = Path(self.job_path)
+                if target.is_file():
+                    current = _read_job(target)
+                    if current is not None:
+                        current['support_clearance'] = posed
+                        tmp = target.with_name(f".JOB.json.{os.getpid()}.{time.monotonic_ns()}.tmp")
+                        tmp.write_text(json.dumps(current, indent=2) + "\n")
+                        os.replace(tmp, target)
 
         # Check if flagged by Orca warnings or support clearance
         from . import slice_warnings, support_clearance
@@ -691,8 +821,10 @@ class BackgroundSlice:
         """Stop the running slice, if any, and remove what was written since it started."""
         task = self.task
         sup_task = self.supports_task
+        posed_task = getattr(self, 'posed_clearance_task', None)
         self.task = None
         self.supports_task = None
+        self.posed_clearance_task = None
         self.result = None
         self.supports_result = None
         self.error = None
@@ -721,6 +853,13 @@ class BackgroundSlice:
             shutil.rmtree(self.variant, ignore_errors=True)
             self.variant = None
         await self._stop_nosupports()  # the without-supports variant leaves nothing behind either
+        await self.discard_speculative()
+        if posed_task is not None and not posed_task.done():
+            posed_task.cancel()
+            try:
+                await owned_worker.settle(posed_task)
+            except asyncio.CancelledError:
+                logger.debug('posed clearance task cancelled during discard')
         self.result = None
         self.job_no_supports = None
         self.first_job = self.first_result = None
