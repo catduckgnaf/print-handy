@@ -3546,8 +3546,8 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                     )
                     proposed_validated = validate_decisions(
                         manifest,
-                        {'source_sha256': manifest['source_sha256'], 'mode': 'per_part',
-                         'choices': proposed_choices},
+                        {'source_sha256': manifest['source_sha256'], 'schema': 'part_slots_v1',
+                         'mode': 'per_part', 'choices': proposed_choices},
                         state, jobs_filament.resolve_filament_selection,
                         selected_plate_ids=selected_plates,
                     )
@@ -4277,9 +4277,16 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
         # The clearance report follows the pose the fit flow chose (a turn or a
         # shrink) before anything is sliced or asked from it (#1373 review). Run it
         # in the heavy worker alongside the first slice instead of blocking it (#2165).
+        # A host that slices both previews at once reads the report from the job
+        # record when the first slice starts, to decide whether the with-supports
+        # slice starts beside it (#1779), so there the report is finished first.
         if _needs_posed_clearance(latest):
-            latest.pop('support_clearance', None)
-            posed_task = _prefetch(_refresh_posed_clearance(latest, path))
+            from . import preview_parallel
+            if preview_parallel.enabled():
+                await _refresh_posed_clearance(latest, path)
+            else:
+                latest.pop('support_clearance', None)
+                posed_task = _prefetch(_refresh_posed_clearance(latest, path))
         jobs_store.write_job(folder, latest)
         # Slice while the confirm question is on screen. Cancel below discards it,
         # so a job that never asked for G-code keeps none.

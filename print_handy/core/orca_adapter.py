@@ -1678,10 +1678,10 @@ def _load_cached_geometry(cache_dir: Path | None, key: str, input_path: Path):
         tmp_path = Path(tmp_name)
         try:
             tmp_path.unlink(missing_ok=True)
-            try:
-                os.link(cached_file, tmp_path)
-            except OSError:
-                shutil.copy2(cached_file, tmp_path)
+            # A copy, never a hard link: the slice rewrites its geometry file in place
+            # (normalize_3mf_core_namespace), and a shared inode would let one variant's
+            # rewrite reach the cache entry and the other variant's working file.
+            shutil.copyfile(cached_file, tmp_path)
             os.replace(tmp_path, input_path)
         finally:
             tmp_path.unlink(missing_ok=True)
@@ -1704,10 +1704,7 @@ def _save_cached_geometry(cache_dir: Path | None, key: str, input_path: Path, ma
         tmp_file = Path(tmp_file_name)
         try:
             tmp_file.unlink(missing_ok=True)
-            try:
-                os.link(input_path, tmp_file)
-            except OSError:
-                shutil.copy2(input_path, tmp_file)
+            shutil.copyfile(input_path, tmp_file)  # a copy, for the reason given above
             os.replace(tmp_file, cached_file)
         finally:
             tmp_file.unlink(missing_ok=True)

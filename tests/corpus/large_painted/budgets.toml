@@ -45,18 +45,6 @@ ceiling_s = 25
 ratio = 0.1
 ceiling_s = 3
 
-[u1.supports_slicer_s]
-ratio = 1.5
-ceiling_s = 40
-
-[u1.supports_python_s]
-ratio = 0.9
-ceiling_s = 25
-
-[u1.coverage_s]
-ratio = 1.2
-ceiling_s = 30
-
 [u1.choice_to_ready_s]
 ratio = 4.5
 ceiling_s = 130
@@ -76,18 +64,6 @@ ceiling_s = 20
 [ad5x.python_s]
 ratio = 0.9
 ceiling_s = 25
-
-[ad5x.supports_slicer_s]
-ratio = 1.5
-ceiling_s = 40
-
-[ad5x.supports_python_s]
-ratio = 0.9
-ceiling_s = 25
-
-[ad5x.coverage_s]
-ratio = 1.2
-ceiling_s = 30
 
 [ad5x.choice_to_ready_s]
 ratio = 4.5

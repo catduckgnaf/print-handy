@@ -60,22 +60,26 @@ class Lane:
             count = self.slots
             state = self._state[loop] = {
                 'sem': asyncio.Semaphore(count), 'queued': 0, 'count': count,
-                'normal_waiting': 0, 'wakeup': asyncio.Event(),
+                'normal_waiting': 0, 'spec_waiting': 0, 'wakeup': asyncio.Event(),
             }
         sem = state['sem']
         if speculative:
+            # A waiting speculative run is counted apart from `queued`: it must never
+            # take a waiting place from a normal request, which would be refused as busy.
+            # The limit is checked once, on arrival: a run already waiting is not refused
+            # later because normal requests joined the list behind it.
+            admitted = False
             while sem.locked() or state['normal_waiting'] > 0:
-                if state['queued'] >= self.waiting:
+                if not admitted and state['queued'] + state['spec_waiting'] >= self.waiting:
                     raise WorkerBusy(f'Print Handy is busy with {state["count"] + state["queued"]} other '
                                      f'{self.name} steps; try again when one finishes')
+                admitted = True
                 state['wakeup'].clear()
-                if not (sem.locked() or state['normal_waiting'] > 0):
-                    break
-                state['queued'] += 1
+                state['spec_waiting'] += 1
                 try:
                     await state['wakeup'].wait()
                 finally:
-                    state['queued'] -= 1
+                    state['spec_waiting'] -= 1
             await sem.acquire()
         elif sem.locked():
             if state['queued'] >= self.waiting:

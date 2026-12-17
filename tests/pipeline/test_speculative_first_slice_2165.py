@@ -14,12 +14,12 @@ from print_handy.core import (
     heavy_worker,
     orca_adapter,
     owned_worker,
+    preview_parallel,
     prepared_intake,
     prompts,
     source_colors,
     support_clearance,
 )
-from print_handy.intake import fit_flow as intake_fit_flow
 from print_handy.intake import slot_verify
 from print_handy.intake import worker as intake_worker
 from print_handy.jobs import audit as jobs_audit
@@ -147,6 +147,11 @@ def _setup_intake(tmp_path, monkeypatch, src: Path):
     return archive, receipts
 
 
+def _color_plan_question(question: str) -> bool:
+    """The color plan offer: a fresh proposal, or the plan remembered for this file."""
+    return question.startswith(("Colors for these parts:", "Same colors as last time for this file?"))
+
+
 def _event(msg_id: str):
     return S(
         source=S(platform=S(value="discord"), chat_id="c1", thread_id=None, user_id="u1"),
@@ -190,8 +195,10 @@ def test_speculative_color_plan_slice_adopted_on_accept_and_isolated_before_adop
             return S(success=True)
 
         async def send_clarify(self, **kw):
+            if list(kw.get("choices") or []) == ["Stop"]:
+                return S(success=True)  # a progress note; pressing Stop would end the intake
             q = kw["question"]
-            if q.startswith("Colors for these parts:"):
+            if _color_plan_question(q):
                 for _ in range(300):
                     if spec_started.is_set():
                         break
@@ -246,8 +253,10 @@ def test_changing_color_slot_rebind_or_stop_discards_speculative_slice(tmp_path,
             return S(success=True)
 
         async def send_clarify(self, **kw):
+            if list(kw.get("choices") or []) == ["Stop"]:
+                return S(success=True)  # a progress note; pressing Stop would end the intake
             q = kw["question"]
-            if q.startswith("Colors for these parts:"):
+            if _color_plan_question(q):
                 for _ in range(300):
                     if spec_started.is_set():
                         break
@@ -287,8 +296,10 @@ def test_changing_color_slot_rebind_or_stop_discards_speculative_slice(tmp_path,
             return S(success=True)
 
         async def send_clarify(self, **kw):
+            if list(kw.get("choices") or []) == ["Stop"]:
+                return S(success=True)  # a progress note; pressing Stop would end the intake
             q = kw["question"]
-            if q.startswith("Colors for these parts:"):
+            if _color_plan_question(q):
                 for _ in range(300):
                     if spec_started.is_set():
                         break
@@ -317,7 +328,9 @@ def test_changing_color_slot_rebind_or_stop_discards_speculative_slice(tmp_path,
             return S(success=True)
 
         async def send_clarify(self, **kw):
-            if kw["question"].startswith("Colors for these parts:"):
+            if list(kw.get("choices") or []) == ["Stop"]:
+                return S(success=True)  # a progress note; pressing Stop would end the intake
+            if _color_plan_question(kw["question"]):
                 for _ in range(300):
                     if spec_started.is_set():
                         break
@@ -365,6 +378,8 @@ def test_single_color_copies_question_speculatively_slices_one_copy(tmp_path, mo
             return S(success=True)
 
         async def send_clarify(self, **kw):
+            if list(kw.get("choices") or []) == ["Stop"]:
+                return S(success=True)  # a progress note; pressing Stop would end the intake
             q = kw["question"]
             if q.startswith("How many copies?"):
                 for _ in range(300):
@@ -432,22 +447,112 @@ def test_speculative_slice_waits_for_slicer_lane_and_never_delays_other_printer(
     assert order == ["normal", "speculative"]
 
 
+def test_waiting_speculative_slices_never_take_a_normal_requests_waiting_place():
+    """A full waiting list refuses a request as busy. Speculative runs that wait for
+    the lane are not on that list, so they can never get a normal request refused."""
+    lane = owned_worker.Lane("slicing", slots=1, waiting=2)
+    order = []
+
+    async def main():
+        holder_acquired = asyncio.Event()
+        release_holder = asyncio.Event()
+
+        async def holder():
+            async with lane.slot():
+                holder_acquired.set()
+                await release_holder.wait()
+
+        async def run(name, speculative):
+            async with lane.slot(speculative=speculative):
+                order.append(name)
+
+        t_holder = asyncio.create_task(holder())
+        await holder_acquired.wait()
+        spec = [asyncio.create_task(run(f"speculative-{i}", True)) for i in range(2)]
+        await asyncio.sleep(0)
+        # Both waiting places are still free for normal requests.
+        normal = [asyncio.create_task(run(f"normal-{i}", False)) for i in range(2)]
+        await asyncio.sleep(0)
+        # The list is now full: one more speculative run is refused, and so is a third normal request.
+        for speculative in (True, False):
+            try:
+                async with lane.slot(speculative=speculative):
+                    order.append("unexpected")
+            except owned_worker.WorkerBusy:
+                order.append(f"busy-{speculative}")
+        release_holder.set()
+        await asyncio.gather(t_holder, *normal, *spec)
+
+    asyncio.run(main())
+    assert order[:2] == ["busy-True", "busy-False"]
+    assert order[2:4] == ["normal-0", "normal-1"]
+    assert sorted(order[4:]) == ["speculative-0", "speculative-1"]
+
+
+def _shrink_to_fit(monkeypatch):
+    """The model fits only at 80%: the fit flow's own shrink option changes the pose."""
+    from print_handy.core import plate_merge, split_fit
+
+    monkeypatch.setattr(jobs_slice, "full_size_one_plate", lambda *a, **k: None)
+    monkeypatch.setattr(split_fit, "split_plan_100", lambda *a, **k: None)
+    monkeypatch.setattr(plate_merge, "full_size_split_possible", lambda *a, **k: False)
+    monkeypatch.setattr(
+        orca_adapter,
+        "orca_plate_capacity",
+        lambda path, st, scale=1.0, copy_limit=16, **kw: 0 if scale == 1.0 and not kw.get("rotation") else 1,
+    )
+    monkeypatch.setattr(
+        orca_adapter,
+        "fit_options",
+        lambda path, st: {
+            "scales": [0.8],
+            "rotations": [],
+            "brim_policy": {"type": "no_brim", "width_mm": 0.0, "label": "No brim"},
+        },
+    )
+
+
+class _PickFirstThenCancel:
+    async def send(self, chat_id, content, reply_to=None, metadata=None):
+        return S(success=True)
+
+    async def send_clarify(self, **kw):
+        if list(kw.get("choices") or []) == ["Stop"]:
+            return S(success=True)  # a progress note; pressing Stop would end the intake
+        answer = prompts.CANCELLED if kw["question"].startswith("Ready to slice") else kw["choices"][0]
+        import tools.clarify_gateway as cm
+
+        cm.resolve_gateway_clarify(kw["clarify_id"], answer)
+        return S(success=True)
+
+
+def _fake_slice(job_path, seen):
+    jp = Path(job_path)
+    data = json.loads(jp.read_text(encoding="utf-8"))
+    seen.append(data.get("support_clearance"))
+    gcode = jp.parent / "sliced" / "plate_1.gcode"
+    gcode.parent.mkdir(parents=True, exist_ok=True)
+    gcode.write_text("; estimated printing time (normal mode) = 1m 0s\nG1 X1\n", encoding="utf-8")
+    data["gcode"] = str(gcode)
+    data["provenance"] = {"slice_warnings": {"support_needed": False}}
+    jp.write_text(json.dumps(data), encoding="utf-8")
+    return [str(gcode)]
+
+
 def test_refresh_posed_clearance_offloaded_and_runs_alongside_first_slice(tmp_path, monkeypatch):
     assert ("support_clearance", "posed_report") in heavy_worker.ALLOWED
     assert ("support_clearance", "posed_report") in intake_worker._OFFLOAD
 
     src = _one_part_3mf(tmp_path / "posed.3mf")
     _archive, receipts = _setup_intake(tmp_path, monkeypatch, src)
-    monkeypatch.setattr(orca_adapter, "orca_plate_capacity", lambda path, st, **kw: 1 if kw.get("scale") else 0)
-    setattr_bound(
-        monkeypatch,
-        intake_fit_flow,
-        "fit_options",
-        lambda path, st, **_kw: [{"kind": "scale", "scale": 0.8, "label": "Shrink to 80%"}],
-    )
+    _shrink_to_fit(monkeypatch)
+    monkeypatch.setattr(preview_parallel, "enabled", lambda *a, **k: False)
 
-    overlap_barrier = threading.Barrier(2, timeout=3.0)
-    clearance_at_ready = []
+    # Each side waits for the other: the test passes only when the report and
+    # the first slice are in flight at the same time.
+    overlap_barrier = threading.Barrier(2, timeout=5.0)
+    seen_at_slice_start = []
+    clearance_after_run = []
 
     def posed_with_barrier(path, matrix=None, scale=None, first_layer_mm=None):
         overlap_barrier.wait()
@@ -455,15 +560,7 @@ def test_refresh_posed_clearance_offloaded_and_runs_alongside_first_slice(tmp_pa
 
     def slice_with_barrier(job_path, recipe_sha256=None, **kw):
         overlap_barrier.wait()
-        jp = Path(job_path)
-        gcode = jp.parent / "sliced" / "plate_1.gcode"
-        gcode.parent.mkdir(parents=True, exist_ok=True)
-        gcode.write_text("; estimated printing time (normal mode) = 1m 0s\nG1 X1\n", encoding="utf-8")
-        data = json.loads(jp.read_text(encoding="utf-8"))
-        data["gcode"] = str(gcode)
-        data["provenance"] = {"slice_warnings": {"support_needed": False}}
-        jp.write_text(json.dumps(data), encoding="utf-8")
-        return [str(gcode)]
+        return _fake_slice(job_path, seen_at_slice_start)
 
     monkeypatch.setattr(support_clearance, "posed_report", posed_with_barrier)
     setattr_bound(monkeypatch, jobs_slice, "slice_job", slice_with_barrier)
@@ -472,21 +569,42 @@ def test_refresh_posed_clearance_offloaded_and_runs_alongside_first_slice(tmp_pa
 
     async def inspect_after_run(self, *args, **kwargs):
         await orig_run(self, *args, **kwargs)
-        clearance_at_ready.append(self.job_no_supports.get("support_clearance") if self.job_no_supports else None)
+        clearance_after_run.append(self.job_no_supports.get("support_clearance") if self.job_no_supports else None)
+        clearance_after_run.append(json.loads(Path(self.job_path).read_text(encoding="utf-8")).get("support_clearance"))
 
     monkeypatch.setattr(background_slice.BackgroundSlice, "_run", inspect_after_run)
 
-    class _PickFitThenCancel:
-        async def send(self, chat_id, content, reply_to=None, metadata=None):
-            return S(success=True)
+    asyncio.run(prepared_intake.prepare_link(
+        _event("posed-overlap"), _PickFirstThenCancel(), _one_slot_state(), receipts, timeout=5
+    ))
+    want = support_clearance.pose_key(None, 0.8)
+    assert len(seen_at_slice_start) == 1
+    assert len(clearance_after_run) == 2
+    # Both the runner's copy and the job record carry the report for the pose that printed.
+    assert [report["pose"] for report in clearance_after_run] == [want, want]
 
-        async def send_clarify(self, **kw):
-            answer = prompts.CANCELLED if kw["question"].startswith("Ready to slice") else kw["choices"][0]
-            import tools.clarify_gateway as cm
-            cm.resolve_gateway_clarify(kw["clarify_id"], answer)
-            return S(success=True)
+
+def test_posed_clearance_is_in_the_job_record_before_a_parallel_first_slice(tmp_path, monkeypatch):
+    """A host that slices both previews at once decides from the job record, when
+    the first slice starts, whether the with-supports slice starts beside it
+    (#1779). The posed report must be there by then, so it is finished first."""
+    src = _one_part_3mf(tmp_path / "posed-parallel.3mf")
+    _archive, receipts = _setup_intake(tmp_path, monkeypatch, src)
+    _shrink_to_fit(monkeypatch)
+    monkeypatch.setattr(preview_parallel, "enabled", lambda *a, **k: True)
+
+    seen_at_slice_start = []
+    monkeypatch.setattr(
+        support_clearance,
+        "posed_report",
+        lambda path, matrix=None, scale=None, first_layer_mm=None: {
+            "ok": True, "pose": support_clearance.pose_key(matrix, scale), "findings": []},
+    )
+    setattr_bound(monkeypatch, jobs_slice, "slice_job",
+                  lambda job_path, recipe_sha256=None, **kw: _fake_slice(job_path, seen_at_slice_start))
 
     asyncio.run(prepared_intake.prepare_link(
-        _event("posed-overlap"), _PickFitThenCancel(), _one_slot_state(), receipts, timeout=5
+        _event("posed-parallel"), _PickFirstThenCancel(), _one_slot_state(), receipts, timeout=5
     ))
-    assert clearance_at_ready and clearance_at_ready[0]["pose"] == support_clearance.pose_key(None, 0.8)
+    assert seen_at_slice_start and seen_at_slice_start[0] is not None
+    assert seen_at_slice_start[0]["pose"] == support_clearance.pose_key(None, 0.8)

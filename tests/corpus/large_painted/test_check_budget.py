@@ -145,8 +145,10 @@ def test_the_committed_budgets_cover_both_printers():
     assert budgets['u1']['python_s']['ratio'] <= 0.9 and budgets['ad5x']['python_s']['ratio'] <= 0.9
     assert budgets['u1']['printer_guard_s']['ratio'] <= 0.1
     assert budgets['u1']['total']['ratio'] <= 7.0 and budgets['ad5x']['total']['ratio'] <= 5.5
-    assert all({'audit', 'inventory', 'python_s', 'supports_slicer_s', 'supports_python_s',
-                'coverage_s', 'choice_to_ready_s', 'total'} <= set(stages)
+    # supports_slicer_s, supports_python_s and coverage_s are stages the checker can
+    # evaluate (see the test below) but have no committed budget yet: the gate's
+    # serial run reports no supports slice or coverage row to record one from (#2166).
+    assert all({'audit', 'inventory', 'python_s', 'choice_to_ready_s', 'total'} <= set(stages)
                for stages in budgets.values())
     assert 'printer_guard_s' in budgets['u1']
     for label, stages in budgets.items():

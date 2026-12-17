@@ -478,10 +478,10 @@ def run_case(case, work, *, real_slicer=False, state_file=BUILT, transport="dire
     slice_starts = []
     real_background_start = background_slice.BackgroundSlice.start
 
-    async def observe_slice_start(runner, job_path, binding, slice_func):
+    async def observe_slice_start(runner, job_path, binding, slice_func, **kwargs):
         slice_starts.append(("slice_start", str(job_path)))
         events.append(("slice_start", str(job_path)))
-        return await real_background_start(runner, job_path, binding, slice_func)
+        return await real_background_start(runner, job_path, binding, slice_func, **kwargs)
 
     real_start = print_next.start
 

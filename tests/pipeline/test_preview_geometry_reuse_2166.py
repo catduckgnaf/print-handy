@@ -6,11 +6,17 @@ import sys
 import zipfile
 from pathlib import Path
 
+import pytest
+
 from print_handy.core import model_job as job
 from print_handy.core import orca_adapter, slice_route
 from print_handy.jobs import common as jobs_common
 from scripts.bench import elf_ready_bench
 from tests.bound_names import setattr_bound
+
+
+class _GeometryExported(Exception):
+    """Raised by the pre-slice stand-in: the geometry export has run."""
 
 
 def _painted_3mf(path: Path) -> Path:
@@ -67,10 +73,11 @@ def _state():
 def _decisions(sha: str, st: dict) -> dict:
     return {
         "source_sha256": sha,
+        "schema": "part_slots_v1",
         "mode": "per_part",
         "choices": {
-            "part:2": {"slot": 1, "color": "Red", "material": "PLA", "spoolman_id": 1},
-            "part:3": {"slot": 2, "color": "Black", "material": "PLA", "spoolman_id": 2},
+            "part:1:2": {"slot": 1, "color": "Red", "material": "PLA", "spoolman_id": 1},
+            "part:1:3": {"slot": 2, "color": "Black", "material": "PLA", "spoolman_id": 2},
         },
     }
 
@@ -90,20 +97,14 @@ def test_slice_model_reuses_exported_geometry_across_preview_variants(tmp_path, 
         return real_export_per_part(*args, **kwargs)
 
     monkeypatch.setattr(slice_route, "export_per_part", counted_export)
-    monkeypatch.setattr(orca_adapter, "pre_slice", lambda *_a, **_k: None)
-    monkeypatch.setattr(orca_adapter, "post_slice", lambda *_a, **_k: None)
 
-    def fake_spawn(command, **_kwargs):
-        out_dir = Path(command[command.index("--outputdir") + 1])
-        out_dir.mkdir(parents=True, exist_ok=True)
-        (out_dir / "plate_1.gcode").write_text(
-            "; HEADER_BLOCK_START\n; OrcaSlicer\n; total estimated time: 1m 0s\n"
-            "G90\nG1 X1 Y1 Z0.2\nEND_PRINT\n",
-            encoding="utf-8",
-        )
-        return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+    # The export and its cache are what is under test. The slice is stopped at the
+    # pre-slice guard, the first step after the geometry is exported and cached,
+    # so no slicer is needed.
+    def stop_after_geometry(*_a, **_k):
+        raise _GeometryExported
 
-    monkeypatch.setattr(orca_adapter, "_spawn_slicer", fake_spawn)
+    monkeypatch.setattr(orca_adapter, "pre_slice", stop_after_geometry)
 
     st = _state()
     decisions = _decisions(orca_adapter.digest(src), st)
@@ -112,18 +113,37 @@ def test_slice_model_reuses_exported_geometry_across_preview_variants(tmp_path, 
     variant_dir = intake_dir / "variant_supports" / "sliced"
     rescaled_dir = intake_dir / "variant_rescaled" / "sliced"
 
-    orca_adapter.slice_model(src, first_dir, st, color_decisions=decisions, supports=False)
+    with pytest.raises(_GeometryExported):
+        orca_adapter.slice_model(src, first_dir, st, color_decisions=decisions, supports=False)
     assert export_calls == 1
     first_geom = (first_dir / "geometry.3mf").read_bytes()
+    assert (intake_dir / ".geometry_cache").is_dir()
 
     # Supports preview reuses the exact exported geometry.3mf without re-exporting.
-    orca_adapter.slice_model(src, variant_dir, st, color_decisions=decisions, supports=True)
+    with pytest.raises(_GeometryExported):
+        orca_adapter.slice_model(src, variant_dir, st, color_decisions=decisions, supports=True)
     assert export_calls == 1
     assert (variant_dir / "geometry.3mf").read_bytes() == first_geom
+    # Each slice keeps a private working file: the slice rewrites it in place, so it
+    # shares no inode with the cache entry or with the other variant's file.
+    inodes = {path.stat().st_ino for path in (
+        first_dir / "geometry.3mf", variant_dir / "geometry.3mf",
+        *(intake_dir / ".geometry_cache").rglob("*.3mf"))}
+    assert len(inodes) == 3
 
     # Changing an export input (scale) misses the cache and re-exports cleanly.
-    orca_adapter.slice_model(src, rescaled_dir, st, color_decisions=decisions, scale=0.8, supports=True)
+    with pytest.raises(_GeometryExported):
+        orca_adapter.slice_model(src, rescaled_dir, st, color_decisions=decisions, scale=0.8, supports=True)
     assert export_calls == 2
+
+    # A cached file that no longer matches its recorded digest is never served.
+    for cached in (intake_dir / ".geometry_cache").rglob("*.3mf"):
+        cached.write_bytes(b"damaged")
+    damaged_dir = intake_dir / "variant_damaged" / "sliced"
+    with pytest.raises(_GeometryExported):
+        orca_adapter.slice_model(src, damaged_dir, st, color_decisions=decisions, supports=True)
+    assert export_calls == 3
+    assert (damaged_dir / "geometry.3mf").read_bytes() == first_geom
 
 
 def test_elf_ready_bench_exits_zero_for_multicolor_without_copies_question(tmp_path, monkeypatch):
