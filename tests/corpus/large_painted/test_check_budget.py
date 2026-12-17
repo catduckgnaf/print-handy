@@ -1,6 +1,8 @@
 """check_budget.py (#2147): the ratio-and-ceiling rule, and that anything missing fails instead of passing."""
 import json
 
+import pytest
+
 from tests.corpus.large_painted import check_budget
 
 BUDGETS = """
@@ -167,3 +169,41 @@ def test_choice_to_ready_without_either_span_fails(tmp_path):
     code, text = _check(tmp_path, report)
     assert code == 1
     assert 'copies_to_ready_s missing' in text
+
+
+def test_a_reversed_span_fails_instead_of_passing(tmp_path):
+    """audit_done before source_checked gives a negative audit, which is under every upper bound (#2153 review)."""
+    code, text = _check(tmp_path, _report(audit=-8.0))
+    assert code == 1
+    assert 'audit is negative (-8 s): its end comes before its start' in text
+
+
+@pytest.mark.parametrize('bad', [float('nan'), float('inf'), -1.0])
+def test_non_finite_or_negative_measurements_fail(tmp_path, bad):
+    code, text = _check(tmp_path, _report(python=bad))
+    assert code == 1
+    assert 'python_s is' in text
+
+
+@pytest.mark.parametrize('bad', [float('nan'), float('inf')])
+def test_a_non_finite_stage_time_fails(tmp_path, bad):
+    report = _report()
+    report['timing_stages'][1]['t'] = bad  # audit_done
+    code, text = _check(tmp_path, report)
+    assert code == 1
+    assert 'stage audit_done has no finite time' in text
+
+
+@pytest.mark.parametrize('bad', [float('nan'), float('inf'), True])
+def test_a_non_finite_slicer_time_fails(tmp_path, bad):
+    code, text = _check(tmp_path, _report(slicer=bad))
+    assert code == 1
+    assert 'slicer_s missing' in text
+
+
+def test_a_negative_choice_to_ready_fails(tmp_path):
+    report = _report()
+    report['copies_to_ready_s'] = -5.0
+    code, text = _check(tmp_path, report)
+    assert code == 1
+    assert 'choice_to_ready_s is negative' in text

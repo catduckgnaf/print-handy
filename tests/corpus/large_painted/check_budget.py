@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 import tomllib
 from pathlib import Path
@@ -74,13 +75,38 @@ def _first(report):
     return (report.get('slices') or {}).get('first') or {}
 
 
+def _number(value):
+    """A real, finite number (not a bool), else None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return value
+
+
 def measure(report, stage):
-    """(seconds, None) or (None, why it is missing)."""
+    """(seconds, None) or (None, why it is missing or unusable).
+
+    Only a finite, non-negative duration is a measurement. A negative, NaN or infinite value (a reversed span,
+    a bad clock, a corrupt report) would pass both upper bounds, so it fails here instead (#2153 review).
+    """
+    value, why = _raw_measure(report, stage)
+    if why:
+        return None, why
+    if _number(value) is None:
+        return None, f'{stage} is not a finite number ({value!r})'
+    if value < 0:
+        return None, f'{stage} is negative ({value:g} s): its end comes before its start'
+    return value, None
+
+
+def _raw_measure(report, stage):
     if stage in SPANS:
         start, end, who = SPANS[stage]
         for name in (start, end):
-            if _stage_t(report, name) is None:
+            t = _stage_t(report, name)
+            if t is None:
                 return None, f'stage {name} missing: {who}'
+            if _number(t) is None:
+                return None, f'stage {name} has no finite time ({t!r})'
         return round(_stage_t(report, end) - _stage_t(report, start), 3), None
     if stage == 'choice_to_ready_s':
         return choice_to_ready(report)
@@ -113,8 +139,8 @@ def evaluate(label, report, budgets):
         rows.append(_row(label, 'run', note=f"report error: {str(report['error'])[:200]}"))
     if not report.get('reached_ready'):
         rows.append(_row(label, 'run', note='the run never reached the Ready question'))
-    slicer = _first(report).get('slicer_s')
-    if not isinstance(slicer, (int, float)) or slicer <= 0:
+    slicer = _number(_first(report).get('slicer_s'))
+    if slicer is None or slicer <= 0:
         slicer = None
         rows.append(_row(label, 'slicer_s', note=f'slicer_s missing: stage orca_finalize_done missing: {NEEDS_2149}'))
     for stage, budget in budgets.items():
