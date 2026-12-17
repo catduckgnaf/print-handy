@@ -2952,10 +2952,13 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
         for problem in start_code_problems(final_text, vendor):
             post_gate.block(problem)
     # Printer-specific refusals: the A1's vendor blocks, modal toolpath bounds, limits and hardware record.
+    _t = time.monotonic()
     for problem in printer.gcode_problems(final_text, state):
         # A start-time accept token means nothing to a slice refusal (#1336): plain text here.
         from .material_accept import TOKEN
         post_gate.block(TOKEN.sub('', problem))
+    # Timed on its own (#2147): the U1 guard grew to most of a large slice's Python time unseen.
+    _sub['printer_guard_s'] = time.monotonic() - _t
     # Each model approves its own protected settings; a model without a baseline file keeps the shared one.
     _t = time.monotonic()
     baseline_kw = {} if printer.baseline_path is None else {'path': printer.baseline_path}

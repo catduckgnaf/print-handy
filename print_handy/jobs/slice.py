@@ -848,6 +848,21 @@ def _gcode_object_count(text):
     return len(set(re.findall(r'^; printing object (.+?)(?: id:\d+)?(?: copy \d+)?\s*$', text, re.M)))
 
 
+def _orca_timing(job_path, provenance):
+    """``orca_finalize_done`` (and ``python_overhead``) for a merged slice, as the single-plate path writes them.
+
+    The multi-plate paths went dark after ``inventory_done`` (#2147): a live job showed no
+    TIMING.jsonl line for minutes. The slicer/Python split is whatever slice_model recorded in
+    its provenance; an absent or odd one writes the bare stage. Diagnostics only: never raises.
+    """
+    split = provenance.get('timing_s') if isinstance(provenance, dict) else None
+    split = split if isinstance(split, dict) else {}
+    _timing(job_path, 'orca_finalize_done', **{k: split[k] for k in ('slicer_s', 'python_s') if k in split})
+    if 'python_s' in split:
+        _timing(job_path, 'python_overhead', python_s=split['python_s'],
+                subphases_s=split.get('python_subphases_s') or {})
+
+
 def slice_multi_plate(job, job_path, src, manifest, decisions, st, brim_override):
     from ..core.slice_failure import SliceFailure
     from ..core.slice_refusal import SliceRefusal
@@ -937,11 +952,15 @@ def slice_multi_plate(job, job_path, src, manifest, decisions, st, brim_override
         verdict['reason'] = FITTED_SPLIT_REASON
         if mode == 'merge' and (implicit or len(plates) == 1) and not manifest.get('painted') \
                 and len(set(slots.values())) > 1:
+            _timing(job_path, 'plan_done', mode='fitted_assembly')
             try:
-                return _slice_fitted_assembly(job, job_path, src, manifest, decisions, view, fit, len(plates),
-                                              st, brim_override, work)
+                result = _slice_fitted_assembly(job, job_path, src, manifest, decisions, view, fit, len(plates),
+                                                st, brim_override, work)
             except plate_merge.SplitNeeded as exc:
                 verdict['reason'] = fitted_fallback_reason(exc)
+            else:
+                _timing(job_path, 'slice_done', path='multi_plate')
+                return result
     elif mode == 'merge':
         _, _, plan_brim = _job_fit(job, brim_override)
         adapter = _job_adapter(job)
@@ -951,6 +970,7 @@ def slice_multi_plate(job, job_path, src, manifest, decisions, st, brim_override
         verdict = plate_merge.plan(src, manifest, plates, slots, st, job=job, edge=_merge_edge(plan_brim, geometry),
                                    capacity=position_limit(adapter), multi_tool=adapter.tool_based,
                                    geometry=geometry)
+        _timing(job_path, 'plan_done', mode=verdict.get('mode'))
         if verdict['mode'] == 'merge':
             merged_slice = (_slice_merged_multi_tool if adapter.tool_based else _slice_merged)
             try:
@@ -958,6 +978,7 @@ def slice_multi_plate(job, job_path, src, manifest, decisions, st, brim_override
             except plate_merge.SplitNeeded as exc:
                 verdict = {**verdict, 'mode': 'split', 'reason': str(exc)}
             else:
+                _timing(job_path, 'slice_done', path='multi_plate')
                 return result
     job['plate_merge'] = {k: v for k, v in verdict.items()
                           if k not in ('shifts', 'placed_bounds_mm', 'yaw_by_object')}
@@ -970,12 +991,16 @@ def slice_multi_plate(job, job_path, src, manifest, decisions, st, brim_override
         # Painted colors live inside one mesh; a per-slot split would print the
         # same body twice. Split by authored plate instead, each one multicolor.
         print('SPLIT painted 3MF into per-plate multicolor G-code: ' + str(verdict['reason']))
-        return _slice_painted_plates(job, job_path, src, manifest, decisions, view, plates, st, brim_override, work)
+        result = _slice_painted_plates(job, job_path, src, manifest, decisions, view, plates, st, brim_override, work)
+        _timing(job_path, 'slice_done', path='multi_plate')
+        return result
     if implicit or len(plates) == 1:
         # One plate that cannot merge splits by slot, the legacy single-color path.
         raise ImplicitPlateSplit(job['plate_merge'])
     print('SPLIT multi-plate 3MF into per-plate G-code: ' + str(verdict['reason']))
-    return _slice_per_plate(job, job_path, src, manifest, decisions, view, plates, st, brim_override, work)
+    result = _slice_per_plate(job, job_path, src, manifest, decisions, view, plates, st, brim_override, work)
+    _timing(job_path, 'slice_done', path='multi_plate')
+    return result
 
 
 # Plain split reasons for a resized or turned multicolor job. The operator
@@ -1037,11 +1062,14 @@ def _slice_fitted_assembly(job, job_path, src, manifest, decisions, view, fit, p
             raise plate_merge.SplitNeeded(
                 f"the model is {box[0][1] - box[0][0]:.0f} x {box[1][1] - box[1][0]:.0f} mm that way, "
                 f"larger than the {bed[0]:.0f} x {bed[1]:.0f} mm bed")
+    _timing(job_path, 'geometry_done')
+    _timing(job_path, 'orca_begin')
     out, provenance, configs = slice_model(src, slice_dir, st, brim, color_decisions=decisions, adapter=adapter,
                                            **({'object_ids': selected_object_ids} if selected_object_ids else {}),
                                            **({'scale': scale} if scale != 1.0 else {}),
                                            **({'rotation': rotation} if rotation else {}),
                                            **_support_kw(job, supports), **_edit_kw(job))
+    _orca_timing(job_path, provenance)
     mapping = None
     if adapter.tool_based:
         # Identity contract on a toolhead printer, exactly as the merged
@@ -1063,7 +1091,9 @@ def _slice_fitted_assembly(job, job_path, src, manifest, decisions, view, fit, p
     labelled = _gcode_object_count(text)
     if labelled and labelled != len(manifest['parts']):
         raise RuntimeError(f'merged G-code prints {labelled} objects but the source has {len(manifest["parts"])}')
+    _timing(job_path, 'verify_begin')
     check = verify_gcode_offline(out, st, adapter)
+    _timing(job_path, 'verify_done')
     latest = json.loads(Path(job_path).read_text())
     if file_sha256(src) != source_sha or decisions_digest(latest.get('color_decisions')) != decision_sha \
             or _recipe_changed(job, latest, _recorded_printer_id(job)):
@@ -1386,6 +1416,7 @@ def _slice_painted_plates(job, job_path, src, manifest, decisions, view, plates,
     if scale is None:
         raise RuntimeError(f"painted plate {fit['blocking_plate']} does not fit the bed with a prime tower at 50% or larger; no slicing attempted")
     artifacts = []
+    _timing(job_path, 'plan_done', mode='painted_split')
     for plate in plates:
         ids = {str(o) for o in plate['object_ids']}
         keys = [p['key'] for p in manifest['parts'] if str(p['object_id']) in ids]
@@ -1397,15 +1428,20 @@ def _slice_painted_plates(job, job_path, src, manifest, decisions, view, plates,
         # so the slice places exactly what the fit accepted.
         layout = (fit.get('layouts') or {}).get(str(plate['id'])) or {}
         towerless = layout.get('tower_mm') == 0.0
+        _timing(job_path, 'geometry_done', path='painted_plate', plate_id=plate['id'])
+        _timing(job_path, 'orca_begin', path='painted_plate', plate_id=plate['id'])
         out, provenance, configs = slice_model(src, slice_dir, st, brim_override, color_decisions=view,
                                                object_ids=ids, scale=None if scale == 1.0 else scale,
                                                rotation=_yaw(yaw) if yaw else None, adapter=adapter,
                                                **({'towerless': True} if towerless else {}),
                                                **_support_kw(job), **_edit_kw(job))
+        _orca_timing(job_path, provenance)
         geometry = provenance.get('geometry') or {}
         if sorted(r['part_key'] for r in geometry.get('parts', [])) != sorted(keys):
             raise RuntimeError(f"painted plate {plate['id']} dropped or duplicated a source part")
+        _timing(job_path, 'verify_begin', path='painted_plate', plate_id=plate['id'])
         check = verify_gcode_offline(out, st, adapter)
+        _timing(job_path, 'verify_done', path='painted_plate', plate_id=plate['id'])
         tools = provenance.get('tool_mapping') or {}
         artifacts.append({'plate_id': plate['id'], 'slot': sorted(set(tools.values())),
                           'binding_key': f"{plate['id']}:painted", 'part_keys': keys,
@@ -1497,8 +1533,11 @@ def _slice_merged(job, job_path, src, manifest, decisions, view, verdict, st, br
                         or any(abs(got - want) > 2e-3 for got, want in zip(landed_extent, base_extent)):
                     raise RuntimeError(f'merged plate did not land at the recorded turn for object {oid}; '
                                        'refusing to slice it as turned')
+        _timing(job_path, 'geometry_done')
+        _timing(job_path, 'orca_begin')
         out, provenance, configs = slice_model(plate, slice_dir, st, brim_override, preserve_layout=True, filament_slot=slots[0],
                                                **_support_kw(job), **_edit_kw(job))
+        _orca_timing(job_path, provenance)
         # The merged plate is a derived file: it prints every source plate (#1525).
         from ..core.remap_integrity import sliced_plates
         provenance = {**(provenance or {}), 'selected_plates': [str(p) for p in job['selected_plates']] if job.get('selected_plates') else sliced_plates(src)}
@@ -1512,11 +1551,16 @@ def _slice_merged(job, job_path, src, manifest, decisions, view, verdict, st, br
         # Painted single-color choices still go through the paint-preserving
         # exporter, so pass the per-part view (it is exactly the user's choice).
         selected_object_ids = sorted({str(p['object_id']) for p in manifest['parts']}, key=str) if job.get('selected_plates') else None
+        # The multicolor exporter runs inside slice_model on this route; geometry_done marks the
+        # end of the placement checks here and the export's time is in python_overhead.
+        _timing(job_path, 'geometry_done')
+        _timing(job_path, 'orca_begin')
         out, provenance, configs = slice_model(src, slice_dir, st, brim_override,
                                                color_decisions=view if manifest.get('painted') else decisions,
                                                adapter=_job_adapter(job), item_shifts=verdict['shifts'], **_support_kw(job), **_edit_kw(job),
                                                **({'object_ids': selected_object_ids} if selected_object_ids else {}),
                                                **({'fit_by_object': fit_by_object} if fit_by_object else {}))
+        _orca_timing(job_path, provenance)
         geometry = provenance.get('geometry') or {}
         placed_keys = sorted(row['part_key'] for row in geometry.get('parts', []))
         if placed_keys != sorted(p['key'] for p in manifest['parts']):
@@ -1556,7 +1600,9 @@ def _slice_merged(job, job_path, src, manifest, decisions, view, verdict, st, br
     labelled = _gcode_object_count(text)
     if labelled and labelled != len(manifest['parts']):
         raise RuntimeError(f'merged G-code prints {labelled} objects but the source has {len(manifest["parts"])}')
+    _timing(job_path, 'verify_begin')
     check = verify_gcode_offline(out, st, _job_adapter(job))
+    _timing(job_path, 'verify_done')
     latest = json.loads(Path(job_path).read_text())
     if file_sha256(src) != source_sha or decisions_digest(latest.get('color_decisions')) != decision_sha or _recipe_changed(job, latest, _recorded_printer_id(job)):
         from ..core.slice_failure import SliceFailure
@@ -1616,11 +1662,16 @@ def _slice_merged_multi_tool(job, job_path, src, manifest, decisions, view, verd
                 raise RuntimeError(f'merge plan turn must be between 0 and 90 degrees, got {value!r}')
             fit_by_object[str(oid)] = {'rotation': _yaw(value)}
     selected_object_ids = sorted({str(p['object_id']) for p in manifest['parts']}, key=str) if job.get('selected_plates') else None
+    # The identity-tool export runs inside slice_model here; geometry_done marks the end of the
+    # turn checks above and the export's own time is in python_overhead's geometry_s.
+    _timing(job_path, 'geometry_done')
+    _timing(job_path, 'orca_begin')
     out, provenance, configs = slice_model(src, slice_dir, st, brim_override,
                                            color_decisions=view if manifest.get('painted') else decisions,
                                            adapter=adapter, item_shifts=verdict['shifts'], **_support_kw(job), **_edit_kw(job),
                                            **({'object_ids': selected_object_ids} if selected_object_ids else {}),
                                            **({'fit_by_object': fit_by_object} if fit_by_object else {}))
+    _orca_timing(job_path, provenance)
     mapping = {str(tool): int(slot) for tool, slot in (provenance.get('tool_mapping') or {}).items()}
     # The recorded mapping must pass the adapter's identity contract exactly
     # as recorded: tool T(n-1) prints with toolhead n, nothing remapped (#346).
@@ -1658,7 +1709,9 @@ def _slice_merged_multi_tool(job, job_path, src, manifest, decisions, view, verd
     labelled = _gcode_object_count(text)
     if labelled and labelled != len(manifest['parts']):
         raise RuntimeError(f'merged G-code prints {labelled} objects but the source has {len(manifest["parts"])}')
+    _timing(job_path, 'verify_begin')
     check = verify_gcode_offline(out, st, _job_adapter(job))
+    _timing(job_path, 'verify_done')
     latest = json.loads(Path(job_path).read_text())
     if file_sha256(src) != source_sha or decisions_digest(latest.get('color_decisions')) != decision_sha or _recipe_changed(job, latest, _recorded_printer_id(job)):
         from ..core.slice_failure import SliceFailure
@@ -1702,6 +1755,7 @@ def _slice_per_plate(job, job_path, src, manifest, decisions, view, plates, st, 
     single_plate = len({plate for plate, _ in groups}) == 1
     artifacts = []
     refused = []
+    _timing(job_path, 'plan_done', mode='per_plate_split')
     plate_scales = job.get('plate_scales') or {}
     for (plate_id, slot), keys in sorted(groups.items()):
         current_fit = fit
@@ -1713,12 +1767,17 @@ def _slice_per_plate(job, job_path, src, manifest, decisions, view, plates, st, 
             if not st.get('filament_slots', {}).get(str(slot), {}).get('material'):
                 raise SliceRefusal(f'derived plate physical IFS slot {slot} has no verified material', plain=f'The spool material for slot {slot} is not set in Spoolman.', next_step=f'Set the material for the spool loaded in slot {slot} in Spoolman, then prepare the model again.')
             report = export_single_color_plate(src, plate, view, keys, slot_colors=st.get('filament_slots') or {}, geometry=_export_geometry(st), **({'fit': current_fit} if current_fit is not None else {}))
+            _timing(job_path, 'geometry_done', path='per_plate', plate_id=plate_id, slot=slot)
             slice_dir = work / 'sliced' / 'orca' / uuid.uuid4().hex
+            _timing(job_path, 'orca_begin', path='per_plate', plate_id=plate_id, slot=slot)
             out, provenance, configs = slice_model(plate, slice_dir, st, brim_override, preserve_layout=True, filament_slot=slot, **_support_kw(job, supports), **_edit_kw(job))
+            _orca_timing(job_path, provenance)
             # A derived plate file: the source plate it prints is this one (#1525).
             provenance = {**(provenance or {}), 'selected_plates': [str(plate_id)]}
+            _timing(job_path, 'verify_begin', path='per_plate', plate_id=plate_id, slot=slot)
             finalize_multicolor(out, None, st, {'0': slot}, adapter=_job_adapter(job))
             check = verify_gcode_offline(out, st, _job_adapter(job), slot=slot)
+            _timing(job_path, 'verify_done', path='per_plate', plate_id=plate_id, slot=slot)
         except RuntimeError as exc:
             # One plate failing a safety guard (e.g. an off-bed move) must not discard the
             # other plates that sliced and verified cleanly. The failed plate is recorded,
@@ -2833,7 +2892,6 @@ def _slice_job(job_path, brim_override=None, copies=None, scale=None, recipe_sha
                 f"merge onto one bed ({exc.verdict.get('reason')}). No slicing attempted",
                 plain=f"This multi-plate model cannot be merged onto one bed for {adapter.label}.",
                 next_step="Use a printer that supports this plate layout, or send a model that fits one plate.") from exc
-        _timing(job_path, 'slice_done', path='multi_plate')
         return result
     if decisions and decisions['mode'] == 'single_color':
         selection = decisions['selection']
@@ -3068,6 +3126,7 @@ def _slice_job(job_path, brim_override=None, copies=None, scale=None, recipe_sha
         preserved = (layout_report.get("preserved_3mf_package") or {}).get("preserved_3mf")
         slice_src = rearrange_dir / (preserved or layout_report["exported_3mf_geometry_only"])
         job["layout_report"] = str(rearrange_dir / "validation.json")
+    _timing(job_path, 'geometry_done')
     slice_decisions = decisions
     if decisions is not None and slice_src != src:
         # The decisions were validated against the original source above, but
