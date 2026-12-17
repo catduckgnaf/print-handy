@@ -214,6 +214,10 @@ DECLINED = {
     'infinity': model(painted.MESH.replace('x="2"', 'x="inf"')),
     'signed_index': model(painted.MESH.replace('v1="2"', 'v1="+2"')),
     'index_over_int32': model(painted.MESH.replace('v1="2"', 'v1="2147483648"')),
+    # 2**64 and 2**64 + 2: an index that would wrap to 0 or 2 if 64 bits held its sum.
+    'index_of_two_to_the_64': model(painted.MESH.replace('v1="2"', 'v1="18446744073709551616"')),
+    'index_that_wraps_to_itself': model(painted.MESH.replace('v1="2"', 'v1="18446744073709551618"')),
+    'index_of_forty_digits': model(painted.MESH.replace('v1="2"', 'v1="' + '1' + '0' * 39 + '"')),
     'open_and_close_tags': model(painted.MESH.replace('z="1"/>', 'z="1"></vertex>')),
     'mesh_with_an_attribute': model(painted.MESH.replace('<mesh>', '<mesh a="1">')),
     'text_in_a_mesh': model(painted.MESH.replace('<triangles>', 'x<triangles>')),

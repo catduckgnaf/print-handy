@@ -171,6 +171,9 @@ fn index(value: &[u8]) -> Result<i32, String> {
     if value.is_empty() {
         return decline("empty vertex index");
     }
+    // `total` is at most `i32::MAX` when a digit is added (the check below runs
+    // after every digit), so `total * 10 + 9` is far inside `u64`: an index of
+    // any length declines at its first digit past the bound and cannot wrap.
     let mut total: u64 = 0;
     for &c in value {
         if !c.is_ascii_digit() {
@@ -689,6 +692,10 @@ mod tests {
             painted(&BODY.replace("x=\"0\"", "x=\"0\" x=\"0\"")),
             painted(&BODY.replace("v1=\"0\"", "v1=\"-0\"")),
             painted(&BODY.replace("v1=\"0\"", "v1=\"2147483648\"")),
+            // 2^64 and longer: an index that would wrap a `u64` if it were summed whole.
+            painted(&BODY.replace("v1=\"0\"", "v1=\"18446744073709551616\"")),
+            painted(&BODY.replace("v1=\"0\"", "v1=\"36893488147419103232\"")),
+            painted(&BODY.replace("v1=\"0\"", "v1=\"100000000000000000000000000000000000000000\"")),
             painted(&BODY.replace("v1=\"0\"", "v1=\"3\"")),
             painted(&BODY.replace("paint_color=\"4\"", "paint_color=\"4\" paint_color=\"8\"")),
             painted(&BODY.replace("paint_color=\"4\"", "p:paint=\"4\"")),
