@@ -803,13 +803,9 @@ def _persisted_inventory_snapshot(path, snapshot, digest=None):
         except (KeyError, TypeError, ValueError):
             manifest = None
         if isinstance(manifest, dict) and manifest.get('source_sha256') == digest:
-            # The path may have changed while the signed manifest was read.
-            # Rehash before returning any cached inventory.
-            current_digest = intake_resources.file_sha256(path)
-            if current_digest == digest:
-                return manifest
-            digest = current_digest
-            name = f'inventory-{digest}-v{INVENTORY_VERSION}.json'
+            # Exact for the snapshot's bytes, which is what this call describes: the
+            # manifest carries source_sha256, so a consumer can tell it from a later file.
+            return manifest
     manifest = _inventory(snapshot)
     # The manifest names the bytes it read; store it only for the hash asked about.
     if isinstance(manifest, dict) and manifest.get('source_sha256') == digest:
