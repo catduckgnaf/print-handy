@@ -32,18 +32,67 @@ _AFTER_END = re.compile(r"(?:G[0-3]\b.*\bE[-+]?\.?\d|M10[49]\b|M1[49]0\b|T\d|SM_
 _NUMBER = r"[-+]?(?:\d+\.?\d*|\.\d+)"
 _DEFAULT_START_LINE_TEMP = 250.0
 _PREHEAT_FLOOR_C = 140.0
+# Compiled once: the checks below run per command line, over a million lines on a large print, and an
+# inline pattern string pays the re module's cache lookup on every call.
+_CLASSIC = re.compile(r"[GMTgmt][-+]?\d")
+_TEXT_COMMAND = re.compile(r"[Mm]11[78]\b")
+_WORD = re.compile(r"[A-Za-z][^A-Za-z\s]*")
+# A classic command already in Klipper's reading (upper-case letters, one space between words, ASCII
+# only so upper() cannot change a character): _spaced would rebuild exactly this string, so it is
+# returned as is. Almost every line a slicer writes is one.
+_ALREADY_SPACED = re.compile(r"[GMT][-+]?[0-9][!-@\[-`{-~]*(?: [A-Z][!-@\[-`{-~]*)*")
+_ARG = re.compile(r"\b([A-Za-z_]+)=(\S+)")
+_PARAMS = {letter: re.compile(rf"(?<![A-Za-z_]){letter}({_NUMBER})(?![\w.])") for letter in "TSR"}
+_PRINT_START = re.compile(r"PRINT_START\b")
+_PRINT_END = re.compile(r"PRINT_END\b")
+_TOOL = re.compile(r"T\d+")
+_TOOL_WORD = re.compile(r"\bT(-?\d+)\b")
+_NOZZLE_HEATER = re.compile(r"M10[49]\b")
+_BED_HEATER = re.compile(r"M1[49]0\b")
+_KLIPPER_HEATER = re.compile(r"(?:SET_HEATER_TEMPERATURE|TEMPERATURE_WAIT)\b")
+_SIGNED_INT = re.compile(r"[-+]?\d+")
+_DIGITS = re.compile(r"\d+")
+_START_LINE = re.compile(r"SM_PRINT_START_LINE(?:_EXTRUDER_(\d))?\b")
+_PREHEAT = re.compile(r"SM_PRINT_EXTRUDER_PREHEAT\b")
+_EXTRUSION = re.compile(r"G[0-3]\b.*\bE([-+]?(?:\d+\.?\d*|\.\d+))")
+
+# The last text parsed and its commands. One guard pass asks for the same file's commands about eight
+# times (is_native, native_problems, used_heads, ...), and a large print has over a million lines.
+# The entry holds the text itself and is matched by identity or equality, never by id() alone, so a
+# different text (even one of the same length, or one at a recycled address) is never served stale
+# commands. One entry only: it keeps a large file's commands alive until the next file is checked.
+_last_parsed = None
 
 
 def _commands(text):
-    """(lineno, command line without comment) for every executable line up to the config block."""
+    """(lineno, command line without comment) for every executable line up to the config block.
+
+    A tuple, shared between callers of the same text, so no caller can change another's commands.
+    """
+    global _last_parsed
+    cached = _last_parsed
+    if cached is not None and (cached[0] is text or cached[0] == text):
+        return cached[1]
+    commands = _parse_commands(text)
+    _last_parsed = (text, commands)
+    return commands
+
+
+def _parse_commands(text):
+    """_commands without the cache: one pass over every line of text."""
     out = []
+    append, block_end, spaced = out.append, _BLOCK_END.match, _spaced
     for number, raw in enumerate(text.splitlines(), 1):
-        if _BLOCK_END.match(raw):
-            break
-        line = _spaced(raw.split(";", 1)[0].strip())
+        if not raw:
+            continue
+        if raw[0] == ";":  # a comment line: only the block markers matter
+            if block_end(raw):
+                break
+            continue
+        line = spaced(raw.split(";", 1)[0].strip())
         if line:
-            out.append((number, line))
-    return out
+            append((number, line))
+    return tuple(out)
 
 
 def _spaced(line):
@@ -54,27 +103,30 @@ def _spaced(line):
     `M104 T2 S220` and `PRINT_START`; every check here reads that form. An extended command keeps
     its arguments as written (_args reads their names without regard to case).
     """
-    if not re.match(r"[GMTgmt][-+]?\d", line) or re.match(r"[Mm]11[78]\b", line):  # M117/M118 carry text
+    if _ALREADY_SPACED.fullmatch(line):
+        return line
+    if not _CLASSIC.match(line) or _TEXT_COMMAND.match(line):  # M117/M118 carry text
         name, _, rest = line.partition(" ")
         return name.upper() + (" " + rest if rest else "")
-    words = re.findall(r"[A-Za-z][^A-Za-z\s]*", line)
+    words = _WORD.findall(line)
     return " ".join(word[0].upper() + word[1:] for word in words)
 
 
 def _args(line):
-    return {key.upper(): value for key, value in re.findall(r"\b([A-Za-z_]+)=(\S+)", line)}
+    return {key.upper(): value for key, value in _ARG.findall(line)}
 
 
 def _param(line, letter):
     # Klipper reads a value with float(), so a sign and a bare or trailing point are accepted.
-    match = re.search(rf"(?<![A-Za-z_]){letter}({_NUMBER})(?![\w.])", line)
+    pattern = _PARAMS.get(letter)
+    match = pattern.search(line) if pattern else re.search(rf"(?<![A-Za-z_]){letter}({_NUMBER})(?![\w.])", line)
     return float(match.group(1)) if match else None
 
 
 def is_native(text):
     # Classify parameterized calls as native too: PRINT_START ignores every parameter on the live U1.
     # native_problems then refuses those arguments instead of letting them escape this verifier.
-    return any(re.match(r"PRINT_START\b", line) or line.startswith("SM_PRINT_")
+    return any(_PRINT_START.match(line) or line.startswith("SM_PRINT_")
                for _, line in _commands(text))
 
 
@@ -92,12 +144,41 @@ def _tool_values(text, key, count):
 
 def _extrudes(line):
     """A G0-G3 move that pushes filament (a positive E value)."""
-    match = re.match(r"G[0-3]\b.*\bE([-+]?(?:\d+\.?\d*|\.\d+))", line)
+    match = _EXTRUSION.match(line)
     return bool(match) and float(match.group(1)) > 0
 
 
+# The guard asks native_problems for one text twice (gcode_problems, then unverified_facts) and the
+# launch verify asks again; every pass is a full walk of a million commands. The answer depends only on
+# the text, the adapter's facts and the state, so the last answer is kept for the same three (#2147).
+_last_native = None
+
+
+def _state_key(state):
+    """A comparable snapshot of what native_problems reads from state, or None if it cannot be made."""
+    live = (state or {}).get("snapmaker_live") if isinstance(state, dict) or state is None else None
+    if live is not None and not isinstance(live, dict):
+        return None  # an odd state is simply not cached; native_problems reads it as before
+    return repr(sorted((live or {}).items(), key=lambda kv: repr(kv[0])))
+
+
 def native_problems(text, adapter, state=None):
-    """(problems, unverified) for a native U1 file. Both are lists of strings; [] when not native."""
+    """(problems, unverified) for a native U1 file. Both are lists of strings; [] when not native.
+
+    Each call returns new lists, so a caller may change its copy.
+    """
+    global _last_native
+    key = (adapter.label, adapter.tool_count, float(adapter.fact("max_hotend_c")), _state_key(state))
+    cached = _last_native
+    if key[-1] is not None and cached is not None and cached[1] == key and (cached[0] is text or cached[0] == text):
+        return list(cached[2][0]), list(cached[2][1])
+    result = _native_problems(text, adapter, state)
+    if key[-1] is not None:
+        _last_native = (text, key, (tuple(result[0]), tuple(result[1])))
+    return result
+
+
+def _native_problems(text, adapter, state=None):
     if not is_native(text):
         return [], []
     name, count = adapter.label, adapter.tool_count
@@ -105,7 +186,7 @@ def native_problems(text, adapter, state=None):
     problems, unverified = [], []
     live = (state or {}).get("snapmaker_live") or {}
 
-    starts = [(n, line) for n, line in cmds if re.match(r"PRINT_START\b", line)]
+    starts = [(n, line) for n, line in cmds if _PRINT_START.match(line)]
     if len(starts) != 1:
         problems.append(f"a {name} native file must call PRINT_START exactly once, found {len(starts)}")
     for _, line in starts:
@@ -119,7 +200,7 @@ def native_problems(text, adapter, state=None):
         if early is not None:
             problems.append(f"{early.split()[0]} comes before PRINT_START; only the slicer's setup lines "
                             "(object labels, progress, fan, units and modes) may run first")
-    ends = [(n, line) for n, line in cmds if re.match(r"PRINT_END\b", line)]
+    ends = [(n, line) for n, line in cmds if _PRINT_END.match(line)]
     if len(ends) != 1 or (ends and ends[0][1] != "PRINT_END"):
         problems.append(f"a {name} native file must end with one bare PRINT_END, found {len(ends)}")
     elif starts and ends[0][0] < starts[0][0]:
@@ -130,12 +211,14 @@ def native_problems(text, adapter, state=None):
     # Tool indexes stay on the four heads.
     seen = set()
     for _number, line in cmds:
-        if re.fullmatch(r"T\d+", line):
+        if _TOOL.fullmatch(line):
             seen.add(int(line[1:]))
-        for token in re.findall(r"\bT(-?\d+)\b", line) if re.match(r"M10[49]\b", line) else ():
+        for token in _TOOL_WORD.findall(line) if _NOZZLE_HEATER.match(line) else ():
             seen.add(int(token))
+        if not line.startswith("SM_"):
+            continue  # only an SM_* macro's EXTRUDER= or INDEX= names a head
         for key, value in _args(line).items():
-            if key in ("EXTRUDER", "INDEX") and line.startswith("SM_") and re.fullmatch(r"[-+]?\d+", value):
+            if key in ("EXTRUDER", "INDEX") and _SIGNED_INT.fullmatch(value):
                 seen.add(int(value))
     bad = sorted(t for t in seen if not 0 <= t < count)
     if bad:
@@ -143,7 +226,7 @@ def native_problems(text, adapter, state=None):
 
     # Klipper's own heater commands are never written by Snapmaker's Orca and are not range-checked here.
     for _, line in cmds:
-        if re.match(r"(?:SET_HEATER_TEMPERATURE|TEMPERATURE_WAIT)\b", line):
+        if _KLIPPER_HEATER.match(line):
             problems.append(f"{line.split()[0]} sets a heater outside the checked M104/M109/M140/M190 commands; "
                             f"a {name} native file must use those")
             break
@@ -154,16 +237,16 @@ def native_problems(text, adapter, state=None):
     ceiling = max(live.get("extruder_max_temp") or 0, 0) or float(adapter.fact("max_hotend_c"))
     selected, targets = None, {}
     for _, line in cmds:
-        if re.fullmatch(r"T\d+", line):
+        if _TOOL.fullmatch(line):
             selected = int(line[1:])
-        elif re.match(r"M10[49]\b", line):
+        elif _NOZZLE_HEATER.match(line):
             tool = _param(line, "T")
             tool = int(tool) if tool is not None else selected
             # M109 R is also a target (wait while cooling too), so both S and R are checked.
             for value in (_param(line, "S"), _param(line, "R")):
                 if value is not None and value > 0:
                     targets.setdefault(tool, []).append(value)
-    first_tool = next((int(line[1:]) for _, line in cmds if re.fullmatch(r"T\d+", line)), None)
+    first_tool = next((int(line[1:]) for _, line in cmds if _TOOL.fullmatch(line)), None)
     if first_tool is None:
         problems.append("no T<n> line selects a toolhead; the file would print with whichever head is active")
     if not (normal and initial):
@@ -187,7 +270,7 @@ def native_problems(text, adapter, state=None):
     # Every head the file selects must reach a printing temperature, not only the first one, and before that
     # head first extrudes: a target set only after a cold head has printed does not count. A head first used
     # after the first layer is heated by Orca to its nozzle_temperature, so either profile value counts.
-    used_heads = sorted({int(line[1:]) for _, line in cmds if re.fullmatch(r"T\d+", line)} & set(range(count)))
+    used_heads = sorted({int(line[1:]) for _, line in cmds if _TOOL.fullmatch(line)} & set(range(count)))
     if normal and initial:
         def shown(tool):
             return f"first-layer {initial[tool]:g} C" + (
@@ -200,9 +283,9 @@ def native_problems(text, adapter, state=None):
         # counts as heated only when its latest target is a profile value that an M109 waited for.
         selected, latest, waited, judged, blind = None, {}, {}, set(), False
         for _, line in cmds:
-            if re.fullmatch(r"T\d+", line):
+            if _TOOL.fullmatch(line):
                 selected = int(line[1:])
-            elif re.match(r"M10[49]\b", line):
+            elif _NOZZLE_HEATER.match(line):
                 tool = _param(line, "T")
                 tool = int(tool) if tool is not None else selected
                 value = next((v for v in (_param(line, "R"), _param(line, "S")) if v is not None), None)
@@ -225,7 +308,7 @@ def native_problems(text, adapter, state=None):
 
     # Purge macros: the firmware default of 250 C is not a PLA temperature.
     for _, line in cmds:
-        match = re.match(r"SM_PRINT_START_LINE(?:_EXTRUDER_(\d))?\b", line)
+        match = _START_LINE.match(line)
         if not match:
             continue
         args = _args(line)
@@ -246,10 +329,10 @@ def native_problems(text, adapter, state=None):
 
     # Preheat macro: TEMP heats the named head like an M104 would, so it is held to the same ceiling and profile.
     for _, line in cmds:
-        if not re.match(r"SM_PRINT_EXTRUDER_PREHEAT\b", line):
+        if not _PREHEAT.match(line):
             continue
         args = _args(line)
-        head = int(args["EXTRUDER"]) if re.fullmatch(r"\d+", args.get("EXTRUDER", "")) else None
+        head = int(args["EXTRUDER"]) if _DIGITS.fullmatch(args.get("EXTRUDER", "")) else None
         if head is None or not 0 <= head < count:
             continue  # no head to hold it to; an out-of-range one is already reported above
         if "TEMP" not in args:
@@ -272,7 +355,7 @@ def native_problems(text, adapter, state=None):
     # Only T<n> selects a head for this job. Native Orca starts invoke EXTRUDER=0..3 helper macros on every
     # print; live U1 firmware gates them on print_task_config.extruders_used, so macro arguments alone do not
     # establish that a head is used and must not force material/sensor checks on idle heads.
-    used = sorted({int(line[1:]) for _, line in cmds if re.fullmatch(r"T\d+", line)} & set(range(count)))
+    used = sorted({int(line[1:]) for _, line in cmds if _TOOL.fullmatch(line)} & set(range(count)))
     selected_heads = set(used)
     helper_heads = set()
     for _, line in cmds:
@@ -321,7 +404,7 @@ def native_problems(text, adapter, state=None):
 
 def used_heads(text, count):
     """The heads a file selects with a T<n> line, in Klipper's reading, limited to the printer's heads."""
-    return sorted({int(line[1:]) for _, line in _commands(text) if re.fullmatch(r"T\d+", line)} & set(range(count)))
+    return sorted({int(line[1:]) for _, line in _commands(text) if _TOOL.fullmatch(line)} & set(range(count)))
 
 
 def head_nozzle_problems(text, adapter, recorded):
@@ -399,9 +482,9 @@ def approved_temperature_problems(text, adapter, beds, hotends):
     selected, latest, waited, reached = None, {}, {}, set()
     bed_latest, bed_waited, bed_reached, first_extrusion, judged = None, False, False, False, set()
     for _, line in cmds:
-        if re.fullmatch(r"T\d+", line):
+        if _TOOL.fullmatch(line):
             selected = int(line[1:])
-        elif re.match(r"M1[49]0\b", line):
+        elif _BED_HEATER.match(line):
             value = next((v for v in (_param(line, "R"), _param(line, "S")) if v is not None), None)
             if value is None:
                 continue
@@ -410,7 +493,7 @@ def approved_temperature_problems(text, adapter, beds, hotends):
                 problems.append(f"{line.split()[0]} sets the bed to {value:g} C, not the approved {shown(beds)}")
             if bed_waited and approved(value, beds):
                 bed_reached = True
-        elif re.match(r"M10[49]\b", line):
+        elif _NOZZLE_HEATER.match(line):
             tool = _param(line, "T")
             tool = int(tool) if tool is not None else selected
             value = next((v for v in (_param(line, "R"), _param(line, "S")) if v is not None), None)
