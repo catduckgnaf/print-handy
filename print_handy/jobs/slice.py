@@ -1624,6 +1624,23 @@ def _slice_merged(job, job_path, src, manifest, decisions, view, verdict, st, br
     return out
 
 
+def merged_hours_cap_applies(plates_in):
+    """Whether ``layout.max_merged_hours`` limits a toolhead printer's one-bed slice.
+
+    The cap keeps several source plates from being merged into one overlong
+    job ("longer merged plates stay separate"). A source with one plate
+    merges nothing: the toolhead path slices it as authored, and a toolhead
+    printer has no per-plate fallback, so applying the cap there refused a
+    print every other printer would slice (U1, Dec 17 2026: a one-plate,
+    one-color 3MF estimated at 20 h was refused as "does not merge onto one
+    bed"). An unknown plate count keeps the cap.
+    """
+    try:
+        return int(plates_in) > 1
+    except (TypeError, ValueError):
+        return True
+
+
 def _slice_merged_multi_tool(job, job_path, src, manifest, decisions, view, verdict, st, brim_override, work):
     """One merged G-code for a multi_tool printer (#346).
 
@@ -1702,7 +1719,8 @@ def _slice_merged_multi_tool(job, job_path, src, manifest, decisions, view, verd
     placed_ids = sorted({p['object_id'] for p in manifest['parts'] if p['key'] in placed_keys}, key=str)
     text = Path(out).read_text(errors='ignore')
     estimate = gcode_estimate_s(text)
-    if estimate is not None and estimate > plate_merge.MAX_MERGED_S:
+    if merged_hours_cap_applies(verdict.get('plates_in')) and estimate is not None \
+            and estimate > plate_merge.MAX_MERGED_S:
         raise plate_merge.SplitNeeded(f'merged estimate {human_dur(estimate)} exceeds the {plate_merge.MAX_MERGED_S / 3600:g} h limit')
     if placed_ids != verdict['objects_in']:
         raise RuntimeError('merged output does not account for every source object')
