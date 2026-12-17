@@ -3,7 +3,8 @@
 import logging
 
 logger = logging.getLogger(__name__)
-import hashlib, re, zipfile
+import hashlib, inspect, re, zipfile
+from pathlib import Path
 import xml.etree.ElementTree as ET
 
 from ..gcode.artifact import file_sha256
@@ -175,11 +176,34 @@ def _without_mesh_bodies(text):
     return ''.join(kept)
 
 
-def audit(path, printer_model=None):
+def _checked_kwargs(fn, sha256):
+    if not sha256:
+        return {}
+    try:
+        params = inspect.signature(fn).parameters
+    except (ValueError, TypeError) as exc:
+        logger.debug("could not inspect %r for checked_sha256: %s", fn, exc)
+        return {}
+    if "checked_sha256" in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return {"checked_sha256": sha256}
+    return {}
+
+
+def audit(path, printer_model=None, checked_sha256=None):
     from ..core.intake_resources import check_source
-    check_source(path)
-    with open(path,"rb") as source:
-        digest=hashlib.file_digest(source,"sha256").hexdigest()
+    path = Path(path)
+    with open(path, "rb") as source:
+        digest = hashlib.file_digest(source, "sha256").hexdigest()
+    # The color inventory below may skip its own check_source only for bytes
+    # known to be checked: the caller's verified digest, or the same digest
+    # on both sides of the check run here (#2167).
+    verified = bool(checked_sha256 and digest == checked_sha256)
+    if not verified:
+        before = digest
+        check_source(path)
+        with open(path, "rb") as source:
+            digest = hashlib.file_digest(source, "sha256").hexdigest()
+        verified = digest == before
     out={"path":path.name,"bytes":path.stat().st_size,"sha256":digest,"kind":path.suffix.lower()}
     if path.suffix.lower()==".3mf":
         with zipfile.ZipFile(path) as z:
@@ -206,7 +230,7 @@ def audit(path, printer_model=None):
                         logger.debug("Unable to read optional 3MF metadata member %s", n, exc_info=True)
             out["objects"]=len(re.findall(r'<(?:\w+:)?object\b',text)); out["components"]=len(re.findall(r'<(?:\w+:)?component\b',text)); out["build_items"]=len(re.findall(r'<(?:\w+:)?item\b',text)); out["named_parts"]=re.findall(r'<metadata key="name" value="([^"]+)',text)[:30]
     from ..core.source_colors import inventory, prompts
-    manifest = inventory(path)
+    manifest = inventory(path, **(_checked_kwargs(inventory, digest) if verified else {}))
     out['color_manifest'] = manifest
     out['color_prompts'] = prompts(manifest)
     try:

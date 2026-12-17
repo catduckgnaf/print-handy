@@ -1,7 +1,7 @@
 """Intake work that runs off the chat loop: the heavy-step child process, its log forwarding,
 the background slice wait and the prefetch.
 """
-import asyncio, hashlib, json, logging, re, sys
+import asyncio, hashlib, inspect, json, logging, re, sys
 from pathlib import Path
 
 from .. import logs, settings
@@ -69,6 +69,33 @@ def _prefetch(work):
     task = asyncio.ensure_future(work)
     task.add_done_callback(lambda done: done.cancelled() or done.exception())
     return task
+
+
+async def _cancel_prefetch(task):
+    """Cancel an unawaited prefetch task and wait for its cleanup without raising."""
+    if task is None or task.done():
+        return
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        logger.debug('cancelled unawaited prefetch task')
+    except Exception as exc:
+        logger.debug('cancelled prefetch task ended with %s', exc)
+
+
+def _checked_kwargs(fn, sha256):
+    """Return ``{'checked_sha256': sha256}`` only when ``fn`` accepts that keyword."""
+    if not sha256:
+        return {}
+    try:
+        params = inspect.signature(fn).parameters
+    except (ValueError, TypeError) as exc:
+        logger.debug('could not inspect %r for checked_sha256: %s', fn, exc)
+        return {}
+    if 'checked_sha256' in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return {'checked_sha256': sha256}
+    return {}
 
 
 _WORKER_LOG_LINE = re.compile(r'^\S+\s+(DEBUG|INFO|WARNING|ERROR|CRITICAL)\s+(.*)$')

@@ -10,6 +10,7 @@ and more distinct colours than toolheads is refused before asking."""
 import asyncio
 import contextlib
 import contextvars
+import copy
 import hashlib
 import json
 import logging
@@ -50,7 +51,7 @@ from ..intake.support_flow import (
 from .slice_recipe import RECIPE_VERSION, binding_sha256  # noqa: E402
 
 
-from ..intake.worker import _await_background_slice, _heavy, _prefetch
+from ..intake.worker import _await_background_slice, _cancel_prefetch, _checked_kwargs, _heavy, _prefetch
 
 
 logger = logging.getLogger(__name__)
@@ -1346,7 +1347,8 @@ def decisions_summary(job):
     return ', '.join(parts)
 
 
-async def _offer_previous_decisions(adapter, source, key, timeout, job, state, folder, receipts_root=None):
+async def _offer_previous_decisions(adapter, source, key, timeout, job, state, folder, receipts_root=None,
+                                    prefetched_found=None):
     """Offer the decisions of an earlier slice of these exact bytes; returns what was reused, or None.
 
     #1648 item 7. Asked once per intake, only when an earlier job for the
@@ -1362,8 +1364,11 @@ async def _offer_previous_decisions(adapter, source, key, timeout, job, state, f
     sha = (job.get('color_manifest') or {}).get('source_sha256')
     if not sha:
         return None
-    found = await asyncio.to_thread(previous_sliced_job, sha, jobs_store._job_printer_id(job), exclude=folder,
-                                    requester=job.get('started_by'), receipts_root=receipts_root)
+    if prefetched_found is not None:
+        found = await prefetched_found
+    else:
+        found = await asyncio.to_thread(previous_sliced_job, sha, jobs_store._job_printer_id(job), exclude=folder,
+                                        requester=job.get('started_by'), receipts_root=receipts_root)
     if found is None:
         return None
     earlier_path, earlier = found
@@ -2743,12 +2748,39 @@ def _question_timeout(timeout):
     return _config.question_timeout_s()
 
 
+def _fit_probe_kwargs(job):
+    """Initial keyword arguments for ``orca_adapter.orca_plate_capacity`` from carried job transforms."""
+    fit_kw = {}
+    if _carries_decisions(job):
+        if job.get('scale') is not None:
+            try:
+                fit_kw['scale'] = float(job['scale'])
+            except (TypeError, ValueError):
+                logger.debug("Best-effort recovery from (TypeError, ValueError)", exc_info=True)
+        orientation = job.get('orientation') or {}
+        if orientation.get('rotation') is not None:
+            fit_kw['rotation'] = orientation['rotation']
+        if orientation.get('supports') is not None:
+            fit_kw['supports'] = bool(orientation['supports'])
+        if job.get('fit_brim_policy'):
+            fit_kw['brim_policy'] = job['fit_brim_policy']
+        if job.get('copies'):
+            try:
+                fit_kw['copy_limit'] = max(16, int(job['copies']))
+            except (TypeError, ValueError):
+                logger.debug("Best-effort recovery from (TypeError, ValueError)", exc_info=True)
+    return fit_kw
+
+
 async def prepare_link(event, adapter, state, root, timeout=None, reuse=None, printer_id=None,
-                       before_start=None, confirm_target=False):
+                       before_start=None, confirm_target=False, prefetch=None):
     timeout = _question_timeout(timeout)
     return await _prepare_link_intake(event, adapter, state, root, timeout=timeout, reuse=reuse,
                                       printer_id=printer_id, before_start=before_start,
-                                      confirm_target=confirm_target)
+                                      confirm_target=confirm_target, prefetch=prefetch)
+
+
+prepare_link._supports_link_prefetch = True
 
 
 async def _verify_slots(adapter, source, key, metadata, state, printer_id, timeout, used_slots=None, rebound=None):
@@ -2788,7 +2820,7 @@ def _refresh_rebound_selections(decisions, rebound, state):
 
 
 async def _prepare_link_intake(event, adapter, state, root, timeout=None, reuse=None, printer_id=None,
-                               before_start=None, confirm_target=False):
+                               before_start=None, confirm_target=False, prefetch=None):
     """The chat intake for one model link, upload or reprint (see the module docstring).
 
     "yolo" in the message runs the same intake with every question answered
@@ -2805,7 +2837,7 @@ async def _prepare_link_intake(event, adapter, state, root, timeout=None, reuse=
     if yolo.ACTIVE.get() or not yolo.requested(text):
         return await _prepare_link(event, adapter, state, root, timeout=timeout, reuse=reuse,
                                    printer_id=printer_id, before_start=before_start,
-                                   confirm_target=confirm_target)
+                                   confirm_target=confirm_target, prefetch=prefetch)
     source = event.source
     metadata = {'thread_id': source.thread_id} if source.thread_id else None
     event.text = yolo.strip(text)
@@ -2815,7 +2847,7 @@ async def _prepare_link_intake(event, adapter, state, root, timeout=None, reuse=
                            content=yolo.refusal(platform) + ' Running the normal intake instead.')
         return await _prepare_link(event, adapter, state, root, timeout=timeout, reuse=reuse,
                                    printer_id=printer_id, before_start=before_start,
-                                   confirm_target=confirm_target)
+                                   confirm_target=confirm_target, prefetch=prefetch)
     await adapter.send(chat_id=source.chat_id, metadata=metadata,
                        content='Yolo: slicing with the recommended answers and printing without '
                                'checks. Every answer and every skipped check is posted here.')
@@ -2823,7 +2855,7 @@ async def _prepare_link_intake(event, adapter, state, root, timeout=None, reuse=
     try:
         return await _prepare_link(event, adapter, state, root, timeout=timeout, reuse=reuse,
                                    printer_id=printer_id, before_start=before_start,
-                                   confirm_target=confirm_target)
+                                   confirm_target=confirm_target, prefetch=prefetch)
     finally:
         yolo.ACTIVE.reset(token)
 
@@ -3000,7 +3032,7 @@ def _approval_plates(job, manifest=None):
 
 
 async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, printer_id=None,
-                        before_start=None, confirm_target=False):
+                        before_start=None, confirm_target=False, prefetch=None):
     from . import model_job as mj
     from ..gcode import artifact as gcode_artifact
     from ..jobs import audit as jobs_audit
@@ -3043,6 +3075,8 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
         return {'action': 'skip', 'reason': 'duplicate model-link event'}
     key = 'model-link:' + iid
     event_metadata = getattr(event, 'metadata', None) or {}
+    if prefetch is None and isinstance(getattr(event, 'metadata', None), dict):
+        prefetch = event.metadata.pop('_link_prefetch', None)
     live_token = _LIVE_KEY.set(event_metadata.get('live_session_key') or key)
     # Front-of-flow timing (#1476): message_received is stamped now;
     # the buffer is bound to the job folder when it is created below.
@@ -3059,6 +3093,39 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
         owner_user_id=str(getattr(source, 'user_id', '') or ''), intake_id=iid))
     jp = None
     start_progress = {}
+    prefetches = []
+    clearance_task = None
+    clearance_rep = None
+    clearance_first_layer = None
+    actual_sha = None
+    cache_root = None
+    inspection_scope = None
+    path = None
+
+    clearance_applied = False
+
+    async def _finish_clearance(target_job):
+        """Await the overlapped clearance analysis once and record it on ``target_job`` (#2167)."""
+        nonlocal clearance_rep, clearance_task, clearance_applied
+        if clearance_applied:
+            # Recorded at the inspection step already; later pose refreshes own the report.
+            return
+        if clearance_task is not None:
+            # The same Stop prompt as before the overlap, whether or not the
+            # analysis already finished beside the audit.
+            clearance_rep = await _with_stop(
+                adapter, source, key, metadata, 'Checking support clearance.',
+                clearance_task, allow_stop=True)
+            if await asyncio.to_thread(gcode_artifact.file_sha256, path) != actual_sha:
+                raise ValueError('Model source changed during inspection; retry intake.')
+            await asyncio.to_thread(intake_inspection_cache.put, cache_root, 'clearance', actual_sha,
+                                    inspection_scope, clearance_rep,
+                                    inputs={'first_layer_mm': clearance_first_layer})
+            clearance_task = None
+        if clearance_rep:
+            target_job['support_clearance'] = clearance_rep
+        clearance_applied = True
+
     try:
         if reuse:
             if reuse.get('resumed_from'):
@@ -3109,11 +3176,18 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
             await adapter.send(chat_id=source.chat_id, metadata=metadata,
                                content=_archive_summary(job['source_archive']))
         else:
-            job = await _with_connect(adapter, source, key, metadata, timeout,
-                                      lambda: _with_stop(adapter, source, key, metadata,
-                                                         'Reading the model page.',
-                                                         owned_worker.in_thread(jobs_sources.inventory_for_url, url),
-                                                         allow_stop=True, quiet_s=STEP_QUIET_S))
+            job = None
+            if prefetch is not None and prefetch.url == url:
+                await _with_stop(adapter, source, key, metadata, 'Reading the model page.',
+                                 prefetch.wait_page(), allow_stop=True, quiet_s=STEP_QUIET_S)
+                if prefetch.job is not None:
+                    job = copy.deepcopy(prefetch.job)
+            if job is None:
+                job = await _with_connect(adapter, source, key, metadata, timeout,
+                                          lambda: _with_stop(adapter, source, key, metadata,
+                                                             'Reading the model page.',
+                                                             owned_worker.in_thread(jobs_sources.inventory_for_url, url),
+                                                             allow_stop=True, quiet_s=STEP_QUIET_S))
         _running_job.attach_job(job)
         rows = job.get('sources', [])
         if job['site'] in FILE_LIST_SITES:
@@ -3201,15 +3275,26 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
         fetch = copy_upload if (reuse or job['site'] == 'upload') else (
             lambda j, chosen, dest: jobs_sources.download_for_site(j, chosen, dest))
         from .intake_resources import check_source
+        adopted_download = False
         if parts:
             path = await _fetch_parts(adapter, source, key, metadata, timeout, job, parts, folder, fetch, state)
         else:
-            path = await _with_connect(
-                adapter, source, key, metadata, timeout,
-                lambda: _with_stop(adapter, source, key, metadata, 'Downloading the model.',
-                                   owned_worker.in_thread(fetch, job, chosen, folder / 'source'),
-                                   allow_stop=True, quiet_s=STEP_QUIET_S))
-            job['downloaded_file'] = str(path)
+            if not reuse and prefetch is not None and prefetch.url == url and prefetch.chosen == chosen:
+                await _with_stop(adapter, source, key, metadata, 'Downloading the model.',
+                                 prefetch.wait_download(), allow_stop=True, quiet_s=STEP_QUIET_S)
+                if prefetch.checked and prefetch.path is not None and prefetch.path.is_file():
+                    adopted = await asyncio.to_thread(prefetch.adopt_source, folder / 'source')
+                    if adopted is not None:
+                        path = adopted
+                        job['downloaded_file'] = str(path)
+                        adopted_download = True
+            if not adopted_download:
+                path = await _with_connect(
+                    adapter, source, key, metadata, timeout,
+                    lambda: _with_stop(adapter, source, key, metadata, 'Downloading the model.',
+                                       owned_worker.in_thread(fetch, job, chosen, folder / 'source'),
+                                       allow_stop=True, quiet_s=STEP_QUIET_S))
+                job['downloaded_file'] = str(path)
         if reuse and reuse.get('source_checkpoint_resume'):
             expected = reuse['source_checkpoint_resume']['source_sha256']
             if await asyncio.to_thread(gcode_artifact.file_sha256, path) != expected:
@@ -3221,13 +3306,14 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
             raise ValueError(gcode_3mf_message(Path(path).name))
         large = (job.pop('large_source_notice', None) if parts else
                  await _post_large_source_notice(adapter, source, metadata, [path]))
-        async def _checked_single(path=path):
-            await owned_worker.in_thread(check_source, path)
-            # One canonical form for everything downstream (#814, #825): the audit, colors, fit, layout
-            # and slicer all read this copy. The user's bytes are kept under source/original/.
-            await owned_worker.in_thread(intake_working_copy, path)
-        await _with_stop(adapter, source, key, metadata, 'Checking the downloaded file.',
-                         _checked_single(), allow_stop=True, quiet_s=STEP_QUIET_S)
+        if not adopted_download:
+            async def _checked_single(path=path):
+                await owned_worker.in_thread(check_source, path)
+                # One canonical form for everything downstream (#814, #825): the audit, colors, fit, layout
+                # and slicer all read this copy. The user's bytes are kept under source/original/.
+                await owned_worker.in_thread(intake_working_copy, path)
+            await _with_stop(adapter, source, key, metadata, 'Checking the downloaded file.',
+                             _checked_single(), allow_stop=True, quiet_s=STEP_QUIET_S)
         jobs_store.front_mark('source_checked')  # source checks and the working copy (#1779)
         if job['site'] == 'upload' and not job.get('design'):  # a design keeps its own name
             job['title'] = await asyncio.to_thread(upload_title, path) or job['title']
@@ -3243,17 +3329,54 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
         }
         actual_sha = await asyncio.to_thread(gcode_artifact.file_sha256, path)
         cache_root = runtime_config.cache_dir()
+        jobs_store.stamp_job_printer(job, printer_id)
+        # The bed fit probes read the job's own printer's bed exclusions, not the default's (#1195).
+        fit_state = _fit_state(state, job)
+        from . import orca_adapter, support_clearance
+        clearance_first_layer = support_clearance.profile_first_layer_mm(printer_id, source=path)
+        clearance_cache_key = await asyncio.to_thread(
+            intake_inspection_cache.get, cache_root, 'clearance', actual_sha, inspection_scope,
+            inputs={'first_layer_mm': clearance_first_layer})
+        clearance_rep = clearance_cache_key
+        if clearance_rep is None:
+            clearance_task = _prefetch(_heavy(
+                support_clearance.safe_analyze, path, first_layer_mm=clearance_first_layer))
+            prefetches.append(clearance_task)
+        prev_job_task = None
+        if not reuse:
+            prev_job_task = _prefetch(asyncio.to_thread(
+                previous_sliced_job, actual_sha, jobs_store._job_printer_id(job), exclude=folder,
+                requester=job.get('started_by'), receipts_root=root))
+            prefetches.append(prev_job_task)
+        fit_kw = _fit_probe_kwargs(job)
+        fit_probe = _prefetch(_heavy(orca_adapter.orca_plate_capacity, path, fit_state, **fit_kw))
+        prefetches.append(fit_probe)
         audit_cache_key = await asyncio.to_thread(
             intake_inspection_cache.get, cache_root, 'audit', actual_sha, inspection_scope)
+        audit_prompt = _voiced('Checking the model. Press Stop to cancel.' if large else large_model_notice(path),
+                               'model_audit', source, iid)
         if audit_cache_key is not None:
             job['audit'] = audit_cache_key
+            if prefetch is not None:
+                await prefetch.cleanup()
+        elif adopted_download and prefetch is not None:
+            await _with_stop(adapter, source, key, metadata, audit_prompt,
+                             prefetch.wait_audit(), allow_stop=True, quiet_s=STEP_QUIET_S)
+            if prefetch.audit is not None and prefetch.source_sha256 == actual_sha:
+                job['audit'] = copy.deepcopy(prefetch.audit)
+            else:
+                job['audit'] = await _with_stop(
+                    adapter, source, key, metadata, audit_prompt,
+                    _heavy(jobs_audit.audit, path, **_checked_kwargs(jobs_audit.audit, actual_sha)),
+                    allow_stop=True, quiet_s=STEP_QUIET_S)
+            await prefetch.cleanup()
         else:
             job['audit'] = await _with_stop(
                 adapter, source, key, metadata,
                 # After the heads-up the audit's own prompt need not say "large" again.
-                _voiced('Checking the model. Press Stop to cancel.' if large else large_model_notice(path),
-                        'model_audit', source, iid),
-                _heavy(jobs_audit.audit, path), allow_stop=True, quiet_s=STEP_QUIET_S)
+                audit_prompt,
+                _heavy(jobs_audit.audit, path, **_checked_kwargs(jobs_audit.audit, actual_sha)),
+                allow_stop=True, quiet_s=STEP_QUIET_S)
         if await asyncio.to_thread(gcode_artifact.file_sha256, path) != actual_sha:
             raise ValueError('Model source changed during audit; retry intake.')
         if audit_cache_key is None:
@@ -3275,7 +3398,8 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
             manifest = await _with_stop(
                 adapter, source, key, metadata,
                 _voiced("Checking the model. Press Stop to cancel.", "color_detection", source, iid),
-                _heavy(inventory, path), allow_stop=True, quiet_s=STEP_QUIET_S)
+                _heavy(inventory, path, **_checked_kwargs(inventory, actual_sha)),
+                allow_stop=True, quiet_s=STEP_QUIET_S)
         # STL has no source palette, but still needs an exact-source color decision.
         if not manifest.get('source_sha256'):
             manifest.update(source_sha256=await asyncio.to_thread(gcode_artifact.file_sha256, path))
@@ -3294,11 +3418,13 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                              'Nothing was sliced or started.')
         if requested_plates is not None:
             job['selected_plates'] = requested_plates
+            if prev_job_task is not None:
+                await _cancel_prefetch(prev_job_task)
+                prev_job_task = None
         job['color_schema'] = 'part_slots_v1'
         # Persist a source-stage checkpoint immediately after inspection, before
         # any slicer decision. Keep this distinct from multipart_plan, whose
         # physical completion counters are created only for verified slices.
-        jobs_store.stamp_job_printer(job, printer_id)
         from . import projects as project_identity
         checkpoint_scope = {
             'platform': getattr(getattr(source, 'platform', None), 'value', None),
@@ -3309,41 +3435,25 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
         job['source_checkpoint'] = project_identity.source_checkpoint(
             job, manifest, checkpoint_scope)
         jobs_store.write_job(folder, job)
-        from . import support_clearance
-        # The job's own printer's nozzle and the project's first layer (#1373 review:
-        # the default printer's profile was read on multi-printer installs).
-        clearance_first_layer = support_clearance.profile_first_layer_mm(printer_id, source=path)
-        clearance_cache_key = await asyncio.to_thread(
-            intake_inspection_cache.get, cache_root, 'clearance', actual_sha, inspection_scope,
-            inputs={'first_layer_mm': clearance_first_layer})
-        clearance_rep = clearance_cache_key
-        if clearance_rep is None:
-            clearance_rep = await _with_stop(
-                adapter, source, key, metadata, 'Checking support clearance.',
-                _heavy(support_clearance.safe_analyze, path,
-                       first_layer_mm=clearance_first_layer),
-                allow_stop=True)
-        if await asyncio.to_thread(gcode_artifact.file_sha256, path) != actual_sha:
-            raise ValueError('Model source changed during inspection; retry intake.')
-        if clearance_cache_key is None:
-            await asyncio.to_thread(intake_inspection_cache.put, cache_root, 'clearance', actual_sha,
-                                    inspection_scope, clearance_rep,
-                                    inputs={'first_layer_mm': clearance_first_layer})
-        if clearance_rep:
-            job['support_clearance'] = clearance_rep
-        jobs_store.front_mark('inspection_done')  # audit, color manifest and clearance are done (#1476)
+        if clearance_task is None or clearance_task.done():
+            await _finish_clearance(job)
+        jobs_store.front_mark('inspection_done')  # audit and color manifest are done (#1476, #2167)
         jp = folder / 'JOB.json'
         jobs_store.write_job(folder, job)
-        # The bed fit probes read the job's own printer's bed exclusions, not the default's (#1195).
-        fit_state = _fit_state(state, job)
         receipt.update(job_json=str(jp), source_sha256=manifest['source_sha256'], status='AWAITING_COLOR')
         receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
         if not reuse and requested_plates is None:
             # Reusing a prior whole-project decision slice must not replace
             # an explicit plate scope from this intake.
             reused = await _offer_previous_decisions(adapter, source, key, timeout, job, state, folder,
-                                                     receipts_root=root)
+                                                     receipts_root=root, prefetched_found=prev_job_task)
             if reused is not None:
+                new_fit_kw = _fit_probe_kwargs(job)
+                if new_fit_kw != fit_kw:
+                    await _cancel_prefetch(fit_probe)
+                    fit_kw = new_fit_kw
+                    fit_probe = _prefetch(_heavy(orca_adapter.orca_plate_capacity, path, fit_state, **fit_kw))
+                    prefetches.append(fit_probe)
                 jobs_store.write_job(folder, job)
                 receipt.update(reused_decisions=reused)
                 receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
@@ -3351,33 +3461,6 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                     'Using the choices from last time. ' + (
                         'Reusing its verified G-code if nothing changed by the time it slices.'
                         if reused['reuse_slice'] else 'Slicing it again with them.')))
-        # The author-layout fit probe needs only the file and the printer state, never the unit or
-        # color answers, so start it now and let it run while the operator answers (#734). It is
-        # awaited at the fit check below, which then usually has nothing left to wait for.
-        # A resumed job (e.g. chat edit or undo re-entering, #903) uses its resumed
-        # transforms so copy capacity reflects the edited model rather than clamping
-        # to the authored size.
-        from . import orca_adapter
-        fit_kw = {}
-        if _carries_decisions(job):
-            if job.get('scale') is not None:
-                try:
-                    fit_kw['scale'] = float(job['scale'])
-                except (TypeError, ValueError):
-                    logger.debug("Best-effort recovery from (TypeError, ValueError)", exc_info=True)
-            orientation = job.get('orientation') or {}
-            if orientation.get('rotation') is not None:
-                fit_kw['rotation'] = orientation['rotation']
-            if orientation.get('supports') is not None:
-                fit_kw['supports'] = bool(orientation['supports'])
-            if job.get('fit_brim_policy'):
-                fit_kw['brim_policy'] = job['fit_brim_policy']
-            if job.get('copies'):
-                try:
-                    fit_kw['copy_limit'] = max(16, int(job['copies']))
-                except (TypeError, ValueError):
-                    logger.debug("Best-effort recovery from (TypeError, ValueError)", exc_info=True)
-        fit_probe = _prefetch(_heavy(orca_adapter.orca_plate_capacity, path, fit_state, **fit_kw))
         unit_q = jobs_prompts.unit_question(job)
         if unit_q is not None:
             # STL records no units and this part is small enough to be either
@@ -4225,6 +4308,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                         metadata=metadata)
                 except Exception:
                     logger.warning('could not send optional quantity joke', exc_info=True)
+        await _finish_clearance(latest)
         if before_start is not None:
             # An edit carried beside the link or file ("<link> shrink this by
             # 20%", #903) applies to the prepared job BEFORE any slice is armed
@@ -6598,6 +6682,10 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
         await adapter.send(chat_id=source.chat_id, content=content, metadata=metadata)
         return {'action': 'skip', 'reason': 'source-first intake failed closed'}
     finally:
+        for task in prefetches:
+            await _cancel_prefetch(task)
+        if prefetch is not None:
+            await prefetch.cleanup()
         if jp is not None:
             drop_runner(jp)
         running_jobs.unregister(_running_job)
