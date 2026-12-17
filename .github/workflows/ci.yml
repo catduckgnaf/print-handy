@@ -754,16 +754,20 @@ jobs:
       - name: Generate the large painted model and the U1 and AD5X job records
         run: |
           mkdir -p large-painted
-          python -m tests.corpus.large_painted.make_model "$RUNNER_TEMP/large-painted.3mf" --size full | tee large-painted/model.json
+          python -m tests.corpus.large_painted.make_model large-painted/model.3mf --size full | tee large-painted/model.json
           for p in u1 ad5x; do python -m tests.corpus.large_painted.make_job "$p" "large-painted/JOB_$p.json"; done
       - name: Bench link to Ready on both printers (real Orca, one copy)
         run: |
           # Both printers always run: a failed bench is recorded here and judged by the budget check below.
+          # Flatpak Orca has its own /tmp, so the fit probe's scratch files (tempfile's dir) must live in the
+          # workspace it can see, as tests/corpus/harness.py arranges for the real-slicer corpus.
+          export TMPDIR="$GITHUB_WORKSPACE/.slicer-work/tmp"
+          mkdir -p "$TMPDIR"
           for p in u1 ad5x; do
             rc=0
-            xvfb-run -a python scripts/bench/elf_ready_bench.py --source "$RUNNER_TEMP/large-painted.3mf" \
+            xvfb-run -a python scripts/bench/elf_ready_bench.py --source large-painted/model.3mf \
               --job-record "large-painted/JOB_$p.json" --out "large-painted/$p.json" --copies 1 --timeout 1200 \
-              --workdir "$RUNNER_TEMP/bench-$p" || rc=$?
+              --workdir "$GITHUB_WORKSPACE/.slicer-work/bench-$p" || rc=$?
             echo "$p bench exit $rc" | tee -a large-painted/bench-exits.txt
           done
       - name: Check every stage against the budgets
@@ -774,7 +778,10 @@ jobs:
         if: always()
         with:
           name: large-painted-slice-budget
-          path: large-painted/
+          # The reports and job records; the generated model is rebuilt from the generator, not kept.
+          path: |
+            large-painted/
+            !large-painted/model.3mf
 
   dependency-audit:
     # Known-vulnerability check of the dependencies declared in pyproject.toml,
