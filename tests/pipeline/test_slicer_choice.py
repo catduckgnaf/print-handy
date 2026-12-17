@@ -102,6 +102,7 @@ def test_bambu_vendor_with_orca_runs_orca(tmp_path, monkeypatch):
     assert phases['inventory_s'] >= 0
     assert phases['geometry_s'] >= 0
     assert phases['prepare_other_s'] >= 0
+    assert phases['printer_guard_s'] >= 0  # #2147: the printer's own G-code guard, timed on its own
     assert phases['other_s'] >= 0
     assert abs(sum(phases.values()) - provenance['timing_s']['python_s']) < 0.02
 

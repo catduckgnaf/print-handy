@@ -198,13 +198,16 @@ def test_limits_still_refuse_with_the_streaming_message(tmp_path, monkeypatch):
         intake_resources.check_source(target)
 
 
-def test_names_the_fast_reader_declines_write_no_record(tmp_path):
+def test_a_name_with_an_entity_gets_a_record_that_matches_the_parse(tmp_path):
+    """'&' in a part name is written as an entity outside every mesh. The fast reader takes such a
+    model since #2147 (only an entity inside a mesh declines), so the record exists and must match."""
     sources = _stl_sources(tmp_path)
     odd = tmp_path / 'fish & chips.stl'
     shutil.copy(sources[0], odd)
     target = tmp_path / 'parts.3mf'
     model_parts.combine(target, [str(odd), str(sources[1])], [220.0, 220.0, 250.0])
-    assert not mesh_sidecar.path_for(target).exists()
+    assert mesh_sidecar.path_for(target).exists()
+    _assert_record_matches_parse(target)
     intake_resources.check_source(target)
 
 
