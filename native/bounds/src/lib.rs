@@ -53,12 +53,13 @@ use pyo3::buffer::PyBuffer;
 use pyo3::create_exception;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyDict};
+use pyo3::types::{PyBytes, PyDict, PyTuple};
 
 mod bed_scan;
 mod mesh;
 mod paint;
 mod support;
+mod u1_gcode;
 mod xml_counts;
 
 /// Version handshake between this extension and the Python dispatcher.
@@ -563,6 +564,28 @@ fn first_off_bed(py: Python<'_>, text: &str, bed_x: f64, bed_y: f64) -> PyResult
     outcome.map_err(PyValueError::new_err)
 }
 
+/// The commands of a U1 native G-code, as `((line, command), ...)` in
+/// Klipper's reading, or only the check view of them (#2154; the contract
+/// is in `u1_gcode.rs`). Any internal error, non-ASCII text included,
+/// raises `ValueError`, on which the Python dispatcher falls back.
+#[pyfunction]
+fn u1_commands<'py>(py: Python<'py>, text: &str, check_view: bool) -> PyResult<Bound<'py, PyTuple>> {
+    // The reading touches no Python object: release the GIL while it runs.
+    let outcome = py.detach(|| unwind_guard(|| u1_gcode::read_commands(text, check_view)));
+    let commands = outcome.map_err(PyValueError::new_err)?;
+    PyTuple::new(py, commands.iter().map(|(number, line)| (*number, line.as_ref())))
+}
+
+/// The U1 guard's line-start searches in one pass (#2154; the contract is in
+/// `u1_gcode.rs`): `([marker found, ...], [[target, ...] per command])`.
+/// Any internal error, non-ASCII text included, raises `ValueError`, on
+/// which the Python dispatcher falls back.
+#[pyfunction]
+fn u1_guard_scan(py: Python<'_>, text: &str, markers: Vec<String>, commands: Vec<String>) -> PyResult<(Vec<bool>, Vec<Vec<f64>>)> {
+    let outcome = py.detach(|| unwind_guard(|| u1_gcode::guard_scan(text, &markers, &commands)));
+    outcome.map_err(PyValueError::new_err)
+}
+
 /// The paint census of one `.model` member (#1715; the contract is in
 /// `paint.rs`): `{object_id: {"states": {state: leaves},
 /// "unpainted": n}}`, `{"error": message}` for a mesh whose paint
@@ -810,6 +833,7 @@ fn _bounds_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("BED_SCAN_VERSION", bed_scan::BED_SCAN_VERSION)?;
     m.add("PAINT_CENSUS_VERSION", paint::PAINT_CENSUS_VERSION)?;
     m.add("MESH_KERNEL_VERSION", mesh::MESH_KERNEL_VERSION)?;
+    m.add("U1_GCODE_VERSION", u1_gcode::U1_GCODE_VERSION)?;
     m.add("XML_COUNTS_VERSION", xml_counts::XML_COUNTS_VERSION)?;
     m.add_function(wrap_pyfunction!(parse_bounds, m)?)?;
     m.add_function(wrap_pyfunction!(first_off_bed, m)?)?;
@@ -820,6 +844,8 @@ fn _bounds_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(mesh_weld, m)?)?;
     m.add_function(wrap_pyfunction!(threemf_mesh_text, m)?)?;
     m.add_function(wrap_pyfunction!(stl_parse, m)?)?;
+    m.add_function(wrap_pyfunction!(u1_commands, m)?)?;
+    m.add_function(wrap_pyfunction!(u1_guard_scan, m)?)?;
     m.add("BoundsRefusal", m.py().get_type::<BoundsRefusal>())?;
     m.add("MeshDecline", m.py().get_type::<MeshDecline>())?;
     support::register(m)?;

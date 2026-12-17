@@ -14,8 +14,14 @@ from . import startup
 
 FOREIGN_MARKERS = ("START_PRINT", "CHANGE_ZCOLOR", "LOAD_ZOFFSET", "BED_MESH_CALIBRATE",
                    "BED_MESH_PROFILE", "SAVE_VARIABLE", "project_file")
+_HEATER_COMMANDS = ("M104", "M109", "M140", "M190")
 # Compiled once: it runs on every heater line of the file.
 _TARGET = re.compile(rf"(?<![A-Za-z_])[SRsr]({startup._NUMBER})")
+
+
+def _has_marker(text, marker):
+    """A line starts with marker, in any case (Klipper matches names in any case)."""
+    return re.search(rf"^[ \t]*{marker}\b", text, re.M | re.I) is not None
 
 
 def _numbers(text, command):
@@ -32,14 +38,19 @@ def gcode_problems(text, adapter, state=None):
     # The U1's own start runs BED_MESH_CALIBRATE (its firmware defines it), so it is foreign only in a
     # file that does not use the native U1 start.
     native = startup.is_native(text)
-    for marker in FOREIGN_MARKERS:
+    # The line-start searches below each read the whole file; the native scan (#2154) answers them all in
+    # one pass, exactly as _has_marker and _numbers would. Without it (or for non-ASCII text), they run.
+    scanned = startup._native_guard_scan(text, FOREIGN_MARKERS, _HEATER_COMMANDS)
+    for index, marker in enumerate(FOREIGN_MARKERS):
         if native and marker == "BED_MESH_CALIBRATE":
             continue
-        if re.search(rf"^[ \t]*{marker}\b", text, re.M | re.I):  # Klipper matches names in any case
+        if scanned[0][index] if scanned is not None else _has_marker(text, marker):
             problems.append(f"{marker} is another printer ecosystem's start code; it is never sent to a {name}")
     hotend_max, bed_max = fact("max_hotend_c"), fact("max_bed_c")
-    for command, limit in (("M104", hotend_max), ("M109", hotend_max), ("M140", bed_max), ("M190", bed_max)):
-        over = [v for v in _numbers(text, command) if v > limit]
+    limits = (hotend_max, hotend_max, bed_max, bed_max)
+    for index, (command, limit) in enumerate(zip(_HEATER_COMMANDS, limits, strict=True)):
+        values = scanned[1][index] if scanned is not None else _numbers(text, command)
+        over = [v for v in values if v > limit]
         if over:
             problems.append(f"{command} target {max(over):g} C exceeds the {name} limit of {limit} C")
     # The native U1 start/end (PRINT_START, SM_PRINT_*, PRINT_END), only for a file that uses it.

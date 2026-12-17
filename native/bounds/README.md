@@ -115,6 +115,25 @@ outcomes on every 3MF fixture, the large painted gate model, adversarial
 members and a seeded fuzz, and the CI job sets
 `PRINT_HANDY_XML_COUNTS_REQUIRE_NATIVE=1` for it.
 
+The crate also carries the U1 native G-code reader (`src/u1_gcode.rs`,
+`u1_commands(text, check_view)`, `u1_guard_scan` and `U1_GCODE_VERSION`,
+#2154). `u1_commands` reads every command of a U1 file the way
+`_parse_commands_python` and `_spaced` in
+`print_handy/printers/snapmaker/startup.py` do (Python `splitlines()`
+lines, the comment and config-block cut-off, Klipper's reading of each
+line), or only the check view the startup checks read: the same commands
+without the G0-G3 moves between `PRINT_START` and `PRINT_END` that cannot
+change any check's answer (all but the first extruding move after another
+command). `u1_guard_scan` answers the line-start searches of
+`print_handy/printers/snapmaker/guard.py` (foreign start markers and every
+heater target) in one pass. The dispatcher is in `startup.py`, under the same
+rules (ASCII only, version handshake, golden self-check, Python fallback, the
+same `PRINT_HANDY_BOUNDS_IMPL` setting; under `=native`, non-ASCII text
+still takes Python by design). `tests/pipeline/test_native_u1_gcode.py`
+holds the reading to the Python one and every startup and guard check to
+the same answers on both paths, and the CI job sets
+`PRINT_HANDY_U1_GCODE_REQUIRE_NATIVE=1` for it.
+
 Without the extension, `print_handy/core/mesh_numpy.py` does the same mesh
 work (topology, measures, welding, 3MF text) in whole-array numpy steps under
 the same exact contract, for meshes of `MIN_TRIANGLES` (2048) and up;
