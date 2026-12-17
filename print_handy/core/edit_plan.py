@@ -857,11 +857,13 @@ def lay_flat_rotation(triangles):
 
 def lay_flat_for_source(path):
     """Read a source model's printed triangles and compute its lay-flat rotation (#2163)."""
+    import logging
     import numpy as np
     from . import support_clearance
     try:
         parts = support_clearance.leaves(str(path))
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).debug('lay_flat_for_source failed reading %s: %r', path, exc)
         return None
     chunks = [np.asarray(p['tris'], dtype=float).reshape(-1, 3, 3) for p in parts if len(p['tris'])]
     if not chunks:

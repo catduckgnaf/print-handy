@@ -450,10 +450,11 @@ def test_flagged_v12_reorient_records_rotation_and_clears_decision(env, monkeypa
     # is identity, which is now answered without recording anything), so
     # the lay-flat search is pinned to a real turn: on its side.
     from print_handy.core import edit_plan as _ep
+    from print_handy.core import support_clearance as _sc
     on_side = _ep.rotation_matrix('x', 90)
 
     def _lay_flat_on_side(source_path):
-        tris = [tuple(map(tuple, tri)) for p in support_clearance.leaves(str(source_path)) for tri in p['tris']]
+        tris = [tuple(map(tuple, tri)) for p in _sc.leaves(str(source_path)) for tri in p['tris']]
         return on_side, _ep.mesh_envelope(on_side, tris)
 
     monkeypatch.setattr(_ep, 'lay_flat_for_source', _lay_flat_on_side)
