@@ -18,10 +18,14 @@ The checks run only on a file that uses the native vocabulary (a bare ``PRINT_ST
 """
 from __future__ import annotations
 
+import logging
 import math
+import os
 import re
 
 from .. import job_checks
+
+logger = logging.getLogger(__name__)
 
 _BLOCK_END = re.compile(r"^; (?:EXECUTABLE_BLOCK_END|CONFIG_BLOCK_START)\b")
 _SPOOL_ONLY = re.compile(r"^(?:SET_PRINT_AUTO_BED_LEVELING|SET_TIME_LAPSE_CAMERA|EXCLUDE_OBJECT_DEFINE|"
@@ -79,7 +83,13 @@ def _commands(text):
 
 
 def _parse_commands(text):
-    """_commands without the cache: one pass over every line of text."""
+    """_commands without the cache: one pass over every line of text, natively when it can (#2154)."""
+    commands = _native_read(text, check_view=False)
+    return commands if commands is not None else _parse_commands_python(text)
+
+
+def _parse_commands_python(text):
+    """The Python reading of every line: the contract of the native reader, its fallback and test oracle."""
     out = []
     append, block_end, spaced = out.append, _BLOCK_END.match, _spaced
     for number, raw in enumerate(text.splitlines(), 1):
@@ -93,6 +103,143 @@ def _parse_commands(text):
         if line:
             append((number, line))
     return tuple(out)
+
+
+# The native reader (#2154): the Rust port of _parse_commands_python (and of the guard's line-start
+# searches, guard._has_marker and guard._numbers) in the bounds extension
+# (print_handy.core._bounds_native, native/bounds/src/u1_gcode.rs), under the bounds parser's rules
+# (print_handy.gcode.bounds): only for pure-ASCII text, only when the extension imports, reports the
+# expected U1_GCODE_VERSION and passes the golden self-check, and never when
+# PRINT_HANDY_BOUNDS_IMPL=python. Any native error falls back to Python, is logged, and disables the
+# native reader for the rest of the process; PRINT_HANDY_BOUNDS_IMPL=native makes a missing, mismatched
+# or failing extension an error instead. Non-ASCII text is read in Python under every setting: the
+# patterns here are Unicode-aware and the port implements their ASCII subset, so this is how the two
+# stay equal, not a fallback from a fault.
+U1_GCODE_VERSION = 1
+_NEVER_SWALLOW = (KeyboardInterrupt, SystemExit, GeneratorExit)
+_SELF_CHECK = (
+    ("G1X10Y10E1\nm104 t2 s220 ; hot\n; c\n  ; x\nprint_start\r\nM117 a  b\n\x0bT1\n; CONFIG_BLOCK_START\nT3\n",
+     False, ((1, "G1 X10 Y10 E1"), (2, "M104 T2 S220"), (5, "PRINT_START"), (6, "M117 a  b"), (8, "T1"))),
+    ("M73 P0\nG1 X1 E1\nPRINT_START\nT0\nG1 X1\nG1 X2 E1\nG1 X3 E1\nM104 S200\nG1 X4 E.5\nG1 X5 E1\n"
+     "PRINT_END\nG1 X6 E1\n", True,
+     ((1, "M73 P0"), (2, "G1 X1 E1"), (3, "PRINT_START"), (4, "T0"), (6, "G1 X2 E1"), (8, "M104 S200"),
+      (9, "G1 X4 E.5"), (11, "PRINT_END"), (12, "G1 X6 E1"))),
+)
+_SELF_CHECK_SCAN = ("M104 S200 R.5 ; S999\n m104s210\nM1040 S1\n\tstart_print\nM190 S60\rM190 S70\n;project_file\n",
+                    ("START_PRINT", "project_file"), ("M104", "M190"),
+                    ((True, False), ((200.0, 0.5, 210.0), (60.0, 70.0))))
+_native_module = None
+_native_broken = False
+
+
+def _bounds_impl_setting():
+    return os.environ.get("PRINT_HANDY_BOUNDS_IMPL", "auto").strip().lower()
+
+
+def _load_native():
+    global _native_module, _native_broken
+    if _native_module is not None or _native_broken:
+        return _native_module
+    try:
+        from ...core import _bounds_native as module
+        if getattr(module, "U1_GCODE_VERSION", None) != U1_GCODE_VERSION:
+            raise ValueError(f"native U1 G-code reader version {getattr(module, 'U1_GCODE_VERSION', None)!r} "
+                             f"!= expected {U1_GCODE_VERSION}")
+        for text, check_view, expected in _SELF_CHECK:
+            got = module.u1_commands(text, check_view)
+            if tuple(got) != expected:
+                raise ValueError(f"native U1 G-code reader self-check mismatch for {text!r}: {got!r}")
+        text, markers, commands, expected = _SELF_CHECK_SCAN
+        found, values = module.u1_guard_scan(text, list(markers), list(commands))
+        if (tuple(found), tuple(map(tuple, values))) != expected:
+            raise ValueError(f"native U1 guard scan self-check mismatch: {found!r}, {values!r}")
+    except BaseException as exc:
+        if isinstance(exc, _NEVER_SWALLOW):
+            raise
+        _native_broken = True
+        if _bounds_impl_setting() == "native":
+            raise RuntimeError(f"native U1 G-code reader required but unavailable: {exc}") from exc
+        logger.debug("native U1 G-code reader unavailable, using Python: %s", exc)
+        return None
+    _native_module = module
+    return module
+
+
+def _reset_native_cache():
+    """Forget the cached native module (tests only)."""
+    global _native_module, _native_broken
+    _native_module = None
+    _native_broken = False
+
+
+def _native_read(text, check_view):
+    """The native reader's commands of text (all of them, or the check view), or None: Python reads it."""
+    return _native_call(text, "u1_commands", text, check_view)
+
+
+def _native_guard_scan(text, markers, commands):
+    """([found, ...] per marker, [[target, ...] per command]) of guard's line-start searches, or None."""
+    return _native_call(text, "u1_guard_scan", text, list(markers), list(commands))
+
+
+def _native_call(text, function, *args):
+    """The native function's answer for text, or None when Python must read it."""
+    global _native_broken
+    setting = _bounds_impl_setting()
+    if setting == "python" or not isinstance(text, str) or not text.isascii():
+        return None
+    required = setting == "native"
+    if _native_broken:
+        if required:
+            raise RuntimeError("native U1 G-code reader required but unavailable: "
+                               "disabled after an earlier failure in this process")
+        return None
+    module = _load_native()
+    if module is None:
+        return None
+    try:
+        answer = getattr(module, function)(*args)
+    except BaseException as exc:
+        if isinstance(exc, _NEVER_SWALLOW):
+            raise
+        _native_broken = True
+        if required:
+            raise RuntimeError(f"native U1 G-code reader required but failed: {exc!r}") from exc
+        logger.warning("native U1 G-code reader failed (%r); using Python", exc)
+        return None
+    return answer
+
+
+# The last text the native reader gave a check view of, and that view: the same one-entry rules as
+# _last_parsed (identity or equality of the text itself, never id()).
+_last_checked = None
+
+
+def _check_commands(text):
+    """The commands the checks below read: _commands(text), or the native reader's check view of it.
+
+    A large print is almost all G0-G3 moves. The view leaves out those between the first PRINT_START and
+    the first PRINT_END, except an extruding one (_extrudes) that is the first since any other command.
+    No check here can tell the difference: none matches a move with any pattern but _extrudes there (the
+    early-line check reads only lines before the first PRINT_START, the after-end check only lines after
+    the first PRINT_END, and the view keeps both), and in a run of moves with no other command between
+    them only the first extruding one can change what a check finds: the selected head, its targets and
+    waits change only at a T<n> line or a heater command, so a later extruding move of the run finds its
+    head already judged, or the same state in which the first one was not judged, and adds nothing. A check
+    that reads those moves any other way must read _commands(text), or change the view in
+    native/bounds/src/u1_gcode.rs and U1_GCODE_VERSION. Under PRINT_HANDY_BOUNDS_IMPL=python, for
+    non-ASCII text, or without the extension, this is _commands(text) itself.
+    """
+    global _last_checked
+    if _bounds_impl_setting() != "python" and isinstance(text, str) and text.isascii():
+        cached = _last_checked
+        if cached is not None and (cached[0] is text or cached[0] == text):
+            return cached[1]
+        view = _native_read(text, check_view=True)
+        if view is not None:
+            _last_checked = (text, view)
+            return view
+    return _commands(text)
 
 
 def _spaced(line):
@@ -127,7 +274,7 @@ def is_native(text):
     # Classify parameterized calls as native too: PRINT_START ignores every parameter on the live U1.
     # native_problems then refuses those arguments instead of letting them escape this verifier.
     return any(_PRINT_START.match(line) or line.startswith("SM_PRINT_")
-               for _, line in _commands(text))
+               for _, line in _check_commands(text))
 
 
 def _tool_values(text, key, count):
@@ -182,7 +329,7 @@ def _native_problems(text, adapter, state=None):
     if not is_native(text):
         return [], []
     name, count = adapter.label, adapter.tool_count
-    cmds = _commands(text)
+    cmds = _check_commands(text)
     problems, unverified = [], []
     live = (state or {}).get("snapmaker_live") or {}
 
@@ -404,7 +551,7 @@ def _native_problems(text, adapter, state=None):
 
 def used_heads(text, count):
     """The heads a file selects with a T<n> line, in Klipper's reading, limited to the printer's heads."""
-    return sorted({int(line[1:]) for _, line in _commands(text) if _TOOL.fullmatch(line)} & set(range(count)))
+    return sorted({int(line[1:]) for _, line in _check_commands(text) if _TOOL.fullmatch(line)} & set(range(count)))
 
 
 def head_nozzle_problems(text, adapter, recorded):
@@ -461,7 +608,7 @@ def approved_temperature_problems(text, adapter, beds, hotends):
         return " or ".join(f"{value:g} C" for value in dict.fromkeys(allowed))
 
     count = adapter.tool_count
-    cmds = _commands(text)
+    cmds = _check_commands(text)
     used = used_heads(text, count)
     problems = []
     if not used:

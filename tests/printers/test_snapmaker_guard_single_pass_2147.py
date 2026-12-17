@@ -34,6 +34,8 @@ def fresh_cache(monkeypatch):
 
 
 def test_guard_and_launch_checks_parse_a_large_native_file_once(monkeypatch, fresh_cache):
+    # The Python reading is counted here; tests/pipeline/test_native_u1_gcode.py counts the native one (#2154).
+    monkeypatch.setenv("PRINT_HANDY_BOUNDS_IMPL", "python")
     adapter = adapter_for("snapmaker.u1")
     text = _large_native_file()
     executable = sum(1 for line in text.split("; EXECUTABLE_BLOCK_END")[0].splitlines()
