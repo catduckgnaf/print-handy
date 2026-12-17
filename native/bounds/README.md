@@ -134,6 +134,27 @@ holds the reading to the Python one and every startup and guard check to
 the same answers on both paths, and the CI job sets
 `PRINT_HANDY_U1_GCODE_REQUIRE_NATIVE=1` for it.
 
+The crate also carries the support coverage scan (`src/coverage.rs`,
+`coverage_scan(text)` and `COVERAGE_SCAN_VERSION`, #2171): the one walk of
+a sliced G-code that `support_clearance._GcodeScan` makes for the post-slice
+coverage check. It returns the model bounds, the model height, the support
+toolpath segments (packed, seven fields a segment) and, for every distinct
+object start line, the bounds extruded under that line with the move that
+set each bound. Naming stays in Python: the dispatcher,
+`print_handy/core/coverage_native.py`, maps each start line to its instance
+with `support_clearance._instance_key` and merges the lines of one instance,
+keeping the first-seen value among equal ones as the Python scan does. It
+runs under the same rules (ASCII only, version handshake, golden self-check,
+Python fallback, the same `PRINT_HANDY_BOUNDS_IMPL` setting; under
+`=native`, non-ASCII text still takes Python by design).
+`tests/pipeline/test_native_coverage_scan.py` holds the two scans to the
+same four fields, value for value, on edge cases, a seeded fuzz, every
+G-code fixture and a large generated G-code with support segments, and the
+CI job sets `PRINT_HANDY_COVERAGE_REQUIRE_NATIVE=1` for it. Setting
+`PRINT_HANDY_COVERAGE_BENCH=1` as well runs the timing bar: on a generated
+1.28 million line G-code the native scan takes at most a tenth of the
+Python scan's time.
+
 Without the extension, `print_handy/core/mesh_numpy.py` does the same mesh
 work (topology, measures, welding, 3MF text) in whole-array numpy steps under
 the same exact contract, for meshes of `MIN_TRIANGLES` (2048) and up;

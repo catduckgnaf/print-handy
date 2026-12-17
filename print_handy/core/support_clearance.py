@@ -1211,17 +1211,38 @@ class _GcodeScan:
         self.segments = segments
 
 
+class _NativeScan:
+    """``_GcodeScan``'s four fields, as the native kernel computed them (#2171)."""
+
+    __slots__ = ('model_bounds', 'object_bounds', 'model_height', 'segments')
+
+    def __init__(self, model_bounds, object_bounds, model_height, segments):
+        self.model_bounds = model_bounds
+        self.object_bounds = object_bounds
+        self.model_height = model_height
+        self.segments = segments
+
+
 def coverage_scan(text):
     """A ``_GcodeScan`` of ``text``, or None to make callers use the legacy
-    per-function scans (set ``PRINT_HANDY_COVERAGE_SCAN=legacy``, or any scan error)."""
+    per-function scans (set ``PRINT_HANDY_COVERAGE_SCAN=legacy``, or any scan error).
+
+    The walk runs in the native kernel when it serves the text (#2171,
+    ``coverage_native``): the same four fields, value for value. ``_GcodeScan``
+    is the oracle and runs whenever the kernel does not: not built, switched
+    off, non-ASCII text, or after a kernel fault.
+    """
     if os.environ.get('PRINT_HANDY_COVERAGE_SCAN', '').strip().casefold() == 'legacy':
         return None
+    from . import coverage_native
+    fields = coverage_native.scan(text)
+    if fields is not None:
+        return _NativeScan(*fields)
     try:
         return _GcodeScan(text)
     except Exception:  # noqa: BLE001 - the legacy scans are the reference
         logger.warning('coverage scan failed; using the legacy per-function scans', exc_info=True)
         return None
-
 
 
 def _clip_segment_to_box(ax, ay, az, bx, by, bz, x0, y0, x1, y1, zlo, zhi):

@@ -1,4 +1,6 @@
 """Exact artifact and coverage-input identities for preview coverage reuse."""
+import asyncio
+import copy
 import hashlib
 import json
 
@@ -78,3 +80,42 @@ def coverage_inputs(job):
         'placement_mm': fit.get('placement_mm'),
         'scale': job.get('scale') or fit.get('scale'),
     }
+
+
+def held_extent(held, source_sha256):
+    """The source extent kept for exactly these source bytes, or None (#2171)."""
+    if (isinstance(held, tuple) and len(held) == 2 and source_sha256
+            and held[0] == source_sha256 and isinstance(held[1], dict)):
+        return copy.deepcopy(held[1])
+    return None
+
+
+async def source_extent_for(holder, source, heavy):
+    """``(support_clearance.source_extent(source), reused)``, read once per source content (#2171).
+
+    The preview coverage ("With supports") and the coverage step after the
+    press both need the source's extent, and reading it walks every mesh of
+    the model. ``holder`` (the intake's background slice runner) keeps the
+    extent with the SHA-256 of the bytes it was read from, and a later call
+    for a source with the same bytes takes it from there. An extent is kept
+    only when the source hashed the same before and after it was read; a
+    source that cannot be hashed is read as before, so a missing or
+    unreadable source raises what ``source_extent`` raises.
+    """
+    from . import support_clearance
+    from ..gcode import artifact as gcode_artifact
+
+    async def digest():
+        try:
+            return await asyncio.to_thread(gcode_artifact.file_sha256, source)
+        except (OSError, TypeError, ValueError):
+            return None
+
+    sha = await digest()
+    extent = held_extent(getattr(holder, 'source_extent_held', None), sha)
+    if extent is not None:
+        return extent, True
+    extent = await heavy(support_clearance.source_extent, source)
+    if sha and holder is not None and isinstance(extent, dict) and await digest() == sha:
+        holder.source_extent_held = (sha, copy.deepcopy(extent))
+    return extent, False

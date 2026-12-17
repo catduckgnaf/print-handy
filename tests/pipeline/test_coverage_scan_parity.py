@@ -75,6 +75,8 @@ def test_coverage_result_identical_with_and_without_scan(seed, markers, monkeypa
 def test_scan_failure_falls_back_to_legacy(monkeypatch):
     def boom(text):
         raise RuntimeError('boom')
+    # The Python scan is what fails here; the native scan (#2171) would serve this text.
+    monkeypatch.setenv('PRINT_HANDY_BOUNDS_IMPL', 'python')
     monkeypatch.setattr(sc, '_GcodeScan', boom)
     assert sc.coverage_scan('G1 X1 Y1 E1\n') is None
 

@@ -61,6 +61,8 @@ class BackgroundSlice:
         self.supports_error = None
         self.supports_coverage = None
         self.supports_coverage_identity = None
+        # (source SHA-256, source extent): bound to the source bytes, so it outlives a restart (#2171).
+        self.source_extent_held = None
         self.variant = None  # isolated folder of a concurrent supports slice (#1779)
         self._reset_nosupports(forget_first=True)
         self.flagged = False
@@ -553,7 +555,7 @@ class BackgroundSlice:
 
     async def _verify_supports_coverage(self):
         """Verify preview G-code in the bounded worker; keep failures explicitly unverified."""
-        from . import coverage_reuse, support_clearance
+        from . import coverage_reuse
         from ..intake.worker import _heavy
         from ..jobs import store as jobs_store
 
@@ -570,7 +572,8 @@ class BackgroundSlice:
             try:
                 source = job.get('downloaded_file')
                 if source:
-                    extent = await _heavy(support_clearance.source_extent, source)
+                    # Kept with the source's SHA-256: the coverage step after the press reuses it (#2171).
+                    extent, _reused = await coverage_reuse.source_extent_for(self, source, _heavy)
             except Exception as exc:  # noqa: BLE001 - persisted as unverified; never fail open
                 bounds_note = f'source bounds unreadable ({exc}); coverage compared without a source-to-slice mapping'
             plates = coverage_reuse.coverage_plates(paths, job, extent, bounds_note)

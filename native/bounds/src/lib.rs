@@ -56,6 +56,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyTuple};
 
 mod bed_scan;
+mod coverage;
 mod mesh;
 mod paint;
 mod support;
@@ -564,6 +565,36 @@ fn first_off_bed(py: Python<'_>, text: &str, bed_x: f64, bed_y: f64) -> PyResult
     outcome.map_err(PyValueError::new_err)
 }
 
+type MarkedLine = (String, Option<(coverage::Bounds, (u64, u64, u64, u64))>);
+
+/// The support coverage scan of a sliced G-code (#2171; the contract is in
+/// `coverage.rs`): `(model bounds, model height, start lines, segments)`.
+/// Each start line comes with the bounds extruded under it and the move
+/// that set each bound, or None; the segments are `<6d?` records. Any
+/// internal error, non-ASCII text included, raises `ValueError`, on which
+/// the Python dispatcher falls back.
+#[pyfunction]
+#[allow(clippy::type_complexity)]
+fn coverage_scan<'py>(
+    py: Python<'py>,
+    text: &str,
+) -> PyResult<(Option<coverage::Bounds>, Option<f64>, Vec<MarkedLine>, Bound<'py, PyBytes>)> {
+    if !text.is_ascii() {
+        return Err(PyValueError::new_err("the coverage scan reads ASCII text only"));
+    }
+    // The scan touches no Python object: release the GIL while it runs.
+    let bytes = text.as_bytes();
+    let outcome = py.detach(|| unwind_guard(|| coverage::scan(bytes)));
+    let found = outcome.map_err(PyValueError::new_err)?;
+    let mut lines: Vec<MarkedLine> = Vec::with_capacity(found.markers.len());
+    for (line, marked) in &found.markers {
+        let line = std::str::from_utf8(line).map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let marked = marked.map(|m| (m.bounds, (m.set_at[0], m.set_at[1], m.set_at[2], m.set_at[3])));
+        lines.push((line.to_string(), marked));
+    }
+    Ok((found.model_bounds, found.model_height, lines, PyBytes::new(py, &found.segments)))
+}
+
 /// The commands of a U1 native G-code, as `((line, command), ...)` in
 /// Klipper's reading, or only the check view of them (#2154; the contract
 /// is in `u1_gcode.rs`). Any internal error, non-ASCII text included,
@@ -831,12 +862,14 @@ impl XmlCounter {
 fn _bounds_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("API_VERSION", API_VERSION)?;
     m.add("BED_SCAN_VERSION", bed_scan::BED_SCAN_VERSION)?;
+    m.add("COVERAGE_SCAN_VERSION", coverage::COVERAGE_SCAN_VERSION)?;
     m.add("PAINT_CENSUS_VERSION", paint::PAINT_CENSUS_VERSION)?;
     m.add("MESH_KERNEL_VERSION", mesh::MESH_KERNEL_VERSION)?;
     m.add("U1_GCODE_VERSION", u1_gcode::U1_GCODE_VERSION)?;
     m.add("XML_COUNTS_VERSION", xml_counts::XML_COUNTS_VERSION)?;
     m.add_function(wrap_pyfunction!(parse_bounds, m)?)?;
     m.add_function(wrap_pyfunction!(first_off_bed, m)?)?;
+    m.add_function(wrap_pyfunction!(coverage_scan, m)?)?;
     m.add_function(wrap_pyfunction!(paint_census, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_topology, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_measure, m)?)?;
