@@ -55,8 +55,7 @@ from pathlib import Path
 from . import settings
 from .live_stream import (GO2RTC_LIVE_STREAM_NAME, GO2RTC_STREAM_NAME,
                           CameraSource, LiveStreamError, build_ffmpeg_args,
-                          derive_from_snapshot_url, redact_url,
-                          transcode_engaged)
+                          derive_from_snapshot_url, transcode_engaged)
 
 API_URL = "http://127.0.0.1:1984/api"
 #: Where go2rtc serves a JPEG still of the one published stream, on its
