@@ -120,6 +120,7 @@ class BedPreheat:
         self.done = False      # handed off or cancelled: never acts again
         self.abandoned = False  # its intake ended with the release still failing: retried by the next preheat
         self.cold = False       # the last release read the printer back idle with the bed target at 0
+        self._owned = {self.target_c}  # every bed target this session has sent: any of them is still ours
 
     @classmethod
     def for_printer(cls, printer_id: str, materials: Iterable[str]) -> "BedPreheat":
@@ -162,7 +163,7 @@ class BedPreheat:
 
     def _ours(self, status: dict) -> bool:
         target = self._target(status, "heater_bed")
-        return target is not None and abs(target - self.target_c) < 0.5
+        return target is not None and any(abs(target - owned) < 0.5 for owned in self._owned)
 
     def check(self) -> None:
         """Raise PreheatRefused unless the printer could be preheated right now. Read-only."""
@@ -209,8 +210,14 @@ class BedPreheat:
             return
         status = self._status()
         if self._idle(status) and self._ours(status):
-            self._script(f"M140 S{float(sliced_bed_c):g}")
-            self.target_c = float(sliced_bed_c)
+            lowered = float(sliced_bed_c)
+            # Owned before it is sent: a command that lands but reports an error (or is
+            # read back late) still leaves a target this session will turn off.
+            self._owned.add(lowered)
+            self._script(f"M140 S{lowered:g}")
+            after = self._status()
+            if self._target(after, "heater_bed") is not None and abs(self._target(after, "heater_bed") - lowered) < 0.5:
+                self.target_c = lowered
 
     def hand_off(self) -> bool:
         """Just before print-now: back to target 0 so the start sees today's state; the bed stays warm.

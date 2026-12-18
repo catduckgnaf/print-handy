@@ -177,6 +177,40 @@ def test_settle_to_slice_only_lowers():
     assert fake.scripts == ["M140 S60", "M140 S55"] and session.target_c == 55
 
 
+def test_a_lowered_target_that_lands_with_an_error_is_still_turned_off():
+    class LandsThenErrors(FakeMoonraker):
+        def script(self, gcode):
+            super().script(gcode)
+            if gcode == "M140 S55":
+                raise OSError("reply lost")
+
+    fake = LandsThenErrors()
+    session = _session(fake, target=60)
+    session.heat()
+    with pytest.raises(OSError):
+        session.settle_to_slice(55)
+    assert fake.status["heater_bed"]["target"] == 55.0
+    assert session.cancel("intake ended") is True
+    assert fake.scripts[-1] == "M140 S0" and fake.status["heater_bed"]["target"] == 0.0
+
+
+def test_an_ignored_lower_keeps_the_old_target_and_is_still_turned_off():
+    class IgnoresLower(FakeMoonraker):
+        def script(self, gcode):
+            if gcode == "M140 S55":
+                self.scripts.append(gcode)
+                return
+            super().script(gcode)
+
+    fake = IgnoresLower()
+    session = _session(fake, target=60)
+    session.heat()
+    session.settle_to_slice(55)
+    assert session.target_c == 60  # not confirmed, so not taken as the new target
+    assert session.cancel("intake ended") is True
+    assert fake.status["heater_bed"]["target"] == 0.0
+
+
 def test_sliced_bed_reads_the_start_sequence(tmp_path):
     plate = tmp_path / "plate_1.gcode"
     plate.write_text("; head\nPRINT_START BED_TEMP=58 EXTRUDER_TEMP=215\nG1 X1\n")
