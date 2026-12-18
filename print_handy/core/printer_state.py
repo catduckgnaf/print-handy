@@ -370,10 +370,22 @@ def resolve_material_temperatures(material, filament, config=None):
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)) or not 0 < float(value) <= 300:
             raise ValueError(f"Invalid {key} temperature {value!r} °C for {material}; expected a finite value from 1 to 300 °C")
         result[key] = float(value) if not float(value).is_integer() else int(value)
+    # A plate's own documented temperature is the most specific bed target;
+    # otherwise the Spoolman value and then the material default remain intact.
+    from . import build_plate
+    try:
+        plate_config = config if config is not None else settings.current()
+        plate = build_plate.normalize((plate_config.get("printer") or {}).get("build_plate"))
+    except build_plate.BuildPlateError:
+        plate = None
+    plate_bed = build_plate.material_bed_temperature(plate, thermal_family)
+    if plate_bed is not None:
+        result["bed"] = plate_bed
+        sources["bed"] = f"{build_plate.label(plate)} plate"
     return family, result, sources
 
 
-def _resolve_slice_temperatures(state, filament=None, fetch_filament=None, stored_ok=True, printer_model=None):
+def _resolve_slice_temperatures(state, filament=None, fetch_filament=None, stored_ok=True, printer_model=None, printer_id=None):
     """Nozzle/bed targets for slicing the job's selected spool, resolved from that spool.
 
     The stored temps_c is a printer-wide record: `set --spool` writes it, but slot
@@ -389,6 +401,7 @@ def _resolve_slice_temperatures(state, filament=None, fetch_filament=None, store
     ``stored_ok=False`` always resolves (a slot spool other than the active one).
     Returns (temps_c, temperature_resolution). Unknown materials raise; no PLA fallback.
     """
+    printer_id = printer_id or state.get("printer_id")
     spool = state.get("spool") or {}
     material = spool.get("material")
     stored, resolution = state.get("temps_c"), state.get("temperature_resolution") or {}
@@ -399,14 +412,25 @@ def _resolve_slice_temperatures(state, filament=None, fetch_filament=None, store
     if stored_ok and stored and isinstance(resolution, dict) \
             and resolution.get("material") == material \
             and resolution.get("spoolman_id") == spool.get("spoolman_id"):
-        # The stored temperatures are attested for this exact spool and
-        # material (an operator `set --nozzle-temp`, or a `set --spool`
-        # resolution): they win whether or not the caller already fetched
-        # the spool's filament (P2-273). Verification resolves with
-        # filament=None and honors them; slicing used to bypass them
-        # whenever orca_adapter prefetched the filament, and verification
-        # then refused the G-code slicing had produced.
-        return dict(stored), resolution
+        # A plate's explicit bed temperature outranks a spool-attested bed
+        # target, while the stored nozzle remains valid for this exact spool.
+        from . import build_plate
+        current = settings.view_for(printer_id) if printer_id else settings.current()
+        plate = build_plate.plate_from_config(current)
+        thermal_family = material_family(material).split("-", 1)[0]
+        plate_bed = build_plate.material_bed_temperature(plate, thermal_family)
+        if plate_bed is None:
+            return dict(stored), resolution
+        temperatures = {**stored, "bed": plate_bed}
+        resolution = dict(resolution)
+        layers = dict(resolution.get("layer_temperatures") or {})
+        layers["bed"] = plate_bed
+        layers["bed_initial_layer"] = plate_bed
+        sources = dict(resolution.get("sources") or {})
+        sources["bed"] = f"{build_plate.label(plate)} plate"
+        resolution.update(layer_temperatures=layers, sources=sources,
+                          source=" / ".join(dict.fromkeys(sources.values())))
+        return temperatures, resolution
     if filament is None and fetch_filament is not None and spool.get("spoolman_id") is not None:
         try:
             filament = fetch_filament(spool["spoolman_id"])
@@ -417,7 +441,8 @@ def _resolve_slice_temperatures(state, filament=None, fetch_filament=None, store
     if filament and filament.get("material") and not same_material(filament["material"], material):
         filament = None
     try:
-        family, targets, sources = resolve_material_temperatures(material, filament or {})
+        family, targets, sources = resolve_material_temperatures(
+            material, filament or {}, config=settings.view_for(printer_id) if printer_id else None)
     except ValueError as exc:
         raise RuntimeError(str(exc)) from exc
     # Orca vendor temperatures are the material defaults when available; explicit
@@ -495,13 +520,22 @@ def _resolve_slice_temperatures(state, filament=None, fetch_filament=None, store
                                 logger.warning("ignoring invalid vendor initial bed temperature %r", raw_initial)
     except (OSError, RuntimeError, ValueError, TypeError, orca_profile_db.ProfileDatabaseError):
         logger.warning("vendor profile temperatures were not applied; material defaults stand", exc_info=True)
+    # The configured plate target governs both regular and initial-layer bed
+    # temperatures, even when a vendor profile supplied a distinct first-layer value.
+    from . import build_plate
+    plate_config = settings.view_for(printer_id) if printer_id else settings.current()
+    plate = build_plate.plate_from_config(plate_config)
+    plate_bed = build_plate.material_bed_temperature(plate, family.split("-", 1)[0])
+    if plate_bed is not None:
+        targets["bed"] = plate_bed
+        targets["bed_initial_layer"] = plate_bed
+        sources["bed"] = f"{build_plate.label(plate)} plate"
     return ({"nozzle": targets["nozzle"], "bed": targets["bed"]},
             {"material_family": family, "material": material, "spoolman_id": spool.get("spoolman_id"),
              "layer_temperatures": {"nozzle": targets["nozzle_initial_layer"],
                                     "bed": targets["bed_initial_layer"]},
              "sources": sources,
-             "source": next(iter(set(sources.values()))) if len(set(sources.values())) == 1
-             else "material default / Spoolman filament / vendor profile"})
+             "source": " / ".join(dict.fromkeys(sources.values()))})
 
 
 # A per-job bed target (#2130): the Web UI print API slices one job at a
@@ -540,14 +574,14 @@ def with_job_bed_override(state, job):
     return {**state, JOB_BED_OVERRIDE_KEY: bed}
 
 
-def slice_temperatures(state, filament=None, fetch_filament=None, stored_ok=True, printer_model=None):
+def slice_temperatures(state, filament=None, fetch_filament=None, stored_ok=True, printer_model=None, printer_id=None):
     """Nozzle/bed targets for slicing the job's selected spool (see _resolve_slice_temperatures).
 
     A state carrying a per-job bed target (with_job_bed_override) answers
     with that bed for the first layer and every later layer; the nozzle and
     every other field resolve exactly as without it.
     """
-    temps, resolution = _resolve_slice_temperatures(state, filament, fetch_filament, stored_ok, printer_model)
+    temps, resolution = _resolve_slice_temperatures(state, filament, fetch_filament, stored_ok, printer_model, printer_id)
     bed = job_bed_override(state.get(JOB_BED_OVERRIDE_KEY)) if isinstance(state, dict) else None
     if bed is None:
         return temps, resolution

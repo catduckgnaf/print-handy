@@ -2784,6 +2784,8 @@ def _slice_job(job_path, brim_override=None, copies=None, scale=None, recipe_sha
     # against the wrong printer's slots and slice for the wrong hardware
     # (SAFE-4 / P1-78).
     st = printer_state.load(_job_printer_id(job))
+    # Keep the record's printer identity with the state so slicing resolves its plate from that roster entry.
+    st["printer_id"] = _job_printer_id(job)
     # A per-job bed target (#2130, the Web UI print API) rides on this job's
     # state only: the saved material defaults and the record stay as they are.
     # A value outside 1..300 °C raises ValueError here, before anything is sliced.

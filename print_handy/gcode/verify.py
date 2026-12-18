@@ -287,6 +287,7 @@ def _mismatch_own_temperatures(state, text, materials):
     return temps
 
 
+@GcodeArtifact.read_once
 def verify_gcode_offline(gcode_path, state, adapter=None, recorded_temps=None, slot=None):
     """Check startup, checksum, and bed bounds without contacting the printer.
 
