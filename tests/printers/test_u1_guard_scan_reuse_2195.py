@@ -9,21 +9,24 @@ def test_guard_reuses_only_the_same_native_scan(monkeypatch):
     monkeypatch.setenv("PRINT_HANDY_BOUNDS_IMPL", "auto")
     monkeypatch.setattr(startup, "_native_broken", False)
     monkeypatch.setattr(guard, "_last_guard_scan", None)
+    # The native start checks read the text in Python here, so loading (or failing to load) the
+    # extension cannot mark the reader broken and turn reuse off between the calls below.
+    monkeypatch.setattr(startup, "_native_read", lambda text, check_view: None)
     calls = []
 
     def scan(text, markers, commands):
         calls.append(text)
         return ([text.startswith("START_PRINT")] + [False] * (len(markers) - 1),
-                [[300.0] if text.endswith("300") else []] + [[] for _ in commands[1:]])
+                [[310.0] if text.endswith("310") else []] + [[] for _ in commands[1:]])
 
     monkeypatch.setattr(startup, "_native_guard_scan", scan)
     adapter = adapter_for("snapmaker.u1")
-    first = "START_PRINT\nM104 S300"
-    second = "OTHER_PRINT\nM104 S300"
+    first = "START_PRINT\nM104 S310"
+    second = "OTHER_PRINT\nM104 S310"
     assert len(first) == len(second)
     problems = guard.gcode_problems(first, adapter)
     assert any("START_PRINT" in p for p in problems)
-    assert any("300" in p for p in problems)
+    assert any("310" in p for p in problems)
     assert guard.gcode_problems("".join([first[:5], first[5:]]), adapter, {}) == problems
     assert len(calls) == 1
     assert not any("START_PRINT" in p for p in guard.gcode_problems(second, adapter))
