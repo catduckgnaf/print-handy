@@ -83,6 +83,21 @@ def _job_for(filename: str, job: dict[str, Any] | None) -> dict[str, Any] | None
     return job
 
 
+# Moonraker stamps the history job's end_time and the console store from the
+# same host clock; the error that stops a print is logged before the job ends.
+# One second absorbs rounding between the two records.
+JOB_END_GRACE = 1.0
+
+
+def _job_time(job: dict[str, Any] | None, key: str) -> float | None:
+    """A history job's epoch timestamp (``start_time``/``end_time``), or None."""
+    value = (job or {}).get(key)
+    try:
+        return float(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
 def mark_bot_cancel(now: float | None = None, printer_id: str | None = None) -> None:
     """Called by print_stop.cancel so the report can say who cancelled.
 
@@ -205,16 +220,19 @@ def console_lines(store: list[dict[str, Any]], since: float, limit: int = 8) -> 
     return [line for line, _ in console_entries(store, since, limit)]
 
 
-def console_entries(store: list[dict[str, Any]], since: float, limit: int = 8) -> list[tuple[str, bool]]:
+def console_entries(store: list[dict[str, Any]], since: float, limit: int = 8,
+                    until: float | None = None) -> list[tuple[str, bool]]:
     """``console_lines`` with Klipper's severity kept: ``(text, is_error)``, newest last.
 
     Klipper prefixes error responses with ``!!`` and informational ones with
     ``//``. The text is returned without that marker, so the flag is the only
-    record of it; a line seen both ways counts as an error.
+    record of it; a line seen both ways counts as an error. ``until`` drops
+    entries recorded after that time.
     """
     out: dict[str, bool] = {}
     for entry in store:
-        if float(entry.get("time") or 0) < since:
+        stamp = float(entry.get("time") or 0)
+        if stamp < since or (until is not None and stamp > until):
             continue
         for raw in str(entry.get("message") or "").splitlines():
             line = raw.lstrip("/! ").strip()
@@ -324,18 +342,21 @@ def build(filename: str, status: dict[str, Any], store: list[dict[str, Any]], lo
     # before the job is shown or classified: an alarm from an earlier job or
     # idle activity says nothing about this stop. Without a job, the broad
     # window is kept for diagnostic display only and never classifies the stop.
-    job_started = (job or {}).get("start_time")
-    try:
-        job_started = float(job_started) if job_started is not None else None
-    except (TypeError, ValueError):
-        job_started = None
+    job_started = _job_time(job, "start_time")
     window = max(since, job_started) if job_started is not None else since
     entries = console_entries(store, window, limit=50)
     # Diagnostic context keeps the broad ALARM match, warnings included.
     console_errors = [line for line, _ in entries if ALARM.search(line)][-6:]
     # Only a Klipper error-level (`!!`) line from the current job establishes
-    # that the printer stopped it; warnings and info text never do.
-    current_print_errors = [line for line, is_error in entries if is_error] if job_started is not None else []
+    # that the printer stopped it; warnings and info text never do. An error
+    # recorded after the job's end_time (another client, after the cancel)
+    # came later than the stop and cannot have caused it.
+    current_print_errors: list[str] = []
+    if job_started is not None:
+        job_ended = _job_time(job, "end_time")
+        until = job_ended + JOB_END_GRACE if job_ended is not None else None
+        current_print_errors = [line for line, is_error in console_entries(store, window, limit=50, until=until)
+                                if is_error]
     printer_error = bool(current_print_errors) and not by_bot
     if printer_error:
         lines = ["**Stopped by a printer error.** " + printers.current().display_name + " report:"]

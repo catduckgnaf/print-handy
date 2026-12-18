@@ -82,6 +82,22 @@ def test_console_severity_marker_classifies_not_keyword_text():
     assert "error compensation profile not loaded" in out
 
 
+def test_console_error_after_job_end_does_not_classify_screen_cancel():
+    """An error another client caused after the job ended did not stop it."""
+    status = {"webhooks": {"state": "ready"},
+              "print_stats": {"state": "cancelled", "print_duration": 0, "total_duration": 0,
+                              "filament_used": 0}}
+    job = {"filename": "f.gcode", "status": "cancelled", "start_time": NOW - 30, "end_time": NOW - 20}
+    store = [{"message": "!! Must home Z axis first", "time": NOW - 5}]
+    out = kr.build("f.gcode", status, store, "", by_bot=False, now=NOW, job=job)
+    assert out.startswith("**Print cancelled from the printer screen or another client.")
+
+    store.append({"message": "!! Move out of range: 240.000 10.000 0.200", "time": NOW - 20})
+    out = kr.build("f.gcode", status, store, "", by_bot=False, now=NOW, job=job)
+    assert out.startswith("**Stopped by a printer error.")
+    assert "**Stop reason:** Move out of range" in out
+
+
 def test_report_plain_manual_cancel():
     st = {"webhooks": {"state": "ready"}, "print_stats": {"state": "cancelled", "print_duration": 60}}
     out = kr.build("f.gcode", st, [], "", by_bot=True, now=NOW)
