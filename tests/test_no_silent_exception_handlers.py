@@ -204,8 +204,6 @@ BROAD_NO_LOG_ALLOWANCE = {
         "Pre-existing broad no-log handlers in shipped code, frozen at the #1467 count so a new one fails CI; burning them down beyond the #1467 decision paths is future work, not done here."),
     "print_handy/gcode/verify.py": (2,
         "Pre-existing broad no-log handlers in G-code handling code, frozen at the #1467 count so a new one fails CI; burning them down beyond the #1467 decision paths is future work, not done here."),
-    "print_handy/go2rtc.py": (1,
-        "Pre-existing broad no-log handlers in shipped code, frozen at the #1467 count so a new one fails CI; burning them down beyond the #1467 decision paths is future work, not done here."),
     "print_handy/healthcheck.py": (3,
         "Pre-existing broad no-log handlers in shipped code, frozen at the #1467 count so a new one fails CI; burning them down beyond the #1467 decision paths is future work, not done here."),
     "print_handy/intake/fit_flow.py": (4,
