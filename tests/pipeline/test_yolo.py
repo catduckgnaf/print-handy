@@ -129,6 +129,24 @@ def test_mechanical_limits_refuse_when_record_and_printer_geometry_missing(tmp_p
         launch_gates.require_mechanical_limits(g, {'nozzle': {'type': 'brass'}}, adapter)
 
 
+@pytest.mark.parametrize('limits', [
+    {'x': [0, float('nan')], 'y': [0, 223], 'z': [0, 250]},
+    {'x': [0, float('inf')], 'y': [0, 223], 'z': [0, 250]},
+    {'x': [1, 1], 'y': [0, 223], 'z': [0, 250]},
+    {'x': [0], 'y': [0, 223], 'z': [0, 250]},
+    {'x': ['bad', 270], 'y': [0, 223], 'z': [0, 250]},
+])
+def test_axis_limits_refuse_invalid_recorded_ranges(limits):
+    with pytest.raises(ValueError, match='invalid axis_limits_mm'):
+        axis_limits_mm({'axis_limits_mm': limits})
+
+
+def test_axis_limits_normalize_valid_recorded_ranges():
+    assert axis_limits_mm({'axis_limits_mm': {
+        'x': ('-20', '270'), 'y': [0, 223], 'z': [0, 250],
+    }}) == {'x': [-20.0, 270.0], 'y': [0.0, 223.0], 'z': [0.0, 250.0]}
+
+
 @pytest.mark.parametrize(('bed', 'height'), [
     ([float('nan'), 223], 250),
     ([223, float('inf')], 250),

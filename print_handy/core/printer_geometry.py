@@ -24,7 +24,22 @@ def axis_limits_mm(state, printer=None):
     state = state if isinstance(state, dict) else {}
     recorded = state.get("axis_limits_mm")
     if isinstance(recorded, dict) and all(axis in recorded for axis in "xyz"):
-        return recorded
+        limits = {}
+        try:
+            for axis in "xyz":
+                bounds = recorded[axis]
+                if not isinstance(bounds, (list, tuple)) or len(bounds) != 2:
+                    raise ValueError
+                low, high = bounds
+                if isinstance(low, bool) or isinstance(high, bool):
+                    raise ValueError
+                low, high = float(low), float(high)
+                if not (math.isfinite(low) and math.isfinite(high) and low < high):
+                    raise ValueError
+                limits[axis] = [low, high]
+        except (TypeError, ValueError):
+            raise ValueError("invalid axis_limits_mm (each axis must have finite numeric lower and upper bounds)") from None
+        return limits
     printer = printer if isinstance(printer, dict) else {}
     bed = state.get("bed_mm") or printer.get("bed_mm")
     height = state.get("max_print_height_mm") or printer.get("max_print_height_mm")
