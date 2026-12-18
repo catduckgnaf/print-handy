@@ -9,6 +9,7 @@ def test_every_plate_has_an_orca_bed_type_and_its_own_temperature_key():
     keys = [key for _bed, key in build_plate.ORCA_BED_TYPES.values()]
     assert set(keys) == {"hot_plate_temp", "textured_plate_temp", "eng_plate_temp", "cool_plate_temp"}
     assert build_plate.orca_bed_type("smooth_pei") == ("High Temp Plate", "hot_plate_temp")
+    assert build_plate.orca_bed_type("cryogrip_glacier") == ("Cool Plate", "cool_plate_temp")
     assert build_plate.orca_bed_type("textured_pei")[0] == "Textured PEI Plate"
 
 
@@ -63,6 +64,26 @@ def test_glacier_plate_is_used_for_the_printer_named_by_stored_slice_state(monke
 
     targets, resolution = printer_state.slice_temperatures(state)
     assert targets == {"nozzle": 210, "bed": 50}
+    assert resolution["sources"]["bed"] == "BIQU CryoGrip Pro Glacier plate"
+
+
+def test_fresh_slice_resolution_uses_the_job_printer_plate(monkeypatch):
+    from print_handy import settings
+    from print_handy.core import printer_state
+
+    monkeypatch.setattr(settings, "current", lambda: {"printer": {"build_plate": "smooth_pei"}})
+    monkeypatch.setattr(settings, "view_for", lambda printer_id: {
+        "printer": {"build_plate": "cryogrip_glacier"}
+    } if printer_id == "u1" else {"printer": {"build_plate": "smooth_pei"}})
+    state = {
+        "printer_id": "u1",
+        "spool": {"material": "PLA", "spoolman_id": 11},
+        "temps_c": {"nozzle": 215, "bed": 60},
+        "temperature_resolution": {"material": "PETG", "spoolman_id": 10},
+    }
+
+    targets, resolution = printer_state.slice_temperatures(state)
+    assert targets["bed"] == 50
     assert resolution["sources"]["bed"] == "BIQU CryoGrip Pro Glacier plate"
 
 

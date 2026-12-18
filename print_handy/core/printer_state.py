@@ -440,7 +440,8 @@ def _resolve_slice_temperatures(state, filament=None, fetch_filament=None, store
     if filament and filament.get("material") and not same_material(filament["material"], material):
         filament = None
     try:
-        family, targets, sources = resolve_material_temperatures(material, filament or {})
+        family, targets, sources = resolve_material_temperatures(
+            material, filament or {}, config=settings.view_for(printer_id) if printer_id else None)
     except ValueError as exc:
         raise RuntimeError(str(exc)) from exc
     # Orca vendor temperatures are the material defaults when available; explicit

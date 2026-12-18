@@ -45,7 +45,7 @@ ORCA_BED_TYPES = {
     "textured_pei": ("Textured PEI Plate", "textured_plate_temp"),
     "smooth_pc": ("Engineering Plate", "eng_plate_temp"),
     "cool_plate": ("Cool Plate", "cool_plate_temp"),
-    "cryogrip_glacier": ("Cool Plate", "hot_plate_temp"),
+    "cryogrip_glacier": ("Cool Plate", "cool_plate_temp"),
 }
 
 
