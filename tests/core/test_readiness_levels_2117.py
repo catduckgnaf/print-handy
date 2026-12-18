@@ -172,7 +172,9 @@ def test_repair_records_supplied_facts_and_reports_missing_start_facts():
                               "bed_mm": [270, 270], "max_print_height_mm": 270})
     rep = rl.report("snapmaker-u1")
     assert rep["slice_ready"] is False
-    assert set(rep["blocking"]) == {"moonraker_url", "axis_limits_mm"}
+    assert {fact["key"] for fact in rep["facts"] if fact["status"] == "missing"} == {
+        "moonraker_url", "axis_limits_mm"
+    }
     assert printer_state.load("snapmaker-u1")["filament_slots"] == SLOTS
 
 

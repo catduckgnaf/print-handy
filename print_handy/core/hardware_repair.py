@@ -426,8 +426,22 @@ def plan(printer_id, supplied=None, *, view=None, adapter=None, replace=False,
                                   "source": "migration"})
     base.setdefault("filament_slots", {})
     provenance = base.setdefault("fact_provenance", {})
+    source_view = view or {}
+    services = source_view.get("services") or {}
+    if not services.get("moonraker_url"):
+        # Some deployments keep the Moonraker URL on the printer roster entry instead of
+        # the adapter settings view. Keep the normal settings provenance while accepting
+        # either supported configuration location.
+        from .. import settings
+        try:
+            roster_url = settings.by_id(printer_id).get("moonraker_url")
+        except (KeyError, ValueError):
+            roster_url = None
+        if roster_url:
+            source_view = dict(source_view)
+            source_view["services"] = {**services, "moonraker_url": roster_url}
     candidate = copy.deepcopy(base)
-    for key, (value, source) in _supplied_facts(supplied, view).items():
+    for key, (value, source) in _supplied_facts(supplied, source_view).items():
         current = _get(base, key)
         present = _has(base, key)            # presence is kept apart from validity for rollback
         recorded = fact_problem(base, key) is None

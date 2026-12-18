@@ -60,6 +60,18 @@ def test_preview_writes_nothing():
     assert not list(path.parent.glob("*.repair-journal")) and not list(path.parent.glob("*.pre-repair"))
 
 
+def test_preview_uses_roster_moonraker_url_when_adapter_view_omits_it(monkeypatch):
+    _slots_only()
+    from print_handy import settings
+    monkeypatch.setattr(settings, "by_id", lambda _printer_id: {"moonraker_url": "http://printer.test"})
+
+    result = hr.plan(U1, OPERATOR, view=VIEW)
+
+    assert result["candidate"]["moonraker_url"] == "http://printer.test"
+    assert result["candidate"]["fact_provenance"]["moonraker_url"]["source"] == "settings"
+    assert any(change["fact"] == "moonraker_url" for change in result["changes"])
+
+
 def test_apply_keeps_slot_assignments_and_records_provenance():
     path = _slots_only()
     result = hr.apply(U1, OPERATOR, view=VIEW)
