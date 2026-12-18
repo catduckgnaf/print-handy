@@ -8,5 +8,26 @@ def test_matrix_color_markup_uses_exact_hex_and_escapes_text():
     assert '&amp; &lt;part&gt;' in rendered
 
 
+def test_matrix_clarify_keeps_plain_body_and_adds_exact_formatted_square(monkeypatch):
+    import asyncio
+    from print_handy.bot import matrix
+
+    sent = {}
+
+    def capture(_homeserver, _token, _room_id, text, **kwargs):
+        sent["body"] = text
+        sent.update(kwargs)
+        return "$event"
+
+    monkeypatch.setattr(matrix.mx, "send_message", capture)
+    adapter = matrix.StandaloneAdapter(None, [], homeserver="https://matrix.example", token="secret")
+    result = asyncio.run(adapter.send_clarify(
+        "!room:example", "Choose Blue (`#008BDA`)", ["Blue (`#008BDA`)"],
+        "matrix-color-test", "flow"))
+    assert result.success
+    assert sent["body"] == "🟦 Choose Blue (`#008BDA`)\n\n1. 🟦 Blue (`#008BDA`)\nReply with the number, or the choice text."
+    assert '<font data-mx-color="#008BDA">■</font>' in sent["formatted_body"]
+
+
 def test_matrix_non_color_text_stays_plain_html():
     assert _matrix_color_html('No color here') == 'No color here'

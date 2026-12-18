@@ -92,6 +92,23 @@ def _groups(count):
     return groups
 
 
+def test_color_question_and_answer_buttons_show_square_and_keep_hex():
+    async def flow():
+        channel = _Channel()
+        adapter = StandaloneAdapter(_Client(channel), ["1"])
+        question = "Choose one color: Blue (`#008BDA`)"
+        labels = ["Blue (`#008BDA`)", "Black (`#000000`)"]
+        result = await adapter.send_clarify(CHAT, question, labels, "color-test", "flow")
+        assert result.success
+        entry = channel.sent[-1]
+        assert entry["content"].startswith("🟦 Choose one color")
+        assert "🟦 Blue (`#008BDA`)" in entry["content"]
+        assert [item.emoji for item in entry["view"].children] == ["🟦", "⬛"]
+        assert "#008BDA" in entry["view"].children[0].label
+        assert "#000000" in entry["view"].children[1].label
+    run(flow())
+
+
 def test_six_groups_render_as_two_messages_five_rows_then_one():
     async def flow():
         channel = _Channel()

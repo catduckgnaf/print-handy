@@ -192,14 +192,18 @@ def test_send_clarify_builds_an_inline_keyboard_within_the_callback_limit():
     stub = BotApiStub()
     adapter = telegram.StandaloneAdapter(None, [USER], token=TOKEN, opener=stub)
     cid = "ab" * 16
-    prompts.register(cid, "telegram:chat::user", "Which color?", ["Black", "White"])
-    result = run(adapter.send_clarify(chat_id=CHAT, question="Which color?", choices=["Black", "White"],
+    question = "Choose one color: Blue (`#008BDA`)"
+    labels = ["Blue (`#008BDA`)", "Black (`#000000`)"]
+    prompts.register(cid, "telegram:chat::user", question, labels)
+    result = run(adapter.send_clarify(chat_id=CHAT, question=question, choices=labels,
                                       clarify_id=cid, session_key="flow"))
     assert result.success
     payload = stub.payloads("sendMessage")[-1]
     keyboard = payload["reply_markup"]["inline_keyboard"]
     data = [row[0]["callback_data"] for row in keyboard]
     assert data == [f"pbq:{cid}:0", f"pbq:{cid}:1"]
+    assert [row[0]["text"] for row in keyboard] == ["⬛ Black", "⬜ White"]
+    assert "🟦 Which color?" in payload["text"]
     assert all(len(d.encode()) <= 64 for d in data)
 
 
