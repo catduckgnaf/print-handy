@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generated_at": "2026-12-17T15:54:00Z",
+ "generated_at": "2026-12-18T15:51:36Z",
  "source": "https://github.com/catduckgnaf/print-handy",
  "firmware": [
   {
@@ -16,16 +16,16 @@
    "stock_models": [],
    "update": "Run /print-firmware: an update within your ZMod base installs from chat behind a confirmation, and a new base installs from USB with the ZFLASH macro.",
    "latest": {
-    "version": "1.7.7",
-    "tag": "1.7.7",
-    "published_at": "2026-11-30T15:48:21Z",
-    "url": "https://github.com/ghzserg/zmod/releases/tag/1.7.7"
+    "version": "1.7.8",
+    "tag": "1.7.8",
+    "published_at": "2026-12-18T11:44:40Z",
+    "url": "https://github.com/ghzserg/zmod/releases/tag/1.7.8"
    },
    "latest_stable": {
-    "version": "1.7.7",
-    "tag": "1.7.7",
-    "published_at": "2026-11-30T15:48:21Z",
-    "url": "https://github.com/ghzserg/zmod/releases/tag/1.7.7"
+    "version": "1.7.8",
+    "tag": "1.7.8",
+    "published_at": "2026-12-18T11:44:40Z",
+    "url": "https://github.com/ghzserg/zmod/releases/tag/1.7.8"
    },
    "latest_prerelease": null,
    "audited": "1.7.7",
@@ -262,7 +262,13 @@
     "published_at": "2026-12-17T14:59:39Z",
     "url": "https://github.com/prusa3d/Prusa-Firmware-Buddy/releases/tag/v9.2.0"
    },
-   "latest_prerelease": null,
+   "latest_prerelease": {
+    "version": "9.2.1-alpha",
+    "tag": "v9.2.1-alpha",
+    "published_at": "2026-12-18T11:52:06Z",
+    "url": "https://github.com/prusa3d/Prusa-Firmware-Buddy/releases/tag/v9.2.1-alpha",
+    "track": "alpha"
+   },
    "audited": "8.0.3",
    "stale": false
   },
@@ -290,7 +296,13 @@
     "published_at": "2026-12-17T14:59:39Z",
     "url": "https://github.com/prusa3d/Prusa-Firmware-Buddy/releases/tag/v9.2.0"
    },
-   "latest_prerelease": null,
+   "latest_prerelease": {
+    "version": "9.2.1-alpha",
+    "tag": "v9.2.1-alpha",
+    "published_at": "2026-12-18T11:52:06Z",
+    "url": "https://github.com/prusa3d/Prusa-Firmware-Buddy/releases/tag/v9.2.1-alpha",
+    "track": "alpha"
+   },
    "audited": "8.0.3",
    "stale": false
   },
@@ -318,7 +330,13 @@
     "published_at": "2026-12-17T14:59:39Z",
     "url": "https://github.com/prusa3d/Prusa-Firmware-Buddy/releases/tag/v9.2.0"
    },
-   "latest_prerelease": null,
+   "latest_prerelease": {
+    "version": "9.2.1-alpha",
+    "tag": "v9.2.1-alpha",
+    "published_at": "2026-12-18T11:52:06Z",
+    "url": "https://github.com/prusa3d/Prusa-Firmware-Buddy/releases/tag/v9.2.1-alpha",
+    "track": "alpha"
+   },
    "audited": "8.0.3",
    "stale": false
   },
