@@ -279,6 +279,28 @@ def test_a_hand_off_whose_read_back_failed_still_counts_the_landed_reset(monkeyp
     assert ok and started == [{"gcode": "x"}] and fake.scripts == ["M140 S60", "M140 S0"]
 
 
+def test_a_reset_that_does_not_take_stays_retryable(monkeypatch):
+    monkeypatch.setattr(prepared_intake, "PREHEAT_RELEASE_RETRY_S", 0)
+
+    class IgnoresFirstReset(FakeMoonraker):
+        def script(self, gcode):
+            if gcode == "M140 S0" and not getattr(self, "ignored", False):
+                self.ignored = True
+                self.scripts.append(gcode)  # sent, but the printer keeps its target
+                return
+            super().script(gcode)
+
+    fake = IgnoresFirstReset()
+    session = _session(fake)
+    session.heat()
+    with pytest.raises(RuntimeError, match="still 60"):
+        session.cancel("timeout")
+    assert not session.done and session.heating and preheat._active["snapmaker-u1"] is session
+    asyncio.run(prepared_intake._settle_preheat({"session": session}, "timeout"))
+    assert session.done and fake.status["heater_bed"]["target"] == 0.0
+    assert "snapmaker-u1" not in preheat._active
+
+
 def test_intake_end_without_a_start_turns_the_heat_off():
     fake = FakeMoonraker()
     session = _session(fake)

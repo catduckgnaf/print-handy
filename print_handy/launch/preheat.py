@@ -243,6 +243,10 @@ class BedPreheat:
                 sent = True
                 after = self._status()
                 cold = self._idle(after) and self._target(after, "heater_bed") == 0
+                if not cold and self._idle(after) and self._ours(after):
+                    # The reset did not take: still our heat, so stay heating and registered
+                    # and let the caller retry, rather than finish with the bed still hot.
+                    raise RuntimeError(f"bed target still {self.target_c:g} °C after M140 S0")
             else:
                 # Already 0 (an earlier try's M140 S0 landed before its read-back failed) is
                 # still cold; busy or someone else's target is not, and is left alone.
