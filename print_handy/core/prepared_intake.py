@@ -2855,9 +2855,149 @@ def _fit_probe_kwargs(job):
 async def prepare_link(event, adapter, state, root, timeout=None, reuse=None, printer_id=None,
                        before_start=None, confirm_target=False, prefetch=None):
     timeout = _question_timeout(timeout)
-    return await _prepare_link_intake(event, adapter, state, root, timeout=timeout, reuse=reuse,
-                                      printer_id=printer_id, before_start=before_start,
-                                      confirm_target=confirm_target, prefetch=prefetch)
+    # One bed-preheat box per link intake: whatever way the intake ends, a preheat it
+    # started and never handed to print-now is turned off here.
+    box = {'session': None}
+    token = _PREHEAT.set(box)
+    try:
+        return await _prepare_link_intake(event, adapter, state, root, timeout=timeout, reuse=reuse,
+                                          printer_id=printer_id, before_start=before_start,
+                                          confirm_target=confirm_target, prefetch=prefetch)
+    finally:
+        _PREHEAT.reset(token)
+        await _settle_preheat(box, 'the intake ended without a start')
+
+
+# Bed preheat while the first slice runs. The Ready question waits for that slice (#1373); an
+# operator who says the bed is clear has the bed heat during the wait instead of after it.
+# print_handy.launch.preheat owns every safety rule; the intake only offers, hands off and settles.
+_PREHEAT = contextvars.ContextVar('intake_bed_preheat', default=None)
+PREHEAT_LABEL = 'Bed is clear: heat it while slicing'
+PREHEAT_OFFER_CLOSE_S = 20.0
+
+
+async def _settle_preheat(box, reason):
+    """Turn off a preheat this intake started and never handed to print-now. Never raises."""
+    session = (box or {}).get('session')
+    if session is None or session.done:
+        return
+    try:
+        await asyncio.shield(asyncio.to_thread(session.cancel, reason))
+    except Exception:
+        logger.warning("could not turn off the bed preheat (%s); check the printer's bed target", reason,
+                       exc_info=True)
+
+
+async def _start_after_preheat(target):
+    """print_next.start, with this intake's preheat handed off first (bed target back to 0).
+
+    Every start guard and readback then sees the heater targets it sees without a preheat;
+    the bed keeps its heat and the start G-code's own M140/M190 takes over.
+    """
+    session = (_PREHEAT.get() or {}).get('session')
+    if session is not None and not session.done:
+        try:
+            await asyncio.to_thread(session.hand_off)
+        except Exception:
+            logger.warning("bed preheat hand-off failed; the start's own checks still run", exc_info=True)
+    return await print_next.start(target)
+
+
+async def _offer_preheat(adapter, source, key, metadata, printer_id, job, state, holder):
+    """Offer to heat the bed while slicing; heat on the operator's answer. Never raises.
+
+    No offer is posted when this printer cannot be preheated now (not a plain Moonraker
+    printer, material bed temperature unknown, printer busy or already heating).
+    """
+    from ..launch import preheat
+    from .prompts import gateway as _prompts
+    from . import prompts as _prompt_wait
+    import uuid
+    box = _PREHEAT.get()
+    if box is None or box.get('session') is not None or not printer_id:
+        return
+    adapter_state = getattr(adapter, '__dict__', {})
+    if 'picks' in adapter_state or 'clicks' in adapter_state:
+        return  # scripted test adapters answer questions only, as _with_stop does
+    try:
+        session = await asyncio.to_thread(preheat.BedPreheat.for_printer, printer_id, preheat.materials_of(job, state))
+        await asyncio.to_thread(session.check)
+    except preheat.PreheatRefused as exc:
+        logger.info("no bed preheat offer for %s: %s", printer_id, exc)
+        return
+    except Exception:
+        logger.debug("no bed preheat offer: printer check failed", exc_info=True)
+        return
+    if holder.get('closed'):
+        return  # the slice finished while the printer was being checked: nothing to overlap
+    cm = _prompts()
+    cid = uuid.uuid4().hex
+    question = (f"Is the bed clear and do you plan to print? I can heat the bed to {session.target_c:g} °C "
+                "while I slice. It turns off again if you don't print.")
+    cm.register(cid, key, question, [PREHEAT_LABEL], approval=True)
+    holder['cid'] = cid
+    try:
+        sent = await adapter.send_clarify(chat_id=str(source.chat_id), question=question, choices=[PREHEAT_LABEL],
+                                          clarify_id=cid, session_key=key, metadata=metadata)
+    except Exception:
+        logger.debug("could not post the bed preheat offer", exc_info=True)
+        cm.resolve_gateway_clarify(cid, cm.CANCELLED)
+        return
+    if not getattr(sent, 'success', True):
+        cm.resolve_gateway_clarify(cid, cm.CANCELLED)
+        return
+    answer = await _prompt_wait.await_answer(cid, 3600, registry=cm)
+    if answer != PREHEAT_LABEL:
+        return
+    try:
+        note = await asyncio.to_thread(session.heat)
+        box['session'] = session
+    except preheat.PreheatRefused as exc:
+        note = f"Not heating the bed: {exc}."
+    except Exception as exc:
+        logger.warning("bed preheat failed", exc_info=True)
+        note = f"Not heating the bed: the printer did not take the command ({type(exc).__name__})."
+    try:
+        await adapter.send(chat_id=str(source.chat_id), content=note, metadata=metadata)
+    except Exception:
+        logger.debug("could not post the bed preheat note", exc_info=True)
+
+
+async def _close_preheat_offer(adapter, offer, holder):
+    """The slicing step ended: retire an unanswered offer; let an answered one finish heating."""
+    from .prompts import gateway as _prompts
+    cm = _prompts()
+    holder['closed'] = True
+    cid = holder.get('cid')
+    if cid and cm.resolve_gateway_clarify(cid, cm.CANCELLED):
+        retire = getattr(adapter, 'retire_prompt', None)
+        if retire is not None:
+            try:
+                await retire(cid)
+            except Exception:
+                logger.debug("could not retire the bed preheat offer", exc_info=True)
+    try:
+        await asyncio.wait_for(asyncio.shield(offer), PREHEAT_OFFER_CLOSE_S)
+    except asyncio.TimeoutError:
+        offer.cancel()
+    except Exception:
+        logger.debug("bed preheat offer ended with an error", exc_info=True)
+
+
+async def _settle_preheat_to_slice(result):
+    """Lower a running preheat to the finished slice's own bed target when that is lower."""
+    session = (_PREHEAT.get() or {}).get('session')
+    if session is None or not session.heating:
+        return
+    first = result[0] if isinstance(result, (list, tuple)) and result else result
+    if not isinstance(first, (str, Path)):
+        return
+    from ..launch import preheat
+    try:
+        bed = await asyncio.to_thread(preheat.sliced_bed_c, first)
+        await asyncio.to_thread(session.settle_to_slice, bed)
+    except Exception:
+        logger.debug("could not match the bed preheat to the sliced target", exc_info=True)
 
 
 prepare_link._supports_link_prefetch = True
@@ -4614,6 +4754,12 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 and not any(isinstance(task, asyncio.Future) and not task.done()
                             for task in (getattr(early, 'supports_task', None), getattr(early, 'nosup_finish', None))))
             if waiting and getattr(early, 'release', None) is not None and early.release.is_set():
+                # While the first slice runs, offer to heat the bed (printing intakes only).
+                preheat_holder = {}
+                preheat_offer = (asyncio.ensure_future(_offer_preheat(adapter, source, key, metadata,
+                                                                      printer_id or latest.get('printer_id'),
+                                                                      latest, state, preheat_holder))
+                                 if can_print else None)
                 try:
                     comparing = getattr(early, 'flagged', False)
                     await _with_stop(adapter, source, key, metadata,
@@ -4623,8 +4769,12 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 except Stopped:
                     await early.discard()
                     raise
+                finally:
+                    if preheat_offer is not None:
+                        await _close_preheat_offer(adapter, preheat_offer, preheat_holder)
             else:
                 await _wait_ready_slices()
+            await _settle_preheat_to_slice(getattr(early, 'result', None))
             from . import support_clearance, modeled_supports
             clearance = latest.get('support_clearance')
             if clearance is None and early.clearance:
@@ -6448,6 +6598,8 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
         later = (f" Plate {picked_plate + 1} of {len(parts)} only; a picker for the rest follows when it finishes."
                  if split else '')
         if choice == 1:
+            # Slice and Download is not a print: a bed preheat from the slicing wait is turned off.
+            await _settle_preheat(_PREHEAT.get(), 'Slice and Download chosen')
             # Slice and Download never confirmed the bed. One start button for the exact plate, same machinery as /print-next.
             question = (f"Start plate {picked_plate + 1} of {len(gcodes)} ({parts[picked_plate]['label']}) now? "
                         'Starting uploads and prints immediately.'
@@ -6525,7 +6677,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 start_progress = {'stage_text': _start_step_text(jp, start_status)}
                 ok, tail = await _with_stop(adapter, source, key, metadata, start_status,
                                             _with_start_progress(adapter, source, metadata, jp,
-                                                                 print_next.start(target),
+                                                                 _start_after_preheat(target),
                                                                  progress=start_progress),
                                             allow_stop=True, refusal_context=start_context,
                                             start_progress=start_progress)

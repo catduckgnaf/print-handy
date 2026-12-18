@@ -1,0 +1,240 @@
+"""Heat the bed while the first slice runs, only after the operator says the bed is clear.
+
+The Ready question waits for the first slice (#1373), so on a large plate the operator watched
+"Slicing" for a minute and only then confirmed the bed and started a cold printer (Snapmaker U1,
+2026-12-17). This module lets an intake heat the bed during that wait instead.
+
+Safety rules, all enforced here rather than by callers:
+
+- Bed only, never the nozzle. Moonraker printers without a native screen only: the AD5X's
+  native idle guard reads the screen's own bed target, which can lag a Klipper change and would
+  refuse the start, so it is left out until that is proven.
+- Heat only an idle printer (print_stats standby/complete/cancelled, not busy) whose bed and
+  nozzle targets are both 0: never a printer that is printing, paused, preparing, or heating
+  for anything else. One preheat per printer per process.
+- The target is the lowest bed temperature the job's materials ask for on this printer,
+  capped by the printer's bed ceiling, and lowered to the sliced G-code's own bed target once
+  the slice is known. It is never raised above what the slice asks for.
+- ``hand_off`` sets the bed target back to 0 just before print-now runs. The bed keeps its heat,
+  the start G-code's own M140/M190 takes over, and every start guard and readback (heater
+  targets 0 before the start, heater targets as start evidence) sees exactly the state it sees
+  today.
+- ``cancel`` sets the target to 0 when the intake ends without a start (slice failed or refused,
+  Stop, Cancel, Slice and Download, timeout, error) but only while the printer is still idle
+  and the bed target is still the one set here: it never turns off someone else's heat.
+"""
+from __future__ import annotations
+
+import logging
+import threading
+from typing import Any, Callable, Iterable
+
+logger = logging.getLogger(__name__)
+
+IDLE_STATES = frozenset({"standby", "complete", "cancelled"})
+_ALIASES = {"FLEXIBLE": "TPU", "NYLON": "PA", "POLYAMIDE": "PA"}
+
+_active_lock = threading.Lock()
+_active: dict[str, "BedPreheat"] = {}
+
+
+class PreheatRefused(RuntimeError):
+    """The printer may not be heated now; the message says why, in plain words."""
+
+
+def material_bed_c(material: str, view: dict | None = None) -> float | None:
+    """The configured bed temperature for one material on one printer, or None when unknown."""
+    from ..core import printer_state
+    if not material:
+        return None
+    family = printer_state.material_family(material)
+    if family.endswith(("-CF", "-GF", "-CARBONFIBER", "-GLASSFIBER")):
+        family = family.split("-", 1)[0]
+    family = _ALIASES.get(family, family)
+    temps = {**printer_state.DEFAULT_MATERIAL_TEMPS, **((view or {}).get("material_temps") or {})}
+    row = temps.get(family)
+    try:
+        bed = float((row or {}).get("bed"))
+    except (TypeError, ValueError):
+        return None
+    return bed if bed > 0 else None
+
+
+def bed_target_c(materials: Iterable[str], view: dict | None = None) -> float | None:
+    """The lowest bed temperature the job's materials ask for, or None when any is unknown.
+
+    Lowest, not highest: a multi-material U1 job is sliced at one bed temperature, and a
+    preheat below it is always safe (the start G-code raises it); above it never is.
+    """
+    beds = [material_bed_c(m, view) for m in materials if m]
+    if not beds or any(b is None for b in beds):
+        return None
+    return float(min(beds))
+
+
+def materials_of(job: dict | None, state: dict | None = None) -> list[str]:
+    """The materials a job's color decisions chose, else the loaded spool's."""
+    found: list[str] = []
+    decisions = (job or {}).get("color_decisions") or {}
+    choices = decisions.get("choices") if isinstance(decisions, dict) else None
+    if isinstance(choices, dict):
+        for choice in choices.values():
+            if isinstance(choice, dict) and choice.get("material"):
+                found.append(str(choice["material"]))
+    if not found:
+        spool = (state or {}).get("spool") or {}
+        if spool.get("material"):
+            found.append(str(spool["material"]))
+    return found
+
+
+def _moonraker_transport(state: dict) -> tuple[Callable[[str], dict], Callable[[str], Any]]:
+    from ..jobs.common import _mr
+
+    def query(path: str) -> dict:
+        return _mr(state, path, timeout=8)["result"]["status"]
+
+    def script(gcode: str) -> Any:
+        return _mr(state, "/printer/gcode/script", data={"script": gcode}, timeout=10)
+    return query, script
+
+
+class BedPreheat:
+    """One intake's bed preheat on one printer. Methods block: call them off the event loop."""
+
+    def __init__(self, printer_id: str, target_c: float, *, query: Callable[[str], dict],
+                 script: Callable[[str], Any], ceiling_refusal: Callable[[float], str | None] | None = None):
+        self.printer_id = str(printer_id)
+        self.target_c = float(target_c)
+        self._query = query
+        self._script = script
+        self._ceiling_refusal = ceiling_refusal
+        self.heating = False   # our target is (believed to be) set on the printer
+        self.done = False      # handed off or cancelled: never acts again
+
+    @classmethod
+    def for_printer(cls, printer_id: str, materials: Iterable[str]) -> "BedPreheat":
+        """Build a preheat for a roster printer, or raise PreheatRefused when it cannot have one."""
+        from .. import printers, settings
+        from ..core import heater_ceiling, printer_state
+        entry = settings.by_id(printer_id)
+        view = settings.view_for(printer_id)
+        adapter = printers.get(entry["model"], view)
+        if getattr(adapter, "connection", None) != "moonraker":
+            raise PreheatRefused("only Moonraker printers can be preheated")
+        if getattr(adapter, "has_native_screen", False):
+            raise PreheatRefused("this printer's own screen guard needs a cold bed at start")
+        target = bed_target_c(materials, view)
+        if target is None:
+            raise PreheatRefused("the bed temperature for this material is not known")
+        state = printer_state.load(printer_id)
+        if not state.get("moonraker_url"):
+            raise PreheatRefused("this printer has no Moonraker address")
+        query, script = _moonraker_transport(state)
+        return cls(printer_id, target, query=query, script=script,
+                   ceiling_refusal=lambda c: heater_ceiling.refusal(adapter, "bed", c, state=state, view=view))
+
+    # -- reads -------------------------------------------------------------------------------
+    def _status(self) -> dict:
+        return self._query("/printer/objects/query?print_stats&idle_timeout&heater_bed&extruder")
+
+    @staticmethod
+    def _target(status: dict, name: str) -> float | None:
+        try:
+            return float(((status or {}).get(name) or {}).get("target"))
+        except (TypeError, ValueError):
+            return None
+
+    @staticmethod
+    def _idle(status: dict) -> bool:
+        state = ((status or {}).get("print_stats") or {}).get("state")
+        busy = ((status or {}).get("idle_timeout") or {}).get("state")
+        return state in IDLE_STATES and busy != "Printing"
+
+    def _ours(self, status: dict) -> bool:
+        target = self._target(status, "heater_bed")
+        return target is not None and abs(target - self.target_c) < 0.5
+
+    def check(self) -> None:
+        """Raise PreheatRefused unless the printer could be preheated right now. Read-only."""
+        status = self._status()
+        if not self._idle(status):
+            raise PreheatRefused("the printer is not idle")
+        if self._target(status, "heater_bed") != 0 or self._target(status, "extruder") != 0:
+            raise PreheatRefused("the printer is already heating")
+
+    # -- actions -----------------------------------------------------------------------------
+    def heat(self) -> str:
+        """Set the bed target. Returns the chat note; raises PreheatRefused with the reason."""
+        if self.done or self.heating:
+            raise PreheatRefused("the bed preheat was already handled")
+        if self._ceiling_refusal is not None:
+            refused = self._ceiling_refusal(self.target_c)
+            if refused:
+                raise PreheatRefused(refused)
+        with _active_lock:
+            other = _active.get(self.printer_id)
+            if other is not None and other is not self and not other.done:
+                raise PreheatRefused("another job is already preheating this printer")
+            status = self._status()
+            if not self._idle(status):
+                raise PreheatRefused("the printer is not idle")
+            if self._target(status, "heater_bed") != 0 or self._target(status, "extruder") != 0:
+                raise PreheatRefused("the printer is already heating")
+            self._script(f"M140 S{self.target_c:g}")
+            self.heating = True
+            _active[self.printer_id] = self
+        return f"Bed heating to {self.target_c:g} °C while I slice."
+
+    def settle_to_slice(self, sliced_bed_c: float | None) -> None:
+        """Lower the target to the sliced G-code's bed target when that is lower. Never raises it."""
+        if not self.heating or self.done or sliced_bed_c is None or sliced_bed_c <= 0:
+            return
+        if sliced_bed_c >= self.target_c:
+            return
+        status = self._status()
+        if self._idle(status) and self._ours(status):
+            self._script(f"M140 S{float(sliced_bed_c):g}")
+            self.target_c = float(sliced_bed_c)
+
+    def hand_off(self) -> None:
+        """Just before print-now: back to target 0 so the start sees today's state; the bed stays warm."""
+        self._release("handed off to the start")
+
+    def cancel(self, reason: str = "") -> bool:
+        """The intake ended without a start: turn our heat off. True when a cool command was sent."""
+        return self._release(reason or "cancelled")
+
+    def _release(self, reason: str) -> bool:
+        if self.done:
+            return False
+        self.done = True
+        sent = False
+        try:
+            if self.heating:
+                status = self._status()
+                if self._idle(status) and self._ours(status):
+                    self._script("M140 S0")
+                    sent = True
+                else:
+                    logger.info("bed preheat on %s left alone (%s): the printer is no longer idle at our target",
+                                self.printer_id, reason)
+        finally:
+            self.heating = False
+            with _active_lock:
+                if _active.get(self.printer_id) is self:
+                    _active.pop(self.printer_id, None)
+        logger.info("bed preheat on %s released (%s)%s", self.printer_id, reason, ", bed target 0" if sent else "")
+        return sent
+
+
+def sliced_bed_c(gcode_path) -> float | None:
+    """The bed target a sliced file's start sequence sets, from its first 4000 lines only."""
+    import itertools
+    from ..runtime.print_control import gcode_start_targets
+    try:
+        with open(gcode_path, errors="replace") as handle:
+            head = "".join(itertools.islice(handle, 4000))
+    except (OSError, TypeError):
+        return None
+    return gcode_start_targets(head).get("bed")

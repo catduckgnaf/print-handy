@@ -1,0 +1,188 @@
+"""Bed preheat while slicing: heats only on the operator's word, never anyone else's heat.
+
+Everything runs against an in-memory fake Moonraker; no printer is contacted. These are
+simulated results, not physical observations: whether the U1's PRINT_START then waits less is
+for the bench (the start G-code's own M190 sees a warm bed).
+"""
+import asyncio
+from types import SimpleNamespace as S
+
+import pytest
+
+from print_handy.core import prepared_intake
+from print_handy.launch import preheat
+from print_handy.runtime import print_next
+
+
+class FakeMoonraker:
+    def __init__(self, state="standby", bed=0.0, nozzle=0.0, busy="Idle"):
+        self.status = {"print_stats": {"state": state}, "idle_timeout": {"state": busy},
+                       "heater_bed": {"target": bed}, "extruder": {"target": nozzle}}
+        self.scripts = []
+
+    def query(self, path):
+        return {k: dict(v) for k, v in self.status.items()}
+
+    def script(self, gcode):
+        self.scripts.append(gcode)
+        if gcode.startswith("M140 S"):
+            self.status["heater_bed"]["target"] = float(gcode.split("S", 1)[1])
+
+
+@pytest.fixture(autouse=True)
+def no_leftover_preheats():
+    preheat._active.clear()
+    yield
+    preheat._active.clear()
+
+
+def _session(fake, target=60.0, printer_id="snapmaker-u1", ceiling=None):
+    return preheat.BedPreheat(printer_id, target, query=fake.query, script=fake.script,
+                              ceiling_refusal=ceiling)
+
+
+def test_bed_target_is_the_lowest_material_bed_and_unknown_refuses():
+    view = {"material_temps": {"PLA": {"nozzle": 215, "bed": 55}}}
+    assert preheat.bed_target_c(["PLA"], view) == 55
+    assert preheat.bed_target_c(["PLA", "PETG"], view) == 55  # never above what one tool wants
+    assert preheat.bed_target_c(["PETG"]) == 85
+    assert preheat.bed_target_c([]) is None
+    assert preheat.bed_target_c(["PLA", "unobtainium"]) is None
+
+
+def test_materials_come_from_the_color_decisions_else_the_loaded_spool():
+    job = {"color_decisions": {"choices": {"part:1": {"slot": 4, "material": "PLA"},
+                                           "part:2": {"slot": 2, "material": "PETG"}}}}
+    assert sorted(preheat.materials_of(job)) == ["PETG", "PLA"]
+    assert preheat.materials_of({}, {"spool": {"material": "PLA"}}) == ["PLA"]
+    assert preheat.materials_of({}, {}) == []
+
+
+def test_heats_the_bed_only_never_the_nozzle():
+    fake = FakeMoonraker()
+    note = _session(fake).heat()
+    assert fake.scripts == ["M140 S60"] and "60" in note
+    assert not any(s.startswith(("M104", "M109")) for s in fake.scripts)
+
+
+@pytest.mark.parametrize("kw", [
+    {"state": "printing"}, {"state": "paused"}, {"state": "error"},
+    {"busy": "Printing"}, {"bed": 70.0}, {"nozzle": 200.0},
+])
+def test_never_heats_a_busy_or_already_heating_printer(kw):
+    fake = FakeMoonraker(**kw)
+    with pytest.raises(preheat.PreheatRefused):
+        _session(fake).heat()
+    assert fake.scripts == []
+
+
+def test_one_preheat_per_printer_and_the_ceiling_is_respected():
+    first, second = FakeMoonraker(), FakeMoonraker()
+    _session(first).heat()
+    with pytest.raises(preheat.PreheatRefused, match="another job"):
+        _session(second).heat()
+    with pytest.raises(preheat.PreheatRefused, match="ceiling"):
+        _session(FakeMoonraker(), printer_id="other",
+                 ceiling=lambda c: "the bed target is above this printer's ceiling").heat()
+
+
+def test_hand_off_returns_the_target_to_zero_before_the_start():
+    fake = FakeMoonraker()
+    session = _session(fake)
+    session.heat()
+    session.hand_off()
+    assert fake.scripts == ["M140 S60", "M140 S0"] and session.done
+    session.cancel("late")  # after hand-off nothing more is sent
+    assert fake.scripts == ["M140 S60", "M140 S0"]
+
+
+def test_cancel_never_turns_off_someone_elses_heat():
+    fake = FakeMoonraker()
+    session = _session(fake)
+    session.heat()
+    fake.status["print_stats"]["state"] = "printing"  # another start took the printer
+    assert session.cancel("timeout") is False
+    fake2 = FakeMoonraker()
+    session2 = _session(fake2, printer_id="p2")
+    session2.heat()
+    fake2.status["heater_bed"]["target"] = 100.0  # someone changed the target on the screen
+    assert session2.cancel("timeout") is False
+    assert fake2.scripts == ["M140 S60"]
+
+
+def test_settle_to_slice_only_lowers():
+    fake = FakeMoonraker()
+    session = _session(fake, target=60)
+    session.heat()
+    session.settle_to_slice(65)
+    session.settle_to_slice(None)
+    assert fake.scripts == ["M140 S60"]
+    session.settle_to_slice(55)
+    assert fake.scripts == ["M140 S60", "M140 S55"] and session.target_c == 55
+
+
+def test_sliced_bed_reads_the_start_sequence(tmp_path):
+    plate = tmp_path / "plate_1.gcode"
+    plate.write_text("; head\nPRINT_START BED_TEMP=58 EXTRUDER_TEMP=215\nG1 X1\n")
+    assert preheat.sliced_bed_c(plate) == 58
+    assert preheat.sliced_bed_c(tmp_path / "missing.gcode") is None
+
+
+def test_intake_hands_off_before_print_now_and_settles_when_no_start(monkeypatch):
+    fake = FakeMoonraker()
+    session = _session(fake)
+    session.heat()
+    seen = []
+
+    async def start(target):
+        seen.append(list(fake.scripts))
+        return False, "REFUSED: printer is offline/unreachable. Nothing uploaded or started."
+    monkeypatch.setattr(print_next, "start", start)
+
+    async def run():
+        token = prepared_intake._PREHEAT.set({"session": session})
+        try:
+            return await prepared_intake._start_after_preheat({"gcode": "x"})
+        finally:
+            prepared_intake._PREHEAT.reset(token)
+    ok, _ = asyncio.run(run())
+    assert not ok and seen == [["M140 S60", "M140 S0"]]
+
+
+def test_intake_end_without_a_start_turns_the_heat_off():
+    fake = FakeMoonraker()
+    session = _session(fake)
+    session.heat()
+    asyncio.run(prepared_intake._settle_preheat({"session": session}, "cancelled"))
+    assert fake.scripts == ["M140 S60", "M140 S0"]
+    asyncio.run(prepared_intake._settle_preheat({"session": None}, "nothing"))
+    asyncio.run(prepared_intake._settle_preheat(None, "nothing"))
+
+
+def test_prepare_link_settles_a_preheat_however_the_intake_ends(monkeypatch):
+    fake = FakeMoonraker()
+    session = _session(fake)
+
+    async def intake(*args, **kwargs):
+        prepared_intake._PREHEAT.get()["session"] = session
+        session.heat()
+        raise RuntimeError("slice failed")
+    monkeypatch.setattr(prepared_intake, "_prepare_link_intake", intake)
+    with pytest.raises(RuntimeError):
+        asyncio.run(prepared_intake.prepare_link(S(text=""), None, {}, None, timeout=1))
+    assert fake.scripts == ["M140 S60", "M140 S0"]
+
+
+def test_no_offer_for_scripted_adapters_or_without_a_printer():
+    holder = {}
+    adapter = S(picks=[], sent=[])
+
+    async def run(pid):
+        token = prepared_intake._PREHEAT.set({"session": None})
+        try:
+            await prepared_intake._offer_preheat(adapter, S(chat_id="c"), "k", None, pid, {}, {}, holder)
+        finally:
+            prepared_intake._PREHEAT.reset(token)
+    asyncio.run(run(None))
+    asyncio.run(run("snapmaker-u1"))
+    assert "cid" not in holder
