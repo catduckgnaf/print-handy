@@ -143,7 +143,15 @@ def test_slice_model_reuses_exported_geometry_across_preview_variants(tmp_path, 
     with pytest.raises(_GeometryExported):
         orca_adapter.slice_model(src, damaged_dir, st, color_decisions=decisions, supports=True)
     assert export_calls == 3
-    assert (damaged_dir / "geometry.3mf").read_bytes() == first_geom
+    # A fresh export: same members, but the zip stamps its own write time, so a
+    # byte compare fails whenever the two exports straddle a 2 s DOS-time tick.
+    assert _zip_members((damaged_dir / "geometry.3mf").read_bytes()) == _zip_members(first_geom)
+
+
+def _zip_members(data):
+    import io
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        return [(info.filename, archive.read(info)) for info in archive.infolist()]
 
 
 def test_elf_ready_bench_exits_zero_for_multicolor_without_copies_question(tmp_path, monkeypatch):
