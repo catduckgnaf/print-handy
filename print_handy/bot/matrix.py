@@ -310,14 +310,16 @@ class StandaloneAdapter(BasePlatformAdapter):
     async def send_clarify(self, chat_id, question, choices, clarify_id, session_key, metadata=None):
         """The question plus a numbered choice list; answers come back as typed replies."""
         from ..core.filament_color import color_square_text
+        from .adapter import _phone_button_label
         question = color_square_text(str(question))
-        labels = [color_square_text(str(c)) for c in choices]
+        labels = [str(c) for c in choices]
+        display_labels = [color_square_text(_phone_button_label(label)) for label in labels]
         pieces = chunks(question, self.message_limit)
         try:
             for piece in pieces[:-1]:
                 await asyncio.to_thread(mx.send_message, self.homeserver, self.token,
                                         str(chat_id), piece, opener=self.opener)
-            listing = "\n".join(f"{index}. {label}" for index, label in enumerate(labels, 1))
+            listing = "\n".join(f"{index}. {label}" for index, label in enumerate(display_labels, 1))
             text = f"{pieces[-1]}\n\n{listing}\nReply with the number, or the choice text."
             event_id = await asyncio.to_thread(mx.send_message, self.homeserver, self.token,
                                                str(chat_id), text, opener=self.opener,
@@ -337,7 +339,9 @@ class StandaloneAdapter(BasePlatformAdapter):
             row = self._prompts.get(str(clarify_id))
         if not row or not row.get("event_id"):
             return False
-        listing = "\n".join(f"{index}. {label}" for index, label in enumerate(row.get("choices") or [], 1))
+        from .adapter import _phone_button_label
+        listing = "\n".join(f"{index}. {_phone_button_label(label)}"
+                             for index, label in enumerate(row.get("choices") or [], 1))
         text = f"{question}\n\n{listing}\nReply with the number, or the choice text."
         try:
             await asyncio.to_thread(mx.edit_message, self.homeserver, self.token, row["room_id"],

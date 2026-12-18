@@ -108,6 +108,43 @@ def test_color_question_and_answer_buttons_show_square_and_keep_hex():
     run(flow())
 
 
+def test_phone_friendly_intake_labels_keep_spool_identity_and_use_two_button_rows():
+    async def flow():
+        channel = _Channel()
+        adapter = StandaloneAdapter(_Client(channel), ["1"])
+        labels = [
+            "Olive Green, PLA · #21 · 800 g left",
+            "Rose Red Blue Green, Silk PLA · #22 · 600 g left",
+            "Black PLA · #23 · grams unknown",
+            "Coffee, PLA+ · #24 · 500 g left",
+        ]
+        result = await adapter.send_clarify(CHAT, "Choose a spool for this color", labels,
+                                            "spool-mobile-test", "flow")
+        assert result.success
+        entry = channel.sent[-1]
+        buttons = entry["view"].children
+        assert [button.label for button in buttons] == [
+            "Olive Green PLA", "Rose Red … Silk PLA", "Black PLA", "Coffee PLA+",
+        ]
+        assert [button.row for button in buttons] == [0, 0, 1, 1]
+        assert all(len(button.label) <= 20 for button in buttons)
+        assert adapter._prompts["spool-mobile-test"]["choices"] == labels
+    run(flow())
+
+
+def test_mobile_color_plan_and_ready_choices_have_compact_visible_labels():
+    from print_handy.bot.adapter import _phone_button_label
+
+    assert [_phone_button_label(label) for label in [
+        "Choose colors (Shoe shares one color)",
+        "One color for everything",
+        "Choose every part individually",
+    ]] == ["Choose colors", "One color", "Choose each part"]
+    assert [_phone_button_label(label) for label in [
+        "Slice and print now", "Slice and Download", "Scale the model", "Cancel print request",
+    ]] == ["Slice and print now", "Slice and Download", "Scale the model", "Cancel"]
+
+
 def test_six_groups_render_as_two_messages_five_rows_then_one():
     async def flow():
         channel = _Channel()

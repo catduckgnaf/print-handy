@@ -25,6 +25,38 @@ logger = logging.getLogger(__name__)
 
 MAX_BUTTONS = 25
 LABEL_LIMIT = 80
+PHONE_LABEL_LIMIT = 20
+
+
+def _phone_button_label(choice, limit=PHONE_LABEL_LIMIT):
+    """Keep the identifying part of a choice visible on narrow chat clients."""
+    label = str(choice).strip()
+    label = re.sub(r"\s*·\s*#\d+.*$", "", label)
+    label = label.replace(", ", " ")
+    shortened = {
+        "Choose every part individually": "Choose each part",
+        "One color for everything": "One color",
+        "Cancel print request": "Cancel",
+    }.get(label)
+    if shortened:
+        return shortened
+    if label.startswith("Choose colors ("):
+        return "Choose colors"
+    if len(label) <= limit:
+        return label
+    hex_suffix = re.search(r"\s*\(`?#[0-9a-fA-F]{3,8}`?\)\s*$", label)
+    if hex_suffix:
+        suffix = hex_suffix.group(0)
+        return f"{label[:max(1, limit - len(suffix))].rstrip()}…{suffix}"
+    # Keep a material suffix visible when a long spool color name precedes it.
+    material_pattern = (r"(.+?)\s+((?:(?:Silk|Matte|High Speed(?: Matte)?|HS|Wood|Carbon Fiber|Tough)\s+)?"
+                        r"(?:PLA|PETG|ABS|ASA|TPU|PA|PC|PVA|HIPS|PCTG|PP|PEEK|PEI)(?:[+ -][A-Za-z0-9]+)*)$")
+    match = re.match(material_pattern, label, re.I)
+    if match:
+        color, material = match.groups()
+        suffix = f" … {material}"
+        return f"{color[:max(1, limit - len(suffix))].rstrip()}{suffix}"
+    return label[:limit - 1].rstrip() + "…"
 
 
 def library_status():
@@ -190,9 +222,11 @@ class StandaloneAdapter(BasePlatformAdapter):
             for index, label in enumerate(labels):
                 style = (discord.ButtonStyle.secondary if _is_cancel(label)
                          else discord.ButtonStyle.primary)
-                button = discord.ui.Button(label=label[:LABEL_LIMIT], style=style,
-                                           custom_id=custom_id(clarify_id, index))
                 color_emoji = color_emoji_for_label(label) if color_prompt else None
+                display_label = _phone_button_label(label, PHONE_LABEL_LIMIT - 2 if color_emoji else PHONE_LABEL_LIMIT)
+                button = discord.ui.Button(label=display_label[:LABEL_LIMIT], style=style,
+                                           custom_id=custom_id(clarify_id, index),
+                                           row=index // (2 if len(labels) <= 10 else 5))
                 if color_emoji:
                     button.emoji = color_emoji
                 view.add_item(button)

@@ -210,6 +210,27 @@ def test_send_clarify_builds_an_inline_keyboard_within_the_callback_limit():
     assert all(len(d.encode()) <= 64 for d in data)
 
 
+def test_send_clarify_compacts_long_spool_labels_without_changing_choice_identity():
+    stub = BotApiStub()
+    adapter = telegram.StandaloneAdapter(None, [USER], token=TOKEN, opener=stub)
+    cid = "ef" * 16
+    labels = ["Olive Green, PLA · #21 · 800 g left",
+              "Rose Red Blue Green, Silk PLA · #22 · 600 g left",
+              "Coffee, PLA+ · #23 · 500 g left"]
+    prompts.register(cid, "telegram:chat::user", "Choose a spool", labels)
+    result = run(adapter.send_clarify(chat_id=CHAT, question="Choose a spool", choices=labels,
+                                      clarify_id=cid, session_key="flow"))
+    assert result.success
+    keyboard = stub.payloads("sendMessage")[-1]["reply_markup"]["inline_keyboard"]
+    texts = [row[0]["text"] for row in keyboard]
+    assert "Olive Green PLA" in texts[0]
+    assert texts[1].endswith("Silk PLA") and len(texts[1]) <= 20
+    assert "Coffee PLA+" in texts[2]
+    assert all(len(text) <= 20 for text in texts)
+    assert [row[0]["callback_data"] for row in keyboard] == [f"pbq:{cid}:{index}" for index in range(3)]
+    assert adapter._prompts[cid]["choices"] == labels
+
+
 def test_send_clarify_leaves_a_question_without_colors_unchanged():
     # Issue 2188: prompts that name no color keep their plain text and labels.
     stub = BotApiStub()

@@ -205,6 +205,7 @@ class StandaloneAdapter(BasePlatformAdapter):
         """One message with an inline keyboard, one button per choice."""
         labels = [str(c) for c in choices][:MAX_BUTTONS]
         from ..core.filament_color import color_emoji_for_label, color_square_text
+        from .adapter import PHONE_LABEL_LIMIT, _phone_button_label
         question = color_square_text(str(question))
         pieces = chunks(question, self.message_limit)
         thread = (metadata or {}).get("thread_id")
@@ -218,7 +219,8 @@ class StandaloneAdapter(BasePlatformAdapter):
             keyboard = []
             for index, label in enumerate(labels):
                 emoji = color_emoji_for_label(label) if color_prompt else None
-                button_text = f"{emoji} {label}" if emoji else label
+                button_text = (f"{emoji} {_phone_button_label(label, PHONE_LABEL_LIMIT - 2)}"
+                               if emoji else _phone_button_label(label))
                 if len(button_text) > LABEL_LIMIT:
                     hex_suffix = re.search(r"\s*\(`?#[0-9a-fA-F]{3,8}`?\)\s*$", label)
                     if emoji and hex_suffix:
@@ -249,7 +251,8 @@ class StandaloneAdapter(BasePlatformAdapter):
             row = self._prompts.get(str(clarify_id))
         if not row or not row.get("message_id"):
             return False
-        keyboard = [[{"text": label[:LABEL_LIMIT], "callback_data": custom_id(clarify_id, index)}]
+        from .adapter import _phone_button_label
+        keyboard = [[{"text": _phone_button_label(label)[:LABEL_LIMIT], "callback_data": custom_id(clarify_id, index)}]
                     for index, label in enumerate(row.get("choices") or [])]
         text = str(question)[:self.message_limit]
         try:
