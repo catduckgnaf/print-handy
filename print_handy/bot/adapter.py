@@ -53,7 +53,7 @@ def _phone_button_labels(choices):
     for text in shown:
         seen[text.casefold()] = seen.get(text.casefold(), 0) + 1
     shown = [f"{text} #{spool}" if spool is not None and seen[text.casefold()] > 1 else text
-             for text, spool in zip(shown, ids)]
+             for text, spool in zip(shown, ids, strict=True)]
     # Never let two different choices look alike (a spool label next to a plain one with the same words).
     if len({text.casefold() for text in shown}) < len({label.casefold() for label in labels}):
         return labels
