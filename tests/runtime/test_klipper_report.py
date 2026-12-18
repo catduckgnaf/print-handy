@@ -23,6 +23,17 @@ def test_report_shutdown_cancel_from_screen():
     assert len(out) <= 1990
 
 
+def test_cancelled_transition_with_console_error_leads_with_printer_error():
+    store = [{"message": "!! Must home Z axis first", "time": NOW - 1}]
+    status = {"webhooks": {"state": "ready"},
+              "print_stats": {"state": "cancelled", "print_duration": 0, "total_duration": 0,
+                              "filament_used": 0}}
+    out = kr.build("f.gcode", status, store, "", by_bot=False, now=NOW)
+    assert out.startswith("**Stopped by a printer error.")
+    assert out.index("Must home Z axis first") < out.index("Printed for 0m 00s")
+    assert "Print cancelled from the printer screen" not in out
+
+
 def test_report_plain_manual_cancel():
     st = {"webhooks": {"state": "ready"}, "print_stats": {"state": "cancelled", "print_duration": 60}}
     out = kr.build("f.gcode", st, [], "", by_bot=True, now=NOW)
