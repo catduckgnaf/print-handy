@@ -53,28 +53,53 @@ class Lane:
         return self._slots() if callable(self._slots) else self._slots
 
     @contextlib.asynccontextmanager
-    async def slot(self):
+    async def slot(self, speculative=False):
         loop = asyncio.get_running_loop()
         state = self._state.get(loop)
         if state is None:
             count = self.slots
-            state = self._state[loop] = [asyncio.Semaphore(count), 0, count]
-        sem = state[0]
-        if sem.locked():
-            if state[1] >= self.waiting:
-                raise WorkerBusy(f'Print Handy is busy with {state[2] + state[1]} other {self.name} '
+            state = self._state[loop] = {
+                'sem': asyncio.Semaphore(count), 'queued': 0, 'count': count,
+                'normal_waiting': 0, 'spec_waiting': 0, 'wakeup': asyncio.Event(),
+            }
+        sem = state['sem']
+        if speculative:
+            # A waiting speculative run is counted apart from `queued`: it must never
+            # take a waiting place from a normal request, which would be refused as busy.
+            # The limit is checked once, on arrival: a run already waiting is not refused
+            # later because normal requests joined the list behind it.
+            admitted = False
+            while sem.locked() or state['normal_waiting'] > 0:
+                if not admitted and state['queued'] + state['spec_waiting'] >= self.waiting:
+                    raise WorkerBusy(f'Print Handy is busy with {state["count"] + state["queued"]} other '
+                                     f'{self.name} steps; try again when one finishes')
+                admitted = True
+                state['wakeup'].clear()
+                state['spec_waiting'] += 1
+                try:
+                    await state['wakeup'].wait()
+                finally:
+                    state['spec_waiting'] -= 1
+            await sem.acquire()
+        elif sem.locked():
+            if state['queued'] >= self.waiting:
+                raise WorkerBusy(f'Print Handy is busy with {state["count"] + state["queued"]} other {self.name} '
                                  'steps; try again when one finishes')
-            state[1] += 1
+            state['queued'] += 1
+            state['normal_waiting'] += 1
             try:
                 await sem.acquire()
             finally:
-                state[1] -= 1
+                state['queued'] -= 1
+                state['normal_waiting'] -= 1
+                state['wakeup'].set()
         else:
             await sem.acquire()
         try:
             yield
         finally:
             sem.release()
+            state['wakeup'].set()
 
 
 # Concurrent Flatpak Orca runs collide (orca_adapter, exit 243), so steps that can launch it run
@@ -313,14 +338,14 @@ def _refill(warm_argv, cwd):
     task.add_done_callback(_REFILLS.discard)
 
 
-async def run(argv, payload, *, label, lane, cwd=None, record=None, warm_argv=None):
+async def run(argv, payload, *, label, lane, cwd=None, record=None, warm_argv=None, speculative=False):
     """Run argv with payload on stdin; return (stdout, stderr). Raises WorkerError when stopped early.
 
     ``warm_argv`` is the same worker started as a warm spare (#1332). On a
     loop with spares enabled the ready spare serves this step and the next
     spare starts in the background; otherwise ``argv`` starts cold.
     """
-    async with lane.slot():
+    async with lane.slot(speculative=speculative):
         if _admission_closed():
             raise WorkerError(f'{label} was not started because Print Handy is shutting down')
         proc = _take_spare(warm_argv, cwd) if warm_argv else None

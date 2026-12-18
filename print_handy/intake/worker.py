@@ -1,7 +1,7 @@
 """Intake work that runs off the chat loop: the heavy-step child process, its log forwarding,
 the background slice wait and the prefetch.
 """
-import asyncio, hashlib, inspect, json, logging, re, sys
+import asyncio, contextvars, hashlib, inspect, json, logging, re, sys
 from pathlib import Path
 
 from .. import logs, settings
@@ -25,6 +25,7 @@ _OFFLOAD = {('jobs.audit', 'audit'), ('jobs.slice', 'slice_job'), ('support_clea
             # The post-slice support coverage gate walks every G-code line of each plate (#963).
             # Inline it blocked the gateway heartbeat for a minute; the gate result is unchanged.
             ('support_clearance', 'source_extent'), ('support_clearance', 'verify_coverage_by_plate'),
+            ('support_clearance', 'posed_report'),
             ('coverage_reuse', 'check_for_preview'), ('coverage_reuse', 'coverage_identity'),
             ('edit_plan', 'lay_flat_for_source')}
 # Each step is keyed by its module as the heavy worker names it: under print_handy.core
@@ -40,8 +41,12 @@ _STEP_LABELS = {'slice_job': 'slicing', 'audit': 'the model check', 'inventory':
                 'probe_single_plate_rearrange': 'the layout check', 'combine': 'combining the files',
                 'check_source_against_split_plan': 'the split check', 'prepare_cad_split': 'the split',
                 'painted_fit_for_job': 'the bed fit check', 'safe_analyze': 'the support clearance check',
+                'posed_report': 'the support clearance check',
                 'source_extent': 'the support coverage check', 'verify_coverage_by_plate': 'the support coverage check',
                 'lay_flat_for_source': 'the reorientation'}
+
+
+SPECULATIVE_SLICE = contextvars.ContextVar('speculative_slice', default=False)
 
 
 async def _await_background_slice(runner, binding):
@@ -199,7 +204,7 @@ async def _heavy(func, *args, **kwargs):
     out, err = await owned_worker.run(
         _worker_argv(), payload, label=_STEP_LABELS.get(name, name),
         lane=owned_worker.SLICER if slicer else owned_worker.GENERAL, cwd=str(settings.ROOT), record=record,
-        warm_argv=_worker_argv(warm=True))
+        warm_argv=_worker_argv(warm=True), speculative=(slicer and SPECULATIVE_SLICE.get()))
     _forward_worker_log_lines(err)
     try:
         reply = json.loads(out.decode().rstrip().rsplit('\n', 1)[-1])

@@ -16,42 +16,44 @@ def _cfg(parallel=True, command=('/usr/local/bin/orca-slicer',)):
     return {'slicer': {'parallel_preview': parallel}, 'orca': {'command': list(command)}}
 
 
-@pytest.mark.parametrize('cpus,cfg,budget,expected', [
-    (4, _cfg(), None, True),
-    (8, _cfg(), None, True),
-    (3, _cfg(), None, False),           # below 4: serial
-    (None, _cfg(), None, False),        # unknown CPU count: serial
-    (0, _cfg(), None, False),
-    (8, _cfg(parallel=False), None, False),   # configured off
-    (8, _cfg(), 2, False),              # container quota below 4
-    (8, _cfg(), 4, True),
-    (8, _cfg(command=('flatpak', 'run', 'com.orcaslicer.OrcaSlicer')), None, False),  # exit 243 collisions
+@pytest.mark.parametrize('cpus,cfg,budget,mem_gib,expected', [
+    (4, _cfg(), None, 8.0, True),
+    (8, _cfg(), None, 8.0, True),
+    (3, _cfg(), None, 8.0, False),           # below 4: serial
+    (None, _cfg(), None, 8.0, False),        # unknown CPU count: serial
+    (0, _cfg(), None, 8.0, False),
+    (8, _cfg(parallel=False), None, 8.0, False),   # configured off
+    (8, _cfg(), 2, 8.0, False),              # container quota below 4
+    (8, _cfg(), 4, 8.0, True),
+    (8, _cfg(), None, 2.0, False),           # below 4 GiB RAM: serial
+    (8, _cfg(), None, None, True),           # unknown memory does not block on non-Linux
+    (8, _cfg(command=('flatpak', 'run', 'com.orcaslicer.OrcaSlicer')), None, 8.0, False),  # exit 243 collisions
 ])
-def test_enabled_rule(cpus, cfg, budget, expected, monkeypatch):
+def test_enabled_rule(cpus, cfg, budget, mem_gib, expected, monkeypatch):
     monkeypatch.delenv('PRINT_HANDY_ORCA_CMD', raising=False)
-    assert preview_parallel.enabled(cpu_count=cpus, cfg=cfg, budget=budget) is expected
+    assert preview_parallel.enabled(cpu_count=cpus, cfg=cfg, budget=budget, mem_gib=mem_gib) is expected
 
 
-def test_default_is_off_even_for_an_eligible_host(monkeypatch):
+def test_default_is_on_for_eligible_host_and_off_when_explicit_false(monkeypatch):
     monkeypatch.delenv('PRINT_HANDY_ORCA_CMD', raising=False)
     cfg = {'orca': {'command': ['/usr/local/bin/orca-slicer']}}
-    assert preview_parallel.enabled(cpu_count=8, cfg=cfg, budget=None) is False
-    assert preview_parallel.enabled(cpu_count=8, cfg={**cfg, 'slicer': {}}, budget=None) is False
-    assert preview_parallel.enabled(cpu_count=8, cfg={**cfg, 'slicer': {'parallel_preview': True}},
-                                    budget=None) is True
+    assert preview_parallel.enabled(cpu_count=8, cfg=cfg, budget=None, mem_gib=8.0) is True
+    assert preview_parallel.enabled(cpu_count=8, cfg={**cfg, 'slicer': {}}, budget=None, mem_gib=8.0) is True
+    assert preview_parallel.enabled(cpu_count=8, cfg={**cfg, 'slicer': {'parallel_preview': False}},
+                                    budget=None, mem_gib=8.0) is False
 
 
-def test_shipped_defaults_keep_parallel_preview_off():
+def test_shipped_defaults_enable_parallel_preview():
     import re
     from pathlib import Path
     import yaml
     root = Path(__file__).resolve().parents[2]
-    assert yaml.safe_load((root / 'config/home.yaml').read_text())['slicer']['parallel_preview'] is False
-    assert re.search(r'^# PRINT_HANDY__SLICER__PARALLEL_PREVIEW=false$',
+    assert yaml.safe_load((root / 'config/home.yaml').read_text())['slicer']['parallel_preview'] is True
+    assert re.search(r'^# PRINT_HANDY__SLICER__PARALLEL_PREVIEW=true$',
                      (root / '.env.example').read_text(), re.M)
     from print_handy.webui import catalog
     field = catalog.field_by_id('slicer.parallel_preview')
-    assert 'Off (the default)' in field.help and 'On (the default)' not in field.help
+    assert 'On (the default)' in field.help and 'Off (the default)' not in field.help
 
 
 def test_slicer_slots_follow_the_rule_and_never_exceed_two(monkeypatch):

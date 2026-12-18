@@ -145,11 +145,44 @@ def test_the_committed_budgets_cover_both_printers():
     assert budgets['u1']['python_s']['ratio'] <= 0.9 and budgets['ad5x']['python_s']['ratio'] <= 0.9
     assert budgets['u1']['printer_guard_s']['ratio'] <= 0.1
     assert budgets['u1']['total']['ratio'] <= 7.0 and budgets['ad5x']['total']['ratio'] <= 5.5
+    # supports_slicer_s, supports_python_s and coverage_s are stages the checker can
+    # evaluate (see the test below) but have no committed budget yet: the gate's
+    # serial run reports no supports slice or coverage row to record one from (#2166).
     assert all({'audit', 'inventory', 'python_s', 'choice_to_ready_s', 'total'} <= set(stages)
                for stages in budgets.values())
     assert 'printer_guard_s' in budgets['u1']
     for label, stages in budgets.items():
         assert set(stages) <= set(check_budget.STAGES), label
+
+
+def test_supports_and_coverage_stages_are_evaluated(tmp_path):
+    extra_budgets = BUDGETS + """
+[u1.supports_slicer_s]
+ratio = 1.5
+ceiling_s = 30
+[u1.supports_python_s]
+ratio = 0.9
+ceiling_s = 20
+[u1.coverage_s]
+ratio = 1.0
+ceiling_s = 20
+"""
+    report = _report()
+    report['slices']['supports'] = {'slicer_s': 11.0, 'python_s': 6.0}
+    report['coverage'] = {'elapsed_s': 3.5, 'checked': True}
+    path = tmp_path / 'u1.json'
+    path.write_text(json.dumps(report))
+    budgets_path = tmp_path / 'budgets.toml'
+    budgets_path.write_text(extra_budgets)
+    assert check_budget.main([str(path), '--budgets', str(budgets_path)]) == 0
+
+    report['coverage']['elapsed_s'] = 12.0
+    path.write_text(json.dumps(report))
+    assert check_budget.main([str(path), '--budgets', str(budgets_path)]) == 1
+
+    del report['slices']['supports']
+    path.write_text(json.dumps(report))
+    assert check_budget.main([str(path), '--budgets', str(budgets_path)]) == 1
 
 
 def test_choice_to_ready_uses_the_copies_span_when_the_run_asked_for_copies():

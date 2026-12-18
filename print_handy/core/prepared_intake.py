@@ -2712,6 +2712,17 @@ def split_turn_supports_note(job):
     return SPLIT_TURN_SUPPORTS_NOTE.format(names=listed)
 
 
+def _needs_posed_clearance(job):
+    """True when ``job['support_clearance']`` does not match the job's current pose."""
+    from . import support_clearance
+    rotation = (job.get('orientation') or {}).get('rotation')
+    scale = job.get('scale')
+    want = support_clearance.pose_key(rotation, scale)
+    current = job.get('support_clearance')
+    authored = want == support_clearance.pose_key(None, None)
+    return not (current is not None and (current.get('pose') == want or (authored and 'pose' not in current)))
+
+
 async def _refresh_posed_clearance(job, path):
     """Keep ``job['support_clearance']`` describing the pose the job prints (#1373 review).
 
@@ -2724,13 +2735,10 @@ async def _refresh_posed_clearance(job, path):
     from . import support_clearance
     rotation = (job.get('orientation') or {}).get('rotation')
     scale = job.get('scale')
-    want = support_clearance.pose_key(rotation, scale)
-    current = job.get('support_clearance')
-    authored = want == support_clearance.pose_key(None, None)
-    if current is not None and (current.get('pose') == want or (authored and 'pose' not in current)):
-        return current
+    if not _needs_posed_clearance(job):
+        return job.get('support_clearance')
     try:
-        report = await asyncio.to_thread(
+        report = await _heavy(
             support_clearance.posed_report, path, rotation, scale,
             first_layer_mm=support_clearance.job_first_layer_mm(job))
     except Exception:  # noqa: BLE001 - an unreadable file is analyzed after slicing instead
@@ -3168,6 +3176,8 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
         owner_user_id=str(getattr(source, 'user_id', '') or ''), intake_id=iid))
     jp = None
     start_progress = {}
+    spec_watcher = None
+    posed_task = None
     prefetches = []
     clearance_task = None
     clearance_rep = None
@@ -3731,7 +3741,60 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                                'One color for everything']
             else:
                 return None
+            nonlocal spec_watcher
+            if ((remembered or (proposal and proposal['complete'])) and before_start is None
+                    and not reuse and jp is not None
+                    and (job.get('unit_decision') or {}).get('units') != 'inch'):
+                try:
+                    proposed_choices = (
+                        {k: by_slot[slot] for k, slot in remembered['choices'].items()}
+                        if remembered else
+                        {k: by_slot[g['slot']] for g in proposal['groups'] for k in g['keys']}
+                    )
+                    proposed_validated = validate_decisions(
+                        manifest,
+                        {'source_sha256': manifest['source_sha256'], 'schema': 'part_slots_v1',
+                         'mode': 'per_part', 'choices': proposed_choices},
+                        state, jobs_filament.resolve_filament_selection,
+                        selected_plate_ids=selected_plates,
+                    )
+                    proposed_job = copy.deepcopy(job)
+                    jobs_store.set_color_decisions(proposed_job, proposed_validated)
+                    proposed_job['copies'] = 1
+                    spec_binding = slice_binding(proposed_job, manifest['source_sha256'])
+                    spec_recipe = binding_sha256(spec_binding)
+
+                    async def _watch_color_speculative(
+                        _job=proposed_job, _binding=spec_binding, _recipe=spec_recipe
+                    ):
+                        try:
+                            # Shielded: cancelling this watcher (any non-accept answer, a rebind)
+                            # must not cancel the shared fit probe the intake awaits next (#2165).
+                            cap = await asyncio.shield(fit_probe)
+                        except Exception as exc:
+                            logger.debug('speculative color fit_probe wait ended: %s', exc)
+                            return
+                        if cap < 1 or _needs_posed_clearance(_job):
+                            return
+                        await runner_for(jp).start_speculative(
+                            jp, _job, _binding,
+                            lambda job_path, work, runner, **kwargs: _heavy(
+                                jobs_slice.slice_job, str(job_path),
+                                recipe_sha256=kwargs.get('recipe_sha256', _recipe)))
+
+                    spec_watcher = _prefetch(_watch_color_speculative())
+                except Exception as exc:
+                    logger.debug('speculative color slice setup skipped: %s', exc)
             pick = await _ask(adapter, source, key, prompt, options, timeout)
+            if pick != 0:
+                if spec_watcher is not None and not spec_watcher.done():
+                    spec_watcher.cancel()
+                    try:
+                        await spec_watcher
+                    except asyncio.CancelledError:
+                        logger.debug('speculative color watcher cancelled after non-accept pick')
+                if jp is not None:
+                    await runner_for(jp).discard_speculative()
             if pick == 2:
                 return {'mode': 1}
             if remembered and pick == 0:
@@ -3893,6 +3956,14 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
                 return {'action': 'skip', 'reason': 'operator cancelled at the spool question'}
             if rebound:
+                if spec_watcher is not None and not spec_watcher.done():
+                    spec_watcher.cancel()
+                    try:
+                        await spec_watcher
+                    except asyncio.CancelledError:
+                        logger.debug('speculative color watcher cancelled after slot rebind')
+                if jp is not None:
+                    await runner_for(jp).discard_speculative()
                 _refresh_rebound_selections(decisions, set(rebound), state)
                 validated = validate_decisions(manifest, decisions, state, jobs_filament.resolve_filament_selection,
                                                selected_plate_ids=selected_plates)
@@ -4346,6 +4417,20 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
         if preset_copies:
             chosen_quantity = max(1, min(int(latest['copies']), capacity))
         if len(quantities) > 1 and not preset_copies:
+            if before_start is None and jp is not None:
+                try:
+                    proposed_job = copy.deepcopy(latest)
+                    proposed_job['copies'] = 1
+                    if not _needs_posed_clearance(proposed_job):
+                        spec_binding = slice_binding(proposed_job, decisions['source_sha256'])
+                        spec_recipe = binding_sha256(spec_binding)
+                        await runner_for(jp).start_speculative(
+                            jp, proposed_job, spec_binding,
+                            lambda job_path, work, runner, **kwargs: _heavy(
+                                jobs_slice.slice_job, str(job_path),
+                                recipe_sha256=kwargs.get('recipe_sha256', spec_recipe)))
+                except Exception as exc:
+                    logger.debug('speculative copies=1 slice setup skipped: %s', exc)
             quantity_choices = quantity_options(capacity)
             qty_labels = [label for label, _ in quantity_choices]
             qty_prompt = (f"How many copies? This plate fits up to {capacity}. Tap a button "
@@ -4398,9 +4483,25 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 receipt.update(status='EDITED', sliced=False, uploaded=False, started=False)
                 receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
                 return handed
+        if spec_watcher is not None and not spec_watcher.done():
+            spec_watcher.cancel()
+            try:
+                await spec_watcher
+            except asyncio.CancelledError:
+                logger.debug('speculative color watcher cancelled before slice start')
         # The clearance report follows the pose the fit flow chose (a turn or a
-        # shrink) before anything is sliced or asked from it (#1373 review).
-        await _refresh_posed_clearance(latest, path)
+        # shrink) before anything is sliced or asked from it (#1373 review). Run it
+        # in the heavy worker alongside the first slice instead of blocking it (#2165).
+        # A host that slices both previews at once reads the report from the job
+        # record when the first slice starts, to decide whether the with-supports
+        # slice starts beside it (#1779), so there the report is finished first.
+        if _needs_posed_clearance(latest):
+            from . import preview_parallel
+            if preview_parallel.enabled():
+                await _refresh_posed_clearance(latest, path)
+            else:
+                latest.pop('support_clearance', None)
+                posed_task = _prefetch(_refresh_posed_clearance(latest, path))
         jobs_store.write_job(folder, latest)
         # Slice while the confirm question is on screen. Cancel below discards it,
         # so a job that never asked for G-code keeps none.
@@ -4409,7 +4510,8 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
         recipe_sha = binding_sha256(binding)  # the worker refuses to slice any other recipe
         await early.start(jp, binding, lambda job_path, work, runner, copies=chosen_quantity, **kwargs:
                           _heavy(jobs_slice.slice_job, str(job_path), recipe_sha256=kwargs.get('recipe_sha256', recipe_sha), **(
-                              {'copies': copies} if copies and int(copies) > 1 else {})))
+                              {'copies': copies} if copies and int(copies) > 1 else {})),
+                          posed_clearance_task=posed_task)
         await early.started.wait()  # armed before the question goes up
         spool_weights_prefetch = _start_spool_weights_prefetch(latest, manifest, state)
         multi = len(manifest['parts']) > 1
@@ -6759,6 +6861,18 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
         await adapter.send(chat_id=source.chat_id, content=content, metadata=metadata)
         return {'action': 'skip', 'reason': 'source-first intake failed closed'}
     finally:
+        if spec_watcher is not None and not spec_watcher.done():
+            spec_watcher.cancel()
+            try:
+                await spec_watcher
+            except asyncio.CancelledError:
+                logger.debug('speculative color watcher cancelled in finally')
+        if posed_task is not None and not posed_task.done():
+            posed_task.cancel()
+            try:
+                await posed_task
+            except asyncio.CancelledError:
+                logger.debug('posed clearance task cancelled in finally')
         if spool_weights_prefetch is not None:
             _pf_task = spool_weights_prefetch[2]
             if not _pf_task.done():
@@ -6774,6 +6888,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
         if prefetch is not None:
             await prefetch.cleanup()
         if jp is not None:
+            await runner_for(jp).discard_speculative(keep_adopted=True)
             drop_runner(jp)
         spoolman_client.exit_read_scope(spool_scope_handle, cleanup=True)
         running_jobs.unregister(_running_job)

@@ -10,6 +10,7 @@ import re
 import shutil
 import struct
 import subprocess
+import tempfile
 import threading
 import time
 import xml.etree.ElementTree as ET
@@ -1640,6 +1641,94 @@ def _recorded_nozzle_or_refuse(state, printer):
     return diameter
 
 
+def _geometry_export_cache_dir(source: Path):
+    """Per-job cache folder for exported geometry shared across preview variants (#2166)."""
+    from . import intake_resources
+    job_dir = intake_resources.job_folder(source)
+    if job_dir is None:
+        source_resolved = source.resolve()
+        for parent in source_resolved.parents:
+            if parent.name == 'source' and ((parent.parent / 'JOB.json').is_file()
+                                            or (parent.parent / 'sliced').is_dir()):
+                job_dir = parent.parent
+                break
+    return (job_dir / '.geometry_cache') if job_dir is not None else None
+
+
+def _geometry_export_key(payload) -> str:
+    encoded = json.dumps(payload, sort_keys=True, separators=(',', ':'), default=str).encode('utf-8')
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _load_cached_geometry(cache_dir: Path | None, key: str, input_path: Path):
+    if cache_dir is None:
+        return None
+    entry_dir = cache_dir / key
+    meta_path = entry_dir / 'meta.json'
+    try:
+        meta = json.loads(meta_path.read_text(encoding='utf-8'))
+        if meta.get('schema') != 1 or meta.get('key') != key or meta.get('filename') != input_path.name:
+            return None
+        cached_file = entry_dir / input_path.name
+        if not cached_file.is_file() or digest(cached_file) != meta.get('file_sha256'):
+            return None
+        input_path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(prefix='.geometry-', suffix=input_path.suffix, dir=input_path.parent)
+        os.close(fd)
+        tmp_path = Path(tmp_name)
+        try:
+            tmp_path.unlink(missing_ok=True)
+            # A copy, never a hard link: the slice rewrites its geometry file in place
+            # (normalize_3mf_core_namespace), and a shared inode would let one variant's
+            # rewrite reach the cache entry and the other variant's working file.
+            shutil.copyfile(cached_file, tmp_path)
+            os.replace(tmp_path, input_path)
+        finally:
+            tmp_path.unlink(missing_ok=True)
+        return meta.get('mapping'), dict(meta['geometry'])
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        logger.debug('geometry export cache miss (%s): %s', key[:12], exc)
+        return None
+
+
+def _save_cached_geometry(cache_dir: Path | None, key: str, input_path: Path, mapping, geometry) -> None:
+    if cache_dir is None or not input_path.is_file():
+        return
+    entry_dir = cache_dir / key
+    try:
+        entry_dir.mkdir(parents=True, exist_ok=True)
+        file_sha = digest(input_path)
+        cached_file = entry_dir / input_path.name
+        fd, tmp_file_name = tempfile.mkstemp(prefix='.geom-', suffix=input_path.suffix, dir=entry_dir)
+        os.close(fd)
+        tmp_file = Path(tmp_file_name)
+        try:
+            tmp_file.unlink(missing_ok=True)
+            shutil.copyfile(input_path, tmp_file)  # a copy, for the reason given above
+            os.replace(tmp_file, cached_file)
+        finally:
+            tmp_file.unlink(missing_ok=True)
+        meta = {
+            'schema': 1,
+            'key': key,
+            'filename': input_path.name,
+            'file_sha256': file_sha,
+            'mapping': mapping,
+            'geometry': geometry,
+        }
+        data = json.dumps(meta, sort_keys=True, separators=(',', ':'))
+        fd, tmp_meta_name = tempfile.mkstemp(prefix='.meta-', suffix='.json', dir=entry_dir)
+        tmp_meta = Path(tmp_meta_name)
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+                stream.write(data)
+            os.replace(tmp_meta, entry_dir / 'meta.json')
+        finally:
+            tmp_meta.unlink(missing_ok=True)
+    except (OSError, TypeError, ValueError) as exc:
+        logger.debug('could not save geometry export cache (%s): %s', key[:12], exc)
+
+
 @painted_geometry.decode_scoped
 @source_colors.inventory_scope()
 def export_per_part_for_slice(source, folder, state, color_decisions, *, item_shifts=None,
@@ -1843,14 +1932,16 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
     multi_tool = bool(color_decisions and getattr(printer, 'tool_based', False)
                       and (color_decisions.get('mode') == 'per_part' or identity_single))
     _geometry_started = time.monotonic()
+    from . import intake_resources
+    _export_cache_dir = _geometry_export_cache_dir(source)
+    _source_sha = digest(source) if _export_cache_dir is not None else None
+    _code_fp = intake_resources.code_fingerprint() if _export_cache_dir is not None else None
     if color_decisions and color_decisions.get('mode') == 'per_part':
         if preexported is not None:
+            # Exported ahead of this slice by export_per_part_for_slice (#2170).
             input_path = Path(preexported['input_path'])
             mapping = preexported['mapping']
             geometry = preexported['geometry']
-            if towerless and len(set((mapping or {}).values())) > 1:
-                raise RuntimeError('a slice fit without a prime tower changes tools; refit it with a tower')
-            author = project['author']
         else:
             # Two routes (#1279, slice_route): a job that keeps the source project
             # and only renumbers its filaments slices the source package remapped
@@ -1865,14 +1956,27 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
                             else slicer_choice(printer))
             from .printer_geometry import resolve_printer_geometry
             job_geometry = resolve_printer_geometry(**_geometry_kw)
-            mapping, geometry = export_per_part(source, input_path, color_decisions, item_shifts=item_shifts,
-                                                object_ids=object_ids, scale=scale, fit_by_object=fit_by_object,
-                                                identity_tools=multi_tool, tower_mm=tower_mm, slicer=route_slicer,
-                                                printer_geometry=job_geometry, preserve_layout=preserve_layout,
-                                                **({'rotation': rotation} if rotation is not None else {}))
-            if towerless and len(set((mapping or {}).values())) > 1:
-                raise RuntimeError('a slice fit without a prime tower changes tools; refit it with a tower')
-            author = project['author']
+            cache_key = (_geometry_export_key({
+                'schema': 1, 'code': _code_fp, 'branch': 'per_part', 'source_sha256': _source_sha,
+                'color_decisions': color_decisions, 'item_shifts': item_shifts, 'object_ids': object_ids,
+                'scale': scale, 'rotation': rotation, 'fit_by_object': fit_by_object, 'identity_tools': multi_tool,
+                'tower_mm': tower_mm, 'slicer': route_slicer, 'printer_geometry': job_geometry,
+                'preserve_layout': preserve_layout, 'filename': input_path.name,
+            }) if _export_cache_dir is not None else None)
+            cached = _load_cached_geometry(_export_cache_dir, cache_key, input_path) if cache_key else None
+            if cached is not None:
+                mapping, geometry = cached
+            else:
+                mapping, geometry = export_per_part(source, input_path, color_decisions, item_shifts=item_shifts,
+                                                    object_ids=object_ids, scale=scale, fit_by_object=fit_by_object,
+                                                    identity_tools=multi_tool, tower_mm=tower_mm, slicer=route_slicer,
+                                                    printer_geometry=job_geometry, preserve_layout=preserve_layout,
+                                                    **({'rotation': rotation} if rotation is not None else {}))
+                if cache_key:
+                    _save_cached_geometry(_export_cache_dir, cache_key, input_path, mapping, geometry)
+        if towerless and len(set((mapping or {}).values())) > 1:
+            raise RuntimeError('a slice fit without a prime tower changes tools; refit it with a tower')
+        author = project['author']
     elif identity_single:
         # Expand the one pick to a per-part view in memory (the persisted
         # decision stays single_color) and export every part onto the picked
@@ -1881,14 +1985,29 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
         from .printer_geometry import resolve_printer_geometry
         from ..jobs.slice import _per_part_view
         input_path = folder / 'geometry.3mf'
-        mapping, geometry = export_color_geometry(source, input_path,
-                                                  _per_part_view(inventory(source), color_decisions),
-                                                  item_shifts=item_shifts, object_ids=object_ids,
-                                                  scale=scale, fit_by_object=fit_by_object,
-                                                  identity_tools=True, tower_mm=tower_mm,
-                                                  printer_geometry=resolve_printer_geometry(**_geometry_kw),
-                                                  preserve_layout=preserve_layout,
-                                                  layer_mode='pause' if pause_single else None)
+        job_geometry = resolve_printer_geometry(**_geometry_kw)
+        layer_mode = 'pause' if pause_single else None
+        cache_key = (_geometry_export_key({
+            'schema': 1, 'code': _code_fp, 'branch': 'identity_single', 'source_sha256': _source_sha,
+            'color_decisions': color_decisions, 'item_shifts': item_shifts, 'object_ids': object_ids,
+            'scale': scale, 'fit_by_object': fit_by_object, 'tower_mm': tower_mm,
+            'printer_geometry': job_geometry, 'preserve_layout': preserve_layout,
+            'layer_mode': layer_mode, 'filename': input_path.name,
+        }) if _export_cache_dir is not None else None)
+        cached = _load_cached_geometry(_export_cache_dir, cache_key, input_path) if cache_key else None
+        if cached is not None:
+            mapping, geometry = cached
+        else:
+            mapping, geometry = export_color_geometry(source, input_path,
+                                                      _per_part_view(inventory(source), color_decisions),
+                                                      item_shifts=item_shifts, object_ids=object_ids,
+                                                      scale=scale, fit_by_object=fit_by_object,
+                                                      identity_tools=True, tower_mm=tower_mm,
+                                                      printer_geometry=job_geometry,
+                                                      preserve_layout=preserve_layout,
+                                                      layer_mode=layer_mode)
+            if cache_key:
+                _save_cached_geometry(_export_cache_dir, cache_key, input_path, mapping, geometry)
         author = project['author']
     elif pause_single:
         # One extruder, manual swaps: every part on the picked slot, and the
@@ -1897,23 +2016,50 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
         from .printer_geometry import resolve_printer_geometry
         from ..jobs.slice import _per_part_view
         input_path = folder / 'geometry.3mf'
-        mapping, geometry = export_color_geometry(source, input_path,
-                                                  _per_part_view(inventory(source), color_decisions),
-                                                  item_shifts=item_shifts, object_ids=object_ids,
-                                                  scale=scale, fit_by_object=fit_by_object,
-                                                  identity_tools=False, tower_mm=tower_mm,
-                                                  printer_geometry=resolve_printer_geometry(**_geometry_kw),
-                                                  preserve_layout=preserve_layout,
-                                                  layer_mode='pause')
+        job_geometry = resolve_printer_geometry(**_geometry_kw)
+        cache_key = (_geometry_export_key({
+            'schema': 1, 'code': _code_fp, 'branch': 'pause_single', 'source_sha256': _source_sha,
+            'color_decisions': color_decisions, 'item_shifts': item_shifts, 'object_ids': object_ids,
+            'scale': scale, 'fit_by_object': fit_by_object, 'tower_mm': tower_mm,
+            'printer_geometry': job_geometry, 'preserve_layout': preserve_layout,
+            'layer_mode': 'pause', 'filename': input_path.name,
+        }) if _export_cache_dir is not None else None)
+        cached = _load_cached_geometry(_export_cache_dir, cache_key, input_path) if cache_key else None
+        if cached is not None:
+            mapping, geometry = cached
+        else:
+            mapping, geometry = export_color_geometry(source, input_path,
+                                                      _per_part_view(inventory(source), color_decisions),
+                                                      item_shifts=item_shifts, object_ids=object_ids,
+                                                      scale=scale, fit_by_object=fit_by_object,
+                                                      identity_tools=False, tower_mm=tower_mm,
+                                                      printer_geometry=job_geometry,
+                                                      preserve_layout=preserve_layout,
+                                                      layer_mode='pause')
+            if cache_key:
+                _save_cached_geometry(_export_cache_dir, cache_key, input_path, mapping, geometry)
         author = project['author']
     elif source.suffix.lower() == '.3mf' and not preserve_layout:
         author = project['author']
         input_path = folder / ('geometry.3mf' if has_cutters(source) or has_part_settings(source)
                                else 'geometry.stl')
-        geometry.update(export_geometry(source, input_path, scale=scale or 1.0, rotation=rotation,
-                                        bed=printer.build_volume().bed_mm, mirror=mirror))
-        if scale is not None:
-            geometry['scale_policy'] = 'uniform scale applied to transformed source vertices before bed centering'
+        bed_mm = printer.build_volume().bed_mm
+        cache_key = (_geometry_export_key({
+            'schema': 1, 'code': _code_fp, 'branch': 'single_3mf', 'source_sha256': _source_sha,
+            'scale': scale or 1.0, 'rotation': rotation, 'bed': bed_mm, 'mirror': mirror,
+            'filename': input_path.name,
+        }) if _export_cache_dir is not None else None)
+        cached = _load_cached_geometry(_export_cache_dir, cache_key, input_path) if cache_key else None
+        if cached is not None:
+            _cached_mapping, cached_geom = cached
+            geometry.update(cached_geom)
+        else:
+            geometry.update(export_geometry(source, input_path, scale=scale or 1.0, rotation=rotation,
+                                            bed=bed_mm, mirror=mirror))
+            if scale is not None:
+                geometry['scale_policy'] = 'uniform scale applied to transformed source vertices before bed centering'
+            if cache_key:
+                _save_cached_geometry(_export_cache_dir, cache_key, input_path, None, geometry)
     elif rotation is not None or mirror is not None or (source.suffix.lower() == '.stl' and scale is not None):
         # Direct STL with an operator-selected orientation or scale: transform vertices
         # before slicing so every slicer receives identical resolved geometry.

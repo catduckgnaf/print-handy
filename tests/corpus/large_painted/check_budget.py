@@ -25,7 +25,8 @@ NEEDS_2149 = 'the slice wrote no row; needs #2149'
 SPANS = {'audit': ('source_checked', 'audit_done', 'the intake wrote no row'),
          'inventory': ('slice_start', 'inventory_done', NEEDS_2149)}
 REPORT_KEYS = {'total': 'link_to_ready_s'}
-STAGES = ('audit', 'inventory', 'python_s', 'printer_guard_s', 'choice_to_ready_s', 'total')
+STAGES = ('audit', 'inventory', 'python_s', 'printer_guard_s', 'supports_slicer_s',
+          'supports_python_s', 'coverage_s', 'choice_to_ready_s', 'total')
 
 
 def _question_t(report, prefix):
@@ -46,7 +47,12 @@ def choice_to_ready(report):
     value = report.get('copies_to_ready_s')
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return value, None
-    slicing, ready = _question_t(report, 'slicing.'), _question_t(report, 'ready to slice')
+    slicing = _question_t(report, 'slicing.')
+    if slicing is None:
+        slicing = _question_t(report, 'colors for these parts:')
+    if slicing is None:
+        slicing = _question_t(report, 'same colors as last time')
+    ready = _question_t(report, 'ready to slice')
     if slicing is None or ready is None:
         what = ' and '.join(n for n, t in (('a "Slicing." prompt', slicing), ('the Ready question', ready))
                             if t is None)
@@ -124,6 +130,19 @@ def _raw_measure(report, stage):
             value = (first.get('python_subphases_s') or {}).get('printer_guard_s')
         return (value, None) if isinstance(value, (int, float)) else (
             None, f'stage printer_guard_s missing: {NEEDS_2149}')
+    supports = (report.get('slices') or {}).get('supports') or {}
+    if stage == 'supports_slicer_s':
+        value = supports.get('slicer_s')
+        return (value, None) if isinstance(value, (int, float)) else (
+            None, 'supports slice slicer_s missing from report.slices.supports')
+    if stage == 'supports_python_s':
+        value = supports.get('python_s')
+        return (value, None) if isinstance(value, (int, float)) else (
+            None, 'supports slice python_s missing from report.slices.supports')
+    if stage == 'coverage_s':
+        value = (report.get('coverage') or {}).get('elapsed_s')
+        return (value, None) if isinstance(value, (int, float)) else (
+            None, 'coverage elapsed_s missing from report.coverage')
     raise BadInput(f'unknown stage {stage!r} (known: {", ".join(STAGES)})')
 
 
