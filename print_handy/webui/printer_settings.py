@@ -98,7 +98,8 @@ _ENTRY_LABELS = {
     "build_plate": ("Build plate",
                     "The plate on this printer. Empty means unknown: nothing warns "
                     "and the slicer's default plate stands. Set, the slicer uses "
-                    "that plate's bed type and temperature."),
+                    "that plate's bed type and temperature. Glacier uses a bed target "
+                    "within its PLA and PETG ranges."),
     "chat_id": ("Chat channel",
                 "The channel or room this printer answers in, on the "
                 "platform the bot runs (Discord channel ID, Telegram "

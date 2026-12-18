@@ -21,7 +21,20 @@ PLATES = {
     "textured_pei": "textured PEI",
     "smooth_pc": "smooth PC",
     "cool_plate": "cool plate",
+    "cryogrip_glacier": "BIQU CryoGrip Pro Glacier",
 }
+
+#: Per-printer bed temperatures for plates with a manufacturer range. These
+#: targets are within the published Glacier ranges: PLA 45–55 °C and PETG
+#: 60–75 °C. Other materials continue through their usual resolution chain.
+PLATE_MATERIAL_TEMPS = {
+    "cryogrip_glacier": {"PLA": 50, "PETG": 67},
+}
+
+
+def material_bed_temperature(plate: str | None, material_family: str):
+    """A plate-specific bed target for this material family, or None."""
+    return (PLATE_MATERIAL_TEMPS.get(plate or "", {}).get(material_family))
 
 #: Orca's ``curr_bed_type`` value for each plate, and the filament key that carries that plate's bed
 #: temperature. Orca 2.4.2 writes "High Temp Plate" for the smooth PEI plate (its UI label "Smooth PEI
@@ -32,6 +45,7 @@ ORCA_BED_TYPES = {
     "textured_pei": ("Textured PEI Plate", "textured_plate_temp"),
     "smooth_pc": ("Engineering Plate", "eng_plate_temp"),
     "cool_plate": ("Cool Plate", "cool_plate_temp"),
+    "cryogrip_glacier": ("Cool Plate", "cool_plate_temp"),
 }
 
 
@@ -57,7 +71,8 @@ _ALIASES = {
     "powder coated": "textured_pei", "pei powder coated": "textured_pei",
     "powder coated pei": "textured_pei",
     "smooth pc": "smooth_pc", "pc": "smooth_pc", "pc plate": "smooth_pc",
-    "cool plate": "cool_plate", "cool": "cool_plate",
+    "cool_plate": "cool_plate", "cool": "cool_plate",
+    "cryogrip glacier": "cryogrip_glacier", "biqu cryogrip pro glacier": "cryogrip_glacier",
 }
 
 

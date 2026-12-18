@@ -436,7 +436,7 @@ CATALOG = (
            "The plate on this printer. Empty means unknown: nothing warns and the slicer's default "
            "plate stands. Set, the slicer uses that plate's bed type and temperature, and the "
            "preparation message warns when a material can damage it (PETG on smooth PEI).",
-           choices=("", "smooth_pei", "textured_pei", "smooth_pc", "cool_plate"),
+           choices=("", "smooth_pei", "textured_pei", "smooth_pc", "cool_plate", "cryogrip_glacier"),
            validator="settings build plate check", level="advanced"),
     _field("printer", "zmod_delivery_format", "ZMod delivery format", "picker",
            "Flashforge/ZMod printers only: auto sends the sliced .gcode.3mf when the printer "

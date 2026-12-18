@@ -1,5 +1,6 @@
 """U1 offline verification uses U1 guards, not Flashforge native startup."""
 import json
+from pathlib import Path
 
 import pytest
 
@@ -23,6 +24,23 @@ def verify(tmp_path, state, extra='', nozzle='0.4'):
                     f'; nozzle_diameter = {nozzle}\n; filament_type = PLA\n' + extra)
     return verify_gcode_offline(path, state, adapter_for('snapmaker.u1'),
                                 recorded_temps={'nozzle': 210, 'bed': 60})
+
+
+def test_u1_offline_verification_reads_artifact_bytes_once(tmp_path, u1_state, monkeypatch):
+    path = tmp_path / 'plate.gcode'
+    path.write_text('M109 S210\nM190 S60\nG90\nG1 X10 Y10 Z0.2\nT0\n'
+                    '; nozzle_diameter = 0.4\n; filament_type = PLA\n')
+    reads = []
+    read_bytes = Path.read_bytes
+
+    def counted_read_bytes(source):
+        reads.append(source)
+        return read_bytes(source)
+
+    monkeypatch.setattr(Path, 'read_bytes', counted_read_bytes)
+    verify_gcode_offline(path, u1_state, adapter_for('snapmaker.u1'),
+                         recorded_temps={'nozzle': 210, 'bed': 60})
+    assert reads == [path]
 
 
 def test_u1_offline_accepts_valid_gcode(tmp_path, u1_state):
