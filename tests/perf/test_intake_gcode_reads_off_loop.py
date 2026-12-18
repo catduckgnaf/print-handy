@@ -57,12 +57,16 @@ def test_gcode_head_reads_only_the_first_lines(tmp_path):
 
 
 def _sync_calls(func, names):
-    """Calls to ``names`` in ``func`` that are not inside asyncio.to_thread(...)."""
+    """Calls to ``names`` in ``func`` that are not inside owned_worker.in_thread(...).
+
+    Plain asyncio.to_thread does not count: a Stop cancels its await but not the
+    thread, which can still be reading the G-code while the step is torn down.
+    """
     tree = ast.parse(textwrap.dedent(inspect.getsource(func)))
     threaded = set()
     for node in ast.walk(tree):
         if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "to_thread"):
+                and node.func.attr == "in_thread"):
             for inner in ast.walk(node):
                 threaded.add(id(inner))
     found = []

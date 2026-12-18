@@ -1715,7 +1715,7 @@ async def _spool_projection_text(job, manifest, state, copies, shortages=None, s
     operator's answer to them, so the start does not ask again (#1373).
     """
     # Off the loop: the sliced figures parse each plate's G-code (seconds on a large plate, 2026-12-17).
-    manifest, used_sliced = await asyncio.to_thread(_sliced_spool_manifest, job, manifest, sliced_variants)
+    manifest, used_sliced = await owned_worker.in_thread(_sliced_spool_manifest, job, manifest, sliced_variants)
     try:
         from ..jobs import prompts as jobs_prompts
         from ..jobs import store as jobs_store
@@ -4669,7 +4669,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                         names, is_flagged, sup_reason, sup_inputs)
 
             if is_flagged:
-                sup_est = await asyncio.to_thread(_variant_estimate_str, early.job_with_supports, early.supports_result)
+                sup_est = await owned_worker.in_thread(_variant_estimate_str, early.job_with_supports, early.supports_result)
                 sup_task_now = getattr(early, 'supports_task', None)
                 if sup_est == 'slicing...' and (getattr(early, 'supports_error', None) is not None
                                                  or (sup_task_now is not None and sup_task_now.done())):
@@ -4681,7 +4681,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                     # choosing it does, instead of a bare "slicing..." (#1373 corpus).
                     sup_est = (f'still slicing after {SUPPORTS_ESTIMATE_WAIT_S / 60:g} minutes '
                                '(choosing it waits for that slice to finish)')
-                nosup_est = await asyncio.to_thread(_variant_estimate_str, early.job_no_supports, early.result)
+                nosup_est = await owned_worker.in_thread(_variant_estimate_str, early.job_no_supports, early.result)
                 from .background_slice import _sliced_with_supports
                 if early.result and await asyncio.to_thread(_sliced_with_supports, early.result):
                     # The first slice used the designer's supports, so its numbers are
@@ -6361,7 +6361,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
         if info_line:
             await adapter.send(chat_id=source.chat_id, metadata=metadata, content=info_line)
         # Off the loop: the per-part breakdown parses the plate G-code (2026-12-17).
-        breakdown = await asyncio.to_thread(print_summary.format_estimate_breakdown, sliced)
+        breakdown = await owned_worker.in_thread(print_summary.format_estimate_breakdown, sliced)
         # #720: the thermal facts recorded for the printer this job was sliced for ride with
         # the estimate everywhere it is shown (duration answer, split notice, start question),
         # but only when a material needs an enclosure; otherwise they are noise.
@@ -6414,7 +6414,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
             raise ValueError('sliced artifact has no exact JOB.json record; refusing preparation message and start')
         # Off the loop: a large plate's G-code read and scanned on the loop held the bot
         # (and its Discord heartbeat) for over ten seconds after the start tap (2026-12-17).
-        actual_estimate = await asyncio.to_thread(lambda: jobs_store.gcode_estimate_s(first.read_text()))
+        actual_estimate = await owned_worker.in_thread(lambda: jobs_store.gcode_estimate_s(first.read_text()))
         slot_lines = ''
         job_adapter = None
         try:
@@ -6435,7 +6435,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 # to describe here, exactly as while it was classified single.
                 native = job_adapter.native_or_none
                 if native is not None:
-                    _map = await asyncio.to_thread(lambda: native.embedded_mapping(first.read_text(), state))
+                    _map = await owned_worker.in_thread(lambda: native.embedded_mapping(first.read_text(), state))
                     if _map:
                         slot_lines = native.describe_mapping(_map, state)
         except Exception as exc:  # a bad map is refused later by print-now; show why now
@@ -6516,7 +6516,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
         try:
             from ..runtime.print_control import start_targets_text
             # gcode_start_targets reads only the first 4000 lines: read just those, off the loop.
-            targets = await asyncio.to_thread(lambda: start_targets_text(_gcode_head(first)))
+            targets = await owned_worker.in_thread(lambda: start_targets_text(_gcode_head(first)))
         except Exception:
             logger.debug("could not read the start targets from the G-code", exc_info=True)
         prep_msg = ' · '.join(['Preparing to start']
