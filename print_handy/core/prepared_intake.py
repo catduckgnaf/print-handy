@@ -4021,6 +4021,9 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                                 recipe_sha256=kwargs.get('recipe_sha256', _recipe)))
 
                     spec_watcher = _prefetch(_watch_color_speculative())
+                    # Yield before posting the color-plan prompt so the isolated
+                    # speculative runner can enter its slice lane immediately.
+                    await asyncio.sleep(0)
                 except Exception as exc:
                     logger.debug('speculative color slice setup skipped: %s', exc)
             pick = await _ask(adapter, source, key, prompt, options, timeout)
