@@ -180,7 +180,9 @@ def fanout_frame_url(data=None, environ=None) -> str | None:
             return None
         if resolve_source(data) is None:
             return None
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning(
+            "Could not resolve go2rtc frame URL: %s", type(exc).__name__)
         return None
     return f"http://127.0.0.1:1984/api/frame.jpeg?src={stream_name()}"
 
@@ -366,7 +368,10 @@ def resolve_sources(data=None, *, discover=None) -> dict[str, CameraSource]:
     data = settings.current() if data is None else data
     try:
         roster = settings.printers(data)
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning(
+            "Could not resolve printer roster for go2rtc streams: %s",
+            type(exc).__name__)
         roster = []
     if not roster:
         source = resolve_source(data, discover=discover)
