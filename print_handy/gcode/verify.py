@@ -6,8 +6,8 @@ logger = logging.getLogger(__name__)
 import hashlib, json, math, re, sys
 
 from .. import printers, settings
-from ..core import material_accept, printer_state
-from ..jobs.common import BED_MM, MAX_HEIGHT_MM, _mr
+from ..core import material_accept, printer_state, printer_geometry
+from ..jobs.common import _mr
 from . import tool_map
 from .artifact import GcodeArtifact
 from .bounds import BOUNDS_PARSER_VERSION, cached_motion_bounds
@@ -313,9 +313,11 @@ def verify_gcode_offline(gcode_path, state, adapter=None, recorded_temps=None, s
         adapter.normalize_tool_mapping({str(t): t + 1 for t in _gcode_tools(text)}, state)
         result = _verify_offline(gcode_path, state, adapter, recorded_temps=recorded_temps)
         bounds = cached_motion_bounds(artifact.raw, text)
-        bed = state.get('bed_mm', [BED_MM, BED_MM])
-        limits = state.get('axis_limits_mm', {'x': [0, bed[0]], 'y': [0, bed[1]],
-                                               'z': [0, state.get('max_print_height_mm', MAX_HEIGHT_MM)]})
+        printer = (getattr(adapter, "config", {}) or {}).get("printer", {})
+        try:
+            limits = printer_geometry.axis_limits_mm(state, printer)
+        except ValueError as exc:
+            raise RuntimeError(f"offline G-code verification failed: {exc}") from exc
         for axis in 'xyz':
             low, high = bounds[axis]
             limit_low, limit_high = map(float, limits[axis])
@@ -352,7 +354,10 @@ def verify_gcode_offline(gcode_path, state, adapter=None, recorded_temps=None, s
         if nozzle is None or abs(float(nozzle) - state['nozzle']['diameter_mm']) > 1e-3:
             errors.append(f"nozzle {nozzle} != recorded {state['nozzle']['diameter_mm']}")
         bounds = cached_motion_bounds(raw, text)
-        limits = state.get('axis_limits_mm', {'x': [0, BED_MM], 'y': [0, BED_MM], 'z': [0, state.get('max_print_height_mm', MAX_HEIGHT_MM)]})
+        try:
+            limits = printer_geometry.axis_limits_mm(state, (getattr(adapter, "config", {}) or {}).get("printer", {}))
+        except ValueError as exc:
+            raise RuntimeError(f"offline G-code verification failed: {exc}") from exc
         for axis in 'xyz':
             low, high = bounds[axis]
             limit_low, limit_high = map(float, limits[axis])
@@ -401,7 +406,10 @@ def verify_gcode_offline(gcode_path, state, adapter=None, recorded_temps=None, s
     if not lines.search(r'^END_PRINT(?:\s|$)', 'END_PRINT'):
         errors.append('missing END_PRINT')
     bounds = cached_motion_bounds(raw, text)
-    limits = state.get('axis_limits_mm', {'x': [0, BED_MM], 'y': [0, BED_MM], 'z': [0, state.get('max_print_height_mm', MAX_HEIGHT_MM)]})
+    try:
+        limits = printer_geometry.axis_limits_mm(state, (getattr(adapter, "config", {}) or {}).get("printer", {}))
+    except ValueError as exc:
+        raise RuntimeError(f"offline G-code verification failed: {exc}") from exc
     for axis in 'xyz':
         low, high = bounds[axis]
         limit_low, limit_high = map(float, limits[axis])
@@ -632,12 +640,17 @@ def verify_gcode(gcode_path, adapter=None, state=None, printer_id=None, recorded
         errors.append(f"toolpath bounds unavailable: {exc}")
         bounds=None
     if bounds:
-        limits=st.get("axis_limits_mm", {"x":[0,223],"y":[0,223],"z":[0,st.get("max_print_height_mm",250)]})
-        for axis in "xyz":
-            low,high=bounds[axis]
-            limit_low,limit_high=map(float,limits[axis])
-            if low<limit_low-1e-3 or high>limit_high+1e-3:
-                errors.append(f"{axis.upper()} bounds {low:.3f}..{high:.3f} exceed {limit_low:.3f}..{limit_high:.3f}")
+        try:
+            limits = printer_geometry.axis_limits_mm(st, (getattr(adapter, "config", {}) or {}).get("printer", {}))
+        except ValueError as exc:
+            errors.append(str(exc))
+        else:
+            for axis in "xyz":
+                low, high = bounds[axis]
+                limit_low, limit_high = map(float, limits[axis])
+                if low < limit_low - 1e-3 or high > limit_high + 1e-3:
+                    errors.append(f"{axis.upper()} bounds {low:.3f}..{high:.3f} exceed "
+                                  f"{limit_low:.3f}..{limit_high:.3f}")
     first_layer_height=config("first_layer_height") or config("initial_layer_print_height")
     try:
         if first_layer_height is None or float(first_layer_height)<=0:

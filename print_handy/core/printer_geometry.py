@@ -19,6 +19,20 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 
+def axis_limits_mm(state, printer=None):
+    """Resolve mechanical limits from the record or this printer's settings only."""
+    state = state if isinstance(state, dict) else {}
+    recorded = state.get("axis_limits_mm")
+    if isinstance(recorded, dict) and all(axis in recorded for axis in "xyz"):
+        return recorded
+    printer = printer if isinstance(printer, dict) else {}
+    bed = state.get("bed_mm") or printer.get("bed_mm")
+    height = state.get("max_print_height_mm") or printer.get("max_print_height_mm")
+    if isinstance(bed, (list, tuple)) and len(bed) >= 2 and height is not None:
+        return {"x": [0, bed[0]], "y": [0, bed[1]], "z": [0, height]}
+    raise ValueError("missing axis_limits_mm and printer geometry (bed_mm, max_print_height_mm)")
+
+
 def _num(section, key):
     if not isinstance(section, dict):
         return None

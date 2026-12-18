@@ -9,7 +9,7 @@ import urllib.request
 from pathlib import Path
 
 from .. import printers
-from ..core import launch_state, material_accept
+from ..core import launch_state, material_accept, printer_geometry
 from ..core.heater_ceiling import MACRO_BED_ARGS as _MACRO_BED_ARGS, MACRO_NOZZLE_ARGS as _MACRO_HOTEND_ARGS
 from ..gcode.artifact import file_sha256
 from ..gcode.bounds import NUMBER, cached_motion_bounds
@@ -784,14 +784,17 @@ def require_mechanical_limits(gcode_path, state, adapter):
     except RuntimeError as exc:
         problems.append(f"toolpath bounds unavailable: {exc}")
     else:
-        limits = state.get("axis_limits_mm", {"x": [0, 223], "y": [0, 223],
-                                               "z": [0, state.get("max_print_height_mm", 250)]})
-        for axis in "xyz":
-            low, high = bounds[axis]
-            limit_low, limit_high = map(float, limits[axis])
-            if low < limit_low - 1e-3 or high > limit_high + 1e-3:
-                problems.append(f"{axis.upper()} bounds {low:.3f}..{high:.3f} exceed "
-                                f"{limit_low:.3f}..{limit_high:.3f}")
+        try:
+            limits = printer_geometry.axis_limits_mm(state, (getattr(adapter, "config", {}) or {}).get("printer", {}))
+        except ValueError as exc:
+            problems.append(str(exc))
+        else:
+            for axis in "xyz":
+                low, high = bounds[axis]
+                limit_low, limit_high = map(float, limits[axis])
+                if low < limit_low - 1e-3 or high > limit_high + 1e-3:
+                    problems.append(f"{axis.upper()} bounds {low:.3f}..{high:.3f} exceed "
+                                    f"{limit_low:.3f}..{limit_high:.3f}")
     hotend_max, bed_max = _heater_limits(state, adapter)
     nozzle_targets, bed_targets = _gcode_heater_targets(text)
     for label, targets, limit in (("nozzle", nozzle_targets, hotend_max), ("bed", bed_targets, bed_max)):
