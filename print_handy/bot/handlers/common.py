@@ -1532,7 +1532,8 @@ def alert_button_handlers(bot, adapter):
         receipt = (context or {}).get('receipt') or {}
         receipt_id = str(receipt.get('intake_id') or '')
         if not pab.valid_receipt_id(receipt_id):
-            await message.edit(content=text, view=None)
+            # No Retry can be drawn: leave the edit to the caller, whose
+            # button-less wording says how to retry instead.
             return False
         view = _question_view()
         view.add_item(discord.ui.Button(label='Retry', style=discord.ButtonStyle.primary,

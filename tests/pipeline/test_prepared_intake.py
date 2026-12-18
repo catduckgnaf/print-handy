@@ -924,6 +924,9 @@ def test_discord_launch_edits_one_stop_message_through_terminal_result(env, monk
 
     monkeypatch.setattr(print_next, 'start', start)
     monkeypatch.setattr(prepared_intake, 'STOP_SENDER', stop_sender)
+    # Another test may have loaded the Discord handlers, which install their
+    # Retry editor module-wide; this test covers the prompt without one.
+    monkeypatch.setattr(prepared_intake, 'REFUSAL_EDITOR', None)
     monkeypatch.setattr(prepared_intake, 'STEP_PROGRESS_TICK_S', 0.01)
     adapter = FakeDiscord()
     event = S(source=S(chat_id='c1', thread_id=None, user_id='u'), message_id='dis-stage',

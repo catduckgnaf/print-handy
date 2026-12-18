@@ -6702,9 +6702,9 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                                                      printer_id=printer_id)
             elif start_context.get('prompt_handled'):
                 return {'action': 'skip', 'reason': 'start refused; prompt shows the reason and Retry'}
-            else:
-                # Posted below without a button: no platform draws Retry on this post.
-                message = _no_retry_button(message)
+            # Posted below without a button, the force-restart answer included:
+            # no platform draws Retry on this post.
+            message = _no_retry_button(message)
         sent = await _deliver_start_result(adapter, source, metadata, message,
                                            start_progress.get('message_id'),
                                            stop_message=start_progress.get('stop_message'))

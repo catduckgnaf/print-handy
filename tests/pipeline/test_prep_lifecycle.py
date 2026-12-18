@@ -413,7 +413,9 @@ def test_two_mismatched_slots_cancel_uploads_nothing(env, monkeypatch):
 
 
 def test_color_refusal_that_surfaces_keeps_its_retry_text(env, monkeypatch):
-    """When no question can follow (the rounds are used up), the refusal says Retry like any other."""
+    """When no question can follow (the rounds are used up), the refusal says how to retry like any other.
+
+    This post carries no Retry button, so it names the resend instead of the button."""
     async def start(target):
         return False, COLOR_REFUSAL
 
@@ -422,7 +424,7 @@ def test_color_refusal_that_surfaces_keeps_its_retry_text(env, monkeypatch):
     asked = [q for q in adapter.questions if intake_questions.PRINT_ANYWAY_LABEL in q['choices']]
     assert len(asked) == intake_questions.COLOR_CONFIRM_ROUNDS - 1
     assert adapter.log[-1].startswith("Didn't start: printer slot 1 color is #E53935")
-    assert adapter.log[-1].endswith('then press Retry.')
+    assert adapter.log[-1].endswith('then send the model link or file again to retry.')
 
 
 def test_screen_unpushed_note_names_every_slot_and_says_the_screen_is_unchanged():
