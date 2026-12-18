@@ -139,8 +139,8 @@ def test_motion_bounds_relative_before_absolute_refused():
 
 
 def test_motion_bounds_forbidden_and_arc_refusals_keep_line_numbers():
-    with pytest.raises(RuntimeError, match=r"line 3: unsupported motion-affecting command G28"):
-        gcode_bounds.gcode_motion_bounds("G90\nG1 X1 Y1 Z1\nG28\n")
+    with pytest.raises(RuntimeError, match=r"line 3: unsupported motion-affecting command G53"):
+        gcode_bounds.gcode_motion_bounds("G90\nG1 X1 Y1 Z1\nG53\n")
     with pytest.raises(RuntimeError, match=r"line 2: G92 changes XYZ coordinates"):
         gcode_bounds.gcode_motion_bounds("G90\nG92 X10\nG1 X1 Y1 Z1\n")
     with pytest.raises(RuntimeError, match=r"line 2: arc motion is unsupported"):

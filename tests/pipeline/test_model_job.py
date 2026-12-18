@@ -216,9 +216,12 @@ G1 X2 Y4 Z1e0
         # Firmware retraction and a bare M206 report do not shift coordinates.
         self.assertEqual(gcode_bounds.gcode_motion_bounds(base + "G10\nG11\nM206\n")["x"], (10.0, 10.0))
 
-    def test_homing_is_refused_as_unmodeled_motion(self):
-        with self.assertRaisesRegex(RuntimeError, "unsupported motion-affecting command G28"):
-            gcode_bounds.gcode_motion_bounds("G28\nG90\nG1 X10 Y10 Z1\n")
+    def test_homing_leaves_the_homed_axes_unknown_until_the_next_absolute_move(self):
+        # API 4: G28 is modeled, not refused (the U1's vendor start homes several times).
+        self.assertEqual(gcode_bounds.gcode_motion_bounds("G28\nG90\nG1 X10 Y10 Z1\n"),
+                         {"x": (10.0, 10.0), "y": (10.0, 10.0), "z": (1.0, 1.0)})
+        with self.assertRaisesRegex(RuntimeError, "unsupported motion-affecting command G53"):
+            gcode_bounds.gcode_motion_bounds("G53\nG90\nG1 X10 Y10 Z1\n")
 
     def test_parameter_parser_ignores_extrusion_words(self):
         self.assertEqual(gcode_bounds.gcode_motion_bounds("G90\nG1 X10 Y10 Z0.2 E1.5\n"), {
