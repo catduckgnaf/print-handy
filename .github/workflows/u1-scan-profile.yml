@@ -1,0 +1,71 @@
+name: U1 scan profile (CI-only evidence for #2195)
+
+# Same-file timing of the U1 guard and offline verification on one generated ~57 MB native U1 plate,
+# once on main before the one-read change (83639733) and once on the one-read head (c40cea8), with and
+# without the native kernel. Evidence only: runs on its throwaway branch or by hand, never gates a PR.
+on:
+  push:
+    branches: [ci/2195-u1-scan-profile]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  profile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PYTHONPATH: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: python -m pip install -c constraints.txt ".[test]" "maturin==1.16.0"
+      - name: Install the pinned Rust toolchain
+        run: sh scripts/ci_install_rust.sh
+      - name: Build the native kernel as the release image does
+        run: |
+          mkdir -p native/bounds/print_handy/core
+          cp print_handy/__init__.py native/bounds/print_handy/__init__.py
+          cp print_handy/core/__init__.py native/bounds/print_handy/core/__init__.py
+          (cd native/bounds && maturin build --release --locked)
+          python -m pip install native/bounds/target/wheels/*.whl
+          PURELIB="$(python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
+          cp "$PURELIB"/print_handy/core/_bounds_native*.so print_handy/core/
+      - name: Profile the same generated file on main and on the one-read head
+        run: |
+          mkdir -p profile
+          cp scripts/bench/u1_scan_profile.py /tmp/u1_scan_profile.py
+          for ref in 83639733ec37412545e1e23c0a6c5e6f5bf3974c c40cea8dea05dd09e35a6ef2143eb65f9b334416; do
+            short=$(echo "$ref" | cut -c1-8)
+            git checkout "$ref" -- print_handy/gcode print_handy/printers print_handy/core/slice_guard.py
+            for impl in auto python; do
+              for n in 1 2; do
+                PRINT_HANDY_BOUNDS_IMPL=$impl python /tmp/u1_scan_profile.py --label "$short-$impl-run$n" > "profile/$short-$impl-run$n.json"
+              done
+            done
+          done
+          python - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import json, glob
+          rows = {p: json.load(open(p)) for p in sorted(glob.glob('profile/*.json'))}
+          names = list(next(iter(rows.values()))['checks_s'])
+          print('| check (s) | ' + ' | '.join(r['label'] for r in rows.values()) + ' |')
+          print('|---|' + '---|' * len(rows))
+          for n in names:
+              print(f'| {n} | ' + ' | '.join(str(r['checks_s'].get(n)) for r in rows.values()) + ' |')
+          print('| whole-file reads in verify_gcode_offline | ' + ' | '.join(str(r['verify_gcode_offline_whole_file_reads']) for r in rows.values()) + ' |')
+          print('| native kernel | ' + ' | '.join(str(r['native_kernel']) for r in rows.values()) + ' |')
+          print('| bytes | ' + ' | '.join(str(r['bytes']) for r in rows.values()) + ' |')
+          print('| errors | ' + ' | '.join(str(r['errors'] or '-') for r in rows.values()) + ' |')
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: u1-scan-profile
+          path: profile/
