@@ -58,12 +58,14 @@ def test_glacier_plate_is_used_for_the_printer_named_by_stored_slice_state(monke
         "spool": {"material": "PLA", "spoolman_id": 11},
         "temps_c": {"nozzle": 210, "bed": 70},
         "temperature_resolution": {"material": "PLA", "spoolman_id": 11,
-                                    "layer_temperatures": {"nozzle": 210, "bed": 70},
+                                    "layer_temperatures": {"nozzle": 210, "bed": 70, "bed_initial_layer": 85},
                                     "sources": {"nozzle": "Spoolman filament", "bed": "Spoolman filament"}},
     }
 
     targets, resolution = printer_state.slice_temperatures(state)
     assert targets == {"nozzle": 210, "bed": 50}
+    assert resolution["layer_temperatures"]["bed"] == 50
+    assert resolution["layer_temperatures"]["bed_initial_layer"] == 50
     assert resolution["sources"]["bed"] == "BIQU CryoGrip Pro Glacier plate"
 
 

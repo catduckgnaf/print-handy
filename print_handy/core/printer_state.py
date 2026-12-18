@@ -425,6 +425,7 @@ def _resolve_slice_temperatures(state, filament=None, fetch_filament=None, store
         resolution = dict(resolution)
         layers = dict(resolution.get("layer_temperatures") or {})
         layers["bed"] = plate_bed
+        layers["bed_initial_layer"] = plate_bed
         sources = dict(resolution.get("sources") or {})
         sources["bed"] = f"{build_plate.label(plate)} plate"
         resolution.update(layer_temperatures=layers, sources=sources,
@@ -519,6 +520,16 @@ def _resolve_slice_temperatures(state, filament=None, fetch_filament=None, store
                                 logger.warning("ignoring invalid vendor initial bed temperature %r", raw_initial)
     except (OSError, RuntimeError, ValueError, TypeError, orca_profile_db.ProfileDatabaseError):
         logger.warning("vendor profile temperatures were not applied; material defaults stand", exc_info=True)
+    # The configured plate target governs both regular and initial-layer bed
+    # temperatures, even when a vendor profile supplied a distinct first-layer value.
+    from . import build_plate
+    plate_config = settings.view_for(printer_id) if printer_id else settings.current()
+    plate = build_plate.plate_from_config(plate_config)
+    plate_bed = build_plate.material_bed_temperature(plate, family.split("-", 1)[0])
+    if plate_bed is not None:
+        targets["bed"] = plate_bed
+        targets["bed_initial_layer"] = plate_bed
+        sources["bed"] = f"{build_plate.label(plate)} plate"
     return ({"nozzle": targets["nozzle"], "bed": targets["bed"]},
             {"material_family": family, "material": material, "spoolman_id": spool.get("spoolman_id"),
              "layer_temperatures": {"nozzle": targets["nozzle_initial_layer"],
