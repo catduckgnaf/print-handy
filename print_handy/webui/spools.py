@@ -302,8 +302,8 @@ def spools_view(data, printer_id, *, client=None, state_path=None):
         except Exception:
             log.warning("spool view: open lane conflicts unreadable", exc_info=True)
             lane_questions = {}
-        for _slot, entry in sorted(lane_questions.items()):
-            conflicts.append(spool_sync.lane_conflict_line(entry))
+        for _slot, question in sorted(lane_questions.items()):
+            conflicts.append(spool_sync.lane_conflict_line(question))
         shelf = [spool_summary(row) for row in
                  sorted(spools, key=lambda r: int(r["id"]))
                  if not row.get("archived") and int(row["id"]) not in claimed_anywhere

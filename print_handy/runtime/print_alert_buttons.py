@@ -1364,7 +1364,7 @@ def bind_lane_conflict(slot: int, spool_id: int, conflict: dict[str, Any], spool
         return _conflict_gone(slot)
     result = spool_sync.bind_slot(slot, int(spool_id), note="Bound from the slot question",
                                   expected_prior_spool_id=conflict.get("recorded_spool_id"),
-                                  **where)
+                                  client=spool_sync.spoolman, **where)
     return spool_sync.bind_text(result) + " The slot question is closed."
 
 

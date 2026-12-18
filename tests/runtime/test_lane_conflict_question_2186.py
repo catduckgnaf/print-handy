@@ -159,6 +159,7 @@ def _clicks(rig, entry):
 
 def test_answering_the_recorded_spool_relinks_the_screen_lane(rig):
     on_interaction, aid = _clicks(rig, _open_entry(rig))
+    rig.mr.calls.clear()  # reconcile's own screen push is not the answer's
     sink = []
     asyncio.run(on_interaction(_interaction(sink, f"pbinsert:record:{aid}")))
     assert rig.mr.lanes["lane1"]["spool_id"] == 16  # the screen side was wrong
