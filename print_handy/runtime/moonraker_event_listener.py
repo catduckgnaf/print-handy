@@ -2931,6 +2931,31 @@ def post_lane_event(event):
     return post(text)
 
 
+def post_lane_conflict(entry):
+    """Post one slot question (#2186): which of two live spools is really in the slot.
+
+    Discord gets one button per candidate spool plus Skip, on the insertion
+    prompt's alert; Telegram and Matrix get the text, which names the
+    `/spool change` commands for the same answers. Web chat gets the text
+    either way. Returns True once the question reached the chat.
+    """
+    from . import spool_sync
+    text = spool_sync.lane_conflict_question(entry)
+    slot = (entry or {}).get("slot")
+    if slot in (1, 2, 3, 4) and not _buttonless_standalone():
+        try:
+            from . import print_alert_buttons as pab
+            if pab.post_insertion_confirmation(_bot_token(), announcer.DISCORD_CHAT_ID, text, slot,
+                                               lane_conflict=entry):
+                log(f"post slot question buttons slot={slot}")
+                _web_publish(text)
+                return True
+            warn(f"slot question button post failed slot={slot}; falling back to text")
+        except Exception as exc:
+            warn(f"slot question button post error slot={slot}: {exc!r}")
+    return bool(post(text))
+
+
 LANE_CLAIM_BUTTONS_HINT = ("**Keep spool #{recorded_spool_id}** keeps Print Handy's record and "
                            "rewrites the screen lane, **Move spool #{spool_id} here** takes it out "
                            "of slot {other_slot} into slot {slot} (spool #{recorded_spool_id} goes to "
@@ -4391,6 +4416,27 @@ class Listener:
             else:
                 warn(f"lane_data watcher could not deliver the {event.get('kind')} announcement "
                     f"for slot {event.get('slot')}; will retry")
+
+    async def poll_lane_conflicts(self):
+        """Ask each new slot question once (#2186).
+
+        Reconcile and /spool sync record a lane/record conflict; this posts
+        the question for any not yet asked and marks it asked once it
+        reached the chat, so a restart or reconnect that finds the same
+        conflict posts nothing. An undelivered question is retried on the
+        next poll. Fail-soft like the lane_data poll beside it.
+        """
+        from . import spool_sync
+        from .. import listeners as _listeners
+        pid = _listeners.instance_printer_id() or spool_sync._default_printer_id()
+        due = await asyncio.to_thread(spool_sync.lane_conflicts_due, pid)
+        for entry in due:
+            if await asyncio.to_thread(post_lane_conflict, entry):
+                await asyncio.to_thread(spool_sync.mark_lane_conflict_asked, pid, entry["slot"], entry)
+                log(f"slot question asked for slot {entry.get('slot')}: lane spool "
+                    f"#{entry.get('lane_spool_id')}, record spool #{entry.get('recorded_spool_id')}")
+            else:
+                warn(f"slot question for slot {entry.get('slot')} could not be delivered; will retry")
 
     async def nag_if_due(self):
         record = load_runout_pause()
@@ -6962,6 +7008,7 @@ class Listener:
                  lambda: asyncio.to_thread(self._sync_printer_clock, "poll")),
                 ("printer clock poll", printer_clock.CHECK_INTERVAL_S, self.poll_printer_clock),
                 ("lane_data poll", NATIVE_POLL_SECONDS, self.poll_lane_data),
+                ("slot question poll", NATIVE_POLL_SECONDS, self.poll_lane_conflicts),
                 ("spool nag", NATIVE_POLL_SECONDS, self.nag_if_due),
                 ("auto light idle tick", NATIVE_POLL_SECONDS, self._schedule_light_idle_tick),
                 ("next plate offer", NATIVE_POLL_SECONDS, self._schedule_next_plate_offer),
@@ -7051,7 +7098,8 @@ class Listener:
         Best effort, like the color backfill beside it: runs at startup and
         on each reconnect, seeds Spoolman from the local cache while it
         holds no claim for this printer, names conflicts in the log instead
-        of picking silently,
+        of picking silently (a screen lane naming another live spool is
+        also asked in the printer channel, once, #2186),
         and never fails the session — a Spoolman that does not answer leaves
         the local record untouched and is logged as such.
         """
@@ -7066,6 +7114,9 @@ class Listener:
             if result.get("ok"):
                 await self._retry_pending_spool_sync()
                 await self._settle_spool_question_after_reconcile(mr)
+            if result.get("lane_conflicts"):
+                # #2186: the operator is asked, not just the log.
+                await self.poll_lane_conflicts()
         except Exception as exc:
             log(f"spool reconcile skipped: {exc!r}")
 

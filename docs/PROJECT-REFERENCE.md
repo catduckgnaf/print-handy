@@ -82,7 +82,15 @@ A bed-clear approval starts one print. `print-now` itself refuses without the op
   reported as advice; Print Handy never edits it. A lane that names a spool Spoolman no longer has
   is relinked from chat, never at the printer: `/spool sync` rewrites that lane's key to the
   bound live spool, and intake does the same before asking Keep or switch, so a dead id is never
-  offered as a choice.
+  offered as a choice. A lane that names another *live* spool is a question, not a repair
+  (#2186): reconcile (listener start, reconnect, `/spool sync`) records the conflict and posts
+  one question to the printer channel naming both spools (number, color name, material, color
+  code), with a button for each plus Skip (Telegram and Matrix get the text with the
+  `/spool change` commands). The recorded spool's answer relinks the lane; the screen spool's
+  answer binds it after the usual confirmation. Skip changes neither side. The same unresolved
+  conflict is never posted again by a restart or reconnect, `/spool sync` leaves that lane
+  alone and asks again, and any bind or unassign of the slot (`/spool change`, the Web UI)
+  answers it. The Web UI Spools page lists an open question under Conflicts.
 * `/print-spools` is the loaded-only, read-only view: per loaded location, spool number,
   brand, material, color, grams left and percent left where the spool's starting weight is
   recorded (percent named unknown, never estimated). Reached by `/print-spools`, `/spool loaded`,

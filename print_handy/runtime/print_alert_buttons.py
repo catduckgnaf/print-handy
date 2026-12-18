@@ -423,6 +423,30 @@ def lane_claim_components(aid: str, claim: dict[str, Any]) -> list[dict[str, Any
     return [{"type": 1, "components": buttons}]
 
 
+def _facts_button_label(facts: dict[str, Any] | None) -> str:
+    """'Spool #16: Matte White PLA', cut to Discord's 80-character button label."""
+    facts = facts or {}
+    what = " ".join(part for part in (facts.get("name"), facts.get("material")) if part)
+    label = f"Spool #{facts.get('spool_id')}" + (f": {what}" if what else "")
+    return label if len(label) <= 80 else label[:79] + "\u2026"
+
+
+def lane_conflict_components(aid: str, conflict: dict[str, Any]) -> list[dict[str, Any]]:
+    """The slot question's answers (#2186): one button per candidate spool, then Skip.
+
+    The recorded spool comes first (Print Handy's record wins until the
+    operator says otherwise, #1816); the screen's spool opens the usual
+    bind confirmation. Skip changes nothing.
+    """
+    return [{"type": 1, "components": [
+        {"type": 2, "style": 1, "label": _facts_button_label(conflict.get("recorded")),
+         "custom_id": f"{INSERTION_PREFIX}:record:{aid}"},
+        {"type": 2, "style": 1, "label": _facts_button_label(conflict.get("lane")),
+         "custom_id": f"{INSERTION_PREFIX}:screen:{aid}"},
+        {"type": 2, "style": 2, "label": "Skip", "custom_id": f"{INSERTION_PREFIX}:skip:{aid}"},
+    ]}]
+
+
 def spool_question_components(aid: str, prior_spool_id: int | None = None,
                               cause: str | None = None) -> list[dict[str, Any]]:
     """Answers for a paused runout or swap question.
@@ -665,16 +689,23 @@ def rearm_alert(token: str, channel_id: str, message_id: str, content: str, kind
 
 
 def post_insertion_confirmation(token: str, channel_id: str, content: str, slot: int,
-                                lane_claim: dict[str, Any] | None = None) -> bool:
+                                lane_claim: dict[str, Any] | None = None,
+                                lane_conflict: dict[str, Any] | None = None) -> bool:
     """Post an answer-only IFS insertion UI. It has no printer or inventory side effect.
 
     ``lane_claim`` (#1886) is the claimed_elsewhere notice's facts
     (``spool_id``, ``other_slot``, ``recorded_spool_id``): the alert keeps
     them and the post carries :func:`lane_claim_components` instead.
+    ``lane_conflict`` (#2186) is an open slot question from
+    ``spool_sync.open_lane_conflicts``; the post carries
+    :func:`lane_conflict_components`.
     """
     if not token or not channel_id or slot not in (1, 2, 3, 4):
         return False
-    if lane_claim:
+    if lane_conflict:
+        aid = record("insertion", "", slot=slot, lane_conflict=dict(lane_conflict))
+        components = lane_conflict_components(aid, lane_conflict)
+    elif lane_claim:
         aid = record("insertion", "", slot=slot, lane_claim=dict(lane_claim))
         components = lane_claim_components(aid, lane_claim)
     else:
@@ -1296,6 +1327,57 @@ def keep_lane_claim(slot: int, claim: dict[str, Any], spool_sync) -> str:
     return spool_sync.relink_text(out)
 
 
+def _conflict_printer(conflict: dict[str, Any], spool_sync) -> dict[str, Any]:
+    """The printer the slot question was asked for: its id and its own Moonraker."""
+    pid = conflict.get("printer_id")
+    return {"printer_id": pid, "mr": spool_sync.moonraker_for(pid) if pid else spool_sync.moonraker}
+
+
+def _conflict_gone(slot: int) -> str:
+    return (f"That slot {slot} question was already answered, or the slot changed since it was "
+            "asked. Nothing changed. Run `/spool sync` to see what the slot holds now.")
+
+
+def keep_lane_conflict(slot: int, conflict: dict[str, Any], spool_sync) -> str:
+    """The recorded spool is loaded (#2186): relink the screen lane to it, close the question."""
+    where = _conflict_printer(conflict, spool_sync)
+    pid = where["printer_id"]
+    if not spool_sync.lane_conflict_current(pid, slot, conflict):
+        return _conflict_gone(slot)
+    out = spool_sync.relink_slot_lane(slot, expected_spool_id=conflict.get("recorded_spool_id"),
+                                      client=spool_sync.spoolman, **where)
+    if out["status"] in ("verified", "repaired", "unsupported", "changed"):
+        spool_sync.settle_lane_conflict(pid, slot)
+        return spool_sync.relink_text(out) + " The slot question is closed."
+    return spool_sync.relink_text(out) + " The slot question stays open."
+
+
+def bind_lane_conflict(slot: int, spool_id: int, conflict: dict[str, Any], spool_sync) -> str:
+    """The screen's spool is loaded (#2186): bind it to the slot everywhere, after the confirmation.
+
+    bind_slot re-checks that the slot still records the spool the question
+    named, rewrites the record, the Spoolman claim, the lane and the screen,
+    shelves the recorded spool, and closes the question.
+    """
+    where = _conflict_printer(conflict, spool_sync)
+    if not spool_sync.lane_conflict_current(where["printer_id"], slot, conflict):
+        return _conflict_gone(slot)
+    result = spool_sync.bind_slot(slot, int(spool_id), note="Bound from the slot question",
+                                  expected_prior_spool_id=conflict.get("recorded_spool_id"),
+                                  **where)
+    return spool_sync.bind_text(result) + " The slot question is closed."
+
+
+def skip_lane_conflict(slot: int, conflict: dict[str, Any], spool_sync) -> str:
+    """Skip (#2186): neither side changes; the question stays open and is not posted again."""
+    if not spool_sync.skip_lane_conflict(conflict.get("printer_id"), slot, conflict):
+        return _conflict_gone(slot)
+    return (f"Skipped. Nothing changed for slot {slot}: the record keeps spool "
+            f"#{conflict.get('recorded_spool_id')} and the screen lane keeps spool "
+            f"#{conflict.get('lane_spool_id')}. `/spool sync` will not relink the lane until "
+            f"the slot is answered; it asks again, or use `/spool change {slot} <spool#>`.")
+
+
 def move_lane_claim(slot: int, claim: dict[str, Any], spool_sync) -> str:
     """Move the spool the screen names into this slot, out of the slot Print Handy has it in (#1886)."""
     expected = {"expected_prior_spool_id": claim.get("recorded_spool_id")}
@@ -1854,7 +1936,8 @@ def parse_insertion_custom_id(custom_id: str) -> tuple[str, str] | None:
     """Return the inventory-only insertion choice and alert id, or None for unrelated controls."""
     parts = str(custom_id or "").split(":")
     if len(parts) == 3 and parts[0] == INSERTION_PREFIX \
-            and parts[1] in ("same", "existing", "new", "keep", "move") and parts[2]:
+            and parts[1] in ("same", "existing", "new", "keep", "move",
+                             "record", "screen", "skip") and parts[2]:
         return parts[1], parts[2]
     return None
 
