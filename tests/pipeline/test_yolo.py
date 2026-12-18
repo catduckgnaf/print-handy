@@ -245,7 +245,7 @@ def test_print_now_yolo_waives_checks_but_keeps_the_busy_printer_refusal(monkeyp
     g = tmp_path / 'part.gcode'
     g.write_text('G90\nG1 X1 Y1 Z0.2\n')
     adapter = S(transport=None, connection='lan', multi_slot=False, label='AD5X',
-                native=None, config={'printer': {}}, model=S(vendor_key='generic'))
+                native=None, config={'printer': {'bed_mm': [223, 223], 'max_print_height_mm': 250}}, model=S(vendor_key='generic'))
     monkeypatch.setattr(model_job.printers, 'current', lambda: adapter)
     monkeypatch.setattr(model_job.printer_state, 'load', lambda *a, **k: {})
     setattr_bound(monkeypatch, launch_gates, '_printer_phase', lambda st: ('printing', 'other.gcode', 'Printing'))
