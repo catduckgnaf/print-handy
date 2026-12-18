@@ -82,6 +82,21 @@ def test_a_z_offset_word_is_not_read_as_a_z_axis_word():
     assert math.isclose(got["z"][0], 5 - 0.07) and math.isclose(got["z"][1], 6 + 0.07)
 
 
+@pytest.mark.parametrize("text", [
+    "G90\nG28 X Y\nG1 X10 Y20 Z5\nG28 Z I140 J140\nG0 Z5\nG1 X200 Y30 Z0.2\n",
+    "G90\nG1 X1 Y1 Z1\nG28 Z\nG91\nG1 Z2\n",
+    "G90\nG1 X1 Y1 Z1\nG28\nG91\nG1 X2\n",
+    "G90\nG28 Z Z_OFFSET -0.07\nG1 X1 Y1 Z0.2\nG1 Z10\n",
+    "G90\nG1 X5 Y5 Z5\nG28 X Z_OFFSET=-0.07\nG91\nG1 Y1 Z1\nG90\nG1 X7\n",
+])
+def test_u1_g28_cases_match_the_native_parser(text):
+    """The U1 homing cases exercise native parsing as well as Python fallback."""
+    module = pytest.importorskip(
+        "print_handy.core._bounds_native", reason="native bounds extension not built")
+    assert module.API_VERSION == bounds._BOUNDS_NATIVE_API_VERSION
+    assert bounds._gcode_motion_bounds_python(text) == module.parse_bounds(text)
+
+
 def test_the_unified_start_with_its_placeholders_resolved_has_bounds():
     resolved = (START.replace("{total_layer_count}", "10").replace("{bed_temperature_initial_layer_single}", "60")
                 .replace("{initial_extruder}", "3"))

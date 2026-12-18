@@ -257,6 +257,13 @@ _BOUNDS_SELF_CHECK_OK = (
     ("G90\nG1 X10 Y1 Z1\nG91;rel\nG1 X100\nN7 G1X100*12\n",
      {"x": (10.0, 210.0), "y": (1.0, 1.0), "z": (1.0, 1.0)}),
 )
+_BOUNDS_SELF_CHECK_OK += (("""G90
+G28 X Y
+G1 X10 Y20 Z5
+G28 Z I140 J140
+G0 Z5
+G1 X200 Y30 Z0.2
+""", {"x": (10.0, 200.0), "y": (20.0, 30.0), "z": (0.2, 5.0)}),)
 _BOUNDS_SELF_CHECK_REFUSALS = (
     ("G90\nG2 X1 Y1\n", "line 2: arc motion is unsupported by the bounds verifier"),
     ("G90\nG1 X1 Y1 Z1\nSET_GCODE_OFFSET X=300\n",
