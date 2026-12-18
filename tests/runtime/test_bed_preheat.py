@@ -4,7 +4,10 @@ Everything runs against an in-memory fake Moonraker; no printer is contacted. Th
 simulated results, not physical observations: whether the U1's PRINT_START then waits less is
 for the bench (the start G-code's own M190 sees a warm bed).
 """
+import ast
 import asyncio
+import inspect
+import textwrap
 from types import SimpleNamespace as S
 
 import pytest
@@ -487,3 +490,23 @@ def test_pressing_the_offer_heats_and_hands_the_session_to_the_intake(monkeypatc
     assert session.heated == 1 and box["session"] is session
     assert adapter.sent == ["Bed heating to 60 °C."]
     assert adapter.retired == []  # an answered prompt is not retired again
+
+
+def _start_calls(func):
+    tree = ast.parse(textwrap.dedent(inspect.getsource(func)))
+    names = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            f = node.func
+            if isinstance(f, ast.Attribute) and f.attr == "start" and getattr(f.value, "id", "") == "print_next":
+                names.append("print_next.start")
+            elif isinstance(f, ast.Name) and f.id == "_start_after_preheat":
+                names.append("_start_after_preheat")
+    return names
+
+
+def test_every_link_intake_start_goes_through_the_preheat_hand_off():
+    """The link intake (the only flow that offers a preheat) starts prints in one place, the
+    loop after the Ready answer; it must hand the preheat off there, never call print-now directly."""
+    calls = _start_calls(prepared_intake._prepare_link)
+    assert calls and set(calls) == {"_start_after_preheat"}
