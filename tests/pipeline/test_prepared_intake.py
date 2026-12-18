@@ -951,7 +951,9 @@ def test_discord_launch_edits_one_stop_message_through_terminal_result(env, monk
         assert sum(text.startswith('Print started') for text in msg.edits) == 1
     elif outcome == 'unreachable':
         assert receipt['status'] == 'START_REFUSED'
-        assert 'printer is unreachable' in msg.edits[-1] and 'press Retry' in msg.edits[-1]
+        # No Retry editor in this test, so the edited prompt has no button and says how to retry.
+        assert 'printer is unreachable' in msg.edits[-1] and 'press Retry' not in msg.edits[-1]
+        assert 'send the model link or file again to retry' in msg.edits[-1]
         assert not any('Uploading to' in text for text in msg.edits)
     else:
         assert receipt['status'] == 'START_UNCERTAIN' and receipt['started'] is None

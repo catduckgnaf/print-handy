@@ -1830,6 +1830,17 @@ def parse_custom_id(custom_id: str) -> tuple[str, str] | None:
     return None
 
 
+# An intake receipt id: the 64-hex SHA-256 every intake gets from jobs.store.intake_id_from_message,
+# or the 32-hex form older receipts used. Accepting only 32 left every real intake's Retry
+# button undrawn and unparseable (Snapmaker U1, 2026-12-17).
+RECEIPT_ID_PATTERN = r"[a-f0-9]{64}|[a-f0-9]{32}"
+
+
+def valid_receipt_id(aid: str) -> bool:
+    """True for an intake receipt id a Retry button may carry."""
+    return bool(re.fullmatch(RECEIPT_ID_PATTERN, str(aid or "")))
+
+
 def retry_custom_id(aid: str) -> str:
     """Return the button ID for one intake receipt."""
     return f"{RETRY_PREFIX}:{aid}"
@@ -1845,7 +1856,7 @@ def retry_components(aid: str) -> list[dict[str, Any]]:
 def parse_retry_custom_id(custom_id: str) -> str | None:
     """Return an intake receipt id only for a well-formed single-use Retry button."""
     parts = str(custom_id or "").split(":")
-    if len(parts) == 2 and parts[0] == RETRY_PREFIX and re.fullmatch(r"[a-f0-9]{32}", parts[1]):
+    if len(parts) == 2 and parts[0] == RETRY_PREFIX and valid_receipt_id(parts[1]):
         return parts[1]
     return None
 

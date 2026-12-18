@@ -139,9 +139,10 @@ def test_refused_start_sends_prep_then_precise_failure_no_printing_claim(env, mo
 
     assert not any(m.startswith('Sliced:') for m in adapter.log)
     assert not any('print started' in m.lower() for m in adapter.log)
+    # Posted without a Retry button, so it says how to retry instead of naming one.
     assert adapter.log[3] == (
         "Didn't start: the printer could not confirm it was ready. Check the printer screen, "
-        "resolve any warning, then press Retry."
+        "resolve any warning, then send the model link or file again to retry."
     )
     assert 'REFUSED:' not in adapter.log[2]
 

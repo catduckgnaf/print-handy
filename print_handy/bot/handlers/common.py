@@ -1531,7 +1531,7 @@ def alert_button_handlers(bot, adapter):
         from print_handy.runtime import print_alert_buttons as pab
         receipt = (context or {}).get('receipt') or {}
         receipt_id = str(receipt.get('intake_id') or '')
-        if not re.fullmatch(r'[a-f0-9]{32}', receipt_id):
+        if not pab.valid_receipt_id(receipt_id):
             await message.edit(content=text, view=None)
             return False
         view = _question_view()

@@ -23,7 +23,7 @@ from types import SimpleNamespace as S
 
 import pytest
 
-RID = "a" * 32
+RID = "a" * 64  # a real intake id is a SHA-256 (jobs.store.intake_id_from_message)
 
 from tests.runtime.test_print_next import Interaction, plate_clicks
 
