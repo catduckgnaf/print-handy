@@ -26,7 +26,25 @@ def test_editor_offers_unknown_and_every_plate():
     row = printer_settings._entry_row.__globals__["Row"]
     from print_handy.webui import catalog
     field = catalog.field_by_id("printer.build_plate")
+    assert field is not None
     assert field.kind == "picker" and field.choices[0] == ""
     assert set(field.choices[1:]) == set(build_plate.PLATES)
     assert printer_settings._choice_label(row("entry.build_plate", "Build plate", "picker"), "smooth_pei") == "smooth PEI"
     assert printer_settings._choice_label(row("entry.build_plate", "Build plate", "picker"), "") == "Unknown (not set)"
+
+
+def test_glacier_temperature_overrides_spoolman_only_for_its_printer():
+    from print_handy.core import printer_state
+
+    spool = {"settings_extruder_temp": 205, "settings_bed_temp": 70}
+    glacier = {"printer": {"build_plate": "cryogrip_glacier"}}
+    ad5x = {"printer": {"build_plate": "smooth_pei"}}
+    for material, want in (("PLA", 50), ("PETG", 67)):
+        family, targets, sources = printer_state.resolve_material_temperatures(material, spool, glacier)
+        assert targets["bed"] == want
+        assert sources["bed"] == "BIQU CryoGrip Pro Glacier plate"
+        assert targets["nozzle"] == 205
+        assert 45 <= targets["bed"] <= 55 if family == "PLA" else 60 <= targets["bed"] <= 75
+        _family, other, other_sources = printer_state.resolve_material_temperatures(material, spool, ad5x)
+        assert other["bed"] == 70
+        assert other_sources["bed"] == "Spoolman filament"
