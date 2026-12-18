@@ -186,3 +186,87 @@ def test_no_offer_for_scripted_adapters_or_without_a_printer():
     asyncio.run(run(None))
     asyncio.run(run("snapmaker-u1"))
     assert "cid" not in holder
+
+
+def test_before_colors_the_loaded_slots_set_the_target_materials():
+    state = {"filament_slots": {"1": {"material": "PETG"}, "4": {"material": "PLA"}, "2": {}},
+             "spool": {"material": "ABS"}}
+    assert sorted(preheat.materials_of({}, state)) == ["PETG", "PLA"]
+    assert preheat.bed_target_c(preheat.materials_of({}, state)) == 60  # the lowest, PLA
+
+
+class _Session:
+    def __init__(self):
+        self.target_c, self.heated, self.done, self.heating = 60.0, 0, False, False
+
+    def check(self):
+        return None
+
+    def heat(self):
+        self.heated += 1
+        self.heating = True
+        return "Bed heating to 60 °C."
+
+    def cancel(self, reason=""):
+        self.done = True
+
+
+class _Adapter:
+    def __init__(self):
+        self.clarify, self.sent, self.retired = [], [], []
+
+    async def send_clarify(self, **kw):
+        self.clarify.append(kw)
+        return S(success=True, message_id="m1")
+
+    async def send(self, **kw):
+        self.sent.append(kw.get("content"))
+
+    async def retire_prompt(self, cid):
+        self.retired.append(cid)
+
+
+def _run_offer(monkeypatch, press):
+    from print_handy.core.prompts import gateway
+    session = _Session()
+    monkeypatch.setattr(preheat.BedPreheat, "for_printer", classmethod(lambda cls, pid, mats: session))
+    adapter = _Adapter()
+
+    async def run():
+        box = {"session": None}
+        token = prepared_intake._PREHEAT.set(box)
+        try:
+            prepared_intake._open_preheat_offer(adapter, S(chat_id="c"), "k", None, "snapmaker-u1", {}, {})
+            first = box["offer"]
+            prepared_intake._open_preheat_offer(adapter, S(chat_id="c"), "k", None, "snapmaker-u1", {}, {})
+            assert box["offer"] is first  # one offer per intake
+            for _ in range(200):
+                if box["holder"].get("cid") and adapter.clarify:
+                    break
+                await asyncio.sleep(0.01)
+            cid = box["holder"]["cid"]
+            if press:
+                gateway().resolve_gateway_clarify(cid, prepared_intake.PREHEAT_LABEL)
+                await asyncio.wait_for(asyncio.shield(first), 5)
+            await prepared_intake._close_box_offer(adapter)
+            prepared_intake._open_preheat_offer(adapter, S(chat_id="c"), "k", None, "snapmaker-u1", {}, {})
+            assert box["offer"] is first  # closed for good: never offered again
+            return box, cid
+        finally:
+            prepared_intake._PREHEAT.reset(token)
+    box, cid = asyncio.run(run())
+    return session, adapter, box, cid
+
+
+def test_unanswered_offer_retires_when_the_ready_question_is_answered(monkeypatch):
+    session, adapter, box, cid = _run_offer(monkeypatch, press=False)
+    assert session.heated == 0 and box["session"] is None
+    assert adapter.retired == [cid]
+    assert adapter.clarify[0]["choices"] == [prepared_intake.PREHEAT_LABEL]
+
+
+def test_pressing_the_offer_heats_and_hands_the_session_to_the_intake(monkeypatch):
+    session, adapter, box, cid = _run_offer(monkeypatch, press=True)
+    assert session.heated == 1 and box["session"] is session
+    assert adapter.sent == ["Bed heating to 60 °C."]
+    assert adapter.retired == []  # an answered prompt is not retired again

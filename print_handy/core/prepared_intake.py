@@ -2865,6 +2865,7 @@ async def prepare_link(event, adapter, state, root, timeout=None, reuse=None, pr
                                           confirm_target=confirm_target, prefetch=prefetch)
     finally:
         _PREHEAT.reset(token)
+        await _close_box_offer(adapter, box)
         await _settle_preheat(box, 'the intake ended without a start')
 
 
@@ -2933,7 +2934,7 @@ async def _offer_preheat(adapter, source, key, metadata, printer_id, job, state,
     cm = _prompts()
     cid = uuid.uuid4().hex
     question = (f"Is the bed clear and do you plan to print? I can heat the bed to {session.target_c:g} °C "
-                "while I slice. It turns off again if you don't print.")
+                "now, while you answer and I slice. It turns off again if you don't print.")
     cm.register(cid, key, question, [PREHEAT_LABEL], approval=True)
     holder['cid'] = cid
     try:
@@ -2961,6 +2962,28 @@ async def _offer_preheat(adapter, source, key, metadata, printer_id, job, state,
         await adapter.send(chat_id=str(source.chat_id), content=note, metadata=metadata)
     except Exception:
         logger.debug("could not post the bed preheat note", exc_info=True)
+
+
+def _open_preheat_offer(adapter, source, key, metadata, printer_id, job, state):
+    """Post the bed preheat offer once per intake, alongside whatever question comes next."""
+    box = _PREHEAT.get()
+    if box is None or box.get('offer') is not None or box.get('offer_closed'):
+        return
+    holder = {}
+    box['holder'] = holder
+    box['offer'] = asyncio.ensure_future(_offer_preheat(adapter, source, key, metadata, printer_id,
+                                                        job, state, holder))
+
+
+async def _close_box_offer(adapter, box=None):
+    """Retire this intake's preheat offer for good (Ready answered, or the intake ended)."""
+    box = box if box is not None else _PREHEAT.get()
+    if not box or box.get('offer_closed'):
+        return
+    box['offer_closed'] = True
+    offer = box.get('offer')
+    if offer is not None:
+        await _close_preheat_offer(adapter, offer, box.get('holder') or {})
 
 
 async def _close_preheat_offer(adapter, offer, holder):
@@ -3969,6 +3992,11 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
         layered = bool(manifest.get('layer_changes'))
         layer_single_choice = None
         color_plan = None  # #1473: set when a proposed/remembered mapping was offered
+        # The earliest safe point to offer a bed preheat (#2196): the printer is chosen and the
+        # operator is about to answer the color questions, then wait for the slice. The U1 bed
+        # takes about two minutes to reach 55 C, longer than the slice alone.
+        if delivery.PRINTER in delivery.methods():
+            _open_preheat_offer(adapter, source, key, metadata, printer_id or job.get('printer_id'), job, state)
         if saved_decisions:
             decisions = saved_decisions
         elif layered and not manifest['painted'] and getattr(job_adapter, 'color_system', None) == 'single':
@@ -4754,12 +4782,10 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 and not any(isinstance(task, asyncio.Future) and not task.done()
                             for task in (getattr(early, 'supports_task', None), getattr(early, 'nosup_finish', None))))
             if waiting and getattr(early, 'release', None) is not None and early.release.is_set():
-                # While the first slice runs, offer to heat the bed (printing intakes only).
-                preheat_holder = {}
-                preheat_offer = (asyncio.ensure_future(_offer_preheat(adapter, source, key, metadata,
-                                                                      printer_id or latest.get('printer_id'),
-                                                                      latest, state, preheat_holder))
-                                 if can_print else None)
+                # Still unoffered (no color question was asked): offer while the first slice runs.
+                if can_print:
+                    _open_preheat_offer(adapter, source, key, metadata, printer_id or latest.get('printer_id'),
+                                        latest, state)
                 try:
                     comparing = getattr(early, 'flagged', False)
                     await _with_stop(adapter, source, key, metadata,
@@ -4769,9 +4795,6 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 except Stopped:
                     await early.discard()
                     raise
-                finally:
-                    if preheat_offer is not None:
-                        await _close_preheat_offer(adapter, preheat_offer, preheat_holder)
             else:
                 await _wait_ready_slices()
             await _settle_preheat_to_slice(getattr(early, 'result', None))
@@ -4969,6 +4992,8 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 + ('\n' + BED_CLEAR_NOTE if can_print else ''),
                 first_labels, timeout,
                 on_shown=early.release.set, approval=True, timing_stage='ready_question_posted')
+            # Answered: a print button confirms the bed itself, so the preheat offer retires.
+            await _close_box_offer(adapter)
 
             if is_flagged:
                 opt = menu_options[picked]

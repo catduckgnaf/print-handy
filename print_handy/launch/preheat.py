@@ -1,4 +1,4 @@
-"""Heat the bed while the first slice runs, only after the operator says the bed is clear.
+"""Heat the bed during the intake questions and the first slice, only after the operator says the bed is clear.
 
 The Ready question waits for the first slice (#1373), so on a large plate the operator watched
 "Slicing" for a minute and only then confirmed the bed and started a cold printer (Snapmaker U1,
@@ -81,6 +81,13 @@ def materials_of(job: dict | None, state: dict | None = None) -> list[str]:
         for choice in choices.values():
             if isinstance(choice, dict) and choice.get("material"):
                 found.append(str(choice["material"]))
+    if not found:
+        # Before the color questions are answered: every loaded slot, so the lowest bed any
+        # of them could ask for is the target (settle_to_slice lowers it further, never raises).
+        slots = (state or {}).get("filament_slots") or {}
+        for slot in (slots.values() if isinstance(slots, dict) else ()):
+            if isinstance(slot, dict) and slot.get("material"):
+                found.append(str(slot["material"]))
     if not found:
         spool = (state or {}).get("spool") or {}
         if spool.get("material"):
@@ -184,7 +191,7 @@ class BedPreheat:
             self._script(f"M140 S{self.target_c:g}")
             self.heating = True
             _active[self.printer_id] = self
-        return f"Bed heating to {self.target_c:g} °C while I slice."
+        return f"Bed heating to {self.target_c:g} °C."
 
     def settle_to_slice(self, sliced_bed_c: float | None) -> None:
         """Lower the target to the sliced G-code's bed target when that is lower. Never raises it."""
