@@ -444,16 +444,22 @@ def post_cancel_report(filename, reason=None, *, operator_cancel=False, identity
         return post(_with_status_roast(f"Print cancelled: {_cancel_title(filename)}", filename,
                                        "cancelled", roast_key),
                     **({"mention_user_id": mention} if mention else {}))
+    report_text = ""
     try:
         from . import klipper_report
         try:
             report_text = klipper_report.report(filename, reason)
         except TypeError:
             report_text = klipper_report.report(filename)
-        text = print_summary.format_event("cancelled", filename) + "\n" + report_text
+        text = (report_text if report_text.startswith("**Stopped by a printer error.")
+                else print_summary.format_event("cancelled", filename) + "\n" + report_text)
     except Exception as exc:
         warn(f"klipper report failed: {exc!r}")
         text = print_summary.format_event("cancelled", filename)
+    # A zero-time, zero-filament stop never became a print attempt. Skip the roast
+    # rather than feeding this start failure into the roast history.
+    if "Printed for 0m 00s" in report_text and "0.00 m filament used" in report_text:
+        return post(text, **({"mention_user_id": mention} if mention else {}))
     return post(_with_status_roast(text, filename, "cancelled", roast_key),
                 **({"mention_user_id": mention} if mention else {}))
 

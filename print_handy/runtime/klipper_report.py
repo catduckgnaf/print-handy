@@ -308,9 +308,16 @@ def build(filename: str, status: dict[str, Any], store: list[dict[str, Any]], lo
     wh = status.get("webhooks") or {}
     info = ps.get("info") or {}
     who = "by the print bot (/print-stop or a button)" if by_bot else "from the printer screen or another client"
-    lines = [f"**Print cancelled {who}.** {printers.current().display_name} report:"]
-    if stop_reason:
-        lines.append("**Stop reason:** " + stop_reason)
+    since = now - max(float(ps.get("total_duration") or 0), 600) - 60
+    console_errors = [line for line in console_lines(store, since, limit=50) if ALARM.search(line)][-6:]
+    printer_error = bool(console_errors) and not by_bot
+    if printer_error:
+        lines = ["**Stopped by a printer error.** " + printers.current().display_name + " report:"]
+        lines.append("**Stop reason:** " + console_errors[-1].removeprefix("!!").strip())
+    else:
+        lines = [f"**Print cancelled {who}.** {printers.current().display_name} report:"]
+        if stop_reason:
+            lines.append("**Stop reason:** " + stop_reason)
     where = []
     if info.get("current_layer") and info.get("total_layer"):
         where.append(f"layer {info['current_layer']}/{info['total_layer']}")
@@ -333,7 +340,6 @@ def build(filename: str, status: dict[str, Any], store: list[dict[str, Any]], lo
         lines.append("**Why it stopped:** " + pab.explain(wh.get("state_message") or stop_reason or ""))
         lines.append(f"{printers.current().firmware_name} is still in an emergency stop. It needs one firmware restart (/print-reboot) "
                      "before it will accept anything else.")
-    since = now - max(float(ps.get("total_duration") or 0), 600) - 60
     refusal = start_refusal(store, since)
     if refusal and not stop_reason:
         lines.insert(1, "**Stop reason:** " + refusal)
@@ -341,7 +347,6 @@ def build(filename: str, status: dict[str, Any], store: list[dict[str, Any]], lo
     # The raw console tail is macro noise in a cancel post (#1648: SET_LED,
     # HYPERLAPSE, "Work completed"). Only console lines that read as errors
     # are shown; start-refusal detection above still reads the whole store.
-    console_errors = [line for line in console_lines(store, since, limit=50) if ALARM.search(line)][-6:]
     if console_errors:
         lines.append("Printer errors before the stop (console):\n```\n" + "\n".join(console_errors) + "\n```")
     alarms = log_alarms(log_tail)
