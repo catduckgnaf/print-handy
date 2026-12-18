@@ -319,6 +319,7 @@ class FrameUrlTests(unittest.TestCase):
         data = make_data(Path("/cache"))
         data["services"]["camera_snapshot_url"] = ""
         self.assertIsNone(timelapse_capture.frame_url(data))
+
     def test_printer_specific_streams_and_capture_do_not_cross_cameras(self):
         default = make_data(Path("/cache"))
         default["printers"] = [{"id": "default"}, {"id": "second"}]
@@ -348,6 +349,47 @@ class FrameUrlTests(unittest.TestCase):
             session.start()
             self.assertTrue(session.capture_once())
         self.assertEqual(fetched, [url])
+
+    def test_two_printers_each_read_their_own_moonraker_webcam(self):
+        # Each printer has only the legacy derived camera URL, so each stream
+        # comes from that printer's own /server/webcams/list (#2202).
+        data = make_data(Path("/cache"))
+        data["printers"] = [{"id": "default"}, {"id": "second"}]
+        views = {}
+        for pid, host in (("default", "first.example"), ("second", "second.example")):
+            views[pid] = {**data, "services": {
+                "camera_snapshot_url": f"http://{host}/webcam/?action=snapshot",
+                "moonraker_url": f"http://{host}:7125"}}
+        lists = {
+            "http://first.example:7125": [{"enabled": True, "snapshot_url": "/first/snapshot.jpg"}],
+            "http://second.example:7125": [{"enabled": True, "snapshot_url": "/second/snapshot.jpg"}],
+        }
+        asked = []
+
+        def discover(moonraker):
+            asked.append(moonraker)
+            return lists[moonraker]
+
+        with mock.patch.object(settings, "view_for", side_effect=lambda pid, _data: views[pid]), \
+                mock.patch.object(settings, "printers", return_value=data["printers"]), \
+                mock.patch.object(settings, "default_printer_id", return_value="default"):
+            sources = go2rtc.resolve_sources(data, discover=discover)
+            second = go2rtc.resolve_source(data, printer_id="second", discover=discover)
+        self.assertEqual(set(sources), {go2rtc.GO2RTC_STREAM_NAME, "printer_second"})
+        self.assertEqual(sources[go2rtc.GO2RTC_STREAM_NAME].snapshot_url,
+                         "http://first.example/first/snapshot.jpg")
+        self.assertEqual(sources["printer_second"].snapshot_url,
+                         "http://second.example/second/snapshot.jpg")
+        self.assertEqual(second.snapshot_url, "http://second.example/second/snapshot.jpg")
+        self.assertIn("http://second.example:7125", asked)
+        fetched = []
+        with tempfile.TemporaryDirectory() as root:
+            session = make_session(Path(root) / "frames", Clock(), url=second.snapshot_url,
+                                   fetch=lambda target: fetched.append(target) or JPEG,
+                                   printer_id="second")
+            session.start()
+            self.assertTrue(session.capture_once())
+        self.assertEqual(fetched, ["http://second.example/second/snapshot.jpg"])
 
     def test_printer_without_camera_gets_no_stream_or_frame_url(self):
         data = make_data(Path("/cache"))
@@ -384,7 +426,14 @@ class FrameUrlTests(unittest.TestCase):
             self.assertEqual(source.snapshot_url, "http://explicit.example/snap.jpg")
 
     def test_listener_camera_alert_uses_its_own_printer_stream(self):
-        data = make_data(Path("/cache"), capture_source_url="rtsp://second.example/live")
+        # The second printer's camera is a stream override, so it has no
+        # direct snapshot URL: the alert must read that printer's own go2rtc
+        # stream rather than raise or borrow the default printer's camera.
+        data = make_data(Path("/cache"))
+        data["printers"] = [{"id": "default"}, {"id": "second"}]
+        second = make_data(Path("/cache"), capture_source_url="rtsp://second.example/live")
+        second["printers"] = data["printers"]
+        views = {"default": data, "second": second}
         calls = []
 
         def fanout(cfg, environ=None, *, printer_id=None):
@@ -393,10 +442,13 @@ class FrameUrlTests(unittest.TestCase):
 
         fetched = []
         with mock.patch.object(_config, "cfg", return_value=data), \
+                mock.patch.object(settings, "view_for", side_effect=lambda pid, _data: views[pid]), \
+                mock.patch.object(settings, "default_printer_id", return_value="default"), \
                 mock.patch.object(mel, "_serving_printer_id", return_value="second"), \
                 mock.patch.object(mel.go2rtc, "fanout_frame_url", side_effect=fanout), \
                 mock.patch.object(mel, "_fetch_snapshot",
                                   side_effect=lambda url: fetched.append(url) or JPEG):
+            self.assertIsNone(mel._camera_url())
             self.assertEqual(mel._camera_snapshot_bytes(), JPEG)
         self.assertEqual(calls, ["second"])
         self.assertEqual(fetched, ["http://127.0.0.1:1984/api/frame.jpeg?src=printer_second"])

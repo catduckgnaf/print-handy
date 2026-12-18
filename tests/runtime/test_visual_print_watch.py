@@ -842,7 +842,8 @@ def _record_snapshot_requests(monkeypatch, fanout, fail_urls=()):
 
     monkeypatch.setattr(mel, "_camera_url", lambda: DIRECT_URL)
     monkeypatch.setattr(mel, "_config", type("Cfg", (), {"cfg": staticmethod(lambda: {})})())
-    monkeypatch.setattr(mel.go2rtc, "fanout_frame_url", lambda data: fanout)
+    monkeypatch.setattr(mel.go2rtc, "fanout_frame_url",
+                        lambda data, *, printer_id=None: fanout)
     monkeypatch.setattr(mel, "log", lambda line: None); monkeypatch.setattr(mel, "warn", lambda line: None)
     monkeypatch.setattr(mel.urllib.request, "urlopen", fake_open)
     return seen
@@ -971,7 +972,8 @@ def _record_snapshot_frames(monkeypatch, fanout, frames):
 
     monkeypatch.setattr(mel, "_camera_url", lambda: DIRECT_URL)
     monkeypatch.setattr(mel, "_config", type("Cfg", (), {"cfg": staticmethod(lambda: {})})())
-    monkeypatch.setattr(mel.go2rtc, "fanout_frame_url", lambda data: fanout)
+    monkeypatch.setattr(mel.go2rtc, "fanout_frame_url",
+                        lambda data, *, printer_id=None: fanout)
     monkeypatch.setattr(mel, "log", lambda line: None); monkeypatch.setattr(mel, "warn", lambda line: None)
     monkeypatch.setattr(mel.urllib.request, "urlopen", fake_open)
     return seen

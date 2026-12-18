@@ -486,7 +486,8 @@ def test_moonraker_camera_failure_alerts_are_throttled(monkeypatch):
 def test_camera_missing_reason(monkeypatch, services, expect):
     data = {"services": services}
     monkeypatch.setattr(mel._config, "cfg", lambda: data)
-    monkeypatch.setattr(mel.go2rtc, "fanout_frame_url", lambda data=None, environ=None: None)
+    monkeypatch.setattr(mel.go2rtc, "fanout_frame_url",
+                        lambda data=None, environ=None, *, printer_id=None: None)
     reason = mel._camera_missing_reason()
     assert (expect in reason) if expect else reason == ""
 
