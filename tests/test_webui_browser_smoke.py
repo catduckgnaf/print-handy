@@ -231,6 +231,11 @@ class WebUIBrowserSmokeTests(unittest.TestCase):
         service = server.chat_service_for(self.httpd)
         for entry in self.seed.chat_entries:
             service._append(entry)
+        # Make the captured chat screenshots demonstrate the feature, not just
+        # the fixture's unrelated ordinary conversation.
+        color_sample = {"kind": "message", "content":
+                        "Filament colors: Blue `#008BDA`, near-white `#FFFFFF`, near-black `#000000`."}
+        service._append(color_sample)
 
         artifact_root = Path(os.environ.get("PRINT_HANDY_SCREENSHOT_DIR", self.tmp / "screenshots"))
         screenshots = artifact_root / "webui"
@@ -261,6 +266,12 @@ class WebUIBrowserSmokeTests(unittest.TestCase):
                         self.assertIn("text/html", response.headers.get("content-type", ""), pattern)
                         if marker:
                             self.assertIn(marker, self.page.locator("body").inner_text(), pattern)
+                        if pattern == "/chat":
+                            transcript = self.page.locator(".chat-log")
+                            self.assertIn("Blue #008BDA", transcript.inner_text())
+                            self.assertEqual(transcript.locator('[data-color="#008BDA"]').count(), 1)
+                            self.assertEqual(transcript.locator('[data-color="#FFFFFF"]').count(), 1)
+                            self.assertEqual(transcript.locator('[data-color="#000000"]').count(), 1)
                         if selector := PAGE_SELECTORS.get(pattern):
                             self.assertEqual(self.page.locator(selector).count(), 1, pattern)
                         if pattern == "/printers/*/screen":
