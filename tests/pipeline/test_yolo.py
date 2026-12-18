@@ -95,7 +95,8 @@ def _within_limits_gcode(tmp_path, body):
 ])
 def test_mechanical_limits_refuse(tmp_path, monkeypatch, body, problem):
     monkeypatch.setattr(gcode_bounds, 'BOUNDS_CACHE', tmp_path / 'cache')
-    adapter = S(fact=lambda name: {'max_hotend_c': 300, 'max_bed_c': 110}[name])
+    adapter = S(config={"printer": {"bed_mm": [223, 223], "max_print_height_mm": 250}},
+                fact=lambda name: {'max_hotend_c': 300, 'max_bed_c': 110}[name])
     with pytest.raises(RuntimeError, match='mechanical limits are never waived') as caught:
         launch_gates.require_mechanical_limits(_within_limits_gcode(tmp_path, body),
                                             {'nozzle': {'type': 'hardened_steel'}}, adapter)
@@ -104,9 +105,26 @@ def test_mechanical_limits_refuse(tmp_path, monkeypatch, body, problem):
 
 def test_mechanical_limits_pass_an_ordinary_file(tmp_path, monkeypatch):
     monkeypatch.setattr(gcode_bounds, 'BOUNDS_CACHE', tmp_path / 'cache')
-    adapter = S(fact=lambda name: {'max_hotend_c': 300, 'max_bed_c': 110}[name])
+    adapter = S(config={"printer": {"bed_mm": [223, 223], "max_print_height_mm": 250}},
+                fact=lambda name: {'max_hotend_c': 300, 'max_bed_c': 110}[name])
     g = _within_limits_gcode(tmp_path, 'M140 S60\nM104 S220 T0\nM109 R215\nG1 X200 Y200 Z30\n')
     assert launch_gates.require_mechanical_limits(g, {'nozzle': {'type': 'brass'}}, adapter) is None
+
+
+def test_mechanical_limits_use_u1_view_when_record_has_no_axis_limits(tmp_path, monkeypatch):
+    monkeypatch.setattr(gcode_bounds, 'BOUNDS_CACHE', tmp_path / 'cache')
+    adapter = S(config={"printer": {"bed_mm": [270, 270], "max_print_height_mm": 270}},
+                fact=lambda name: {'max_hotend_c': 300, 'max_bed_c': 110}[name])
+    g = _within_limits_gcode(tmp_path, 'G1 X250 Y250 Z200\n')
+    assert launch_gates.require_mechanical_limits(g, {'nozzle': {'type': 'brass'}}, adapter) is None
+
+
+def test_mechanical_limits_refuse_when_record_and_printer_geometry_missing(tmp_path, monkeypatch):
+    monkeypatch.setattr(gcode_bounds, 'BOUNDS_CACHE', tmp_path / 'cache')
+    adapter = S(config={"printer": {}}, fact=lambda name: {'max_hotend_c': 300, 'max_bed_c': 110}[name])
+    g = _within_limits_gcode(tmp_path, 'G1 X20 Y20 Z20\n')
+    with pytest.raises(RuntimeError, match='missing axis_limits_mm and printer geometry'):
+        launch_gates.require_mechanical_limits(g, {'nozzle': {'type': 'brass'}}, adapter)
 
 
 def test_gcode_file_and_package_extraction(tmp_path):
