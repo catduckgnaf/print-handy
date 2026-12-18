@@ -825,6 +825,8 @@ jobs:
             done
           done
       - name: Check every stage against the budgets
+        # Each report is given as LABEL=PATH (check_budget's own syntax, not a shell assignment): the label
+        # picks the printer's table in budgets.toml, so both runs of a printer are held to the same budgets.
         run: >-
           python -m tests.corpus.large_painted.check_budget
           u1=large-painted/u1-1.json u1=large-painted/u1-2.json
