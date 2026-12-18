@@ -164,14 +164,15 @@ def test_reading_readiness_writes_nothing(state_root):
     assert printer_state.state_path("snapmaker-u1").read_bytes() == contents
 
 
-def test_the_command_it_prints_really_repairs_the_record():
-    """The recovery command is the real repair: its supplied facts reach slice ready."""
+def test_repair_records_supplied_facts_and_reports_missing_start_facts():
+    """Geometry repair must not claim start readiness without printer-specific connection facts."""
     _write("snapmaker-u1", {"filament_slots": SLOTS})
     assert rl.report("snapmaker-u1")["slice_ready"] is False
     hr.apply("snapmaker-u1", {"nozzle_diameter_mm": "0.4", "nozzle_type": "brass",
                               "bed_mm": [270, 270], "max_print_height_mm": 270})
     rep = rl.report("snapmaker-u1")
-    assert rep["slice_ready"] is True
+    assert rep["slice_ready"] is False
+    assert set(rep["blocking"]) == {"moonraker_url", "axis_limits_mm"}
     assert printer_state.load("snapmaker-u1")["filament_slots"] == SLOTS
 
 
