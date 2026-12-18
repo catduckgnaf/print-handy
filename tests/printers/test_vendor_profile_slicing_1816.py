@@ -208,8 +208,8 @@ def test_ad5x_hs_petg_vendor_never_replaces_a_non_default_source(slice_inputs, m
     # resolved source (an attested operator value under any label) stands.
     real = printer_state.resolve_material_temperatures
 
-    def resolved(material, filament):
-        family, targets, sources = real(material, filament)
+    def resolved(material, filament, config=None):
+        family, targets, sources = real(material, filament, config=config)
         return family, {"nozzle": 244, "bed": 81}, {"nozzle": label, "bed": label}
 
     monkeypatch.setattr(printer_state, "resolve_material_temperatures", resolved)

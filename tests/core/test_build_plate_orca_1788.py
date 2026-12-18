@@ -75,16 +75,18 @@ def test_fresh_slice_resolution_uses_the_job_printer_plate(monkeypatch):
     monkeypatch.setattr(settings, "view_for", lambda printer_id: {
         "printer": {"build_plate": "cryogrip_glacier"}
     } if printer_id == "u1" else {"printer": {"build_plate": "smooth_pei"}})
-    state = {
-        "printer_id": "u1",
-        "spool": {"material": "PLA", "spoolman_id": 11},
-        "temps_c": {"nozzle": 215, "bed": 60},
-        "temperature_resolution": {"material": "PETG", "spoolman_id": 10},
-    }
+    for material, target in (("PLA", 50), ("PETG", 67)):
+        state = {
+            "printer_id": "u1",
+            "spool": {"material": material, "spoolman_id": 11},
+            "temps_c": {"nozzle": 215, "bed": 60},
+            "temperature_resolution": {"material": "other", "spoolman_id": 10},
+        }
 
-    targets, resolution = printer_state.slice_temperatures(state)
-    assert targets["bed"] == 50
-    assert resolution["sources"]["bed"] == "BIQU CryoGrip Pro Glacier plate"
+        targets, resolution = printer_state.slice_temperatures(state)
+        assert targets["bed"] == target
+        assert resolution["layer_temperatures"]["bed"] == target
+        assert resolution["sources"]["bed"] == "BIQU CryoGrip Pro Glacier plate"
 
 
 def test_glacier_temperature_overrides_spoolman_only_for_its_printer():
