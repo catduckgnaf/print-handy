@@ -20,10 +20,13 @@
 //! * The words after a command run to the first `;` or `\n`.
 //! * `G90`/`G91` switch absolute/relative positioning (no `M82`/`M83`).
 //! * `G20` (inch units) refuses with its line number (API 2).
-//! * `G28`, `G53`, `G5`, `G6`, `G38`, `FORCE_MOVE`, `MANUAL_STEPPER`,
+//! * `G53`, `G5`, `G6`, `G38`, `FORCE_MOVE`, `MANUAL_STEPPER`,
 //!   `STEPPER_BUZZ` and `SET_KINEMATIC_POSITION` refuse with their line
 //!   number; `G2`/`G3` arcs refuse; `G92` refuses only when its words
 //!   contain an axis letter followed by a number.
+//! * `G28` homes (API 4): the axes it names (all three when it names
+//!   none) become unknown until the next absolute move, and a `Z_OFFSET`
+//!   word widens the final Z bounds by its absolute value (`home_axes`).
 //! * Offset commands refuse (API 3): `SET_GCODE_OFFSET`,
 //!   `RESTORE_GCODE_STATE`, `M428`, `G54`..`G59`, `M206` with an axis
 //!   word, and `G10` with an `L` or axis word. A subcode on any G number
@@ -68,8 +71,8 @@ mod xml_counts;
 /// Bump on any semantic change; the dispatcher falls back to the Python
 /// parser when the constant does not match its expectation.
 // 2: G20 refused (#952 phase 2). 3: firmware tokenization and offset
-// commands refused (S4).
-pub const API_VERSION: u32 = 3;
+// commands refused (S4). 4: G28 read as homing (home_axes).
+pub const API_VERSION: u32 = 4;
 
 create_exception!(
     _bounds_native,
@@ -201,7 +204,52 @@ const FORBIDDEN_NAMES: &[&str] = &["FORCE_MOVE", "MANUAL_STEPPER", "STEPPER_BUZZ
 /// Extended commands that change what later coordinates mean.
 const OFFSET_NAMES: &[&str] = &["SET_GCODE_OFFSET", "RESTORE_GCODE_STATE"];
 /// G numbers (leading zeros stripped) that refuse as unsupported motion.
-const G_FORBIDDEN: &[&[u8]] = &[b"28", b"53", b"5", b"6", b"38"];
+/// G28 (homing) is read: see `home_axes`.
+const G_FORBIDDEN: &[&[u8]] = &[b"53", b"5", b"6", b"38"];
+
+/// The axes a G28 homes (`[x, y, z]`, all three when it names none) and the
+/// absolute value of its `Z_OFFSET`, read from `s[start..end]` exactly as
+/// the Python `_home_axes` reads it: an axis word is X/Y/Z (either case)
+/// with no name character before it, and either a number after it that no
+/// name character follows, or no name character right after the letter.
+fn home_axes(s: &[u8], start: usize, end: usize) -> ([bool; 3], f64) {
+    let mut axes = [false; 3];
+    let mut any = false;
+    for k in start..end {
+        let Some(ax) = axis_index(s[k]) else { continue };
+        if k > start && is_name_char(s[k - 1]) {
+            continue;
+        }
+        let homed = match parse_number(s, end, k + 1) {
+            Some((after, _)) if after >= end || !is_name_char(s[after]) => true,
+            _ => k + 1 >= end || !is_name_char(s[k + 1]),
+        };
+        if homed {
+            axes[ax] = true;
+            any = true;
+        }
+    }
+    if !any {
+        axes = [true; 3];
+    }
+    const WORD: &[u8] = b"Z_OFFSET";
+    let mut offset = 0.0;
+    let mut k = start;
+    while k + WORD.len() <= end {
+        if (k == start || !is_name_char(s[k - 1])) && s[k..k + WORD.len()].eq_ignore_ascii_case(WORD) {
+            let mut j = skip_ws(s, k + WORD.len(), end);
+            if j < end && s[j] == b'=' {
+                j += 1;
+            }
+            if let Some((_, value)) = parse_number(s, end, j) {
+                offset = value.abs();
+                break;
+            }
+        }
+        k += 1;
+    }
+    (axes, offset)
+}
 /// G numbers that select a work coordinate system.
 const G_WORK_OFFSETS: &[&[u8]] = &[b"54", b"55", b"56", b"57", b"58", b"59"];
 /// G numbers the parser interprets; a subcode on any of them refuses.
@@ -372,6 +420,7 @@ pub fn parse(s: &[u8]) -> Result<[[f64; 2]; 3], String> {
     }
     let mut p = 0usize;
     let mut lineno: u64 = 1;
+    let mut z_shift = 0.0f64;
     loop {
         let mut line_end = p;
         while line_end < n && s[line_end] != b'\n' {
@@ -458,6 +507,18 @@ pub fn parse(s: &[u8]) -> Result<[[f64; 2]; 3], String> {
                                 "line {lineno}: G92 changes XYZ coordinates; bounds are ambiguous"
                             ));
                         }
+                    } else if is(number, b"28") {
+                        // Homing: each homed axis is unknown until the next absolute
+                        // move; a Z_OFFSET widens Z by its size (the Python parser's rule).
+                        let (axes, offset) = home_axes(s, words_start, words_end);
+                        for (axis, homed) in axes.iter().enumerate() {
+                            if *homed {
+                                st.pos[axis] = f64::NAN;
+                            }
+                        }
+                        if offset > z_shift {
+                            z_shift = offset;
+                        }
                     } else if is(number, b"2") || is(number, b"3") {
                         return Err(format!(
                             "line {lineno}: arc motion is unsupported by the bounds verifier"
@@ -505,7 +566,7 @@ pub fn parse(s: &[u8]) -> Result<[[f64; 2]; 3], String> {
     Ok([
         [st.low[0], st.high[0]],
         [st.low[1], st.high[1]],
-        [st.low[2], st.high[2]],
+        [st.low[2] - z_shift, st.high[2] + z_shift],
     ])
 }
 

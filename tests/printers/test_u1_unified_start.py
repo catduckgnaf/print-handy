@@ -40,9 +40,13 @@ def test_the_adapter_emits_the_unified_start_and_the_native_end():
     assert adapter.machine_end_gcode("PRINT_END") == "PRINT_END\nTIMELAPSE_STOP"
 
 
-def test_bed_mesh_calibrate_is_not_a_foreign_marker_on_a_u1():
-    assert "BED_MESH_CALIBRATE" not in guard.FOREIGN_MARKERS
-    assert "START_PRINT" in guard.FOREIGN_MARKERS
+def test_bed_mesh_calibrate_is_allowed_only_in_a_native_u1_file():
+    from print_handy.printers import get
+
+    adapter = get("snapmaker.u1")
+    native = "PRINT_START\nBED_MESH_CALIBRATE ADAPTIVE=0\nPRINT_END\n"
+    assert not any("BED_MESH_CALIBRATE" in p for p in guard.gcode_problems(native, adapter))
+    assert any("BED_MESH_CALIBRATE" in p for p in guard.gcode_problems("BED_MESH_CALIBRATE\n", adapter))
 
 
 @pytest.fixture(autouse=True)

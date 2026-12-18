@@ -12,8 +12,7 @@ import re
 from .. import job_checks
 from . import startup
 
-# BED_MESH_CALIBRATE is the U1's own: Snapmaker's U1 start meshes the bed with it after homing Z.
-FOREIGN_MARKERS = ("START_PRINT", "CHANGE_ZCOLOR", "LOAD_ZOFFSET",
+FOREIGN_MARKERS = ("START_PRINT", "CHANGE_ZCOLOR", "LOAD_ZOFFSET", "BED_MESH_CALIBRATE",
                    "BED_MESH_PROFILE", "SAVE_VARIABLE", "project_file")
 _HEATER_COMMANDS = ("M104", "M109", "M140", "M190")
 # Compiled once: it runs on every heater line of the file.

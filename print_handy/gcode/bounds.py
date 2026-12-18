@@ -41,17 +41,43 @@ _GCODE_OFFSET_NAMES = frozenset({"SET_GCODE_OFFSET", "RESTORE_GCODE_STATE"})
 # probing moves, and the work coordinate systems. G28 (homing) is read: see
 # _home_axes.
 _GCODE_G_FORBIDDEN = frozenset({"53", "5", "6", "38"})
-# A G28 axis word: the letter alone or with a number (G28 X Y, G28 X0). Other
-# words (Snapmaker's I/J probe point, Z_OFFSET) name no axis.
-_GCODE_HOME_AXIS_RE = re.compile(r'(?<![A-Za-z0-9_])([XYZ])(?:\s*' + NUMBER + r')?(?![A-Za-z0-9_])', re.I)
-_GCODE_HOME_Z_OFFSET_RE = re.compile(r'(?<![A-Za-z0-9_])Z_OFFSET\s*=?\s*(' + NUMBER + r')', re.I)
+# G28's words, read the same way by native/bounds (home_axes in lib.rs): an
+# axis word is X, Y or Z (either case) with no name character before it, and
+# either a number after it (optional whitespace, then the longest NUMBER)
+# that no name character follows, or no name character right after the
+# letter (G28 X Y, G28 X0). Other words (Snapmaker's I/J probe point,
+# Z_OFFSET) name no axis. A Z_OFFSET word with no name character before it
+# carries the first number after an optional '=' (G28 Z Z_OFFSET -0.07).
+_GCODE_NUMBER_AT_RE = re.compile(r'\s*(' + NUMBER + r')')
+_GCODE_Z_OFFSET_AT_RE = re.compile(r'Z_OFFSET\s*=?\s*(' + NUMBER + r')', re.I)
+
+
+def _is_name_char(char):
+    return char.isascii() and (char.isalnum() or char == "_")
 
 
 def _home_axes(words):
     """(axes homed, |Z_OFFSET|) of a G28 line's words: all three when it names none."""
-    axes = {axis.upper() for axis in _GCODE_HOME_AXIS_RE.findall(words)} or {"X", "Y", "Z"}
-    offset = _GCODE_HOME_Z_OFFSET_RE.search(words)
-    return axes, abs(float(offset.group(1))) if offset else 0.0
+    axes = set()
+    size = len(words)
+    for k, char in enumerate(words):
+        axis = char.upper()
+        if axis not in ("X", "Y", "Z") or (k > 0 and _is_name_char(words[k - 1])):
+            continue
+        number = _GCODE_NUMBER_AT_RE.match(words, k + 1)
+        if number is not None and (number.end() >= size or not _is_name_char(words[number.end()])):
+            axes.add(axis)
+        elif k + 1 >= size or not _is_name_char(words[k + 1]):
+            axes.add(axis)
+    offset = 0.0
+    for k in range(size):
+        if k > 0 and _is_name_char(words[k - 1]):
+            continue
+        found = _GCODE_Z_OFFSET_AT_RE.match(words, k)
+        if found is not None:
+            offset = abs(float(found.group(1)))
+            break
+    return axes or {"X", "Y", "Z"}, offset
 _GCODE_G_WORK_OFFSETS = frozenset({"54", "55", "56", "57", "58", "59"})
 # G numbers the verifier interprets; any of them with a subcode (G92.1,
 # G91.1, G1.5) refuses, because firmwares disagree on what it means.
