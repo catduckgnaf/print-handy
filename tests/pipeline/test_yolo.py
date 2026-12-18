@@ -9,6 +9,7 @@ import pytest
 
 from print_handy import printers
 from print_handy.core import model_job, prepared_intake, yolo
+from print_handy.core.printer_geometry import axis_limits_mm
 from print_handy.gcode import bounds as gcode_bounds
 from print_handy.gcode import verify as gcode_verify
 from print_handy.intake import questions as intake_questions
@@ -126,6 +127,18 @@ def test_mechanical_limits_refuse_when_record_and_printer_geometry_missing(tmp_p
     g = _within_limits_gcode(tmp_path, 'G1 X20 Y20 Z20\n')
     with pytest.raises(RuntimeError, match='missing axis_limits_mm and printer geometry'):
         launch_gates.require_mechanical_limits(g, {'nozzle': {'type': 'brass'}}, adapter)
+
+
+@pytest.mark.parametrize(('bed', 'height'), [
+    ([float('nan'), 223], 250),
+    ([223, float('inf')], 250),
+    ([223, 223], float('nan')),
+    ([0, 223], 250),
+    ([223, 223], 0),
+])
+def test_axis_limits_refuse_nonfinite_or_nonpositive_printer_geometry(bed, height):
+    with pytest.raises(ValueError, match='invalid printer geometry'):
+        axis_limits_mm({}, {'bed_mm': bed, 'max_print_height_mm': height})
 
 
 def test_offline_u1_verification_uses_its_settings_geometry(tmp_path, monkeypatch):

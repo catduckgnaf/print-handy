@@ -29,7 +29,13 @@ def axis_limits_mm(state, printer=None):
     bed = state.get("bed_mm") or printer.get("bed_mm")
     height = state.get("max_print_height_mm") or printer.get("max_print_height_mm")
     if isinstance(bed, (list, tuple)) and len(bed) >= 2 and height is not None:
-        return {"x": [0, bed[0]], "y": [0, bed[1]], "z": [0, height]}
+        try:
+            bed_x, bed_y, max_height = (float(bed[0]), float(bed[1]), float(height))
+        except (TypeError, ValueError):
+            raise ValueError("invalid printer geometry (bed_mm, max_print_height_mm must be finite and positive)") from None
+        if not all(math.isfinite(value) and value > 0 for value in (bed_x, bed_y, max_height)):
+            raise ValueError("invalid printer geometry (bed_mm, max_print_height_mm must be finite and positive)")
+        return {"x": [0, bed_x], "y": [0, bed_y], "z": [0, max_height]}
     raise ValueError("missing axis_limits_mm and printer geometry (bed_mm, max_print_height_mm)")
 
 
