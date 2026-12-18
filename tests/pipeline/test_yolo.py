@@ -7,6 +7,7 @@ from types import SimpleNamespace as S
 
 import pytest
 
+from print_handy import printers
 from print_handy.core import model_job, prepared_intake, yolo
 from print_handy.gcode import bounds as gcode_bounds
 from print_handy.gcode import verify as gcode_verify
@@ -113,8 +114,8 @@ def test_mechanical_limits_pass_an_ordinary_file(tmp_path, monkeypatch):
 
 def test_mechanical_limits_use_u1_view_when_record_has_no_axis_limits(tmp_path, monkeypatch):
     monkeypatch.setattr(gcode_bounds, 'BOUNDS_CACHE', tmp_path / 'cache')
-    adapter = S(config={"printer": {"bed_mm": [270, 270], "max_print_height_mm": 270}},
-                fact=lambda name: {'max_hotend_c': 300, 'max_bed_c': 110}[name])
+    u1_view = printers.model("snapmaker.u1").defaults()
+    adapter = printers.get("snapmaker.u1", u1_view)
     g = _within_limits_gcode(tmp_path, 'G1 X250 Y250 Z200\n')
     assert launch_gates.require_mechanical_limits(g, {'nozzle': {'type': 'brass'}}, adapter) is None
 
