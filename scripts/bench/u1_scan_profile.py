@@ -17,7 +17,7 @@ import tempfile
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(os.environ.get('GITHUB_WORKSPACE') or Path(__file__).resolve().parents[2])
 sys.path.insert(0, str(ROOT))
 FIXTURE = ROOT / 'tests' / 'printers' / 'fixtures' / 'u1_native' / 'single_filament_t0_orca251.gcode'
 
