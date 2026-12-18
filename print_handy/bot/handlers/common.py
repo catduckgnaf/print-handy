@@ -2241,7 +2241,19 @@ def alert_button_handlers(bot, adapter):
                           'to ask it again.')
             await interaction.edit_original_response(content=result, view=None)
         elif action == 'screen':
-            # #2186: the screen's spool is loaded; the usual bind confirmation names both spools.
+            # #2186: the screen's spool is loaded; the usual bind confirmation names both
+            # spools. A lane that moved on since the post gets no confirmation at all
+            # (bind_lane_conflict checks again when the confirmation is pressed).
+            from print_handy.runtime import spool_sync
+            try:
+                refusal = await _action(pab.lane_conflict_refusal, slot, conflict, spool_sync)
+            except Exception:
+                logger.exception('slot question recheck failed')
+                refusal = ('Nothing was changed. The slot question is still open; run `/spool sync` '
+                           'to ask it again.')
+            if refusal is not None:
+                await interaction.edit_original_response(content=refusal, view=None)
+                return
             await bind_confirm_show(interaction, origin='lane-conflict', slot=slot,
                                     spool_id=int(conflict['lane_spool_id']), context=conflict)
         elif action == 'keep':

@@ -215,6 +215,66 @@ def test_a_stale_answer_changes_nothing(rig):
     assert rig.mr.lanes["lane1"]["spool_id"] == 19
 
 
+def test_a_lane_change_between_the_post_and_the_confirmation_binds_nothing(rig):
+    """Review of #2187: a stale screen-spool answer must not bind over a newer lane."""
+    on_interaction, aid = _clicks(rig, _open_entry(rig))
+    posted = []
+    _poll(posted)
+    sink = []
+    asyncio.run(on_interaction(_interaction(sink, f"pbinsert:screen:{aid}")))
+    confirm = next(cid for cid in _custom_ids(sink[-1][2]) if cid.startswith("pbbindconfirm:confirm:"))
+    # The operator loads spool 25 at the screen while the confirmation is open.
+    rig.client.spools[25] = spool(25, "Gray", "PETG", "808080")
+    rig.mr.lanes["lane1"] = lane(25, slot=1, material="PETG", color="808080")
+    rig.mr.calls.clear()
+    sink.clear()
+    asyncio.run(on_interaction(_interaction(sink, confirm)))
+    assert sink[-1][1].startswith("Slot 1 changed after the question was asked: the screen lane "
+                                  "now names spool #25, not spool #19. Nothing was changed.")
+    assert _slot1(rig) == 16
+    assert spool_sync.spool_ph_slot(rig.client.spools[19]) is None
+    assert spool_sync.spool_ph_slot(rig.client.spools[16]) == (PID, 1)
+    assert rig.mr.lanes["lane1"]["spool_id"] == 25  # the newer lane is kept
+    assert not [c for c in rig.mr.calls if c[0] == "POST"]  # no lane write, no screen command
+    # The question is asked again for what the lane names now.
+    _poll(posted)
+    assert [(e["lane_spool_id"], e["recorded_spool_id"]) for e in posted] == [(19, 16), (25, 16)]
+
+
+def test_a_lane_change_before_the_screen_answer_shows_no_confirmation(rig):
+    on_interaction, aid = _clicks(rig, _open_entry(rig))
+    rig.mr.lanes["lane1"] = lane(16, slot=1, color="FFFFFF")  # fixed at the screen
+    sink = []
+    asyncio.run(on_interaction(_interaction(sink, f"pbinsert:screen:{aid}")))
+    assert "now names spool #16, not spool #19" in sink[-1][1]
+    assert "nothing left to ask" in sink[-1][1]
+    assert not any(cid.startswith("pbbindconfirm:") for cid in _custom_ids(sink[-1][2]))
+    assert _slot1(rig) == 16 and spool_sync.open_lane_conflicts(PID) == {}
+
+
+def test_a_lane_change_before_the_recorded_answer_is_not_overwritten(rig):
+    on_interaction, aid = _clicks(rig, _open_entry(rig))
+    rig.client.spools[25] = spool(25, "Gray", "PETG", "808080")
+    rig.mr.lanes["lane1"] = lane(25, slot=1, material="PETG", color="808080")
+    sink = []
+    asyncio.run(on_interaction(_interaction(sink, f"pbinsert:record:{aid}")))
+    assert "now names spool #25, not spool #19. Nothing was changed." in sink[-1][1]
+    assert rig.mr.lanes["lane1"]["spool_id"] == 25
+    assert spool_sync.open_lane_conflicts(PID)[1]["lane_spool_id"] == 25
+
+
+def test_an_unreadable_lane_at_answer_time_changes_nothing_and_asks_again(rig):
+    entry = _open_entry(rig)
+    on_interaction, aid = _clicks(rig, entry)
+    spool_sync.mark_lane_conflict_asked(PID, 1, entry)
+    rig.mr.lanes = None  # the namespace no longer answers
+    sink = []
+    asyncio.run(on_interaction(_interaction(sink, f"pbinsert:record:{aid}")))
+    assert "could not be read" in sink[-1][1]
+    assert _slot1(rig) == 16
+    assert [e["lane_spool_id"] for e in spool_sync.lane_conflicts_due(PID)] == [19]
+
+
 def test_spool_change_answers_the_question(rig):
     _open_entry(rig)
     spool_sync.bind_slot(1, 16, client=rig.client, mr=rig.mr, printer_id=PID)

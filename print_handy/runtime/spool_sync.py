@@ -1986,6 +1986,59 @@ def _settle_lane_conflict_quietly(printer_id: str | None, slot: int,
                                             slot, exc_info=True)
 
 
+def recheck_lane_conflict(printer_id: str | None, slot: int, conflict: dict[str, Any], *,
+                          mr: Client, client: Client,
+                          state_path: Path | None = None) -> str | None:
+    """Re-read the live lane before an answer writes anything (#2186 review).
+
+    The stored conflict says what the lane named when the question was
+    posted; the screen can have moved on since (another load, a fix at the
+    printer). None means the lane still names the question's screen spool
+    and the answer may proceed. Otherwise nothing is written for the
+    answer, the stored conflict is brought up to date (a new question for
+    a lane naming another live spool, which the listener posts; closed when
+    the lane now agrees with the record or names no loadable spool; kept
+    and asked again when the lane cannot be read), and the refusal is
+    returned for the operator.
+    """
+    slot = int(slot)
+    asked_id = int(conflict.get("lane_spool_id") or 0)
+    recorded_id = int(conflict.get("recorded_spool_id") or 0)
+    readable, found = _lane_spool_id(mr, slot)
+    if not readable:
+        data = _load_lane_conflicts(printer_id, state_path)
+        if _matches(data.get(str(slot)), conflict):
+            data[str(slot)]["asked"] = False
+            _save_lane_conflicts(printer_id, data, state_path)
+        return (f"Slot {slot}'s screen lane could not be read, so it could not be confirmed "
+                f"that it still names spool #{asked_id}. Nothing was changed; the slot question "
+                "is asked again.")
+    found_id = None
+    if found is not None and str(found).isdigit():
+        try:
+            found_id = int(str(found))
+        except ValueError:
+            found_id = None
+    if found_id == asked_id:
+        return None
+    lead = (f"Slot {slot} changed after the question was asked: the screen lane now names "
+            + (f"spool #{found_id}" if found_id is not None else "no spool")
+            + f", not spool #{asked_id}. Nothing was changed.")
+    if found_id == recorded_id:
+        settle_lane_conflict(printer_id, slot, state_path=state_path)
+        return f"{lead} It now agrees with Print Handy's record, so there is nothing left to ask."
+    spools = _spools_by_id(client)
+    lane_spool = (spools or {}).get(found_id) if found_id is not None else None
+    recorded = (spools or {}).get(recorded_id)
+    if found_id is not None and (spools is None or _live_spool(lane_spool)) and _live_spool(recorded):
+        open_lane_conflict(printer_id, slot, lane_spool=lane_spool or {"id": found_id},
+                           recorded_spool=recorded, state_path=state_path)
+        return f"{lead} A new question naming spool #{found_id} is posted."
+    settle_lane_conflict(printer_id, slot, state_path=state_path)
+    return (f"{lead} The lane names no spool that can be loaded, so there is no question; run "
+            f"`/spool sync` to relink it to spool #{recorded_id}.")
+
+
 def lane_conflict_line(entry: dict[str, Any]) -> str:
     """The one wording reconcile, /spool sync and the Web UI use for an open conflict."""
     slot = entry.get("slot")

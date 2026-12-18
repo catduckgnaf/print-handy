@@ -1338,12 +1338,27 @@ def _conflict_gone(slot: int) -> str:
             "asked. Nothing changed. Run `/spool sync` to see what the slot holds now.")
 
 
+def lane_conflict_refusal(slot: int, conflict: dict[str, Any], spool_sync) -> str | None:
+    """Why an answer to the slot question must not write now, or None (#2186).
+
+    Two checks, both before any write: the stored question is still the
+    open one for the slot, and the printer's live lane still names the
+    question's screen spool (the screen can change after the post).
+    """
+    where = _conflict_printer(conflict, spool_sync)
+    if not spool_sync.lane_conflict_current(where["printer_id"], slot, conflict):
+        return _conflict_gone(slot)
+    return spool_sync.recheck_lane_conflict(where["printer_id"], slot, conflict,
+                                            mr=where["mr"], client=spool_sync.spoolman)
+
+
 def keep_lane_conflict(slot: int, conflict: dict[str, Any], spool_sync) -> str:
     """The recorded spool is loaded (#2186): relink the screen lane to it, close the question."""
     where = _conflict_printer(conflict, spool_sync)
     pid = where["printer_id"]
-    if not spool_sync.lane_conflict_current(pid, slot, conflict):
-        return _conflict_gone(slot)
+    refusal = lane_conflict_refusal(slot, conflict, spool_sync)
+    if refusal is not None:
+        return refusal
     out = spool_sync.relink_slot_lane(slot, expected_spool_id=conflict.get("recorded_spool_id"),
                                       client=spool_sync.spoolman, **where)
     if out["status"] in ("verified", "repaired", "unsupported", "changed"):
@@ -1357,11 +1372,14 @@ def bind_lane_conflict(slot: int, spool_id: int, conflict: dict[str, Any], spool
 
     bind_slot re-checks that the slot still records the spool the question
     named, rewrites the record, the Spoolman claim, the lane and the screen,
-    shelves the recorded spool, and closes the question.
+    shelves the recorded spool, and closes the question. The live lane is
+    read again first: a stale confirmation never binds a spool the screen
+    no longer names.
     """
     where = _conflict_printer(conflict, spool_sync)
-    if not spool_sync.lane_conflict_current(where["printer_id"], slot, conflict):
-        return _conflict_gone(slot)
+    refusal = lane_conflict_refusal(slot, conflict, spool_sync)
+    if refusal is not None:
+        return refusal
     result = spool_sync.bind_slot(slot, int(spool_id), note="Bound from the slot question",
                                   expected_prior_spool_id=conflict.get("recorded_spool_id"),
                                   client=spool_sync.spoolman, **where)
