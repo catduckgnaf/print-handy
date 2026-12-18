@@ -14,7 +14,7 @@ purpose, each marked "API 3 (S4): was ...": the parser now reads lines the
 way Klipper and Marlin do (';' ends a command, glued parameters, leading
 zeros, N line numbers), refuses a subcode on a command it interprets, and
 refuses a carriage return in mid-line; 50 cases were added for that change
-and for the offset commands it refuses. If the Python semantics ever change deliberately,
+and for the offset commands it refuses. API 4 changed three on purpose, each marked "API 4: was ...": G28 is read as homing (the homed axes become unknown\nuntil the next absolute move), so a G28 after a full move no longer refuses. If the Python semantics ever change deliberately,
 regenerate these expectations in the same change and say so in the PR.
 """
 
@@ -196,8 +196,8 @@ EXPECTED = [
     ('ok', {'x': (1.2, 10.0), 'y': (20.0, 20.0), 'z': (0.2, 0.2)}),
     ('ok', {'x': (0.0, 15.0), 'y': (8.0, 10.0), 'z': (1.0, 1.5)}),
     ('raise', 'line 2: relative X motion before an absolute X position'),
-    ('raise', 'line 3: unsupported motion-affecting command G28'),
-    ('raise', 'line 3: unsupported motion-affecting command G28'),
+    ('ok', {'x': (1.0, 1.0), 'y': (1.0, 1.0), 'z': (1.0, 1.0)}),  # API 4: was ('raise', 'line 3: unsupported motion-affecting command G28')
+    ('ok', {'x': (1.0, 1.0), 'y': (1.0, 1.0), 'z': (1.0, 1.0)}),  # API 4: was ('raise', 'line 3: unsupported motion-affecting command G28')
     ('raise', 'line 2: G92 changes XYZ coordinates; bounds are ambiguous'),
     ('raise', 'line 2: arc motion is unsupported by the bounds verifier'),
     ('raise', 'line 2: arc motion is unsupported by the bounds verifier'),
@@ -320,7 +320,7 @@ EXPECTED = [
     ('raise', 'line 3: G59 changes coordinate offsets; bounds are ambiguous'),
     ('raise', 'line 3: unsupported motion-affecting command G59.3'),
     ('raise', 'line 3: RESTORE_GCODE_STATE changes coordinate offsets; bounds are ambiguous'),
-    ('raise', 'line 3: unsupported motion-affecting command G28'),
+    ('ok', {'x': (1.0, 1.0), 'y': (1.0, 1.0), 'z': (1.0, 1.0)}),  # API 4: was ('raise', 'line 3: unsupported motion-affecting command G28')
     ('raise', 'line 3: unsupported motion-affecting command FORCE_MOVE'),
     ('raise', 'line 3: G92 changes XYZ coordinates; bounds are ambiguous'),
     ('ok', {'x': (1.0, 1.0), 'y': (1.0, 1.0), 'z': (1.0, 1.0)}),

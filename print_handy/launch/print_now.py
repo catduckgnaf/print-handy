@@ -1150,12 +1150,17 @@ def _publish_cost_estimate_in_background(st, job, remote):
     timeout; neither may hold up the send. The job is copied so the launch
     can keep changing its own dict. Returns the started thread.
     """
+    import contextvars
     import threading
     from datetime import datetime, timezone
     # Stamped now, at the send: a final cost published later always wins
     # over this estimate, however late the thread runs (#1652 review).
     sent_at = datetime.now(timezone.utc)
-    worker = threading.Thread(target=_publish_cost_estimate, args=(dict(st), dict(job or {}), remote),
+    # Run in a copy of this context so the thread reads the job printer's settings
+    # (settings.printer_scope is context-local), not the default printer's.
+    context = contextvars.copy_context()
+    worker = threading.Thread(target=context.run,
+                              args=(_publish_cost_estimate, dict(st), dict(job or {}), remote),
                               kwargs={"sent_at": sent_at}, name="cost-publish-estimate", daemon=True)
     worker.start()
     return worker
@@ -3472,10 +3477,13 @@ def _print_now_accepting(target, wait_s=25, accept_default_z_offset=False, repri
         if yolo:
             print("YOLO: the operator chose to print without checks; failed checks are reported, "
                   "not enforced, except the axis limits and heater maximums.", flush=True)
-        out = _print_now_locked(target, wait_s=wait_s,
-                                accept_default_z_offset=accept_default_z_offset,
-                                reprint=reprint or bool(yolo), remap_slot_num=remap_slot_num,
-                                launch_target=launch, locked_printer_id=launch.printer_id)
+        # Every settings and printer read in this start is the job's printer, not the default one.
+        from print_handy import settings as _scope_settings  # print_now shadows `settings` locally
+        with _scope_settings.printer_scope(launch.printer_id):
+            out = _print_now_locked(target, wait_s=wait_s,
+                                    accept_default_z_offset=accept_default_z_offset,
+                                    reprint=reprint or bool(yolo), remap_slot_num=remap_slot_num,
+                                    launch_target=launch, locked_printer_id=launch.printer_id)
     finally:
         if clear_token is not None:
             _BED_CLEAR.reset(clear_token)

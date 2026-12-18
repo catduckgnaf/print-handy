@@ -568,7 +568,7 @@ async def _with_stop(adapter, source, key, metadata, text, work, *, allow_stop=F
                         logger.debug("refusal editor failed", exc_info=True)
                 if not handled:
                     try:
-                        await stop_msg.edit(content=_launch_refusal_text(detail), view=None)
+                        await stop_msg.edit(content=_no_retry_button(_launch_refusal_text(detail)), view=None)
                         handled = True
                     except Exception:
                         logger.debug("could not turn the stop prompt into refusal guidance", exc_info=True)
@@ -1954,6 +1954,10 @@ def _refusal_text(tail):
                        'REFUSED: fresh printer check failed: printer is offline/unreachable.')):
         return ("Didn't start: the printer is unreachable. Nothing was uploaded or started. "
                 "Check that the printer is on and connected, then press Retry.")
+    if raw.startswith('REFUSED: fresh printer check failed: internal error'):
+        return ("Didn't start: Print Handy hit an internal error while checking the printer, so nothing was "
+                "uploaded or started. There is nothing to fix on the printer; ask whoever runs Print Handy "
+                "to check its log, then press Retry.")
     slot = re.match(r'REFUSED: (printer slot \d+ .+?) \(T\d+\)\.', raw)
     if slot:
         return (f"Didn't start: {slot.group(1)}. Fix the slot on the printer or the spool in Spoolman, "
@@ -1992,6 +1996,17 @@ def _start_report(tail):
     return failure_report.start_report(
         refused=_safe_preupload_refusal(tail), printer_rejected=_printer_rejected(raw),
         upload_failed=('could not be uploaded' in low or 'upload failed' in low))
+
+
+def _no_retry_button(text):
+    """Refusal guidance for a post that carries no Retry button.
+
+    The refusal texts end in "then press Retry.", which is only true where the
+    Discord Retry button is drawn. Telegram, Matrix and the Web UI never get
+    one, and Discord loses it when the prompt cannot be edited, so those posts
+    say how to retry instead of naming a button that is not there (2026-12-17).
+    """
+    return str(text or '').replace('then press Retry.', 'then send the model link or file again to retry.')
 
 
 def _launch_refusal_text(tail):
@@ -6703,6 +6718,9 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                                                      printer_id=printer_id)
             elif start_context.get('prompt_handled'):
                 return {'action': 'skip', 'reason': 'start refused; prompt shows the reason and Retry'}
+            # Posted below without a button, the force-restart answer included:
+            # no platform draws Retry on this post.
+            message = _no_retry_button(message)
         sent = await _deliver_start_result(adapter, source, metadata, message,
                                            start_progress.get('message_id'),
                                            stop_message=start_progress.get('stop_message'))

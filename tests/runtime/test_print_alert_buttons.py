@@ -1387,3 +1387,16 @@ def test_listener_matrix_reaction_failure_falls_back_to_plain_post():
             patch.object(mel, "post", return_value=True) as plain:
         assert mel.post_alert("hi", "paused", "f") is True
     plain.assert_called_once_with("hi")
+
+
+def test_retry_button_carries_a_real_64_hex_intake_id():
+    """Every intake id is a SHA-256 (jobs.store.intake_id_from_message); 32-hex only drew no button."""
+    from print_handy.jobs import store as jobs_store
+    rid = jobs_store.intake_id_from_message(type('S', (), {'chat_id': '1', 'thread_id': None})(), '42')
+    assert len(rid) == 64 and pab.valid_receipt_id(rid)
+    custom_id = pab.retry_components(rid)[0]['components'][0]['custom_id']
+    assert len(custom_id) <= 100  # Discord's custom_id limit
+    assert pab.parse_retry_custom_id(custom_id) == rid
+    for bad in ('ab' * 20, 'AB' * 32, '../' + 'a' * 61, 'g' * 64):
+        assert not pab.valid_receipt_id(bad)
+        assert pab.parse_retry_custom_id('pbretry:' + bad) is None

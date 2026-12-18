@@ -1213,6 +1213,8 @@ def bind_slot(slot: int, spool_id: int, *, client: Client = spoolman, mr: Client
         # temps_c belonged to the previous spool: mark it so slicing resolves this one's (#692).
         state["temperature_resolution"] = {"source": "spool changed by slot sync; resolved per slice"}
     save_state(state, state_path, printer_id=printer_id)
+    # The operator named the slot's spool: an open lane question is answered (#2186).
+    _settle_lane_conflict_quietly(printer_id, slot, state_path)
     usage = "unchanged"
     try:
         if prior is not None and active_usage_spool(mr) == prior and int(prior) != int(spool_id):
@@ -1400,6 +1402,7 @@ def unbind_slot(slot: int, *, client: Client = spoolman, mr: Client = moonraker,
             usage = ("not updated — the unassign itself is saved; run `/spool sync` "
                      "to fix the charging")
     save_state(state, state_path, printer_id=printer_id)
+    _settle_lane_conflict_quietly(printer_id, slot, state_path)  # the slot is decided (#2186)
     # The slot's lane record is cleared with it: left naming the removed
     # spool, the next screen rewrite of that record would read to the
     # lane_data watcher as the spool being loaded back into this slot.
@@ -1822,6 +1825,242 @@ def _lane_link_text(result: dict[str, Any]) -> str:
     return text
 
 
+# ---------------------------------------------------------------- lane conflicts (#2186)
+#
+# A slot whose screen lane names one live spool while Print Handy records
+# another is a question only the operator can answer: either the record or
+# the lane is stale, and nothing on either side says which. The conflict is
+# kept per printer beside its hardware record until it is answered, so the
+# background reconcile and /spool sync follow one rule: neither side is
+# rewritten until the operator says which spool is loaded. A lane naming a
+# spool Spoolman no longer has (or has archived) is not a question: that
+# spool cannot be loaded, so /spool sync relinks it as before (#1885).
+
+LANE_CONFLICTS_FILE = "lane_conflicts.json"
+
+
+def _lane_conflicts_path(printer_id: str | None, state_path: Path | None = None) -> Path:
+    """The open lane conflicts of one printer, kept beside its hardware record."""
+    return _hardware_path(state_path, printer_id).with_name(LANE_CONFLICTS_FILE)
+
+
+def _load_lane_conflicts(printer_id: str | None, state_path: Path | None = None) -> dict[str, Any]:
+    try:
+        data = json.loads(_lane_conflicts_path(printer_id, state_path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except Exception:
+        logging.getLogger(__name__).warning("lane conflict record unreadable; treated as empty",
+                                            exc_info=True)
+        return {}
+    return {str(k): v for k, v in data.items() if isinstance(v, dict)} if isinstance(data, dict) else {}
+
+
+def _save_lane_conflicts(printer_id: str | None, data: dict[str, Any],
+                         state_path: Path | None = None) -> None:
+    from ..core import printer_state
+    path = _lane_conflicts_path(printer_id, state_path)
+    if not data and not path.exists():
+        return
+    printer_state.atomic_write_json(path, data)
+
+
+def _spool_facts(spool_id: int, spool: dict[str, Any] | None) -> dict[str, Any]:
+    """What the question names for one candidate: number, color name, material, color code."""
+    filament = (spool or {}).get("filament") or {}
+    hex_code = first_hex_of(filament)
+    return {"spool_id": int(spool_id),
+            "name": str(filament.get("name") or "").strip() or None,
+            "material": str(filament.get("material") or "").strip() or None,
+            "hex": hex_code.upper() if hex_code else None}
+
+
+def spool_facts_label(facts: dict[str, Any] | None) -> str:
+    """'spool #16 (Matte White, PLA, #FFFFFF)', with unknown parts said in place."""
+    facts = facts or {}
+    parts = [facts.get("name") or "color unknown", facts.get("material") or "material unknown",
+             f"#{facts['hex']}" if facts.get("hex") else "no color code"]
+    return f"spool #{facts.get('spool_id')} ({', '.join(parts)})"
+
+
+def _live_spool(spool: Any) -> bool:
+    return isinstance(spool, dict) and spool.get("id") is not None and not spool.get("archived")
+
+
+def open_lane_conflict(printer_id: str | None, slot: int, *, lane_spool: dict[str, Any],
+                       recorded_spool: dict[str, Any], state_path: Path | None = None,
+                       ask_again: bool = False) -> dict[str, Any]:
+    """Record (or keep) one slot's lane/record conflict; returns the stored entry.
+
+    The same conflict found again keeps its entry, so it is asked once
+    however often reconcile runs; ``ask_again`` (an explicit /spool sync)
+    re-arms the question. A different conflict for the slot replaces it.
+    """
+    slot = int(slot)
+    lane_id, recorded_id = int(lane_spool["id"]), int(recorded_spool["id"])
+    data = _load_lane_conflicts(printer_id, state_path)
+    entry = data.get(str(slot))
+    same = isinstance(entry, dict) and entry.get("lane_spool_id") == lane_id \
+        and entry.get("recorded_spool_id") == recorded_id
+    if not same:
+        entry = {"slot": slot, "printer_id": printer_id, "lane_spool_id": lane_id,
+                 "recorded_spool_id": recorded_id, "since": int(time.time()),
+                 "asked": False, "skipped": False}
+    # A spool Spoolman could not be asked about keeps the facts already named.
+    if lane_spool.get("filament") is not None or "lane" not in entry:
+        entry["lane"] = _spool_facts(lane_id, lane_spool)
+    if recorded_spool.get("filament") is not None or "recorded" not in entry:
+        entry["recorded"] = _spool_facts(recorded_id, recorded_spool)
+    if ask_again:
+        entry["asked"] = False
+    data[str(slot)] = entry
+    _save_lane_conflicts(printer_id, data, state_path)
+    return dict(entry)
+
+
+def open_lane_conflicts(printer_id: str | None = None, *,
+                        state_path: Path | None = None) -> dict[int, dict[str, Any]]:
+    """The printer's unanswered lane conflicts, by slot (Skip leaves one open)."""
+    return {int(k): dict(v) for k, v in _load_lane_conflicts(printer_id, state_path).items()
+            if k.isdigit()}
+
+
+def lane_conflicts_due(printer_id: str | None = None, *,
+                       state_path: Path | None = None) -> list[dict[str, Any]]:
+    """Open conflicts whose question has not been posted yet, by slot."""
+    return [entry for _slot, entry in sorted(open_lane_conflicts(printer_id, state_path=state_path).items())
+            if not entry.get("asked")]
+
+
+def _matches(entry: Any, conflict: dict[str, Any] | None) -> bool:
+    return isinstance(entry, dict) and (conflict is None or (
+        entry.get("lane_spool_id") == conflict.get("lane_spool_id")
+        and entry.get("recorded_spool_id") == conflict.get("recorded_spool_id")))
+
+
+def mark_lane_conflict_asked(printer_id: str | None, slot: int, conflict: dict[str, Any], *,
+                             state_path: Path | None = None) -> None:
+    data = _load_lane_conflicts(printer_id, state_path)
+    entry = data.get(str(int(slot)))
+    if _matches(entry, conflict):
+        entry["asked"] = True
+        _save_lane_conflicts(printer_id, data, state_path)
+
+
+def lane_conflict_current(printer_id: str | None, slot: int, conflict: dict[str, Any], *,
+                          state_path: Path | None = None) -> bool:
+    """True while this exact conflict is still open for the slot (an answer is not stale)."""
+    return _matches(_load_lane_conflicts(printer_id, state_path).get(str(int(slot))), conflict)
+
+
+def skip_lane_conflict(printer_id: str | None, slot: int, conflict: dict[str, Any], *,
+                       state_path: Path | None = None) -> bool:
+    """Skip: neither side changes and the conflict stays open, not asked again on its own."""
+    data = _load_lane_conflicts(printer_id, state_path)
+    entry = data.get(str(int(slot)))
+    if not _matches(entry, conflict):
+        return False
+    entry["skipped"] = True
+    entry["asked"] = True
+    _save_lane_conflicts(printer_id, data, state_path)
+    return True
+
+
+def settle_lane_conflict(printer_id: str | None, slot: int, *,
+                         state_path: Path | None = None) -> bool:
+    """Close the slot's conflict: answered, or the slot was bound or emptied since."""
+    data = _load_lane_conflicts(printer_id, state_path)
+    if data.pop(str(int(slot)), None) is None:
+        return False
+    _save_lane_conflicts(printer_id, data, state_path)
+    return True
+
+
+def _settle_lane_conflict_quietly(printer_id: str | None, slot: int,
+                                  state_path: Path | None) -> None:
+    """Best effort for the slot writers: a stale conflict file never fails a bind."""
+    try:
+        settle_lane_conflict(printer_id, slot, state_path=state_path)
+    except Exception:
+        logging.getLogger(__name__).warning("Could not settle the lane conflict for slot %s",
+                                            slot, exc_info=True)
+
+
+def recheck_lane_conflict(printer_id: str | None, slot: int, conflict: dict[str, Any], *,
+                          mr: Client, client: Client,
+                          state_path: Path | None = None) -> str | None:
+    """Re-read the live lane before an answer writes anything (#2186 review).
+
+    The stored conflict says what the lane named when the question was
+    posted; the screen can have moved on since (another load, a fix at the
+    printer). None means the lane still names the question's screen spool
+    and the answer may proceed. Otherwise nothing is written for the
+    answer, the stored conflict is brought up to date (a new question for
+    a lane naming another live spool, which the listener posts; closed when
+    the lane now agrees with the record or names no loadable spool; kept
+    and asked again when the lane cannot be read), and the refusal is
+    returned for the operator.
+    """
+    slot = int(slot)
+    asked_id = int(conflict.get("lane_spool_id") or 0)
+    recorded_id = int(conflict.get("recorded_spool_id") or 0)
+    readable, found = _lane_spool_id(mr, slot)
+    if not readable:
+        data = _load_lane_conflicts(printer_id, state_path)
+        if _matches(data.get(str(slot)), conflict):
+            data[str(slot)]["asked"] = False
+            _save_lane_conflicts(printer_id, data, state_path)
+        return (f"Slot {slot}'s screen lane could not be read, so it could not be confirmed "
+                f"that it still names spool #{asked_id}. Nothing was changed; the slot question "
+                "is asked again.")
+    found_id = None
+    if found is not None and str(found).isdigit():
+        try:
+            found_id = int(str(found))
+        except ValueError:
+            found_id = None
+    if found_id == asked_id:
+        return None
+    lead = (f"Slot {slot} changed after the question was asked: the screen lane now names "
+            + (f"spool #{found_id}" if found_id is not None else "no spool")
+            + f", not spool #{asked_id}. Nothing was changed.")
+    if found_id == recorded_id:
+        settle_lane_conflict(printer_id, slot, state_path=state_path)
+        return f"{lead} It now agrees with Print Handy's record, so there is nothing left to ask."
+    spools = _spools_by_id(client)
+    lane_spool = (spools or {}).get(found_id) if found_id is not None else None
+    recorded = (spools or {}).get(recorded_id)
+    if found_id is not None and (spools is None or _live_spool(lane_spool)) and _live_spool(recorded):
+        open_lane_conflict(printer_id, slot, lane_spool=lane_spool or {"id": found_id},
+                           recorded_spool=recorded, state_path=state_path)
+        return f"{lead} A new question naming spool #{found_id} is posted."
+    settle_lane_conflict(printer_id, slot, state_path=state_path)
+    return (f"{lead} The lane names no spool that can be loaded, so there is no question; run "
+            f"`/spool sync` to relink it to spool #{recorded_id}.")
+
+
+def lane_conflict_line(entry: dict[str, Any]) -> str:
+    """The one wording reconcile, /spool sync and the Web UI use for an open conflict."""
+    slot = entry.get("slot")
+    return (f"Slot {slot}: the screen lane names {spool_facts_label(entry.get('lane'))}, "
+            f"while Print Handy records {spool_facts_label(entry.get('recorded'))}. Neither "
+            "was changed because the actual filament needs operator confirmation: answer the "
+            f"slot question in the printer channel, or run `/spool change {slot} <spool#>` "
+            "with the spool that is loaded.")
+
+
+def lane_conflict_question(entry: dict[str, Any]) -> str:
+    """The question posted once per conflict to the printer channel."""
+    slot = entry.get("slot")
+    lane, recorded = entry.get("lane") or {}, entry.get("recorded") or {}
+    return (f"**Which spool is in slot {slot}?** The printer screen's lane names "
+            f"{spool_facts_label(lane)}, but Print Handy records {spool_facts_label(recorded)}. "
+            "Nothing was changed on either side. Pick the spool that is really loaded: the "
+            "other side is corrected to match. Skip leaves both as they are. Without buttons: "
+            f"`/spool change {slot} {recorded.get('spool_id')}` or "
+            f"`/spool change {slot} {lane.get('spool_id')}`.")
+
+
 # ---------------------------------------------------------------- reconcile (#798)
 
 def _reconcile_lock(printer_id: str):
@@ -2000,6 +2239,8 @@ def _reconcile_finish(pid: str, result: dict[str, Any], assignments: dict[int, i
         adapter = _printer_adapter(pid)
     except Exception:
         adapter = None
+    lane_checked: set[int] = set()
+    lane_conflicted: set[int] = set()
     for slot in sorted(assignments):
         rec = (result.get("_records") or {}).get(str(slot)) or {}
         if not rec.get("hex"):
@@ -2034,20 +2275,50 @@ def _reconcile_finish(pid: str, result: dict[str, Any], assignments: dict[int, i
                         logging.getLogger(__name__).debug(
                             "Could not parse lane spool ID for slot %s: %s", slot, exc)
                 expected_id = assignments[slot]
+                if readable:
+                    lane_checked.add(slot)
                 if parsed_id is not None and parsed_id != int(expected_id):
-                    result["conflicts"].append(
-                        f"Slot {slot}: screen lane still names spool #{linked_id}, while Print Handy "
-                        f"records spool #{expected_id}; it was not relinked because the actual "
-                        "filament needs operator confirmation. Confirm the slot, then run `/spool sync`.")
+                    lane_spool = by_id.get(parsed_id)
+                    if _live_spool(lane_spool) and _live_spool(by_id.get(int(expected_id))):
+                        # Two live spools: only the operator knows which is loaded (#2186).
+                        entry = open_lane_conflict(pid, slot, lane_spool=lane_spool,
+                                                   recorded_spool=by_id[int(expected_id)],
+                                                   state_path=state_path)
+                        result["conflicts"].append(lane_conflict_line(entry))
+                        result.setdefault("lane_conflicts", []).append(entry)
+                        lane_conflicted.add(slot)
+                    else:
+                        # The lane names a spool that cannot be loaded: no question (#1885).
+                        result["conflicts"].append(
+                            f"Slot {slot}: screen lane still names spool #{linked_id}, which "
+                            f"Spoolman no longer has live, while Print Handy records spool "
+                            f"#{expected_id}. Run `/spool sync` to relink the lane to spool "
+                            f"#{expected_id}.")
         except Exception:
             result["screens"].append(f"Slot {slot}: the screen could not be updated — try again")
     result.pop("_records", None)
+    _settle_lane_conflicts_seen(pid, assignments, lane_checked - lane_conflicted, state_path)
     try:
         result["usage"] = repair_usage_spool(mr=mr, state_path=state_path, printer_id=pid)
     except Exception:
         result["usage"] = "Filament charging: could not be checked — try again"
     result["ok"] = True
     return result
+
+
+def _settle_lane_conflicts_seen(pid: str, assignments: dict[int, int], agreed: set[int],
+                                state_path: Path | None) -> None:
+    """Close open conflicts the reconcile saw settled: the lane read back agreeing, or the
+    slot now recorded with another spool. A slot it could not check keeps its conflict."""
+    try:
+        for slot, entry in open_lane_conflicts(pid, state_path=state_path).items():
+            recorded = assignments.get(slot)
+            if slot in agreed or (recorded is not None
+                                  and int(recorded) != int(entry.get("recorded_spool_id") or 0)):
+                settle_lane_conflict(pid, slot, state_path=state_path)
+    except Exception:
+        logging.getLogger(__name__).warning("Could not settle lane conflicts after reconcile",
+                                            exc_info=True)
 
 
 def _reconcile_seed(pid: str, result: dict[str, Any], *, client: Client,
@@ -2507,18 +2778,58 @@ def sync_slot_screen(slot: int, *, printer_id: str | None = None) -> str:
     return push_screen(slot, rec.get("material") or "", rec["hex"])
 
 
+def _lane_names_other_live_spool(slot: int, spool_id: int, *, mr: Client,
+                                 spools: dict[int, dict[str, Any]] | None) -> dict[str, Any] | None:
+    """The live spool the slot's lane names when it is not ``spool_id``, else None (#2186).
+
+    ``spools`` is Spoolman's list by id, archived included; None when the
+    list could not be read, and then a lane naming another spool counts as
+    live: Spoolman cannot say that spool is gone, so it may be loaded.
+    """
+    readable, found = _lane_spool_id(mr, slot)
+    if not readable or found is None or not str(found).isdigit():
+        return None
+    try:
+        found_id = int(str(found))
+    except ValueError:
+        return None
+    if found_id == int(spool_id):
+        return None
+    if spools is None:
+        return {"id": found_id}
+    other = spools.get(found_id)
+    return other if _live_spool(other) else None
+
+
+def _spools_by_id(client: Client) -> dict[int, dict[str, Any]] | None:
+    try:
+        rows = _call_client(client, "GET", "/api/v1/spool?allow_archived=true", None)
+    except Exception:
+        logging.getLogger(__name__).warning("Spool list unreadable for the lane check", exc_info=True)
+        return None
+    if not isinstance(rows, list):
+        return None
+    return {int(row["id"]): row for row in rows if isinstance(row, dict) and row.get("id") is not None}
+
+
 def repair_lane_links(state: dict[str, Any], *, mr: Client = moonraker, client: Client = spoolman,
-                      printer_id: str | None = None) -> list[str]:
+                      printer_id: str | None = None, state_path: Path | None = None) -> list[str]:
     """Relink each bound slot's screen lane to Print Handy's record, from chat (print #137, #138).
 
-    Reads the lane record, rewrites only ``lane<slot>`` when it names
-    another spool (a deleted one included), and reads it back. Software
-    only: no printer command and no screen-owned field is touched.
-    Printers without a writable lane namespace report nothing.
+    Reads the lane record, rewrites only ``lane<slot>`` when it names a
+    spool that cannot be loaded (a deleted or archived one), and reads it
+    back. A lane naming another live spool is the conflict reconcile asks
+    the operator about (#2186): it is never relinked here; the conflict is
+    opened (or kept) and its question asked again. Software only: no
+    printer command and no screen-owned field is touched. Printers without
+    a writable lane namespace report nothing.
     """
     if _lane_data_write_refusal(printer_id) is not None or _toolhead_lane_namespace(printer_id):
         return []
     out: list[str] = []
+    open_conflicts = open_lane_conflicts(printer_id, state_path=state_path)
+    spools: dict[int, dict[str, Any]] | None = None
+    listed = False
     for slot in SLOTS:
         rec = (state.get("filament_slots") or {}).get(str(slot)) or {}
         sid = rec.get("spoolman_id")
@@ -2528,6 +2839,19 @@ def repair_lane_links(state: dict[str, Any], *, mr: Client = moonraker, client: 
             spool = client("GET", f"/api/v1/spool/{int(sid)}", None)
             if not isinstance(spool, dict) or spool.get("archived"):
                 continue
+            if not listed:
+                spools, listed = _spools_by_id(client), True
+            other = _lane_names_other_live_spool(slot, int(sid), mr=mr, spools=spools)
+            if other is not None:
+                # /spool sync is an explicit request: the question is asked again.
+                entry = open_lane_conflict(printer_id, slot, lane_spool=other,
+                                           recorded_spool=spool, state_path=state_path,
+                                           ask_again=True)
+                out.append(lane_conflict_line(entry))
+                continue
+            if slot in open_conflicts:
+                # The lane no longer names the other spool: nothing is left to ask.
+                settle_lane_conflict(printer_id, slot, state_path=state_path)
             link = verify_lane_link(slot, spool, mr=mr)
         except Exception:
             # One slot's lookup failing must not stop the other slots' repair.
@@ -2652,7 +2976,8 @@ def move_text(result: dict[str, Any]) -> str:
 
 
 def sync_all_screens(*, mr: Client = moonraker, state_path: Path | None = None,
-                     pending_path: Path | None = None, printer_id: str | None = None) -> list[str]:
+                     pending_path: Path | None = None, printer_id: str | None = None,
+                     client: Client | None = None) -> list[str]:
     state = load_state(state_path, printer_id=printer_id)
     out = []
     for slot in SLOTS:
@@ -2672,7 +2997,8 @@ def sync_all_screens(*, mr: Client = moonraker, state_path: Path | None = None,
             out.append(f"Slot {slot}: {pushed}" + (f" ({note})" if note else ""))
         except Exception as exc:
             out.append(f"Slot {slot}: the screen could not be updated — try again")
-    out.extend(repair_lane_links(state, mr=mr, printer_id=printer_id))
+    out.extend(repair_lane_links(state, mr=mr, client=client or spoolman, printer_id=printer_id,
+                                 state_path=state_path))
     # /spool sync is also the recovery bind_slot names when re-pointing usage
     # failed (P2-179): it must repair the charging, not just the screens.
     out.append(repair_usage_spool(mr=mr, state_path=state_path, printer_id=printer_id))
