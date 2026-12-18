@@ -10,7 +10,6 @@ an open conflict. Fakes only: no network, no printer.
 """
 import asyncio
 import json
-from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
