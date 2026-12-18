@@ -169,6 +169,8 @@ def test_the_fix_records_the_u1_by_its_address_and_leaves_the_default_printer(ro
         seen.append(url)
         return {"extruder": 0.4, "extruder1": 0.4, "extruder2": 0.4, "extruder3": 0.4}
     monkeypatch.setattr(hr, "read_printer_nozzles", fake_read)
+    limits = {"x": [0, 271], "y": [0, 335], "z": [0, 270]}
+    monkeypatch.setattr(hr, "read_printer_axis_limits", lambda url, **kwargs: limits)
 
     line = slice_refusal.apply_fix({"kind": "record_nozzle_from_printer", "moonraker_url": U1_URL})
 
@@ -176,6 +178,7 @@ def test_the_fix_records_the_u1_by_its_address_and_leaves_the_default_printer(ro
     assert seen == [U1_URL]
     record = json.loads(u1.read_text())
     assert record["nozzle"]["diameter_mm"] == 0.4
+    assert record["axis_limits_mm"] == limits
     assert record["filament_slots"] == SLOTS
     assert ad5x.read_bytes() == ad5x_before
 
@@ -185,6 +188,7 @@ def test_the_fix_does_not_overwrite_a_recorded_diameter_that_disagrees(roster, m
                                  "fact_provenance": {"nozzle.diameter_mm": {"source": "operator"}}})
     before = u1.read_bytes()
     monkeypatch.setattr(hr, "read_printer_nozzles", lambda url, **k: {"extruder": 0.4})
+    monkeypatch.setattr(hr, "read_printer_axis_limits", lambda url, **k: {"x": [0, 271], "y": [0, 335], "z": [0, 270]})
     with pytest.raises(hr.RepairError, match="--replace"):
         slice_refusal.apply_fix({"kind": "record_nozzle_from_printer", "printer_id": "snapmaker-u1"})
     assert json.loads(u1.read_text())["nozzle"]["diameter_mm"] == 0.6
@@ -196,6 +200,7 @@ def test_the_fix_records_the_nozzle_when_recorded_geometry_differs_from_settings
     # never override it, so the one-tap fix records the nozzle instead of refusing over bed_mm.
     u1 = _write("snapmaker-u1", {"filament_slots": SLOTS, "bed_mm": [300, 300], "max_print_height_mm": 300})
     monkeypatch.setattr(hr, "read_printer_nozzles", lambda url, **k: {"extruder": 0.4})
+    monkeypatch.setattr(hr, "read_printer_axis_limits", lambda url, **k: {"x": [0, 271], "y": [0, 335], "z": [0, 270]})
     line = slice_refusal.apply_fix({"kind": "record_nozzle_from_printer", "printer_id": "snapmaker-u1"})
     assert "Recorded the 0.4 mm" in line
     record = json.loads(u1.read_text())
@@ -223,6 +228,8 @@ def test_cli_from_printer_records_the_readback_and_the_operator_type(roster, mon
     u1 = _write("snapmaker-u1", {"filament_slots": SLOTS})
     monkeypatch.setattr(hr, "read_printer_nozzles",
                         lambda url, **k: {"extruder": 0.4, "extruder1": 0.4, "extruder2": 0.4, "extruder3": 0.4})
+    monkeypatch.setattr(hr, "read_printer_axis_limits",
+                        lambda url, **k: {"x": [0, 271], "y": [0, 335], "z": [0, 270]})
     code = hr.main(["--printer", "snapmaker-u1", "--from-printer", "--nozzle-type", "hardened_steel", "--apply"])
     out = capsys.readouterr().out
     record = json.loads(u1.read_text())
@@ -230,6 +237,8 @@ def test_cli_from_printer_records_the_readback_and_the_operator_type(roster, mon
     assert record["nozzle"] == {"diameter_mm": 0.4, "type": "hardened_steel"}
     assert record["fact_provenance"]["nozzle.diameter_mm"]["source"] == hr.SOURCE_PRINTER
     assert record["fact_provenance"]["nozzle.type"]["source"] == hr.SOURCE_OPERATOR
+    assert record["axis_limits_mm"] == {"x": [0, 271], "y": [0, 335], "z": [0, 270]}
+    assert record["fact_provenance"]["axis_limits_mm"]["source"] == hr.SOURCE_PRINTER
     assert record["filament_slots"] == SLOTS
     assert code in (0, 2)  # 2 only when geometry the settings lack is still missing
 

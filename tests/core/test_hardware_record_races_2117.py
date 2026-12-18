@@ -146,6 +146,12 @@ def _opener(sizes, gate=None, fail_query=False):
             if gate is not None:
                 gate()
             return {"result": {"objects": list(sizes) + ["toolhead"]}}
+        if url.endswith("?configfile"):
+            return {"result": {"status": {"configfile": {"config": {
+                "stepper_x": {"position_min": 0, "position_max": 271},
+                "stepper_y": {"position_min": 0, "position_max": 335},
+                "stepper_z": {"position_min": 0, "position_max": 270},
+            }}}}}
         if fail_query:
             raise OSError("connection reset by the printer mid-read")
         return {"result": {"status": {n: {"nozzle_diameter": s} for n, s in sizes.items()}}}

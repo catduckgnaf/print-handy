@@ -338,14 +338,41 @@ def test_an_unrelated_printer_record_is_not_touched():
 def test_adding_a_u1_to_an_existing_ad5x_does_not_inherit_ad5x_facts():
     ad5x = _write(AD5X, {"nozzle": {"diameter_mm": 0.25, "type": "hardened_steel"}, "bed_mm": [235, 235],
                          "max_print_height_mm": 250, "z_offset_mm": -0.2, "z_offset_verified": True,
-                         "filament_slots": {"1": {"spoolman_id": 1}}})
+                         "calibration_authority": {"mode": "native", "operator_confirmed": True},
+                         "calibration_baseline": {"native_zProbeOffset": -0.2},
+                         "pressure_advance": {"value": 0.05}, "filament_slots": {"1": {"spoolman_id": 1}}})
     before = ad5x.read_bytes()
     result = hr.plan(U1, {}, view=VIEW)             # no record yet for the new U1
     assert result["state"] == hr.ABSENT
     candidate = result["candidate"]
     assert "nozzle" not in candidate and "z_offset_mm" not in candidate
+    assert "calibration_authority" not in candidate and "calibration_baseline" not in candidate
+    assert "pressure_advance" not in candidate
     assert candidate["bed_mm"] == [270.0, 270.0]    # the U1's own settings, not 235
     assert ad5x.read_bytes() == before
+
+
+def test_repair_preview_uses_this_printers_settings_and_klipper_config_only():
+    payload = {"result": {"status": {"configfile": {"config": {
+        "stepper_x": {"position_min": "0", "position_max": "271"},
+        "stepper_y": {"position_min": "0", "position_max": "335"},
+        "stepper_z": {"position_min": "-2", "position_max": "270"},
+    }}}}}
+    limits = hr.read_printer_axis_limits("http://u1.test:7125", opener=lambda _url: payload)
+    view = {**VIEW, "services": {"moonraker_url": "http://u1.test:7125"}}
+    result = hr.plan(U1, {**OPERATOR, "axis_limits_mm": limits}, view=view)
+
+    assert result["candidate"]["moonraker_url"] == "http://u1.test:7125"
+    assert result["candidate"]["bed_mm"] == [270.0, 270.0]
+    assert result["candidate"]["max_print_height_mm"] == 270.0
+    assert result["candidate"]["axis_limits_mm"] == {"x": [0.0, 271.0], "y": [0.0, 335.0],
+                                                       "z": [-2.0, 270.0]}
+    provenance = result["candidate"]["fact_provenance"]
+    assert provenance["moonraker_url"]["source"] == "settings"
+    assert provenance["bed_mm"]["source"] == "settings"
+    assert provenance["max_print_height_mm"]["source"] == "settings"
+    assert provenance["axis_limits_mm"]["source"] == "printer"
+    assert not printer_state.state_path(U1).exists()
 
 
 def test_fresh_and_repaired_records_reach_the_same_readiness_from_the_same_facts():

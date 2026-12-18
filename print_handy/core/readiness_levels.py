@@ -45,6 +45,8 @@ _LABELS = {
     "nozzle.type": "Nozzle type",
     "bed_mm": "Bed size",
     "max_print_height_mm": "Max print height",
+    "moonraker_url": "Moonraker URL",
+    "axis_limits_mm": "Klipper axis limits",
 }
 _REPAIR = "python3 -m print_handy.core.printer_state repair"
 
@@ -67,9 +69,13 @@ def recovery_command(printer_id, key, *, has_moonraker=False, unreadable=False):
         args = "--bed <x> <y>"
     elif key == "max_print_height_mm":
         args = "--height <mm>"
+    elif key == "moonraker_url":
+        args = ""
+    elif key == "axis_limits_mm":
+        args = "--from-printer"
     else:
         raise KeyError(key)
-    return _command(printer_id, args, unreadable=unreadable)
+    return _command(printer_id, args, unreadable=unreadable).rstrip()
 
 
 def _value_text(key, value):
@@ -80,6 +86,11 @@ def _value_text(key, value):
             return " x ".join(f"{float(v):g}" for v in value[:2]) + " mm"
         if key == "max_print_height_mm":
             return f"{float(value):g} mm"
+        if key == "axis_limits_mm":
+            return ", ".join(f"{axis.upper()} {float(value[axis][0]):g}..{float(value[axis][1]):g} mm"
+                             for axis in ("x", "y", "z"))
+        if key == "moonraker_url":
+            return "configured"
     except (TypeError, ValueError):
         return str(value)
     return str(value)
@@ -148,7 +159,7 @@ def report(printer_id, *, data=None):
             state = hr.CORRUPT
         else:
             record = read
-            state = hr.READY if hr.classify(record_path) == hr.READY else hr.INCOMPLETE
+            state = hr.READY if hr.classify(record_path, adapter=adapter) == hr.READY else hr.INCOMPLETE
     except Exception as exc:  # a stranded or unreadable location is reported, not raised
         state, note = hr.CORRUPT, f"the record could not be read ({type(exc).__name__}: {exc})"
     interrupted = journal.exists()
@@ -158,8 +169,7 @@ def report(printer_id, *, data=None):
 
     base = hr.readiness(record, adapter=adapter)
     facts, nexts = [], []
-    for key in hr.MANDATORY:
-        fact = base["facts"][key]
+    for key, fact in base["facts"].items():
         row = {"key": key, "label": _LABELS[key], "status": fact["status"],
                "source": fact["source"], "recorded_at": fact["recorded_at"]}
         if fact["status"] == "missing":

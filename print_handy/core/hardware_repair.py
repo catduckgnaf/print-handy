@@ -52,6 +52,7 @@ SOURCE_PRINTER = "printer"   # read live from this printer's own Moonraker
 # Mandatory facts for slicing. Nozzle facts are never defaulted; geometry comes from this
 # printer's own settings view when the operator does not state it.
 MANDATORY = ("nozzle.diameter_mm", "nozzle.type", "bed_mm", "max_print_height_mm")
+START_RECORD_FACTS = ("moonraker_url", "axis_limits_mm")
 
 _RECOVERY = {
     "nozzle.diameter_mm": "--from-printer  (read it from the printer), or --nozzle <mm>  "
@@ -59,6 +60,8 @@ _RECOVERY = {
     "nozzle.type": "--nozzle-type <type>  (e.g. brass, hardened_steel; 'stock' does not say which)",
     "bed_mm": "--bed <x> <y>  (printable bed size in mm)",
     "max_print_height_mm": "--height <mm>  (maximum print height)",
+    "moonraker_url": "settings view  (this printer's Moonraker URL)",
+    "axis_limits_mm": "--from-printer  (read this printer's Klipper position_min/position_max)",
 }
 
 
@@ -155,6 +158,10 @@ def fact_problem(record, key):
     value = _get(record, key)
     if value is None:
         return "not recorded"
+    if key == "moonraker_url":
+        return None if isinstance(value, str) and value.strip() else "not a configured Moonraker URL"
+    if key == "axis_limits_mm":
+        return None if _valid_axis_limits(value) else "not three finite increasing Klipper axis bounds"
     if key == "nozzle.diameter_mm":
         return None if printer_state.recorded_nozzle_diameter(record) is not None else (
             f"{value!r} is not a finite diameter above zero")
@@ -175,12 +182,12 @@ def fact_problem(record, key):
     return None
 
 
-def classify(record_path):
+def classify(record_path, *, adapter=None):
     """The state of the file at ``record_path``: ABSENT, CORRUPT, INCOMPLETE or READY."""
     state, _ = _read(record_path)
     if state in (ABSENT, CORRUPT):
         return state
-    return INCOMPLETE if [k for k in MANDATORY if fact_problem(state, k)] else READY
+    return INCOMPLETE if readiness(state, adapter=adapter)["blocking"] else READY
 
 
 def readiness(record, *, adapter=None, expected=None):
@@ -194,7 +201,10 @@ def readiness(record, *, adapter=None, expected=None):
     """
     provenance = (record.get("fact_provenance") or {}) if isinstance(record, dict) else {}
     facts, blocking = {}, []
-    for key in MANDATORY:
+    keys: list[str] = list(MANDATORY)
+    if adapter is not None and getattr(adapter, "connection", None) == "moonraker":
+        keys.extend(START_RECORD_FACTS)
+    for key in keys:
         problem = fact_problem(record, key)
         entry = {"value": _get(record, key), "status": "ok" if problem is None else "missing",
                  "source": (provenance.get(key) or {}).get("source", "unrecorded"),
@@ -274,6 +284,57 @@ def read_printer_nozzles(moonraker_url, *, timeout=6, opener=None):
     return out
 
 
+def read_printer_axis_limits(moonraker_url, *, timeout=6, opener=None):
+    """Read this printer's Klipper position bounds through its read-only configfile object."""
+    import math
+    base = str(moonraker_url or "").rstrip("/")
+    if not base:
+        raise RepairError("this printer has no Moonraker address, so its axis limits cannot be read")
+    if opener is None:
+        from .. import moonraker
+
+        def _open(url):
+            with moonraker.open_url(url, timeout=timeout, moonraker=True) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        opener = _open
+    try:
+        payload = opener(base + "/printer/objects/query?configfile")
+        config = payload["result"]["status"]["configfile"]["config"]
+    except Exception as exc:
+        raise RepairError(f"could not read this printer's Klipper config ({type(exc).__name__})") from None
+    limits = {}
+    for axis, section in (("x", "stepper_x"), ("y", "stepper_y"), ("z", "stepper_z")):
+        values = config.get(section) if isinstance(config, dict) else None
+        if not isinstance(values, dict):
+            raise RepairError(f"this printer's Klipper config has no [{section}] bounds")
+        try:
+            low = float(values.get("position_min", 0))
+            high = float(values["position_max"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            raise RepairError(f"this printer's Klipper config has unreadable [{section}] bounds") from None
+        if not math.isfinite(low) or not math.isfinite(high) or high <= low:
+            raise RepairError(f"this printer's Klipper config has invalid [{section}] bounds")
+        limits[axis] = [low, high]
+    return limits
+
+
+def _valid_axis_limits(value):
+    import math
+    if not isinstance(value, dict) or not {"x", "y", "z"} <= set(value):
+        return False
+    for axis in ("x", "y", "z"):
+        pair = value.get(axis)
+        if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+            return False
+        try:
+            low, high = map(float, pair)
+        except (TypeError, ValueError, OverflowError):
+            return False
+        if not math.isfinite(low) or not math.isfinite(high) or high <= low:
+            return False
+    return True
+
+
 def printer_nozzle_diameter(nozzles):
     """The one diameter every tool reports, or :class:`RepairError` naming the disagreement.
 
@@ -319,7 +380,17 @@ def _supplied_facts(supplied, view):
         out["bed_mm"] = (_normalize_bed(supplied["bed_mm"]), SOURCE_OPERATOR)
     if supplied.get("max_print_height_mm") is not None:
         out["max_print_height_mm"] = (_normalize_height(supplied["max_print_height_mm"]), SOURCE_OPERATOR)
+    if supplied.get("axis_limits_mm") is not None:
+        limits = supplied["axis_limits_mm"]
+        if not _valid_axis_limits(limits):
+            raise RepairError("axis limits must contain finite increasing x, y and z bounds")
+        out["axis_limits_mm"] = ({axis: [float(v) for v in limits[axis]] for axis in ("x", "y", "z")},
+                                  SOURCE_PRINTER)
     printer = (view or {}).get("printer") or {}
+    services = (view or {}).get("services") or {}
+    url = str(services.get("moonraker_url") or "").strip().rstrip("/")
+    if url:
+        out["moonraker_url"] = (url, SOURCE_SETTINGS)
     if "bed_mm" not in out and printer.get("bed_mm") is not None:
         out["bed_mm"] = (_normalize_bed(printer["bed_mm"]), SOURCE_SETTINGS)
     if "max_print_height_mm" not in out and printer.get("max_print_height_mm") is not None:
@@ -386,8 +457,9 @@ def plan(printer_id, supplied=None, *, view=None, adapter=None, replace=False,
     candidate.setdefault("printer", (view or {}).get("printer", {}).get("name") or printer_id)
     candidate.setdefault("spool", {})
     result["candidate"] = candidate
-    result["problems"] = [f"{k}: {fact_problem(candidate, k)}" for k in MANDATORY if fact_problem(candidate, k)]
     result["readiness"] = readiness(candidate, adapter=adapter)
+    result["problems"] = [f"{k}: {result['readiness']['facts'][k]['problem']}"
+                          for k in result["readiness"]["blocking"]]
     if state not in (ABSENT, CORRUPT):
         old_slots = base.get("filament_slots")
         if old_slots != candidate.get("filament_slots"):
@@ -642,8 +714,9 @@ def record_nozzle_from_printer(printer_id, *, opener=None):
     view = settings.view_for(printer_id)
     url = (view.get("services") or {}).get("moonraker_url") or settings.by_id(printer_id).get("moonraker_url")
     diameter = printer_nozzle_diameter(read_printer_nozzles(url, opener=opener))
+    axis_limits = read_printer_axis_limits(url, opener=opener)
     adapter = printers.get(settings.by_id(printer_id)["model"], view)
-    supplied = {"printer_nozzle_diameter_mm": diameter}
+    supplied = {"printer_nozzle_diameter_mm": diameter, "axis_limits_mm": axis_limits}
     preview = plan(printer_id, supplied, view=view, adapter=adapter)
     result = preview
     if not preview["conflicts"]:
@@ -735,6 +808,7 @@ def main(argv=None):
             nozzles = read_printer_nozzles(url)
             print("Printer reports: " + ", ".join(f"{k} {v:g} mm" for k, v in nozzles.items()))
             supplied["printer_nozzle_diameter_mm"] = printer_nozzle_diameter(nozzles)
+            supplied["axis_limits_mm"] = read_printer_axis_limits(url)
         result = apply(pid, supplied, **kwargs) if a.apply else plan(pid, supplied, **kwargs)
         print(format_plan(result))
         if not a.apply:

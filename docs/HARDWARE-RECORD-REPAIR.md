@@ -11,7 +11,9 @@ The `repair` command supplies those facts without you editing JSON. It never wri
 | Nozzle diameter | What you give with `--nozzle`, or with `--from-printer` what this printer's own Moonraker reports for every tool (`extruder`, `extruder1`, ...), recorded as source `printer`. Tools that report different sizes are refused. Never a model default, another printer, or the configured size. If you give both and they disagree, nothing is written. |
 | Nozzle type | Only what you give with `--nozzle-type`. `stock` is refused because it does not say which nozzle is fitted. |
 | Bed size and print height | What you give with `--bed` and `--height`, otherwise this printer's own settings, recorded as source `settings`. |
-| Z offset and mesh calibration | Never copied. A printer with a native screen reports calibration as unknown until you measure and record it. |
+| Moonraker URL | This printer's own settings view, recorded as source `settings`; never another printer's URL. |
+| Klipper axis limits | `--from-printer` reads this printer's own Klipper `stepper_x`, `stepper_y` and `stepper_z` position bounds through Moonraker, recorded as source `printer`. |
+| Z offset, mesh calibration and pressure advance | Never copied from another printer or inferred. |
 
 Every fact written by a repair is listed in `fact_provenance` with its source and time. A value you supply that disagrees with one already recorded is reported as a conflict and not applied. Add `--replace` to overwrite it on purpose.
 
@@ -39,7 +41,7 @@ When slicing stops because the record has no nozzle diameter, Discord and the We
 
 ## See what is missing
 
-Readiness shows six levels apart, so a slots-only record is never mistaken for a printer that can slice: registered, connection, hardware record, slice ready, live start ready, confirmed execution. Slice ready lists the four mandatory facts (nozzle diameter, nozzle type, bed size, print height), where each came from, and for each one that is missing the exact repair command that supplies it. Live start ready and confirmed execution are shown as not checked: this view never contacts a printer and never claims a print. Connection says only whether an address is configured. Nothing here writes.
+Readiness shows six levels apart, so a slots-only record is never mistaken for a printer that can slice: registered, connection, hardware record, slice ready, live start ready, confirmed execution. Slice ready lists the mandatory facts (nozzle diameter, nozzle type, bed size, print height, plus the hardware-record connection fields required by that adapter, including Moonraker URL and Klipper axis limits where applicable), where each came from, and for each one that is missing the exact repair command that supplies it. Live start ready and confirmed execution are shown as not checked: this view never contacts a printer and never claims a print. Connection says only whether an address is configured. Nothing here writes.
 
 | Where | How |
 | --- | --- |

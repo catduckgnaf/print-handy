@@ -71,7 +71,7 @@ Start with [Find your printer](PRINTER-PROFILES.md#find-your-printer) to find yo
 - [3MF conversion evidence matrix](history/3MF-CONVERSION-EVIDENCE.md): the criterion-by-criterion evidence for the foreign 3MF conversion work.
 - [Camera frame contribution design](history/CAMERA-FRAME-CONTRIBUTION-DESIGN.md): how Print Handy shares camera frames with PrintGuard (curated handoffs only, no inbox), the consent policy, and the first AD5X replay handoff.
 - [Geometry soundness audit](history/GEOMETRY_AUDIT.md): what the sizing, rotation, mirroring, bed fit and support checks cover, and their known limits.
-- [Repair a printer's hardware record](HARDWARE-RECORD-REPAIR.md): preview, apply and undo a repair that supplies a missing nozzle or geometry fact and keeps slot assignments.
+- [Repair a printer's hardware record](HARDWARE-RECORD-REPAIR.md): preview, apply and undo a repair that supplies missing printer-specific readiness facts and keeps slot assignments.
 - [U1 printer-state phase 0 evidence](history/U1-PHASE-0-2116.md): the slots-only baseline, reconcile and writer trace, sanitized tests, and their limits.
 - [Klipper 0.14 contract audit](KLIPPER-014-AUDIT.md): upstream compatibility evidence, coordinate status, host/MCU detection scope and fork limitations.
 

@@ -18,7 +18,8 @@ from print_handy.webui import printers_page
 U1_URL = "http://u1.test:7125"
 SLOTS = {"1": {"spoolman_id": 11, "name": "White PLA", "material": "PLA", "hex": "FFFFFF"}}
 COMPLETE = {"nozzle": {"diameter_mm": 0.4, "type": "hardened_steel"}, "bed_mm": [270, 270],
-            "max_print_height_mm": 270, "filament_slots": SLOTS}
+            "max_print_height_mm": 270, "filament_slots": SLOTS, "moonraker_url": U1_URL,
+            "axis_limits_mm": {"x": [0, 271], "y": [0, 335], "z": [0, 270]}}
 
 
 @pytest.fixture(autouse=True)
@@ -64,13 +65,29 @@ def test_slots_only_record_names_each_missing_fact_and_its_command():
     assert _level(rep, "hardware")["status"] == rl.MISSING
     assert _level(rep, "slice")["status"] == rl.MISSING
     missing = {f["key"]: f["command"] for f in rep["facts"] if f["status"] == "missing"}
-    assert set(missing) == set(hr.MANDATORY)
+    assert set(missing) == set(hr.MANDATORY) | set(hr.START_RECORD_FACTS)
     # A Moonraker printer reads the diameter from itself; the command names its own printer.
     assert missing["nozzle.diameter_mm"].endswith("--printer snapmaker-u1 --from-printer")
     assert missing["nozzle.type"].endswith("--printer snapmaker-u1 --nozzle-type <type>")
     assert missing["bed_mm"].endswith("--bed <x> <y>")
     assert missing["max_print_height_mm"].endswith("--height <mm>")
+    assert missing["moonraker_url"].endswith("--printer snapmaker-u1")
+    assert missing["axis_limits_mm"].endswith("--printer snapmaker-u1 --from-printer")
     assert all(cmd.startswith("python3 -m print_handy.core.printer_state repair") for cmd in missing.values())
+
+
+def test_readiness_lists_all_u1_start_fields_missing_from_the_hardware_record():
+    record = dict(COMPLETE)
+    record.pop("moonraker_url")
+    record.pop("axis_limits_mm")
+    _write("snapmaker-u1", record)
+
+    rep = rl.report("snapmaker-u1")
+    missing = {fact["key"]: fact for fact in rep["facts"] if fact["status"] == "missing"}
+    assert set(missing) == {"moonraker_url", "axis_limits_mm"}
+    assert missing["moonraker_url"]["source"] == "unrecorded"
+    assert missing["axis_limits_mm"]["command"].endswith("--from-printer")
+    assert rep["slice_ready"] is False
 
 
 def test_a_printer_with_no_moonraker_is_told_to_give_the_diameter_by_hand():
@@ -110,7 +127,7 @@ def test_absent_record_is_reported_not_raised():
     rep = rl.report("snapmaker-u1")
     assert rep["state"] == hr.ABSENT and rep["slice_ready"] is False
     assert "no record yet" in _level(rep, "hardware")["detail"]
-    assert len(rep["next"]) == len(hr.MANDATORY)
+    assert len(rep["next"]) == len(hr.MANDATORY) + len(hr.START_RECORD_FACTS)
 
 
 def test_unreadable_record_offers_the_accept_unreadable_repair_and_is_left_alone():
