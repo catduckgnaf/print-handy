@@ -2937,17 +2937,21 @@ async def _start_after_preheat(target):
     if session is not None and not session.done:
         for attempt in range(1, PREHEAT_HANDOFF_TRIES + 1):
             try:
-                await owned_worker.in_thread(session.hand_off)
-                break
+                cold = await owned_worker.in_thread(session.hand_off)
             except Exception as exc:
-                if session.done:
-                    break
                 logger.warning("bed preheat hand-off on %s failed, try %d of %d",
                                session.printer_id, attempt, PREHEAT_HANDOFF_TRIES, exc_info=True)
                 if attempt == PREHEAT_HANDOFF_TRIES:
                     return False, (f"REFUSED: the bed preheat could not be turned back to 0 before the start "
                                    f"({type(exc).__name__}: {exc}). Nothing uploaded or started.")
                 await asyncio.sleep(PREHEAT_HANDOFF_RETRY_S)
+                continue
+            if not cold:
+                # Busy, or the bed target is no longer ours: that heat is left alone, so the
+                # start would not see the cold target it expects.
+                return False, ("REFUSED: the printer is busy or its bed target was changed since the "
+                               "bed preheat. Nothing uploaded or started.")
+            break
     return await print_next.start(target)
 
 

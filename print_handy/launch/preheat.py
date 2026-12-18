@@ -119,6 +119,7 @@ class BedPreheat:
         self.heating = False   # our target is (believed to be) set on the printer
         self.done = False      # handed off or cancelled: never acts again
         self.abandoned = False  # its intake ended with the release still failing: retried by the next preheat
+        self.cold = False       # the last release read the printer back idle with the bed target at 0
 
     @classmethod
     def for_printer(cls, printer_id: str, materials: Iterable[str]) -> "BedPreheat":
@@ -211,9 +212,15 @@ class BedPreheat:
             self._script(f"M140 S{float(sliced_bed_c):g}")
             self.target_c = float(sliced_bed_c)
 
-    def hand_off(self) -> None:
-        """Just before print-now: back to target 0 so the start sees today's state; the bed stays warm."""
+    def hand_off(self) -> bool:
+        """Just before print-now: back to target 0 so the start sees today's state; the bed stays warm.
+
+        True only when the printer was read back idle with its bed target at 0. False when the
+        release was skipped because the printer is busy or someone else changed the bed target:
+        that heat is left alone, and the caller must not start.
+        """
         self._release("handed off to the start")
+        return self.cold
 
     def cancel(self, reason: str = "") -> bool:
         """The intake ended without a start: turn our heat off. True when a cool command was sent."""
@@ -228,14 +235,21 @@ class BedPreheat:
         if self.done:
             return False
         sent = False
+        cold = not self.heating  # nothing of ours to turn off
         if self.heating:
             status = self._status()
             if self._idle(status) and self._ours(status):
                 self._script("M140 S0")
                 sent = True
+                after = self._status()
+                cold = self._idle(after) and self._target(after, "heater_bed") == 0
             else:
+                # Already 0 (an earlier try's M140 S0 landed before its read-back failed) is
+                # still cold; busy or someone else's target is not, and is left alone.
+                cold = self._idle(status) and self._target(status, "heater_bed") == 0
                 logger.info("bed preheat on %s left alone (%s): the printer is no longer idle at our target",
                             self.printer_id, reason)
+        self.cold = cold
         self.done = True
         self.heating = False
         if locked:

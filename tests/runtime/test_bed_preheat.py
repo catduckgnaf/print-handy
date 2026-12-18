@@ -248,6 +248,37 @@ def test_a_hand_off_that_recovers_on_retry_starts(monkeypatch):
     assert fake.scripts == ["M140 S60", "M140 S0"] and session.done
 
 
+@pytest.mark.parametrize("change", ["busy", "target"])
+def test_a_hand_off_that_cannot_confirm_a_cold_bed_refuses_the_start(monkeypatch, change):
+    fake = FakeMoonraker()
+    session = _session(fake)
+    session.heat()
+    if change == "busy":
+        fake.status["print_stats"]["state"] = "printing"  # another start took the printer
+    else:
+        fake.status["heater_bed"]["target"] = 100.0  # someone changed the target on the screen
+    (ok, detail), started = _start_with(session, monkeypatch)
+    assert not ok and started == [] and prepared_intake._safe_preupload_refusal(detail)
+    assert fake.scripts == ["M140 S60"]  # their heat is left alone
+
+
+def test_a_hand_off_whose_read_back_failed_still_counts_the_landed_reset(monkeypatch):
+    monkeypatch.setattr(prepared_intake, "PREHEAT_HANDOFF_RETRY_S", 0)
+
+    class ReadBackFails(FakeMoonraker):
+        def query(self, path):
+            if self.scripts[-1:] == ["M140 S0"] and not getattr(self, "failed", False):
+                self.failed = True
+                raise OSError("read-back lost")
+            return super().query(path)
+
+    fake = ReadBackFails()
+    session = _session(fake)
+    session.heat()
+    (ok, _), started = _start_with(session, monkeypatch)
+    assert ok and started == [{"gcode": "x"}] and fake.scripts == ["M140 S60", "M140 S0"]
+
+
 def test_intake_end_without_a_start_turns_the_heat_off():
     fake = FakeMoonraker()
     session = _session(fake)
