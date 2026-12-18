@@ -2621,16 +2621,17 @@ def printer_scope(printer_id):
     inherit it; a raw thread started inside the scope must be started in a copy of
     the context (contextvars.copy_context().run) to see it.
     """
+    base = _unscoped()
     view = None
     if printer_id:
         try:
-            view = view_for(printer_id)
+            view = view_for(printer_id, base)
         except SettingsError:
             view = None
     if view is None:
         yield
         return
-    token = _scoped.set(view)
+    token = _scoped.set((base, view))
     try:
         yield
     finally:
@@ -2660,20 +2661,21 @@ def current():
     """Settings for this process, read once; inside a printer_scope, that printer's view."""
     scoped = _scoped.get()
     if scoped is not None:
-        return scoped
-    return _resolved()
-
-
-def _resolved():
-    """The process's resolved settings, ignoring any open printer_scope.
-
-    Per-printer views are always built from these, never from another
-    printer's view: inside a U1 scope, view_for("flashforge-ad5x") must still
-    be the AD5X's settings, not the U1 view it would find through current().
-    """
+        return scoped[1]
     if _override is not None:
         return _override
     return _load_cached()
+
+
+def _unscoped():
+    """The settings an open printer_scope replaced, or current() when none is open.
+
+    Per-printer views are always built from these, never from another
+    printer's view: inside a U1 scope, view_for("flashforge-ad5x") must still
+    be the AD5X's settings, not the U1 view current() returns there.
+    """
+    scoped = _scoped.get()
+    return scoped[0] if scoped is not None else current()
 
 
 def printers(data=None):
@@ -2730,7 +2732,7 @@ def view_for(printer_id, data=None):
     unchanged. The default printer's view is the resolved settings
     themselves.
     """
-    data = data or _resolved()
+    data = data or _unscoped()
     entry = by_id(printer_id, data)
     if entry["id"] == default_printer_id(data):
         return data
