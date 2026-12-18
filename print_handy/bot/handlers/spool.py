@@ -645,8 +645,11 @@ async def spool_dispatch(event, gateway, **kwargs):
                     logger.exception('/spool sync reconcile failed')
                     reconcile_line = ('Spool reconcile: could not run — the local slot record '
                                       'was left unchanged')
-                message = (reconcile_line + '\nPrinter sync from Spoolman:\n'
-                           + '\n'.join(await asyncio.to_thread(spool_sync.sync_all_screens, **mr_kw)))
+                screens = await asyncio.to_thread(spool_sync.sync_all_screens, **mr_kw)
+                # An open slot question (#2186) is named by both steps; say it once.
+                screens = [line for line in screens if line not in reconcile_line
+                           or 'needs operator confirmation' not in line]
+                message = (reconcile_line + '\nPrinter sync from Spoolman:\n' + '\n'.join(screens))
             else:
                 message = 'No printer chosen, so nothing was changed.'
         elif verb == '':

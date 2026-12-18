@@ -356,8 +356,12 @@ def test_reconcile_reports_stale_lane_link_without_overwriting_it(tmp_path, link
 
     conflict = "\n".join(result["conflicts"])
     assert f"screen lane still names spool #{linked_id}" in conflict
-    assert "actual filament needs operator confirmation" in conflict
-    assert "run `/spool sync`" in conflict
+    # Spool 19 is not in Spoolman, so it cannot be loaded: no operator
+    # question, /spool sync relinks it (#2186; the live case is in
+    # tests/runtime/test_lane_conflict_question_2186.py).
+    assert "Spoolman no longer has live" in conflict
+    assert "Run `/spool sync`" in conflict
+    assert spool_sync.open_lane_conflicts(PID, state_path=state) == {}
     read_link.assert_called_once_with(mr, 1)
     mr.assert_any_call("GET", spool_sync.LANE_DATA_PATH, None)
     assert any("Slot 1: pushed" in line for line in result["screens"])

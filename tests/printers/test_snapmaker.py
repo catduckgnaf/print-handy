@@ -28,14 +28,18 @@ def test_u1_is_a_four_tool_changer():
 
 
 def test_u1_generated_start_uses_the_native_macro_and_waits_for_real_targets():
+    # Snapmaker's own U1 start (#2200): only slicer setup lines before a bare PRINT_START, the bed
+    # awaited before the fine Z home, the printing head selected and awaited before it extrudes.
     adapter = adapter_for("snapmaker.u1")
     lines = adapter.machine_start_gcode("ignored").splitlines()
-    assert lines[0] == "PRINT_START"
-    assert "T[initial_extruder]" in lines
-    assert "M190 S[bed_temperature_initial_layer_single]" in lines
-    assert "M109 S[nozzle_temperature_initial_layer]" in lines
+    assert lines[:3] == ["SET_PRINT_AUTO_BED_LEVELING ENABLE=1", "SET_TIME_LAPSE_CAMERA ENABLE=1", "PRINT_START"]
+    assert "T{initial_extruder}" in lines
+    assert lines.index("M190 S{bed_temperature_initial_layer_single}") < lines.index("G28 Z")
+    assert lines.index("M109 S{nozzle_temperature_initial_layer[initial_extruder]}") < lines.index(
+        "G1 X185 E15 F360")
     assert adapter.start_plan(60, 210, tool=2) == [
-        "PRINT_START", "M140 S60", "M190 S60", "T2", "M104 S210", "M109 S210", "G90", "M83", "G92 E0"]
+        "PRINT_START", "M140 S60", "G28 X Y", "T2", "G28 Z I140 J140", "DETECT_BED_PLATE", "M190 S60",
+        "G28 Z", "BED_MESH_CALIBRATE", "M109 S210"]
 
 
 def test_tool_mapping_keeps_each_tool_on_its_own_head():

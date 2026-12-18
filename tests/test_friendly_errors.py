@@ -215,3 +215,11 @@ def test_no_inventoried_post_carries_raw_machinery():
             assert marker not in post, (marker, post)
         assert not caps_prefix.search(post), post
         assert "raw slice boom" not in post
+
+
+def test_refusal_without_a_retry_button_says_how_to_retry():
+    for tail in ("REFUSED: printer is offline/unreachable. Nothing uploaded or started.",
+                 "REFUSED: internal probe 7 failed. Nothing uploaded or started."):
+        text = prepared_intake._no_retry_button(prepared_intake.plain_start_failure(tail))
+        assert "press Retry" not in text
+        assert text.endswith("then send the model link or file again to retry.")

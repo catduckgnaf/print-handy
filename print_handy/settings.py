@@ -40,7 +40,12 @@ def _yaml_load(stream):
 
 
 _YAML_ERRORS = (yaml.YAMLError,)
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
+
+# printer_scope's view for the current thread or task; None outside any scope.
+_scoped: ContextVar = ContextVar("print_handy_settings_scope", default=None)
 from pathlib import Path
 
 from . import logs
@@ -2598,6 +2603,41 @@ def unknown_settings_warning():
             "typo?): " + "; ".join(_unknown_settings))
 
 
+@contextmanager
+def printer_scope(printer_id):
+    """Inside the block, current() is printer `printer_id`'s view; the previous settings come back after.
+
+    A start for a routed printer must read that printer's settings everywhere,
+    not only where an adapter is passed in: the launch gates and the start
+    waits call printers.current() and settings.current(), and outside a scope
+    those name the default printer. On 2026-12-17 a Snapmaker U1 start read the
+    default AD5X's native-screen flag and was refused because the U1 has no
+    ZMod display_off variable. No id, or an id the roster does not know, leaves
+    settings as they are (the caller's own roster check refuses an unknown id).
+
+    The scope is context-local (a ContextVar), never the process-wide override: a
+    concurrent reader in another thread or task keeps its own settings, and nested
+    scopes restore exactly what they replaced. asyncio tasks and asyncio.to_thread
+    inherit it; a raw thread started inside the scope must be started in a copy of
+    the context (contextvars.copy_context().run) to see it.
+    """
+    base = _unscoped()
+    view = None
+    if printer_id:
+        try:
+            view = view_for(printer_id, base)
+        except SettingsError:
+            view = None
+    if view is None:
+        yield
+        return
+    token = _scoped.set((base, view))
+    try:
+        yield
+    finally:
+        _scoped.reset(token)
+
+
 def set_override(data):
     """Install `data` as this process's settings, replacing current().
 
@@ -2618,10 +2658,24 @@ def _load_cached():
 
 
 def current():
-    """Settings for this process, read once."""
+    """Settings for this process, read once; inside a printer_scope, that printer's view."""
+    scoped = _scoped.get()
+    if scoped is not None:
+        return scoped[1]
     if _override is not None:
         return _override
     return _load_cached()
+
+
+def _unscoped():
+    """The settings an open printer_scope replaced, or current() when none is open.
+
+    Per-printer views are always built from these, never from another
+    printer's view: inside a U1 scope, view_for("flashforge-ad5x") must still
+    be the AD5X's settings, not the U1 view current() returns there.
+    """
+    scoped = _scoped.get()
+    return scoped[0] if scoped is not None else current()
 
 
 def printers(data=None):
@@ -2678,7 +2732,7 @@ def view_for(printer_id, data=None):
     unchanged. The default printer's view is the resolved settings
     themselves.
     """
-    data = data or current()
+    data = data or _unscoped()
     entry = by_id(printer_id, data)
     if entry["id"] == default_printer_id(data):
         return data

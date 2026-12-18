@@ -295,6 +295,15 @@ def spools_view(data, printer_id, *, client=None, state_path=None):
                 cached = by_id.get(int(cache_rec["spoolman_id"]))
                 spool_view = spool_summary(cached, cache_rec)
             slot_views.append({"slot": slot, "spool": spool_view})
+        # The slot question reconcile asked in the printer channel (#2186):
+        # assigning the right spool here answers it as well.
+        try:
+            lane_questions = spool_sync.open_lane_conflicts(printer_id, state_path=state_path)
+        except Exception:
+            log.warning("spool view: open lane conflicts unreadable", exc_info=True)
+            lane_questions = {}
+        for _slot, question in sorted(lane_questions.items()):
+            conflicts.append(spool_sync.lane_conflict_line(question))
         shelf = [spool_summary(row) for row in
                  sorted(spools, key=lambda r: int(r["id"]))
                  if not row.get("archived") and int(row["id"]) not in claimed_anywhere

@@ -1531,8 +1531,9 @@ def alert_button_handlers(bot, adapter):
         from print_handy.runtime import print_alert_buttons as pab
         receipt = (context or {}).get('receipt') or {}
         receipt_id = str(receipt.get('intake_id') or '')
-        if not re.fullmatch(r'[a-f0-9]{32}', receipt_id):
-            await message.edit(content=text, view=None)
+        if not pab.valid_receipt_id(receipt_id):
+            # No Retry can be drawn: leave the edit to the caller, whose
+            # button-less wording says how to retry instead.
             return False
         view = _question_view()
         view.add_item(discord.ui.Button(label='Retry', style=discord.ButtonStyle.primary,
@@ -2122,7 +2123,10 @@ def alert_button_handlers(bot, adapter):
         except Exception:
             logger.debug('bind confirmation could not re-read the spool', exc_info=True)
         old_id = None
-        if origin == 'insertion':
+        if origin == 'lane-conflict':
+            # #2186: the slot question named the recorded spool this bind replaces.
+            old_id = (context or {}).get('recorded_spool_id')
+        elif origin == 'insertion':
             try:
                 state = await asyncio.to_thread(spool_sync.load_state)
                 old_id = ((state.get('filament_slots') or {}).get(str(slot)) or {}).get('spoolman_id')
@@ -2139,7 +2143,7 @@ def alert_button_handlers(bot, adapter):
             pab.record, 'bind-confirm', '', origin=origin, slot=int(slot), spool_id=int(spool_id),
             label=label, context=context or {},
             old_spool_id=int(old_id) if old_id else None)
-        if origin == 'insertion':
+        if origin in ('insertion', 'lane-conflict'):
             content = f'Bind spool {label} to slot {slot}?{fate} Nothing changes until you confirm.'
         else:
             content = (f'Charge the rest of this print to spool {label} in slot {slot}?{fate} '
@@ -2164,6 +2168,14 @@ def alert_button_handlers(bot, adapter):
                     pab.bind_insertion_existing, pending['slot'], pending['spool_id'], spool_sync,
                     expected_prior_spool_id=(int(pending['old_spool_id'])
                                              if pending.get('old_spool_id') else None))
+            elif pending.get('origin') == 'lane-conflict':
+                # #2186: the screen's spool is loaded; bind_slot re-checks the recorded one.
+                try:
+                    result = await _action(pab.bind_lane_conflict, pending['slot'],
+                                           pending['spool_id'], pending.get('context') or {},
+                                           spool_sync)
+                except spool_sync.SpoolError as exc:
+                    result = f'{exc}.'
             elif pending.get('origin') == 'lane-move':
                 # #1886: move_spool re-checks both slots and names what it refused.
                 try:
@@ -2211,10 +2223,41 @@ def alert_button_handlers(bot, adapter):
             logger.debug('could not strip insertion buttons', exc_info=True)
         slot = alert.get('slot')
         claim = alert.get('lane_claim') if isinstance(alert.get('lane_claim'), dict) else None
+        conflict = alert.get('lane_conflict') if isinstance(alert.get('lane_conflict'), dict) else None
         if action in ('keep', 'move') and (claim is None or slot not in (1, 2, 3, 4)):
             await interaction.edit_original_response(content='That prompt has no usable slot. Nothing changed.', view=None)
             return
-        if action == 'keep':
+        if action in ('record', 'screen', 'skip') and (conflict is None or slot not in (1, 2, 3, 4)):
+            await interaction.edit_original_response(content='That prompt has no usable slot. Nothing changed.', view=None)
+            return
+        if action in ('record', 'skip'):
+            # #2186: the recorded spool is loaded (relink the lane), or Skip (change nothing).
+            from print_handy.runtime import spool_sync
+            answer = pab.keep_lane_conflict if action == 'record' else pab.skip_lane_conflict
+            try:
+                result = await _action(answer, slot, conflict, spool_sync)
+            except Exception:
+                logger.exception('slot question answer failed')
+                result = ('Nothing was changed. The slot question is still open; run `/spool sync` '
+                          'to ask it again.')
+            await interaction.edit_original_response(content=result, view=None)
+        elif action == 'screen':
+            # #2186: the screen's spool is loaded; the usual bind confirmation names both
+            # spools. A lane that moved on since the post gets no confirmation at all
+            # (bind_lane_conflict checks again when the confirmation is pressed).
+            from print_handy.runtime import spool_sync
+            try:
+                refusal = await _action(pab.lane_conflict_refusal, slot, conflict, spool_sync)
+            except Exception:
+                logger.exception('slot question recheck failed')
+                refusal = ('Nothing was changed. The slot question is still open; run `/spool sync` '
+                           'to ask it again.')
+            if refusal is not None:
+                await interaction.edit_original_response(content=refusal, view=None)
+                return
+            await bind_confirm_show(interaction, origin='lane-conflict', slot=slot,
+                                    spool_id=int(conflict['lane_spool_id']), context=conflict)
+        elif action == 'keep':
             # #1886: Print Handy's record wins (#1816); only the screen lane is rewritten.
             from print_handy.runtime import spool_sync
             try:

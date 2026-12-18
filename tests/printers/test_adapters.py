@@ -204,7 +204,10 @@ class ContractTests(unittest.TestCase):
                 for name in ("machine", "process", "filament"):
                     json.loads((folder / f"{name}.json").read_text())
                 if family != "flashforge_stock.ad5x" and not family.startswith(("octoprint.", "sovol_marlin.", "bambulab.", "prusa.", "elegoo", "qidi.", "creality.", "anycubic.")):
-                    self.assertIn("[bed_temperature_initial_layer_single]", a.machine_start_gcode("X MESH=auto", "auto"))
+                    # Orca accepts both placeholder forms; the U1 ships Snapmaker's own {} start.
+                    start = a.machine_start_gcode("X MESH=auto", "auto")
+                    self.assertTrue(any(f"{o}bed_temperature_initial_layer_single{c}" in start
+                                        for o, c in ("[]", "{}")), family)
                 plan = a.start_plan(60, 215)
                 if family == "flashforge_stock.ad5x":
                     self.assertEqual(plan, [])  # the slicer file owns heating
