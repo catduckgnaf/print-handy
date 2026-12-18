@@ -181,11 +181,34 @@ def fanout_frame_url(data=None, environ=None) -> str | None:
             return None
     except Exception:
         return None
-    return FRAME_URL
+    return f"http://127.0.0.1:1984/api/frame.jpeg?src={stream_name()}"
 
 
-def resolve_source(data=None) -> CameraSource | None:
-    """The camera source go2rtc should ingest, or None when none is configured.
+def stream_name(printer_id=None, data=None) -> str:
+    """Stable go2rtc stream key for one printer; legacy key for default."""
+    data = settings.current() if data is None else data
+    if not printer_id:
+        try:
+            from . import instance
+            printer_id = instance.printer_id() or settings.default_printer_id(data)
+        except Exception:
+            printer_id = ""
+    if not printer_id:
+        return GO2RTC_STREAM_NAME
+    try:
+        if printer_id == settings.default_printer_id(data):
+            return GO2RTC_STREAM_NAME
+    except Exception:
+        pass
+    safe = "".join(ch.lower() if ch.isalnum() else "_" for ch in str(printer_id)).strip("_")
+    return "printer_" + (safe or "unknown")
+
+
+def resolve_source(data=None, *, printer_id=None, discover=None) -> CameraSource | None:
+    """Resolve this printer's configured camera, then its own Moonraker webcam.
+
+    Discovery is intentionally scoped to the same printer view. A failed or
+    empty lookup means no camera; it never borrows the default printer's feed.
 
     An explicit [timelapse] capture_source_url wins; otherwise the source
     derives from services.camera_snapshot_url (which settings validation
@@ -206,6 +229,12 @@ def resolve_source(data=None) -> CameraSource | None:
     its RTSPS stream reaches the fan-out through capture_source_url.
     """
     data = settings.current() if data is None else data
+    if printer_id:
+        try:
+            data = settings.view_for(printer_id, data)
+        except settings.SettingsError:
+            return None
+    name = stream_name(printer_id, data)
     pin = camera_source(data)
     if pin == "none":
         return None
@@ -214,14 +243,35 @@ def resolve_source(data=None) -> CameraSource | None:
     if stream_override and pin in ("auto", "go2rtc", "bambu"):
         kind = "mjpeg" if stream_override.startswith("ffmpeg:") else "rtsp"
         return CameraSource(stream_url=stream_override, snapshot_url=None,
-                            kind=kind, name=GO2RTC_STREAM_NAME)
+                            kind=kind, name=name)
     if pin == "bambu":
         return None
-    url = (override if not stream_override else "") or \
-        (data.get("services", {}).get("camera_snapshot_url") or "").strip()
+    moonraker = (data.get("services", {}).get("moonraker_url") or "").strip()
+    configured_url = (data.get("services", {}).get("camera_snapshot_url") or "").strip()
+    url = (override if not stream_override else "") or configured_url
+    # Settings derives this legacy URL from the Moonraker host when no
+    # explicit camera URL is set. Prefer Moonraker's actual registered
+    # webcam path in that case (for example /webcam/snapshot.jpg).
+    derived = False
+    if moonraker and configured_url.endswith("/webcam/?action=snapshot"):
+        derived = True
+    if moonraker and (not url or derived):
+        try:
+            if discover is None:
+                from .setup_probe import read_result
+                result = read_result(moonraker, "/server/webcams/list")
+                webcams = result.get("webcams")
+            else:
+                webcams = discover(moonraker)
+            if isinstance(webcams, list):
+                from .setup_probe import webcam_snapshot
+                discovered = webcam_snapshot(moonraker, webcams)
+                url = discovered or ("" if derived else url)
+        except Exception:
+            pass
     if not url:
         return None
-    source = derive_from_snapshot_url(url, name=GO2RTC_STREAM_NAME)
+    source = derive_from_snapshot_url(url, name=name)
     if pin == "go2rtc" and source is not None and source.kind == "snapshot":
         return None
     return source
@@ -304,8 +354,27 @@ def _transcode_source(plan: dict) -> str:
         _OUTPUT_SENTINEL, "{output}")
 
 
-def render_config(source: CameraSource, *, transcode: dict | None = None) -> str:
-    """go2rtc YAML for one camera source; API and RTSP bind loopback only.
+def resolve_sources(data=None, *, discover=None) -> dict[str, CameraSource]:
+    """The configured camera streams, keyed by their printer-specific names."""
+    data = settings.current() if data is None else data
+    try:
+        roster = settings.printers(data)
+    except Exception:
+        roster = []
+    if not roster:
+        source = resolve_source(data, discover=discover)
+        return {source.name or GO2RTC_STREAM_NAME: source} if source else {}
+    sources = {}
+    for printer in roster:
+        source = resolve_source(data, printer_id=printer["id"], discover=discover)
+        if source is not None:
+            sources[source.name] = source
+    return sources
+
+
+def render_config(source: CameraSource | None = None, *, transcode: dict | None = None,
+                  sources: dict[str, CameraSource] | None = None) -> str:
+    """go2rtc YAML with one independently named stream per camera-equipped printer.
 
     The URL is emitted as a JSON string scalar, which is valid YAML and
     needs no hand-rolled escaping. The file holds the raw URL (go2rtc
@@ -318,6 +387,8 @@ def render_config(source: CameraSource, *, transcode: dict | None = None) -> str
     the watchdog stills read it — and only the Activity's live view
     plays the transcoded one.
     """
+    stream_sources = sources if sources is not None else (
+        {source.name or GO2RTC_STREAM_NAME: source} if source is not None else {})
     lines = [
         "# Generated by Print Handy (print_handy.go2rtc) from settings; do not edit.",
         "# Holds the camera source URL, which may carry credentials: keep private.",
@@ -328,9 +399,11 @@ def render_config(source: CameraSource, *, transcode: dict | None = None) -> str
         "log:",
         "  level: info",
         "streams:",
-        f"  {GO2RTC_STREAM_NAME}: {json.dumps(source_url(source))}",
     ]
-    if transcode is not None:
+    for name, camera in stream_sources.items():
+        lines.append(f"  {name}: {json.dumps(source_url(camera))}")
+    default_source = stream_sources.get(GO2RTC_STREAM_NAME)
+    if transcode is not None and default_source is not None:
         lines.append(f"  {GO2RTC_LIVE_STREAM_NAME}: "
                      f"{json.dumps(_transcode_source(transcode))}")
     lines.append("")
@@ -349,14 +422,14 @@ def config_path(data=None, environ=None) -> Path:
 def write_config(path=None, data=None) -> Path:
     """Generate the go2rtc config from settings and write it 0600."""
     data = settings.current() if data is None else data
-    source = resolve_source(data)
-    if source is None:
+    sources = resolve_sources(data)
+    if not sources:
         raise LiveStreamError("no camera source is configured for go2rtc")
     path = Path(path) if path is not None else config_path(data)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as handle:
-        handle.write(render_config(source, transcode=transcode_plan(data)))
+        handle.write(render_config(sources=sources, transcode=transcode_plan(data)))
     os.chmod(path, 0o600)
     return path
 
@@ -373,19 +446,19 @@ def gate(data=None) -> int:
             print("go2rtc gate: timelapse capture and live viewing are both "
                   "disabled; not starting go2rtc")
             return 3
-        source = resolve_source(data)
+        sources = resolve_sources(data)
     except settings.SettingsError as exc:
         print(f"go2rtc gate: configuration unresolved: {exc}", file=sys.stderr)
         return 2
     except LiveStreamError as exc:
         print(f"go2rtc gate: camera source unresolved: {exc}; not starting go2rtc")
         return 3
-    if source is None:
+    if not sources:
         print(f"go2rtc gate: {' and '.join(needed)} enabled but no camera source "
               "is configured; not starting go2rtc")
         return 3
     print(f"go2rtc gate: {' and '.join(needed)} enabled, "
-          f"source {redact_url(source_url(source))}")
+          f"{len(sources)} printer camera stream(s) configured")
     return 0
 
 

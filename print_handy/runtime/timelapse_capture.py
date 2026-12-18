@@ -99,7 +99,7 @@ def capture_settings(data=None) -> dict:
     return out
 
 
-def frame_url(data=None, environ=None) -> str | None:
+def frame_url(data=None, environ=None, *, printer_id=None) -> str | None:
     """The URL one frame is fetched from, or None when no source resolves.
 
     The go2rtc loopback snapshot when the bundled binary is present;
@@ -109,11 +109,11 @@ def frame_url(data=None, environ=None) -> str | None:
     not, the fetch simply fails soft.
     """
     data = _config.cfg() if data is None else data
-    source = go2rtc.resolve_source(data)
+    source = go2rtc.resolve_source(data, printer_id=printer_id)
     if source is None:
         return None
     if go2rtc.binary_present(environ) or not source.snapshot_url:
-        return GO2RTC_FRAME_URL
+        return f"http://127.0.0.1:1984/api/frame.jpeg?src={source.name}"
     return source.snapshot_url
 
 
@@ -635,7 +635,8 @@ def begin(job_key, filename="", *, data=None, fetch=None, log=None, environ=None
             return None
         if go2rtc.camera_source(data) == "none":
             return None
-        url = url or frame_url(data, environ)
+        printer_id = printer_identity(data)
+        url = url or frame_url(data, environ, printer_id=printer_id)
         if not url:
             return None
         knobs = capture_settings(data)
@@ -647,7 +648,7 @@ def begin(job_key, filename="", *, data=None, fetch=None, log=None, environ=None
             root, key, filename,
             trigger=make_trigger(knobs["capture_trigger"], knobs["capture_interval_s"]),
             max_frames=knobs["capture_max_frames"], max_bytes=knobs["capture_max_bytes"],
-            url=url, fetch=fetch, log=log, printer_id=printer_identity(data))
+            url=url, fetch=fetch, log=log, printer_id=printer_id)
         if not session.start():
             return None
         # A new print starting is the natural sweep point: drop finished
@@ -730,7 +731,8 @@ def resume(directory, *, data=None, fetch=None, log=None, environ=None,
     try:
         if not go2rtc.capture_active(data) or go2rtc.camera_source(data) == "none":
             return None
-        url = url or frame_url(data, environ)
+        printer_id = printer_identity(data)
+        url = url or frame_url(data, environ, printer_id=printer_id)
         if not url:
             return None
         manifest = read_manifest(directory)
@@ -745,7 +747,7 @@ def resume(directory, *, data=None, fetch=None, log=None, environ=None,
             root, key, manifest.get("filename") or "",
             trigger=make_trigger(knobs["capture_trigger"], knobs["capture_interval_s"]),
             max_frames=knobs["capture_max_frames"], max_bytes=knobs["capture_max_bytes"],
-            url=url, fetch=fetch, log=log, printer_id=printer_identity(data))
+            url=url, fetch=fetch, log=log, printer_id=printer_id)
         return session if session.reopen(manifest) else None
     except Exception as exc:  # the listener's print flow must never see this
         if log is not None:

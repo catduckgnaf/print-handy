@@ -20,7 +20,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from print_handy import settings  # noqa: E402
+from print_handy import settings, go2rtc  # noqa: E402
 from print_handy.runtime import _config, timelapse_capture  # noqa: E402
 from print_handy.runtime import moonraker_event_listener as mel  # noqa: E402
 
@@ -319,6 +319,60 @@ class FrameUrlTests(unittest.TestCase):
         data = make_data(Path("/cache"))
         data["services"]["camera_snapshot_url"] = ""
         self.assertIsNone(timelapse_capture.frame_url(data))
+    def test_printer_specific_streams_and_capture_do_not_cross_cameras(self):
+        default = make_data(Path("/cache"))
+        default["printers"] = [{"id": "default"}, {"id": "second"}]
+        views = {
+            "default": {**default, "services": {
+                "camera_snapshot_url": "http://default.example/webcam/?action=snapshot", "moonraker_url": ""}},
+            "second": {**default, "services": {
+                "camera_snapshot_url": "http://second.example/webcam/?action=snapshot", "moonraker_url": ""}},
+        }
+        with mock.patch.object(settings, "view_for", side_effect=lambda pid, _data: views[pid]), \
+                mock.patch.object(settings, "printers", return_value=default["printers"]):
+            sources = go2rtc.resolve_sources(default)
+            config = go2rtc.render_config(sources=sources)
+            self.assertIn('camera: "http://default.example/webcam/?action=stream"', config)
+            self.assertIn("printer_second:", config)
+            self.assertIn("http://second.example/webcam/?action=stream", config)
+            with tempfile.NamedTemporaryFile() as fake_bin:
+                os.chmod(fake_bin.name, 0o755)
+                with mock.patch.dict(os.environ, {"GO2RTC_BIN": fake_bin.name}):
+                    url = timelapse_capture.frame_url(default, printer_id="second")
+        self.assertEqual(url, "http://127.0.0.1:1984/api/frame.jpeg?src=printer_second")
+        fetched = []
+        with tempfile.TemporaryDirectory() as root:
+            session = make_session(Path(root) / "frames", Clock(),
+                                   url=url, fetch=lambda target: fetched.append(target) or JPEG,
+                                   printer_id="second")
+            session.start()
+            self.assertTrue(session.capture_once())
+        self.assertEqual(fetched, [url])
+
+    def test_printer_without_camera_gets_no_stream_or_frame_url(self):
+        data = make_data(Path("/cache"))
+        data["printers"] = [{"id": "default"}, {"id": "second"}]
+        views = {
+            "default": {**data, "services": {
+                "camera_snapshot_url": "http://default.example/snap", "moonraker_url": ""}},
+            "second": {**data, "services": {
+                "camera_snapshot_url": "", "moonraker_url": ""}},
+        }
+        with mock.patch.object(settings, "view_for", side_effect=lambda pid, _data: views[pid]), \
+                mock.patch.object(settings, "printers", return_value=data["printers"]):
+            sources = go2rtc.resolve_sources(data)
+            self.assertEqual(set(sources), {go2rtc.GO2RTC_STREAM_NAME})
+            self.assertIsNone(go2rtc.resolve_source(data, printer_id="second"))
+            self.assertNotIn("printer_second:", go2rtc.render_config(sources=sources))
+            self.assertIsNone(timelapse_capture.frame_url(data, printer_id="second"))
+
+    def test_configured_moonraker_webcam_fallback_uses_its_own_endpoint(self):
+        data = make_data(Path("/cache"))
+        data["services"]["camera_snapshot_url"] = ""
+        data["services"]["moonraker_url"] = "http://second.example:7125"
+        source = go2rtc.resolve_source(data, discover=lambda _url: [
+            {"enabled": True, "snapshot_url": "/webcam/snapshot.jpg"}])
+        self.assertEqual(source.snapshot_url, "http://second.example/webcam/snapshot.jpg")
 
 
 class FetchFrameTests(unittest.TestCase):

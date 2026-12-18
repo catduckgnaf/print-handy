@@ -3393,7 +3393,12 @@ SPOOL_NAG_SECONDS = float(_LISTENER["spool_nag_s"])
 
 
 def _camera_url():
-    return _config.require(_config.service_url("camera_snapshot_url"), "services.camera_snapshot_url")
+    """This listener's own configured or discovered Moonraker snapshot URL."""
+    data = _config.cfg()
+    source = go2rtc.resolve_source(data)
+    if source is None or not source.snapshot_url:
+        raise RuntimeError("this printer has no Moonraker snapshot camera configured")
+    return source.snapshot_url
 
 
 # The visual-watch implementation is shared with the Bambu camera watch (#294):
