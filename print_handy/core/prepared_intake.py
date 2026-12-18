@@ -4009,14 +4009,10 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                     async def _watch_color_speculative(
                         _job=proposed_job, _binding=spec_binding, _recipe=spec_recipe
                     ):
-                        try:
-                            # Shielded: cancelling this watcher (any non-accept answer, a rebind)
-                            # must not cancel the shared fit probe the intake awaits next (#2165).
-                            cap = await asyncio.shield(fit_probe)
-                        except Exception as exc:
-                            logger.debug('speculative color fit_probe wait ended: %s', exc)
-                            return
-                        if cap < 1 or _needs_posed_clearance(_job):
+                        # The slice is isolated and cannot upload or start a print. Run it beside
+                        # the fit probe so a quick color-plan answer does not lose the overlap window.
+                        # The ordinary fit flow remains authoritative before Ready is offered.
+                        if _needs_posed_clearance(_job):
                             return
                         await runner_for(jp).start_speculative(
                             jp, _job, _binding,

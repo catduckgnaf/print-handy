@@ -164,7 +164,15 @@ def _event(msg_id: str):
 def test_speculative_color_plan_slice_adopted_on_accept_and_isolated_before_adopt(tmp_path, monkeypatch):
     src = _two_part_3mf(tmp_path / "fixture.3mf")
     archive, receipts = _setup_intake(tmp_path, monkeypatch, src)
-    monkeypatch.setattr(orca_adapter, "orca_plate_capacity", lambda path, st, **kw: 1)
+    fit_probe_started = threading.Event()
+    fit_probe_release = threading.Event()
+
+    def blocked_fit_probe(path, st, **kw):
+        fit_probe_started.set()
+        assert fit_probe_release.wait(timeout=8.0)
+        return 1
+
+    monkeypatch.setattr(orca_adapter, "orca_plate_capacity", blocked_fit_probe)
 
     slice_calls = []
     spec_started = threading.Event()
@@ -203,7 +211,10 @@ def test_speculative_color_plan_slice_adopted_on_accept_and_isolated_before_adop
                     if spec_started.is_set():
                         break
                     await asyncio.sleep(0.01)
+                probe_pending = fit_probe_started.is_set() and not fit_probe_release.is_set()
+                fit_probe_release.set()
                 assert spec_started.is_set(), "speculative slice did not start while color plan was shown"
+                assert probe_pending, "fit probe did not remain pending until speculative slice started"
                 intake_job = next(archive.glob("*/JOB.json"))
                 intake_job_snapshot.update(json.loads(intake_job.read_text(encoding="utf-8")))
                 receipt_file = next(receipts.glob("*.json"))
