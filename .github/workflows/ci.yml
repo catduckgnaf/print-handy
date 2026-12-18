@@ -743,7 +743,8 @@ jobs:
     # #2147 gate. A synthetic 4-color painted Bambu 3MF (800k triangles, tests/corpus/large_painted/make_model.py,
     # generated here, never committed) goes from link to Ready through scripts/bench/elf_ready_bench.py (the real
     # prepared_intake flow and the pinned Orca; chat, site, printer and Spoolman canned; network blocked) once for
-    # the Snapmaker U1 and once for the AD5X. tests/corpus/large_painted/check_budget.py then holds every stage to
+    # the Snapmaker U1 and AD5X. Each printer is measured twice so the same job records two valid runs for
+    # comparison with the pre-#2177 baseline. tests/corpus/large_painted/check_budget.py then holds every stage to
     # tests/corpus/large_painted/budgets.toml: value <= ratio x the same run's Orca time AND <= an absolute ceiling.
     # Blocking (no continue-on-error). Rules: the budgets are re-recorded from the first green run of this job on
     # main, and a budget is never loosened without a linked issue. The gate reads the per-stage slice rows #2149
@@ -815,15 +816,19 @@ jobs:
           export TMPDIR="$GITHUB_WORKSPACE/.slicer-work/tmp"
           mkdir -p "$TMPDIR"
           for p in u1 ad5x; do
-            rc=0
-            xvfb-run -a python scripts/bench/elf_ready_bench.py --source large-painted/model.3mf \
-              --job-record "large-painted/JOB_$p.json" --out "large-painted/$p.json" --copies 1 --timeout 1200 \
-              --workdir "$GITHUB_WORKSPACE/.slicer-work/bench-$p" || rc=$?
-            echo "$p bench exit $rc" | tee -a large-painted/bench-exits.txt
+            for run in 1 2; do
+              rc=0
+              xvfb-run -a python scripts/bench/elf_ready_bench.py --source large-painted/model.3mf \
+                --job-record "large-painted/JOB_$p.json" --out "large-painted/$p-$run.json" --copies 1 --timeout 1200 \
+                --workdir "$GITHUB_WORKSPACE/.slicer-work/bench-$p-$run" || rc=$?
+              echo "$p run $run bench exit $rc" | tee -a large-painted/bench-exits.txt
+            done
           done
       - name: Check every stage against the budgets
         run: >-
-          python -m tests.corpus.large_painted.check_budget large-painted/u1.json large-painted/ad5x.json
+          python -m tests.corpus.large_painted.check_budget
+          u1=large-painted/u1-1.json u1=large-painted/u1-2.json
+          ad5x=large-painted/ad5x-1.json ad5x=large-painted/ad5x-2.json
           --budgets tests/corpus/large_painted/budgets.toml --summary "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()
