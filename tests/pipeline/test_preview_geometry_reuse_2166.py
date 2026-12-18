@@ -19,6 +19,17 @@ class _GeometryExported(Exception):
     """Raised by the pre-slice stand-in: the geometry export has run."""
 
 
+def _members(path: Path) -> dict[str, bytes]:
+    """A 3MF's member names and contents.
+
+    Two exports of the same model differ in their zip timestamps whenever they
+    fall in different two-second DOS-time slots, so a fresh export is compared
+    by what it holds, not byte for byte.
+    """
+    with zipfile.ZipFile(path) as zf:
+        return {name: zf.read(name) for name in zf.namelist()}
+
+
 def _painted_3mf(path: Path) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(path, "w") as zf:
@@ -143,7 +154,7 @@ def test_slice_model_reuses_exported_geometry_across_preview_variants(tmp_path, 
     with pytest.raises(_GeometryExported):
         orca_adapter.slice_model(src, damaged_dir, st, color_decisions=decisions, supports=True)
     assert export_calls == 3
-    assert (damaged_dir / "geometry.3mf").read_bytes() == first_geom
+    assert _members(damaged_dir / "geometry.3mf") == _members(first_dir / "geometry.3mf")
 
 
 def test_elf_ready_bench_exits_zero_for_multicolor_without_copies_question(tmp_path, monkeypatch):
