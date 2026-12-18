@@ -763,7 +763,9 @@ def test_cancelling_the_color_watcher_never_cancels_the_shared_fit_probe():
     import inspect
 
     source = inspect.getsource(prepared_intake._prepare_link)
-    assert "cap = await asyncio.shield(fit_probe)" in source
+    watcher_start = source.index("async def _watch_color_speculative(")
+    watcher_end = source.index("spec_watcher = _prefetch(_watch_color_speculative())", watcher_start)
+    assert "fit_probe" not in source[watcher_start:watcher_end]
 
     async def run():
         probe = asyncio.get_running_loop().create_future()
