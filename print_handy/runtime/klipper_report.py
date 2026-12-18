@@ -202,16 +202,26 @@ def console_lines(store: list[dict[str, Any]], since: float, limit: int = 8) -> 
     Drops the ok/temperature echo and UI prompt traffic (action:prompt_*, RESPOND
     TYPE=command relays, the ZMod color-prompt macros); keeps errors and real responses.
     """
-    out: list[str] = []
+    return [line for line, _ in console_entries(store, since, limit)]
+
+
+def console_entries(store: list[dict[str, Any]], since: float, limit: int = 8) -> list[tuple[str, bool]]:
+    """``console_lines`` with Klipper's severity kept: ``(text, is_error)``, newest last.
+
+    Klipper prefixes error responses with ``!!`` and informational ones with
+    ``//``. The text is returned without that marker, so the flag is the only
+    record of it; a line seen both ways counts as an error.
+    """
+    out: dict[str, bool] = {}
     for entry in store:
         if float(entry.get("time") or 0) < since:
             continue
-        for line in str(entry.get("message") or "").splitlines():
-            line = line.lstrip("/! ").strip()
-            if not line or NOISE.match(line) or prompt_noise(line) or line in out:
+        for raw in str(entry.get("message") or "").splitlines():
+            line = raw.lstrip("/! ").strip()
+            if not line or NOISE.match(line) or prompt_noise(line):
                 continue
-            out.append(line)
-    return out[-limit:]
+            out[line] = out.get(line, False) or raw.lstrip().startswith("!!")
+    return list(out.items())[-limit:]
 
 
 def log_sessions(text: str) -> list[list[str]]:
@@ -309,30 +319,27 @@ def build(filename: str, status: dict[str, Any], store: list[dict[str, Any]], lo
     info = ps.get("info") or {}
     who = "by the print bot (/print-stop or a button)" if by_bot else "from the printer screen or another client"
     since = now - max(float(ps.get("total_duration") or 0), 600) - 60
-    # The broad fallback window is useful for displaying context, but cannot
-    # establish that an alarm caused this stop. Only classify alarms recorded
-    # during the matching Moonraker history job; its start_time ties the console
-    # entry to this print, including a zero-duration failed start.
+    # The matching Moonraker history job's start_time ties console entries to
+    # this print, including a zero-duration failed start. With it, nothing from
+    # before the job is shown or classified: an alarm from an earlier job or
+    # idle activity says nothing about this stop. Without a job, the broad
+    # window is kept for diagnostic display only and never classifies the stop.
     job_started = (job or {}).get("start_time")
     try:
         job_started = float(job_started) if job_started is not None else None
     except (TypeError, ValueError):
         job_started = None
-    current_print_console = []
-    if job_started is not None:
-        current_print_console = console_lines(store, max(since, job_started), limit=50)
-    # Keep broad alarm matches in the report as diagnostic context, including
-    # warnings and entries without a matching history job. Only an error-level
-    # line from the current job can establish that the printer stopped it.
-    console_errors = [line for line in console_lines(store, since, limit=50) if ALARM.search(line)][-6:]
-    current_print_errors = [line for line in current_print_console if line.lstrip().startswith("!!")
-                            or re.search(r"\b(?:error|exception|traceback|shutdown)\b|must home|timer too close|"
-                                         r"lost communication|thermal runaway|not heating at expected rate|"
-                                         r"move out of range", line, re.I)]
+    window = max(since, job_started) if job_started is not None else since
+    entries = console_entries(store, window, limit=50)
+    # Diagnostic context keeps the broad ALARM match, warnings included.
+    console_errors = [line for line, _ in entries if ALARM.search(line)][-6:]
+    # Only a Klipper error-level (`!!`) line from the current job establishes
+    # that the printer stopped it; warnings and info text never do.
+    current_print_errors = [line for line, is_error in entries if is_error] if job_started is not None else []
     printer_error = bool(current_print_errors) and not by_bot
     if printer_error:
         lines = ["**Stopped by a printer error.** " + printers.current().display_name + " report:"]
-        lines.append("**Stop reason:** " + current_print_errors[-1].removeprefix("!!").strip())
+        lines.append("**Stop reason:** " + current_print_errors[-1])
     else:
         lines = [f"**Print cancelled {who}.** {printers.current().display_name} report:"]
         if stop_reason:

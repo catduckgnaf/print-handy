@@ -65,6 +65,23 @@ def test_warning_during_current_job_does_not_classify_screen_cancel_as_printer_e
     assert "warning: bed mesh profile is not calibrated" in out
 
 
+def test_console_severity_marker_classifies_not_keyword_text():
+    """Klipper's `!!` marker decides error level; it is stripped from the shown text."""
+    status = {"webhooks": {"state": "ready"},
+              "print_stats": {"state": "cancelled", "print_duration": 0, "total_duration": 0,
+                              "filament_used": 0}}
+    job = {"filename": "f.gcode", "status": "cancelled", "start_time": NOW - 2}
+    store = [{"message": "!! Unknown command: FOO", "time": NOW - 1}]
+    out = kr.build("f.gcode", status, store, "", by_bot=False, now=NOW, job=job)
+    assert out.startswith("**Stopped by a printer error.")
+    assert "**Stop reason:** Unknown command: FOO" in out and "!!" not in out
+
+    store = [{"message": "// error compensation profile not loaded", "time": NOW - 1}]
+    out = kr.build("f.gcode", status, store, "", by_bot=False, now=NOW, job=job)
+    assert out.startswith("**Print cancelled from the printer screen or another client.")
+    assert "error compensation profile not loaded" in out
+
+
 def test_report_plain_manual_cancel():
     st = {"webhooks": {"state": "ready"}, "print_stats": {"state": "cancelled", "print_duration": 60}}
     out = kr.build("f.gcode", st, [], "", by_bot=True, now=NOW)
