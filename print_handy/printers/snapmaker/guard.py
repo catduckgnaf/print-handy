@@ -31,6 +31,27 @@ def _numbers(text, command):
     return [float(v) for line in lines for v in _TARGET.findall(line)]
 
 
+# The scan contains only facts about the text, not the printer or its state.
+# Keep one immutable answer so guard and offline verification can share it.
+_last_guard_scan = None
+
+
+def _guard_scan(text):
+    global _last_guard_scan
+    setting = startup._bounds_impl_setting()
+    cached = _last_guard_scan
+    if (setting != "python" and not startup._native_broken and cached is not None
+            and cached[1] == setting and cached[2] is startup._native_module
+            and (cached[0] is text or cached[0] == text)):
+        return cached[3]
+    scanned = startup._native_guard_scan(text, FOREIGN_MARKERS, _HEATER_COMMANDS)
+    if scanned is not None:
+        answer = (tuple(scanned[0]), tuple(tuple(values) for values in scanned[1]))
+        _last_guard_scan = (text, setting, startup._native_module, answer)
+        return answer
+    return None
+
+
 def gcode_problems(text, adapter, state=None):
     fact = adapter.fact
     name = adapter.label
@@ -40,7 +61,7 @@ def gcode_problems(text, adapter, state=None):
     native = startup.is_native(text)
     # The line-start searches below each read the whole file; the native scan (#2154) answers them all in
     # one pass, exactly as _has_marker and _numbers would. Without it (or for non-ASCII text), they run.
-    scanned = startup._native_guard_scan(text, FOREIGN_MARKERS, _HEATER_COMMANDS)
+    scanned = _guard_scan(text)
     for index, marker in enumerate(FOREIGN_MARKERS):
         if native and marker == "BED_MESH_CALIBRATE":
             continue
