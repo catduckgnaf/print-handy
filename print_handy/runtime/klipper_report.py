@@ -318,15 +318,21 @@ def build(filename: str, status: dict[str, Any], store: list[dict[str, Any]], lo
         job_started = float(job_started) if job_started is not None else None
     except (TypeError, ValueError):
         job_started = None
-    current_print_errors = []
+    current_print_console = []
     if job_started is not None:
-        current_print_errors = [line for line in console_lines(store, max(since, job_started), limit=50)
-                                if ALARM.search(line)][-6:]
-    console_errors = current_print_errors
-    printer_error = bool(console_errors) and not by_bot
+        current_print_console = console_lines(store, max(since, job_started), limit=50)
+    # Keep broad alarm matches in the report as diagnostic context, including
+    # warnings and entries without a matching history job. Only an error-level
+    # line from the current job can establish that the printer stopped it.
+    console_errors = [line for line in console_lines(store, since, limit=50) if ALARM.search(line)][-6:]
+    current_print_errors = [line for line in current_print_console if line.lstrip().startswith("!!")
+                            or re.search(r"\b(?:error|exception|traceback|shutdown)\b|must home|timer too close|"
+                                         r"lost communication|thermal runaway|not heating at expected rate|"
+                                         r"move out of range", line, re.I)]
+    printer_error = bool(current_print_errors) and not by_bot
     if printer_error:
         lines = ["**Stopped by a printer error.** " + printers.current().display_name + " report:"]
-        lines.append("**Stop reason:** " + console_errors[-1].removeprefix("!!").strip())
+        lines.append("**Stop reason:** " + current_print_errors[-1].removeprefix("!!").strip())
     else:
         lines = [f"**Print cancelled {who}.** {printers.current().display_name} report:"]
         if stop_reason:

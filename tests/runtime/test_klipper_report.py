@@ -53,6 +53,18 @@ def test_unrelated_console_error_does_not_classify_later_screen_cancel():
     assert "Error in current print" in out
 
 
+def test_warning_during_current_job_does_not_classify_screen_cancel_as_printer_error():
+    store = [{"message": "// warning: bed mesh profile is not calibrated", "time": NOW - 1}]
+    status = {"webhooks": {"state": "ready"},
+              "print_stats": {"state": "cancelled", "print_duration": 0, "total_duration": 0,
+                              "filament_used": 0}}
+    job = {"filename": "f.gcode", "status": "cancelled", "start_time": NOW - 2}
+    out = kr.build("f.gcode", status, store, "", by_bot=False, now=NOW, job=job)
+    assert out.startswith("**Print cancelled from the printer screen or another client.")
+    assert "Stopped by a printer error" not in out
+    assert "warning: bed mesh profile is not calibrated" in out
+
+
 def test_report_plain_manual_cancel():
     st = {"webhooks": {"state": "ready"}, "print_stats": {"state": "cancelled", "print_duration": 60}}
     out = kr.build("f.gcode", st, [], "", by_bot=True, now=NOW)
