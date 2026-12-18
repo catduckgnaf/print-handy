@@ -179,6 +179,16 @@ def test_offline_u1_verification_refuses_missing_geometry(tmp_path, monkeypatch)
         gcode_verify.verify_gcode_offline(g, {}, adapter)
 
 
+def test_axis_limit_fallbacks_name_no_fixed_model_numbers():
+    """Issue 2205: neither axis-limit caller may fall back to another model's bed."""
+    import inspect
+    import re
+    for module in (gcode_verify, launch_gates):
+        source = inspect.getsource(module)
+        assert re.search(r'\b223(?:\.0+)?\b', source) is None, module.__name__
+        assert 'get("axis_limits_mm", {' not in source, module.__name__
+
+
 def test_gcode_file_and_package_extraction(tmp_path):
     g = tmp_path / 'doc_0123456789ab_part.gcode'
     g.write_text('G1 X1\n')
