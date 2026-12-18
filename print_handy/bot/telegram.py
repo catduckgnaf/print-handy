@@ -204,6 +204,8 @@ class StandaloneAdapter(BasePlatformAdapter):
     async def send_clarify(self, chat_id, question, choices, clarify_id, session_key, metadata=None):
         """One message with an inline keyboard, one button per choice."""
         labels = [str(c) for c in choices][:MAX_BUTTONS]
+        from ..core.filament_color import color_emoji_for_label, color_square_text
+        question = color_square_text(str(question))
         pieces = chunks(question, self.message_limit)
         thread = (metadata or {}).get("thread_id")
         try:
@@ -212,8 +214,6 @@ class StandaloneAdapter(BasePlatformAdapter):
                 if thread:
                     payload["message_thread_id"] = str(thread)
                 await asyncio.to_thread(self._call, "sendMessage", payload)
-            from ..core.filament_color import color_emoji_for_label, color_square_text
-            question = color_square_text(str(question))
             color_prompt = re.search(r"\b(?:color|colour|filament|spool)\b", str(question), re.I)
             keyboard = []
             for index, label in enumerate(labels):

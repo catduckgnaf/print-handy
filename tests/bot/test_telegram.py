@@ -202,8 +202,8 @@ def test_send_clarify_builds_an_inline_keyboard_within_the_callback_limit():
     keyboard = payload["reply_markup"]["inline_keyboard"]
     data = [row[0]["callback_data"] for row in keyboard]
     assert data == [f"pbq:{cid}:0", f"pbq:{cid}:1"]
-    assert [row[0]["text"] for row in keyboard] == ["⬛ Black", "⬜ White"]
-    assert "🟦 Which color?" in payload["text"]
+    assert [row[0]["text"] for row in keyboard] == ["🟦 Blue (`#008BDA`)", "⬛ Black (`#000000`)"]
+    assert payload["text"] == "Choose one color: 🟦 Blue (`#008BDA`)"
     assert all(len(d.encode()) <= 64 for d in data)
 
 
