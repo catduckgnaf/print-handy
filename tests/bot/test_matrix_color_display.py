@@ -25,8 +25,8 @@ def test_matrix_clarify_keeps_plain_body_and_adds_exact_formatted_square(monkeyp
         "!room:example", "Choose Blue (`#008BDA`)", ["Blue (`#008BDA`)"],
         "matrix-color-test", "flow"))
     assert result.success
-    assert sent["body"] == "🟦 Choose Blue (`#008BDA`)\n\n1. 🟦 Blue (`#008BDA`)\nReply with the number, or the choice text."
-    assert '<font data-mx-color="#008BDA">■</font>' in sent["formatted_body"]
+    assert sent["body"] == "Choose 🟦 Blue (`#008BDA`)\n\n1. 🟦 Blue (`#008BDA`)\nReply with the number, or the choice text."
+    assert '<font data-mx-color="#008BDA">■</font> Blue (`#008BDA`)' in sent["formatted_body"]
 
 
 def test_matrix_non_color_text_stays_plain_html():

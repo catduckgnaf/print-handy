@@ -23,6 +23,7 @@ def test_identical_siblings_get_one_short_question():
     rows = {tuple(r['keys']): r['question'] for r in source_colors.grouped_prompts(SWING)}
     chains = rows[tuple(f'part:{i}:1' for i in range(1, 5))]
     assert chains == 'Choose one color/material for the 4 chains (15 x 87.7 x 6 mm, author made them Pink (`#FFC0CB`))'
+    assert chains.count('`#FFC0CB`') == 1
     legs = rows[('part:5:1', 'part:6:1')]
     assert legs.startswith('Choose one color/material for both framelegs (')
     assert legs.count('95.4 x 103.6 x 16.6 mm') == 1

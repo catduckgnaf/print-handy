@@ -200,13 +200,24 @@ def parse_reaction_event(event, room_id, bot_user_id=""):
 
 
 def _matrix_color_html(text):
-    """Render emoji-prefixed color labels as exact colored squares in Matrix HTML."""
-    from ..core.filament_color import color_square_text
-    value = color_square_text(str(text))
-    escaped = html.escape(value)
-    square = re.compile(r"([🟥🟧🟨🟩🟦🟪🟫⬛⬜]) ([^<\n]{1,50}?) \((`?#?[0-9a-fA-F]{6}`?)\)")
-    return square.sub(lambda m: f'<font data-mx-color="#{m.group(3).strip("`#")}">■</font> '
-                      f'{m.group(2)} ({m.group(3)})', escaped)
+    """Render exact hex swatches in Matrix HTML while escaping all plain text."""
+    text = str(text)
+    square = re.compile(
+        r"(?:[🟥🟧🟨🟩🟦🟪🟫⬛⬜]\s*)?"
+        r"(?P<name>[A-Za-z][A-Za-z -]{0,30}?)\s+"
+        r"\((?P<code>`?#(?:[0-9a-fA-F]{6})`?)\)"
+    )
+    out = []
+    position = 0
+    for match in square.finditer(text):
+        out.append(html.escape(text[position:match.start()]))
+        code = match.group("code")
+        hex_value = code.strip("`#")
+        out.append(f'<font data-mx-color="#{hex_value}">■</font> '
+                   f'{html.escape(match.group("name"))} ({html.escape(code)})')
+        position = match.end()
+    out.append(html.escape(text[position:]))
+    return "".join(out)
 
 
 class StandaloneAdapter(BasePlatformAdapter):

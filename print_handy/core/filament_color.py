@@ -223,14 +223,16 @@ def color_square_emoji(value: Any) -> str | None:
     """Nearest colored-square emoji for a valid hex value, else None.
 
     The emoji is only an approximation; callers should retain the exact hex
-    whenever it is available. CIE76 distance keeps the mapping consistent
-    with the color comparisons elsewhere in this module.
+    whenever it is available. Squared RGB distance keeps the mapping intuitive
+    for display colors (for example, azure maps to blue rather than white).
     """
     parsed = parse_hex(value)
     if parsed is None:
         return None
     rgb = parsed[0]
-    return min(_COLOR_SQUARES, key=lambda item: color_distance(rgb, item[1]) or 0.0)[0]
+    return min(_COLOR_SQUARES, key=lambda item: sum(
+        (int(rgb[i:i + 2], 16) - int(item[1][i:i + 2], 16)) ** 2 for i in (0, 2, 4)
+    ))[0]
 
 
 def color_square_text(value: Any) -> str:

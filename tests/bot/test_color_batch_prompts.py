@@ -101,8 +101,7 @@ def test_color_question_and_answer_buttons_show_square_and_keep_hex():
         result = await adapter.send_clarify(CHAT, question, labels, "color-test", "flow")
         assert result.success
         entry = channel.sent[-1]
-        assert entry["content"].startswith("🟦 Choose one color")
-        assert "🟦 Blue (`#008BDA`)" in entry["content"]
+        assert "one color: 🟦 Blue (`#008BDA`)" in entry["content"]
         assert [item.emoji for item in entry["view"].children] == ["🟦", "⬛"]
         assert "#008BDA" in entry["view"].children[0].label
         assert "#000000" in entry["view"].children[1].label

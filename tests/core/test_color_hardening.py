@@ -56,6 +56,7 @@ def test_color_square_emoji_maps_common_colors_and_rejects_invalid_hex():
     assert fc.color_square_emoji("#FF0000") == "🟥"
     assert fc.color_square_emoji("00FF00") == "🟩"
     assert fc.color_square_emoji("0000FF") == "🟦"
+    assert fc.color_square_emoji("008BDA") == "🟦"
     assert fc.color_square_emoji("FFFFFF") == "⬜"
     assert fc.color_square_emoji("FEFEFE") == "⬜"
     assert fc.color_square_emoji("000000") == "⬛"
