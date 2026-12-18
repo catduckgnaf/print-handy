@@ -64,6 +64,8 @@ def test_color_square_emoji_maps_common_colors_and_rejects_invalid_hex():
     assert fc.color_square_emoji("8B4513") == "🟫"
     assert fc.color_square_emoji("808080") in {"⬛", "⬜"}
     assert fc.color_square_emoji("not a color") is None
+    assert fc.color_square_text("Blue (`#008BDA`)") == "🟦 Blue (`#008BDA`)"
+    assert fc.color_emoji_for_label("Blue (`#008BDA`)") == "🟦"
 
 
 # ------------------------------------------------------------- same_color

@@ -226,7 +226,7 @@ def color_square_emoji(value: Any) -> str | None:
     whenever it is available. Squared RGB distance keeps the mapping intuitive
     for display colors (for example, azure maps to blue rather than white).
     """
-    parsed = parse_hex(value)
+    parsed = parse_hex(value.strip().strip("`") if isinstance(value, str) else value)
     if parsed is None:
         return None
     rgb = parsed[0]
@@ -253,10 +253,11 @@ def color_square_text(value: Any) -> str:
 
 def color_emoji_for_label(value: Any) -> str | None:
     """Square emoji for a label that contains a hex or recognizable color name."""
-    parsed = parse_hex(value)
-    if parsed:
-        return color_square_emoji(parsed[0])
-    guess = derive(value)
+    text = str(value) if value is not None else ""
+    match = re.search(r"`?#[0-9a-fA-F]{3,8}`?", text)
+    if match:
+        return color_square_emoji(match.group(0))
+    guess = derive(text)
     return color_square_emoji(guess.hex) if guess else None
 
 

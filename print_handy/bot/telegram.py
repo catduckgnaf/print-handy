@@ -219,6 +219,12 @@ class StandaloneAdapter(BasePlatformAdapter):
             for index, label in enumerate(labels):
                 emoji = color_emoji_for_label(label) if color_prompt else None
                 button_text = f"{emoji} {label}" if emoji else label
+                if len(button_text) > LABEL_LIMIT:
+                    hex_suffix = re.search(r"\s*\(`?#[0-9a-fA-F]{3,8}`?\)\s*$", label)
+                    if emoji and hex_suffix:
+                        suffix = hex_suffix.group(0)
+                        prefix = f"{emoji} {label[:hex_suffix.start()].rstrip()}"
+                        button_text = f"{prefix[:max(0, LABEL_LIMIT - len(suffix))].rstrip()}{suffix}"
                 keyboard.append([{"text": button_text[:LABEL_LIMIT],
                                   "callback_data": custom_id(clarify_id, index)}])
             payload = {"chat_id": str(chat_id), "text": pieces[-1],

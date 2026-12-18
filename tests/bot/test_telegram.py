@@ -193,7 +193,8 @@ def test_send_clarify_builds_an_inline_keyboard_within_the_callback_limit():
     adapter = telegram.StandaloneAdapter(None, [USER], token=TOKEN, opener=stub)
     cid = "ab" * 16
     question = "Choose one color: Blue (`#008BDA`)"
-    labels = ["Blue (`#008BDA`)", "Black (`#000000`)"]
+    labels = ["Blue (`#008BDA`)", "Black (`#000000`)",
+              f"Extended color name {'x' * 55} (`#008BDA`)"]
     prompts.register(cid, "telegram:chat::user", question, labels)
     result = run(adapter.send_clarify(chat_id=CHAT, question=question, choices=labels,
                                       clarify_id=cid, session_key="flow"))
@@ -201,8 +202,10 @@ def test_send_clarify_builds_an_inline_keyboard_within_the_callback_limit():
     payload = stub.payloads("sendMessage")[-1]
     keyboard = payload["reply_markup"]["inline_keyboard"]
     data = [row[0]["callback_data"] for row in keyboard]
-    assert data == [f"pbq:{cid}:0", f"pbq:{cid}:1"]
-    assert [row[0]["text"] for row in keyboard] == ["🟦 Blue (`#008BDA`)", "⬛ Black (`#000000`)"]
+    assert data == [f"pbq:{cid}:0", f"pbq:{cid}:1", f"pbq:{cid}:2"]
+    assert [row[0]["text"] for row in keyboard[:2]] == ["🟦 Blue (`#008BDA`)", "⬛ Black (`#000000`)"]
+    assert keyboard[2][0]["text"].endswith("(`#008BDA`)")
+    assert len(keyboard[2][0]["text"]) <= telegram.LABEL_LIMIT
     assert payload["text"] == "Choose one color: 🟦 Blue (`#008BDA`)"
     assert all(len(d.encode()) <= 64 for d in data)
 
