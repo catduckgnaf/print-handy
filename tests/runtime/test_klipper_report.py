@@ -16,7 +16,8 @@ STORE = [{"message": "!! " + MSG, "time": NOW - 100}, {"message": "// " + MSG, "
 
 
 def test_report_shutdown_cancel_from_screen():
-    out = kr.build("f.gcode", STATUS, STORE, "partial\nStats 1: x mcu_awake=0\nTransition to shutdown state: " + MSG, by_bot=False, now=NOW)
+    out = kr.build("f.gcode", STATUS, STORE, "partial\nStats 1: x mcu_awake=0\nTransition to shutdown state: " + MSG,
+                   by_bot=False, now=NOW, job={"filename": "f.gcode", "status": "cancelled", "start_time": NOW - 200})
     assert "Stopped by a printer error" in out and "printer screen" not in out
     assert "layer 42/300" in out and "Z=8.40" in out and "51m" in out
     assert "1512 g" in out and "/print-reboot" in out and "target 60" in out and "23°C (off)" in out
@@ -29,10 +30,27 @@ def test_cancelled_transition_with_console_error_leads_with_printer_error():
     status = {"webhooks": {"state": "ready"},
               "print_stats": {"state": "cancelled", "print_duration": 0, "total_duration": 0,
                               "filament_used": 0}}
-    out = kr.build("f.gcode", status, store, "", by_bot=False, now=NOW)
+    job = {"filename": "f.gcode", "status": "cancelled", "start_time": NOW - 2}
+    out = kr.build("f.gcode", status, store, "", by_bot=False, now=NOW, job=job)
     assert out.startswith("**Stopped by a printer error.")
     assert out.index("Must home Z axis first") < out.index("Printed for 0m 00s")
     assert "Print cancelled from the printer screen" not in out
+
+
+def test_unrelated_console_error_does_not_classify_later_screen_cancel():
+    store = [{"message": "!! Must home Z axis first", "time": NOW - 300}]
+    status = {"webhooks": {"state": "ready"},
+              "print_stats": {"state": "cancelled", "print_duration": 0, "total_duration": 0,
+                              "filament_used": 0}}
+    job = {"filename": "f.gcode", "status": "cancelled", "start_time": NOW - 2}
+    out = kr.build("f.gcode", status, store, "", by_bot=False, now=NOW, job=job)
+    assert out.startswith("**Print cancelled from the printer screen or another client.")
+    assert "Stopped by a printer error" not in out and "Must home Z axis first" not in out
+
+    store.append({"message": "!! Error in current print", "time": NOW - 1})
+    out = kr.build("f.gcode", status, store, "", by_bot=False, now=NOW, job=job)
+    assert out.startswith("**Stopped by a printer error.")
+    assert "Error in current print" in out
 
 
 def test_report_plain_manual_cancel():
@@ -53,7 +71,8 @@ def test_report_omits_console_noise_but_keeps_errors_and_start_refusal():
     assert "plain manual cancel" in out
 
     store.append({"message": "!! Move out of range: 240.000 10.000 0.200", "time": NOW - 5})
-    out = kr.build("f.gcode", ready, store, "", by_bot=False, now=NOW)
+    out = kr.build("f.gcode", ready, store, "", by_bot=False, now=NOW,
+                   job={"filename": "f.gcode", "status": "cancelled", "start_time": NOW - 20})
     assert "Printer errors before the stop (console):" in out and "Move out of range" in out
     assert "SET_LED" not in out and "plain manual cancel" not in out
 

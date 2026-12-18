@@ -309,7 +309,20 @@ def build(filename: str, status: dict[str, Any], store: list[dict[str, Any]], lo
     info = ps.get("info") or {}
     who = "by the print bot (/print-stop or a button)" if by_bot else "from the printer screen or another client"
     since = now - max(float(ps.get("total_duration") or 0), 600) - 60
-    console_errors = [line for line in console_lines(store, since, limit=50) if ALARM.search(line)][-6:]
+    # The broad fallback window is useful for displaying context, but cannot
+    # establish that an alarm caused this stop. Only classify alarms recorded
+    # during the matching Moonraker history job; its start_time ties the console
+    # entry to this print, including a zero-duration failed start.
+    job_started = (job or {}).get("start_time")
+    try:
+        job_started = float(job_started) if job_started is not None else None
+    except (TypeError, ValueError):
+        job_started = None
+    current_print_errors = []
+    if job_started is not None:
+        current_print_errors = [line for line in console_lines(store, max(since, job_started), limit=50)
+                                if ALARM.search(line)][-6:]
+    console_errors = current_print_errors
     printer_error = bool(console_errors) and not by_bot
     if printer_error:
         lines = ["**Stopped by a printer error.** " + printers.current().display_name + " report:"]
