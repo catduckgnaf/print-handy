@@ -885,7 +885,9 @@ def check_expectations(case, run):
         low, high = want["scale_range"]
         assert low <= scale <= high, f"scale {scale} outside {want['scale_range']}"
     if "prompts" in want:
-        asked = " || ".join(q["question"] for q in run.adapter.questions)
+        # Chat prompts add an approximate square emoji before color names; the
+        # expectations name the color and its exact hex only.
+        asked = re.sub(r"[🟥🟧🟨🟩🟦🟪🟫⬛⬜] ?", "", " || ".join(q["question"] for q in run.adapter.questions))
         for text in want["prompts"]:
             assert text.casefold() in asked.casefold(), f"never asked about {text!r}\n{_transcript(run)}"
     if "supports" in want:

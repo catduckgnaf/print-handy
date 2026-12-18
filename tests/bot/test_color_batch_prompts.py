@@ -102,7 +102,7 @@ def test_color_question_and_answer_buttons_show_square_and_keep_hex():
         assert result.success
         entry = channel.sent[-1]
         assert "one color: 🟦 Blue (`#008BDA`)" in entry["content"]
-        assert [item.emoji for item in entry["view"].children] == ["🟦", "⬛"]
+        assert [str(item.emoji) for item in entry["view"].children] == ["🟦", "⬛"]
         assert "#008BDA" in entry["view"].children[0].label
         assert "#000000" in entry["view"].children[1].label
     run(flow())

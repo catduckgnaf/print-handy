@@ -22,10 +22,10 @@ def test_matrix_clarify_keeps_plain_body_and_adds_exact_formatted_square(monkeyp
     monkeypatch.setattr(matrix.mx, "send_message", capture)
     adapter = matrix.StandaloneAdapter(None, [], homeserver="https://matrix.example", token="secret")
     result = asyncio.run(adapter.send_clarify(
-        "!room:example", "Choose Blue (`#008BDA`)", ["Blue (`#008BDA`)"],
+        "!room:example", "Choose one color: Blue (`#008BDA`)", ["Blue (`#008BDA`)"],
         "matrix-color-test", "flow"))
     assert result.success
-    assert sent["body"] == "Choose 🟦 Blue (`#008BDA`)\n\n1. 🟦 Blue (`#008BDA`)\nReply with the number, or the choice text."
+    assert sent["body"] == "Choose one color: 🟦 Blue (`#008BDA`)\n\n1. 🟦 Blue (`#008BDA`)\nReply with the number, or the choice text."
     assert '<font data-mx-color="#008BDA">■</font> Blue (`#008BDA`)' in sent["formatted_body"]
 
 

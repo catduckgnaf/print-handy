@@ -218,6 +218,9 @@ _COLOR_SQUARES = (
     ("🟫", "8B4513"), ("⬛", "000000"), ("⬜", "FFFFFF"),
 )
 
+# Largest channel spread (0-255) still treated as a neutral gray.
+_GRAY_CHROMA = 24
+
 
 def color_square_emoji(value: Any) -> str | None:
     """Nearest colored-square emoji for a valid hex value, else None.
@@ -230,6 +233,11 @@ def color_square_emoji(value: Any) -> str | None:
     if parsed is None:
         return None
     rgb = parsed[0]
+    channels = [int(rgb[i:i + 2], 16) for i in (0, 2, 4)]
+    if max(channels) - min(channels) <= _GRAY_CHROMA:
+        # Neutral grays have no hue; pick black or white by brightness rather
+        # than letting the brown or purple square win on raw distance.
+        return "⬛" if sum(channels) / 3 < 128 else "⬜"
     return min(_COLOR_SQUARES, key=lambda item: sum(
         (int(rgb[i:i + 2], 16) - int(item[1][i:i + 2], 16)) ** 2 for i in (0, 2, 4)
     ))[0]
