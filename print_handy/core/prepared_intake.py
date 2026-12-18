@@ -2921,18 +2921,33 @@ async def _release_preheat(session, reason):
             await asyncio.sleep(PREHEAT_RELEASE_RETRY_S)
 
 
+PREHEAT_HANDOFF_TRIES = 3
+PREHEAT_HANDOFF_RETRY_S = 2.0
+
+
 async def _start_after_preheat(target):
     """print_next.start, with this intake's preheat handed off first (bed target back to 0).
 
     Every start guard and readback then sees the heater targets it sees without a preheat;
-    the bed keeps its heat and the start G-code's own M140/M190 takes over.
+    the bed keeps its heat and the start G-code's own M140/M190 takes over. A hand-off that
+    still fails after its retries refuses the start: nothing is uploaded, and the intake's
+    own cleanup keeps retrying to turn the heat off.
     """
     session = (_PREHEAT.get() or {}).get('session')
     if session is not None and not session.done:
-        try:
-            await asyncio.to_thread(session.hand_off)
-        except Exception:
-            logger.warning("bed preheat hand-off failed; the start's own checks still run", exc_info=True)
+        for attempt in range(1, PREHEAT_HANDOFF_TRIES + 1):
+            try:
+                await owned_worker.in_thread(session.hand_off)
+                break
+            except Exception as exc:
+                if session.done:
+                    break
+                logger.warning("bed preheat hand-off on %s failed, try %d of %d",
+                               session.printer_id, attempt, PREHEAT_HANDOFF_TRIES, exc_info=True)
+                if attempt == PREHEAT_HANDOFF_TRIES:
+                    return False, (f"REFUSED: the bed preheat could not be turned back to 0 before the start "
+                                   f"({type(exc).__name__}: {exc}). Nothing uploaded or started.")
+                await asyncio.sleep(PREHEAT_HANDOFF_RETRY_S)
     return await print_next.start(target)
 
 

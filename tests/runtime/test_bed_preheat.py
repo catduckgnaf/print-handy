@@ -205,6 +205,49 @@ def test_intake_hands_off_before_print_now_and_settles_when_no_start(monkeypatch
     assert not ok and seen == [["M140 S60", "M140 S0"]]
 
 
+def _start_with(session, monkeypatch):
+    started = []
+
+    async def start(target):
+        started.append(target)
+        return True, "START OK"
+    monkeypatch.setattr(print_next, "start", start)
+
+    async def run():
+        token = prepared_intake._PREHEAT.set({"session": session})
+        try:
+            return await prepared_intake._start_after_preheat({"gcode": "x"})
+        finally:
+            prepared_intake._PREHEAT.reset(token)
+    return asyncio.run(run()), started
+
+
+def test_a_failed_hand_off_refuses_the_start_and_stays_retryable(monkeypatch):
+    monkeypatch.setattr(prepared_intake, "PREHEAT_HANDOFF_RETRY_S", 0)
+    fake = FlakyMoonraker(0)
+    session = _session(fake)
+    session.heat()
+    fake.failures = prepared_intake.PREHEAT_HANDOFF_TRIES
+    (ok, detail), started = _start_with(session, monkeypatch)
+    assert not ok and started == [] and fake.scripts == ["M140 S60"]
+    assert prepared_intake._safe_preupload_refusal(detail)
+    assert not session.done and preheat._active["snapmaker-u1"] is session
+    # The intake's own cleanup then turns the heat off.
+    asyncio.run(prepared_intake._settle_preheat({"session": session}, "start refused"))
+    assert fake.scripts == ["M140 S60", "M140 S0"] and session.done
+
+
+def test_a_hand_off_that_recovers_on_retry_starts(monkeypatch):
+    monkeypatch.setattr(prepared_intake, "PREHEAT_HANDOFF_RETRY_S", 0)
+    fake = FlakyMoonraker(0)
+    session = _session(fake)
+    session.heat()
+    fake.failures = prepared_intake.PREHEAT_HANDOFF_TRIES - 1
+    (ok, _), started = _start_with(session, monkeypatch)
+    assert ok and started == [{"gcode": "x"}]
+    assert fake.scripts == ["M140 S60", "M140 S0"] and session.done
+
+
 def test_intake_end_without_a_start_turns_the_heat_off():
     fake = FakeMoonraker()
     session = _session(fake)
