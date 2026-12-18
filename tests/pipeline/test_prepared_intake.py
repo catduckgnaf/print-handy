@@ -1139,13 +1139,20 @@ def test_preheat_offer_is_opened_before_color_answers_in_real_link_intake(env, m
     button, retirement, and handoff behavior with a fake Moonraker.
     """
     opened = []
+    started = []
     original = prepared_intake._open_preheat_offer
+    original_offer = prepared_intake._offer_preheat
 
     def track_open(adapter, *args):
         opened.append(len(adapter.questions))
         return original(adapter, *args)
 
+    def track_offer(adapter, *args):
+        started.append(len(adapter.questions))
+        return original_offer(adapter, *args)
+
     monkeypatch.setattr(prepared_intake, '_open_preheat_offer', track_open)
+    monkeypatch.setattr(prepared_intake, '_offer_preheat', track_offer)
     adapter, _result, receipt = run_flow(env, [2, 0, 0], mid='preheat-timing')
     assert receipt['status'] == 'STARTED'
     assert opened, 'link intake never opened the preheat offer'
@@ -1154,6 +1161,9 @@ def test_preheat_offer_is_opened_before_color_answers_in_real_link_intake(env, m
     color_questions = [i for i, q in enumerate(adapter.questions)
                        if 'color' in q['question'].lower()]
     assert color_questions and opened[0] <= color_questions[0]
+    # The slicing step may ask again for an intake that was never offered, but
+    # this one was: exactly one offer is started, and it is the early one.
+    assert started == opened[:1]
 
 
 def test_preparation_metadata_mismatch_never_blocks_start(env, monkeypatch):
