@@ -47,6 +47,7 @@ passes URLs through print_handy.live_stream.redact_url.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shlex
 import sys
@@ -55,7 +56,8 @@ from pathlib import Path
 from . import settings
 from .live_stream import (GO2RTC_LIVE_STREAM_NAME, GO2RTC_STREAM_NAME,
                           CameraSource, LiveStreamError, build_ffmpeg_args,
-                          derive_from_snapshot_url, transcode_engaged)
+                          derive_from_snapshot_url, redact_url,
+                          transcode_engaged)
 
 API_URL = "http://127.0.0.1:1984/api"
 #: Where go2rtc serves a JPEG still of the one published stream, on its
@@ -190,15 +192,19 @@ def stream_name(printer_id=None, data=None) -> str:
         try:
             from . import instance
             printer_id = instance.printer_id() or settings.default_printer_id(data)
-        except Exception:
-            printer_id = ""
+        except Exception as exc:
+            logging.getLogger(__name__).warning(
+                "Could not resolve default printer ID for go2rtc stream: %s",
+                type(exc).__name__)
     if not printer_id:
         return GO2RTC_STREAM_NAME
     try:
         if printer_id == settings.default_printer_id(data):
             return GO2RTC_STREAM_NAME
-    except Exception:
-        pass
+    except Exception as exc:
+        logging.getLogger(__name__).warning(
+            "Could not identify default printer for go2rtc stream: %s",
+            type(exc).__name__)
     safe = "".join(ch.lower() if ch.isalnum() else "_" for ch in str(printer_id)).strip("_")
     return "printer_" + (safe or "unknown")
 
@@ -266,8 +272,10 @@ def resolve_source(data=None, *, printer_id=None, discover=None) -> CameraSource
                 from .setup_probe import webcam_snapshot
                 discovered = webcam_snapshot(moonraker, webcams)
                 url = discovered or ("" if derived else url)
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.getLogger(__name__).warning(
+                "Could not discover printer webcam for go2rtc: %s",
+                type(exc).__name__)
     if not url:
         return None
     source = derive_from_snapshot_url(url, name=name)
@@ -456,8 +464,11 @@ def gate(data=None) -> int:
         print(f"go2rtc gate: {' and '.join(needed)} enabled but no camera source "
               "is configured; not starting go2rtc")
         return 3
+    safe_sources = ", ".join(
+        f"{name}={redact_url(source_url(source))}"
+        for name, source in sources.items())
     print(f"go2rtc gate: {' and '.join(needed)} enabled, "
-          f"{len(sources)} printer camera stream(s) configured")
+          f"{len(sources)} printer camera stream(s) configured: {safe_sources}")
     return 0
 
 
