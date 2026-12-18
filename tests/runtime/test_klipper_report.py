@@ -17,7 +17,8 @@ STORE = [{"message": "!! " + MSG, "time": NOW - 100}, {"message": "// " + MSG, "
 
 def test_report_shutdown_cancel_from_screen():
     out = kr.build("f.gcode", STATUS, STORE, "partial\nStats 1: x mcu_awake=0\nTransition to shutdown state: " + MSG, by_bot=False, now=NOW)
-    assert "printer screen" in out and "layer 42/300" in out and "Z=8.40" in out and "51m" in out
+    assert "Stopped by a printer error" in out and "printer screen" not in out
+    assert "layer 42/300" in out and "Z=8.40" in out and "51m" in out
     assert "1512 g" in out and "/print-reboot" in out and "target 60" in out and "23°C (off)" in out
     assert out.count("Nozzle hit bed") <= 3 and "old thing" not in out and "Stats 1" not in out
     assert len(out) <= 1990
