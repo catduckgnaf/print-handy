@@ -119,15 +119,16 @@ def test_phone_friendly_intake_labels_keep_spool_identity_and_use_two_button_row
             "Black PLA · #23 · grams unknown",
             "Coffee, PLA+ · #24 · 500 g left",
         ]
-        result = await adapter.send_clarify(CHAT, "Choose a spool for this color", labels,
-                                            "spool-mobile-test", "flow")
+        cid = "spoolmobile" + "0" * 21
+        prompts.register(cid, "flow", "Choose a spool for this color", labels)
+        result = await adapter.send_clarify(CHAT, "Choose a spool for this color", labels, cid, "flow")
         assert result.success
         buttons = channel.sent[-1]["view"].children
         assert [button.label for button in buttons] == [
             "Olive Green PLA", "Rose Red Blue Green Silk PLA", "Black PLA", "Coffee PLA+",
         ]
         assert [button.row for button in buttons] == [0, 1, 2, 2]
-        assert adapter._prompts["spool-mobile-test"]["choices"] == labels
+        assert adapter._prompts[cid]["choices"] == labels
     run(flow())
 
 
