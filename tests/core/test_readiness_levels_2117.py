@@ -73,6 +73,16 @@ def test_slots_only_record_names_each_missing_fact_and_its_command():
     assert all(cmd.startswith("python3 -m print_handy.core.printer_state repair") for cmd in missing.values())
 
 
+def test_readiness_lists_all_u1_start_fields_missing_from_the_hardware_record():
+    _write("snapmaker-u1", {
+        "nozzle": {"diameter_mm": 0.4, "type": "hardened_steel"},
+        "bed_mm": [270, 270], "max_print_height_mm": 270, "filament_slots": SLOTS,
+    })
+    rep = rl.report("snapmaker-u1")
+    missing = {fact["key"] for fact in rep["facts"] if fact["status"] == "missing"}
+    assert missing == {"moonraker_url", "axis_limits_mm"}
+
+
 def test_a_printer_with_no_moonraker_is_told_to_give_the_diameter_by_hand():
     _write("flashforge-ad5x", {"filament_slots": SLOTS})
     rep = rl.report("flashforge-ad5x")
