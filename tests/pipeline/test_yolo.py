@@ -128,6 +128,26 @@ def test_mechanical_limits_refuse_when_record_and_printer_geometry_missing(tmp_p
         launch_gates.require_mechanical_limits(g, {'nozzle': {'type': 'brass'}}, adapter)
 
 
+def test_offline_u1_verification_uses_its_settings_geometry(tmp_path, monkeypatch):
+    monkeypatch.setattr(gcode_bounds, 'BOUNDS_CACHE', tmp_path / 'cache')
+    adapter = printers.get("snapmaker.u1", printers.model("snapmaker.u1").defaults())
+    monkeypatch.setattr(gcode_verify, '_verify_offline', lambda *a, **k: {'offline': True})
+    g = tmp_path / 'u1.gcode'
+    g.write_text('G90\nG1 X250 Y250 Z200\n')
+    result = gcode_verify.verify_gcode_offline(g, {}, adapter)
+    assert result['bounds_mm']['x'][1] == 250
+
+
+def test_offline_u1_verification_refuses_missing_geometry(tmp_path, monkeypatch):
+    monkeypatch.setattr(gcode_bounds, 'BOUNDS_CACHE', tmp_path / 'cache')
+    adapter = printers.get("snapmaker.u1", {})
+    monkeypatch.setattr(gcode_verify, '_verify_offline', lambda *a, **k: {'offline': True})
+    g = tmp_path / 'u1.gcode'
+    g.write_text('G90\nG1 X20 Y20 Z20\n')
+    with pytest.raises(RuntimeError, match='missing axis_limits_mm and printer geometry'):
+        gcode_verify.verify_gcode_offline(g, {}, adapter)
+
+
 def test_gcode_file_and_package_extraction(tmp_path):
     g = tmp_path / 'doc_0123456789ab_part.gcode'
     g.write_text('G1 X1\n')
@@ -269,7 +289,7 @@ def test_print_now_yolo_never_waives_the_axis_limits(monkeypatch, tmp_path, caps
     g = tmp_path / 'part.gcode'
     g.write_text('G90\nG1 X10 Y10 Z0.2\nG91;rel\nG1 X100\nG1 X100\nG1 X100\n')
     adapter = S(transport=None, connection='lan', multi_slot=False, label='AD5X',
-                native=None, config={'printer': {}}, model=S(vendor_key='generic'))
+                native=None, config={'printer': {'bed_mm': [223, 223], 'max_print_height_mm': 250}}, model=S(vendor_key='generic'))
     monkeypatch.setattr(model_job.printers, 'current', lambda: adapter)
     monkeypatch.setattr(model_job.printer_state, 'load', lambda *a, **k: {})
     setattr_bound(monkeypatch, launch_gates, '_printer_phase', lambda st: ('standby', '', 'Ready'))
