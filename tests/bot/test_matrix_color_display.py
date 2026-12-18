@@ -30,6 +30,12 @@ def test_matrix_clarify_keeps_plain_body_and_adds_exact_formatted_square(monkeyp
 
 
 
+def test_matrix_color_markup_preserves_lines_and_escapes_text():
+    rendered = _matrix_color_html('Choose & pick:\n1. Blue (#008BDA)\n2. <Black> (#111111)')
+    assert 'Choose &amp; pick:<br/>1. ' in rendered
+    assert '<font data-mx-color="#008BDA">■</font> Blue (#008BDA)<br/>2. &lt;Black&gt; (#111111)' in rendered
+
+
 def test_matrix_non_color_text_stays_plain_html():
     assert _matrix_color_html('No color here') == 'No color here'
 

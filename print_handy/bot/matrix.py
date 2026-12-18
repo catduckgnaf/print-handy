@@ -217,7 +217,9 @@ def _matrix_color_html(text):
                    f'{html.escape(match.group("name"))} ({html.escape(code)})')
         position = match.end()
     out.append(html.escape(text[position:]))
-    return "".join(out)
+    # Matrix clients collapse raw HTML whitespace, so preserve numbered
+    # prompt lines explicitly while escaping every text segment above.
+    return "<br/>".join("".join(out).split("\n"))
 
 
 class StandaloneAdapter(BasePlatformAdapter):
