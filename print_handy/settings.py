@@ -41,7 +41,11 @@ def _yaml_load(stream):
 
 _YAML_ERRORS = (yaml.YAMLError,)
 from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
+
+# printer_scope's view for the current thread or task; None outside any scope.
+_scoped: ContextVar = ContextVar("print_handy_settings_scope", default=None)
 from pathlib import Path
 
 from . import logs
@@ -2610,21 +2614,27 @@ def printer_scope(printer_id):
     default AD5X's native-screen flag and was refused because the U1 has no
     ZMod display_off variable. No id, or an id the roster does not know, leaves
     settings as they are (the caller's own roster check refuses an unknown id).
+
+    The scope is context-local (a ContextVar), never the process-wide override: a
+    concurrent reader in another thread or task keeps its own settings, and nested
+    scopes restore exactly what they replaced. asyncio tasks and asyncio.to_thread
+    inherit it; a raw thread started inside the scope must be started in a copy of
+    the context (contextvars.copy_context().run) to see it.
     """
-    global _override
-    previous = _override
     view = None
     if printer_id:
         try:
             view = view_for(printer_id)
         except SettingsError:
             view = None
-    if view is not None:
-        _override = view
+    if view is None:
+        yield
+        return
+    token = _scoped.set(view)
     try:
         yield
     finally:
-        _override = previous
+        _scoped.reset(token)
 
 
 def set_override(data):
@@ -2647,7 +2657,10 @@ def _load_cached():
 
 
 def current():
-    """Settings for this process, read once."""
+    """Settings for this process, read once; inside a printer_scope, that printer's view."""
+    scoped = _scoped.get()
+    if scoped is not None:
+        return scoped
     if _override is not None:
         return _override
     return _load_cached()

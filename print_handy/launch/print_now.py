@@ -1150,12 +1150,17 @@ def _publish_cost_estimate_in_background(st, job, remote):
     timeout; neither may hold up the send. The job is copied so the launch
     can keep changing its own dict. Returns the started thread.
     """
+    import contextvars
     import threading
     from datetime import datetime, timezone
     # Stamped now, at the send: a final cost published later always wins
     # over this estimate, however late the thread runs (#1652 review).
     sent_at = datetime.now(timezone.utc)
-    worker = threading.Thread(target=_publish_cost_estimate, args=(dict(st), dict(job or {}), remote),
+    # Run in a copy of this context so the thread reads the job printer's settings
+    # (settings.printer_scope is context-local), not the default printer's.
+    context = contextvars.copy_context()
+    worker = threading.Thread(target=context.run,
+                              args=(_publish_cost_estimate, dict(st), dict(job or {}), remote),
                               kwargs={"sent_at": sent_at}, name="cost-publish-estimate", daemon=True)
     worker.start()
     return worker

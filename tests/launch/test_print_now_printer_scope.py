@@ -55,6 +55,38 @@ def test_no_id_or_an_unknown_id_leaves_settings_alone(printer_id):
         assert printers.current().key == "flashforge.ad5x"
 
 
+def test_another_thread_keeps_its_own_settings_while_a_scope_is_open():
+    import threading
+
+    seen = {}
+    with settings.printer_scope(U1):
+        worker = threading.Thread(target=lambda: seen.setdefault("model", printers.current().key))
+        worker.start()
+        worker.join()
+        assert printers.current().key == "snapmaker.u1"
+    assert seen == {"model": "flashforge.ad5x"}
+
+
+def test_nested_scopes_restore_exactly_what_they_replaced():
+    with settings.printer_scope(U1):
+        with settings.printer_scope(AD5X):
+            assert printers.current().key == "flashforge.ad5x"
+        assert printers.current().key == "snapmaker.u1"
+    assert printers.current().key == "flashforge.ad5x"
+
+
+def test_the_cost_estimate_thread_reads_the_scoped_printer(monkeypatch):
+    from print_handy.launch import print_now
+
+    seen = {}
+    monkeypatch.setattr(print_now, "_publish_cost_estimate",
+                        lambda *a, **k: seen.setdefault("model", printers.current().key))
+    with settings.printer_scope(U1):
+        worker = print_now._publish_cost_estimate_in_background({}, {}, "remote.gcode")
+    worker.join()
+    assert seen == {"model": "snapmaker.u1"}
+
+
 def test_the_default_printer_scope_is_the_default_settings():
     before = settings.current()
     with settings.printer_scope(AD5X):
