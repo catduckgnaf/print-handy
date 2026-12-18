@@ -36,10 +36,22 @@ _GCODE_FORBIDDEN_NAMES = frozenset({"FORCE_MOVE", "MANUAL_STEPPER", "STEPPER_BUZ
 # model them, so they refuse by name (RESTORE_GCODE_STATE restores saved
 # offsets and the G90/G91 mode).
 _GCODE_OFFSET_NAMES = frozenset({"SET_GCODE_OFFSET", "RESTORE_GCODE_STATE"})
-# G numbers (leading zeros stripped) that refuse outright: homing, machine
+# G numbers (leading zeros stripped) that refuse outright: machine
 # coordinates, curves the verifier does not trace, direct stepper moves,
-# probing moves, and the work coordinate systems.
-_GCODE_G_FORBIDDEN = frozenset({"28", "53", "5", "6", "38"})
+# probing moves, and the work coordinate systems. G28 (homing) is read: see
+# _home_axes.
+_GCODE_G_FORBIDDEN = frozenset({"53", "5", "6", "38"})
+# A G28 axis word: the letter alone or with a number (G28 X Y, G28 X0). Other
+# words (Snapmaker's I/J probe point, Z_OFFSET) name no axis.
+_GCODE_HOME_AXIS_RE = re.compile(r'(?<![A-Za-z0-9_])([XYZ])(?:\s*' + NUMBER + r')?(?![A-Za-z0-9_])', re.I)
+_GCODE_HOME_Z_OFFSET_RE = re.compile(r'(?<![A-Za-z0-9_])Z_OFFSET\s*=?\s*(' + NUMBER + r')', re.I)
+
+
+def _home_axes(words):
+    """(axes homed, |Z_OFFSET|) of a G28 line's words: all three when it names none."""
+    axes = {axis.upper() for axis in _GCODE_HOME_AXIS_RE.findall(words)} or {"X", "Y", "Z"}
+    offset = _GCODE_HOME_Z_OFFSET_RE.search(words)
+    return axes, abs(float(offset.group(1))) if offset else 0.0
 _GCODE_G_WORK_OFFSETS = frozenset({"54", "55", "56", "57", "58", "59"})
 # G numbers the verifier interprets; any of them with a subcode (G92.1,
 # G91.1, G1.5) refuses, because firmwares disagree on what it means.
@@ -72,6 +84,7 @@ def _gcode_motion_bounds_python(text):
     low_x = low_y = low_z = float("inf")
     high_x = high_y = high_z = float("-inf")
     recognized = 0
+    z_shift = 0.0  # the largest homing Z_OFFSET: later Z positions may sit that far from their words
     for match in _GCODE_LINE_RE.finditer(text):
         letter, number, sub, name, words = match.groups()
         if letter is None:
@@ -148,6 +161,19 @@ def _gcode_motion_bounds_python(text):
             if _GCODE_XYZ_RE.search(words.upper()):
                 lineno = text.count("\n", 0, match.start()) + 1
                 raise RuntimeError(f"line {lineno}: G92 changes XYZ coordinates; bounds are ambiguous")
+        elif number == "28":
+            # Homing moves each named axis to its endstop, inside the machine by definition, and
+            # leaves its position unknown here: the next absolute move sets it again, and a
+            # relative move before that refuses as it does at the start of a file.
+            axes, offset = _home_axes(words)
+            if "X" in axes:
+                pos_x = float("nan")
+            if "Y" in axes:
+                pos_y = float("nan")
+            if "Z" in axes:
+                pos_z = float("nan")
+            if offset > z_shift:
+                z_shift = offset
         elif number == "2" or number == "3":
             lineno = text.count("\n", 0, match.start()) + 1
             raise RuntimeError(f"line {lineno}: arc motion is unsupported by the bounds verifier")
@@ -167,7 +193,7 @@ def _gcode_motion_bounds_python(text):
     missing = [axis for axis, low in (("X", low_x), ("Y", low_y), ("Z", low_z)) if low == float("inf")]
     if missing:
         raise RuntimeError("missing bounded motion for axis " + ", ".join(missing))
-    return {"x": (low_x, high_x), "y": (low_y, high_y), "z": (low_z, high_z)}
+    return {"x": (low_x, high_x), "y": (low_y, high_y), "z": (low_z - z_shift, high_z + z_shift)}
 
 
 # --- Native acceleration (#952, D1) ---------------------------------------
@@ -195,7 +221,8 @@ def _gcode_motion_bounds_python(text):
 # parser is never reused. Bump it on any semantic change.
 # 2: G20 refused (#952 phase 2). 3: firmware tokenization (';' ends a
 # command, glued parameters, N line numbers) and offset commands refused (S4).
-BOUNDS_PARSER_VERSION = 3
+# 4: G28 read as homing (named axes, or all, become unknown; a Z_OFFSET widens Z).
+BOUNDS_PARSER_VERSION = 4
 _BOUNDS_NATIVE_API_VERSION = BOUNDS_PARSER_VERSION
 _BOUNDS_SELF_CHECK_OK = (
     ("G90\nG1 X1 Y2 Z3\n", {"x": (1.0, 1.0), "y": (2.0, 2.0), "z": (3.0, 3.0)}),
