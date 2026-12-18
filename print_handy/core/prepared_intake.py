@@ -2877,16 +2877,48 @@ PREHEAT_LABEL = 'Bed is clear: heat it while slicing'
 PREHEAT_OFFER_CLOSE_S = 20.0
 
 
+PREHEAT_RELEASE_TRIES = 4
+PREHEAT_RELEASE_RETRY_S = 5.0
+_PREHEAT_RELEASES = set()  # running releases, held so a cancelled intake cannot drop them
+
+
 async def _settle_preheat(box, reason):
-    """Turn off a preheat this intake started and never handed to print-now. Never raises."""
+    """Turn off a preheat this intake started and never handed to print-now. Never raises.
+
+    A failed release (printer unreachable for a moment) is retried; the release runs
+    shielded, so cancelling the intake does not stop it. When every try fails the
+    session stays registered as abandoned and the next preheat on that printer
+    retries it before heating.
+    """
     session = (box or {}).get('session')
     if session is None or session.done:
         return
+    task = asyncio.ensure_future(_release_preheat(session, reason))
+    _PREHEAT_RELEASES.add(task)
+    task.add_done_callback(_PREHEAT_RELEASES.discard)
     try:
-        await asyncio.shield(asyncio.to_thread(session.cancel, reason))
+        await asyncio.shield(task)
     except Exception:
-        logger.warning("could not turn off the bed preheat (%s); check the printer's bed target", reason,
-                       exc_info=True)
+        logger.debug("bed preheat release task failed", exc_info=True)
+
+
+async def _release_preheat(session, reason):
+    for attempt in range(1, PREHEAT_RELEASE_TRIES + 1):
+        try:
+            await asyncio.to_thread(session.cancel, reason)
+            return
+        except Exception:
+            if session.done:
+                return
+            last = attempt == PREHEAT_RELEASE_TRIES
+            logger.warning("could not turn off the bed preheat on %s (%s), try %d of %d%s",
+                           session.printer_id, reason, attempt, PREHEAT_RELEASE_TRIES,
+                           "; the next preheat on this printer retries it, check the printer's bed target"
+                           if last else "", exc_info=True)
+            if last:
+                session.abandoned = True
+                return
+            await asyncio.sleep(PREHEAT_RELEASE_RETRY_S)
 
 
 async def _start_after_preheat(target):

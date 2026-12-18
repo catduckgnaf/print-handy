@@ -118,6 +118,7 @@ class BedPreheat:
         self._ceiling_refusal = ceiling_refusal
         self.heating = False   # our target is (believed to be) set on the printer
         self.done = False      # handed off or cancelled: never acts again
+        self.abandoned = False  # its intake ended with the release still failing: retried by the next preheat
 
     @classmethod
     def for_printer(cls, printer_id: str, materials: Iterable[str]) -> "BedPreheat":
@@ -181,6 +182,12 @@ class BedPreheat:
                 raise PreheatRefused(refused)
         with _active_lock:
             other = _active.get(self.printer_id)
+            if other is not None and other is not self and not other.done and other.abandoned:
+                # An ended intake whose heat could not be turned off: finish that first.
+                try:
+                    other._release("retried by a new preheat", locked=True)
+                except Exception as exc:
+                    raise PreheatRefused("an earlier preheat on this printer could not be turned off yet") from exc
             if other is not None and other is not self and not other.done:
                 raise PreheatRefused("another job is already preheating this printer")
             status = self._status()
@@ -212,27 +219,36 @@ class BedPreheat:
         """The intake ended without a start: turn our heat off. True when a cool command was sent."""
         return self._release(reason or "cancelled")
 
-    def _release(self, reason: str) -> bool:
+    def _release(self, reason: str, *, locked: bool = False) -> bool:
+        """Turn our heat off when the printer is still idle at our target.
+
+        Raises when the printer cannot be read or written; the session then stays
+        heating and registered, so a later release can try again (2026-12-17 review).
+        """
         if self.done:
             return False
-        self.done = True
         sent = False
-        try:
-            if self.heating:
-                status = self._status()
-                if self._idle(status) and self._ours(status):
-                    self._script("M140 S0")
-                    sent = True
-                else:
-                    logger.info("bed preheat on %s left alone (%s): the printer is no longer idle at our target",
-                                self.printer_id, reason)
-        finally:
-            self.heating = False
+        if self.heating:
+            status = self._status()
+            if self._idle(status) and self._ours(status):
+                self._script("M140 S0")
+                sent = True
+            else:
+                logger.info("bed preheat on %s left alone (%s): the printer is no longer idle at our target",
+                            self.printer_id, reason)
+        self.done = True
+        self.heating = False
+        if locked:
+            self._unregister()
+        else:
             with _active_lock:
-                if _active.get(self.printer_id) is self:
-                    _active.pop(self.printer_id, None)
+                self._unregister()
         logger.info("bed preheat on %s released (%s)%s", self.printer_id, reason, ", bed target 0" if sent else "")
         return sent
+
+    def _unregister(self) -> None:
+        if _active.get(self.printer_id) is self:
+            _active.pop(self.printer_id, None)
 
 
 def sliced_bed_c(gcode_path) -> float | None:

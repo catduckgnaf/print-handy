@@ -110,6 +110,62 @@ def test_cancel_never_turns_off_someone_elses_heat():
     assert fake2.scripts == ["M140 S60"]
 
 
+class FlakyMoonraker(FakeMoonraker):
+    """Reads fail the first ``failures`` times, as an unreachable printer would."""
+
+    def __init__(self, failures, **kw):
+        super().__init__(**kw)
+        self.failures = failures
+
+    def query(self, path):
+        if self.failures > 0:
+            self.failures -= 1
+            raise OSError("printer unreachable")
+        return super().query(path)
+
+
+def test_a_failed_release_stays_retryable_until_it_succeeds():
+    fake = FlakyMoonraker(0)
+    session = _session(fake)
+    session.heat()
+    fake.failures = 1
+    with pytest.raises(OSError):
+        session.cancel("timeout")
+    assert not session.done and session.heating and preheat._active["snapmaker-u1"] is session
+    assert session.cancel("timeout") is True
+    assert fake.scripts == ["M140 S60", "M140 S0"] and session.done
+    assert "snapmaker-u1" not in preheat._active
+
+
+def test_settle_retries_a_failed_release(monkeypatch):
+    monkeypatch.setattr(prepared_intake, "PREHEAT_RELEASE_RETRY_S", 0)
+    fake = FlakyMoonraker(0)
+    session = _session(fake)
+    session.heat()
+    fake.failures = 2
+    asyncio.run(prepared_intake._settle_preheat({"session": session}, "timeout"))
+    assert fake.scripts == ["M140 S60", "M140 S0"] and session.done and not session.abandoned
+
+
+def test_an_abandoned_release_is_retried_by_the_next_preheat(monkeypatch):
+    monkeypatch.setattr(prepared_intake, "PREHEAT_RELEASE_RETRY_S", 0)
+    old_fake = FlakyMoonraker(0)
+    old = _session(old_fake)
+    old.heat()
+    old_fake.failures = prepared_intake.PREHEAT_RELEASE_TRIES
+    asyncio.run(prepared_intake._settle_preheat({"session": old}, "timeout"))
+    assert old.abandoned and not old.done and preheat._active["snapmaker-u1"] is old
+    # Still unreachable: the new preheat refuses rather than heat over it.
+    old_fake.failures = 1
+    with pytest.raises(preheat.PreheatRefused, match="could not be turned off"):
+        _session(FakeMoonraker()).heat()
+    # Reachable again: the old heat goes off first, then the new one may heat.
+    new_fake = FakeMoonraker()
+    _session(new_fake).heat()
+    assert old.done and old_fake.scripts == ["M140 S60", "M140 S0"]
+    assert new_fake.scripts == ["M140 S60"]
+
+
 def test_settle_to_slice_only_lowers():
     fake = FakeMoonraker()
     session = _session(fake, target=60)
