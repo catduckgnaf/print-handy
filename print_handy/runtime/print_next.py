@@ -915,8 +915,12 @@ async def start(target: Mapping[str, Any], model_job: Path | None = None,
         await asyncio.to_thread(check)
     except (ConnectionError, TimeoutError, URLError):
         return False, 'REFUSED: printer is offline/unreachable. Nothing uploaded or started.'
-    except Exception as exc:  # fail closed on any read error
+    except RuntimeError as exc:  # a readiness problem the check states in words
         return False, f"REFUSED: fresh printer check failed: {exc}. Nothing uploaded or started."
+    except Exception as exc:  # fail closed on any other read error, named as Print Handy's own
+        # A bare KeyError read "'moonraker_url'" and was posted as a printer warning (2026-12-17).
+        return False, (f"REFUSED: fresh printer check failed: internal error ({type(exc).__name__}: {exc}). "
+                       "Nothing uploaded or started.")
     claim = claim_path(target, claims_dir)
     refused = _take_claim(claim, target)
     if refused:

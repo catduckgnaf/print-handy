@@ -1953,6 +1953,10 @@ def _refusal_text(tail):
                        'REFUSED: fresh printer check failed: printer is offline/unreachable.')):
         return ("Didn't start: the printer is unreachable. Nothing was uploaded or started. "
                 "Check that the printer is on and connected, then press Retry.")
+    if raw.startswith('REFUSED: fresh printer check failed: internal error'):
+        return ("Didn't start: Print Handy hit an internal error while checking the printer, so nothing was "
+                "uploaded or started. There is nothing to fix on the printer; ask whoever runs Print Handy "
+                "to check its log, then press Retry.")
     slot = re.match(r'REFUSED: (printer slot \d+ .+?) \(T\d+\)\.', raw)
     if slot:
         return (f"Didn't start: {slot.group(1)}. Fix the slot on the printer or the spool in Spoolman, "
