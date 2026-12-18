@@ -94,7 +94,13 @@ def test_u1_g28_cases_match_the_native_parser(text):
     module = pytest.importorskip(
         "print_handy.core._bounds_native", reason="native bounds extension not built")
     assert module.API_VERSION == bounds._BOUNDS_NATIVE_API_VERSION
-    assert bounds._gcode_motion_bounds_python(text) == module.parse_bounds(text)
+    def outcome(parser):
+        try:
+            return ("bounds", parser(text))
+        except RuntimeError as exc:
+            return ("refusal", str(exc))
+
+    assert outcome(bounds._gcode_motion_bounds_python) == outcome(module.parse_bounds)
 
 
 def test_the_unified_start_with_its_placeholders_resolved_has_bounds():
