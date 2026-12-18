@@ -52,14 +52,16 @@ def main():
     os.environ.setdefault('PRINT_HANDY_BOUNDS_CACHE', str(work / 'bounds-cache'))
     gcode = work / 'plate_1.gcode'
     reps = build(gcode, args.mb)
-    from tests.printers.test_adapters import adapter_for
+    from print_handy import printers, settings
     from print_handy.printers import job_checks
     from print_handy.printers.snapmaker import guard, startup
     from print_handy.gcode import verify
     from print_handy.gcode.bounds import cached_motion_bounds
     from print_handy.core import slice_guard
 
-    adapter, st = adapter_for('snapmaker.u1'), state()
+    cfg = settings.load(local=False, environ={'PRINT_HANDY__PRINTER__MODEL': 'snapmaker.u1',
+                                              'PRINT_HANDY__PATHS__STATE_HOME': str(work / 'state')})
+    adapter, st = printers.get('snapmaker.u1', cfg), state()
     t0 = time.perf_counter()
     text = gcode.read_text()
     out = {'label': args.label, 'bytes': gcode.stat().st_size, 'lines': text.count('\n'), 'body_repeats': reps,
