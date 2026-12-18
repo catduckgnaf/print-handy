@@ -26,37 +26,57 @@ logger = logging.getLogger(__name__)
 MAX_BUTTONS = 25
 LABEL_LIMIT = 80
 PHONE_LABEL_LIMIT = 20
+DISCORD_ROWS = 5
+# A spool picker label (#792): 'Black Matte, PETG HS · #22 · 812 g left' or 'Matte White · PLA+ · #21 · 1000 g left'.
+_SPOOL_DETAIL = re.compile(r"^(?P<head>.+?)\s*·\s*#(?P<id>\d+)\s*·\s*[^·]*$")
 
 
-def _phone_button_label(choice, limit=PHONE_LABEL_LIMIT):
-    """Keep the identifying part of a choice visible on narrow chat clients."""
-    label = str(choice).strip()
-    label = re.sub(r"\s*·\s*#\d+.*$", "", label)
-    label = label.replace(", ", " ")
-    shortened = {
-        "Choose every part individually": "Choose each part",
-        "One color for everything": "One color",
-        "Cancel print request": "Cancel",
-    }.get(label)
-    if shortened:
-        return shortened
-    if label.startswith("Choose colors ("):
-        return "Choose colors"
-    if len(label) <= limit:
-        return label
-    hex_suffix = re.search(r"\s*\(`?#[0-9a-fA-F]{3,8}`?\)\s*$", label)
-    if hex_suffix:
-        suffix = hex_suffix.group(0)
-        return f"{label[:max(1, limit - len(suffix))].rstrip()}…{suffix}"
-    # Keep a material suffix visible when a long spool color name precedes it.
-    material_pattern = (r"(.+?)\s+((?:(?:Silk|Matte|High Speed(?: Matte)?|HS|Wood|Carbon Fiber|Tough)\s+)?"
-                        r"(?:PLA|PETG|ABS|ASA|TPU|PA|PC|PVA|HIPS|PCTG|PP|PEEK|PEI)(?:[+ -][A-Za-z0-9]+)*)$")
-    match = re.match(material_pattern, label, re.I)
-    if match:
-        color, material = match.groups()
-        suffix = f" … {material}"
-        return f"{color[:max(1, limit - len(suffix))].rstrip()}{suffix}"
-    return label[:limit - 1].rstrip() + "…"
+def _phone_button_labels(choices):
+    """The visible button text for each choice, for a phone-width chat client (#2199).
+
+    A spool picker label shows its color and material ('Black Matte PETG HS') and leaves the spool
+    number and grams to the question; when two spools would then read the same, each keeps its number
+    ('Olive Green PLA #21'). Every other label is shown whole. The choices themselves never change:
+    a press or a typed answer still resolves to the full label.
+    """
+    labels = [str(choice) for choice in choices]
+    shown, ids = [], []
+    for label in labels:
+        match = _SPOOL_DETAIL.match(label.strip())
+        if match:
+            shown.append(" ".join(match["head"].replace(" · ", " ").replace(", ", " ").split()))
+            ids.append(match["id"])
+        else:
+            shown.append(label)
+            ids.append(None)
+    seen = {}
+    for text in shown:
+        seen[text.casefold()] = seen.get(text.casefold(), 0) + 1
+    shown = [f"{text} #{spool}" if spool is not None and seen[text.casefold()] > 1 else text
+             for text, spool in zip(shown, ids)]
+    # Never let two different choices look alike (a spool label next to a plain one with the same words).
+    if len({text.casefold() for text in shown}) < len({label.casefold() for label in labels}):
+        return labels
+    return shown
+
+
+def _discord_rows(labels, limit=PHONE_LABEL_LIMIT, per_row=2):
+    """Discord row per button (#2199): short labels two to a row, a longer one alone on its row.
+
+    None when that needs more than Discord's five rows; Discord then fills each row itself.
+    """
+    rows, row, used = [], 0, 0
+    for label in labels:
+        if len(label) > limit or used == per_row:
+            if used:
+                row, used = row + 1, 0
+        rows.append(row)
+        used += 1
+        if len(label) > limit:
+            row, used = row + 1, 0
+    if rows and max(rows) >= DISCORD_ROWS:
+        return None
+    return rows
 
 
 def library_status():
@@ -219,14 +239,15 @@ class StandaloneAdapter(BasePlatformAdapter):
             view = discord.ui.View(timeout=None)
             from ..core.filament_color import color_emoji_for_label
             color_prompt = re.search(r"\b(?:color|colour|filament|spool)\b", str(question), re.I)
+            shown = _phone_button_labels(labels)
+            rows = _discord_rows(shown)
             for index, label in enumerate(labels):
                 style = (discord.ButtonStyle.secondary if _is_cancel(label)
                          else discord.ButtonStyle.primary)
                 color_emoji = color_emoji_for_label(label) if color_prompt else None
-                display_label = _phone_button_label(label, PHONE_LABEL_LIMIT - 2 if color_emoji else PHONE_LABEL_LIMIT)
-                button = discord.ui.Button(label=display_label[:LABEL_LIMIT], style=style,
+                button = discord.ui.Button(label=shown[index][:LABEL_LIMIT], style=style,
                                            custom_id=custom_id(clarify_id, index),
-                                           row=index // (2 if len(labels) <= 10 else 5))
+                                           row=rows[index] if rows else None)
                 if color_emoji:
                     button.emoji = color_emoji
                 view.add_item(button)

@@ -205,7 +205,7 @@ class StandaloneAdapter(BasePlatformAdapter):
         """One message with an inline keyboard, one button per choice."""
         labels = [str(c) for c in choices][:MAX_BUTTONS]
         from ..core.filament_color import color_emoji_for_label, color_square_text
-        from .adapter import PHONE_LABEL_LIMIT, _phone_button_label
+        from .adapter import _phone_button_labels
         question = color_square_text(str(question))
         pieces = chunks(question, self.message_limit)
         thread = (metadata or {}).get("thread_id")
@@ -217,15 +217,16 @@ class StandaloneAdapter(BasePlatformAdapter):
                 await asyncio.to_thread(self._call, "sendMessage", payload)
             color_prompt = re.search(r"\b(?:color|colour|filament|spool)\b", str(question), re.I)
             keyboard = []
+            shown = _phone_button_labels(labels)
             for index, label in enumerate(labels):
                 emoji = color_emoji_for_label(label) if color_prompt else None
-                button_text = (f"{emoji} {_phone_button_label(label, PHONE_LABEL_LIMIT - 2)}"
-                               if emoji else _phone_button_label(label))
+                visible = shown[index]
+                button_text = f"{emoji} {visible}" if emoji else visible
                 if len(button_text) > LABEL_LIMIT:
-                    hex_suffix = re.search(r"\s*\(`?#[0-9a-fA-F]{3,8}`?\)\s*$", label)
+                    hex_suffix = re.search(r"\s*\(`?#[0-9a-fA-F]{3,8}`?\)\s*$", visible)
                     if emoji and hex_suffix:
                         suffix = hex_suffix.group(0)
-                        prefix = f"{emoji} {label[:hex_suffix.start()].rstrip()}"
+                        prefix = f"{emoji} {visible[:hex_suffix.start()].rstrip()}"
                         button_text = f"{prefix[:max(0, LABEL_LIMIT - len(suffix))].rstrip()}{suffix}"
                 keyboard.append([{"text": button_text[:LABEL_LIMIT],
                                   "callback_data": custom_id(clarify_id, index)}])
@@ -251,9 +252,9 @@ class StandaloneAdapter(BasePlatformAdapter):
             row = self._prompts.get(str(clarify_id))
         if not row or not row.get("message_id"):
             return False
-        from .adapter import _phone_button_label
-        keyboard = [[{"text": _phone_button_label(label)[:LABEL_LIMIT], "callback_data": custom_id(clarify_id, index)}]
-                    for index, label in enumerate(row.get("choices") or [])]
+        from .adapter import _phone_button_labels
+        keyboard = [[{"text": label[:LABEL_LIMIT], "callback_data": custom_id(clarify_id, index)}]
+                    for index, label in enumerate(_phone_button_labels(row.get("choices") or []))]
         text = str(question)[:self.message_limit]
         try:
             await asyncio.to_thread(self._call, "editMessageText",

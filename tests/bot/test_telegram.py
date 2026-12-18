@@ -223,10 +223,9 @@ def test_send_clarify_compacts_long_spool_labels_without_changing_choice_identit
     assert result.success
     keyboard = stub.payloads("sendMessage")[-1]["reply_markup"]["inline_keyboard"]
     texts = [row[0]["text"] for row in keyboard]
-    assert "Olive Green PLA" in texts[0]
-    assert texts[1].endswith("Silk PLA") and len(texts[1]) <= 20
-    assert "Coffee PLA+" in texts[2]
-    assert all(len(text) <= 20 for text in texts)
+    # Each may lead with its color square; the rest is the color and material.
+    assert [text.split(" ", 1)[1] if not text[0].isalnum() else text for text in texts] == [
+        "Olive Green PLA", "Rose Red Blue Green Silk PLA", "Coffee PLA+"]
     assert [row[0]["callback_data"] for row in keyboard] == [f"pbq:{cid}:{index}" for index in range(3)]
     assert adapter._prompts[cid]["choices"] == labels
 
