@@ -3392,11 +3392,26 @@ def no_mesh_line(line):
 SPOOL_NAG_SECONDS = float(_LISTENER["spool_nag_s"])
 
 
-def _camera_url():
-    """This listener's own configured or discovered Moonraker snapshot URL."""
-    data = _config.cfg()
-    source = go2rtc.resolve_source(data)
+def _serving_printer_id():
+    """The roster id this listener serves, or None for the single-printer layout."""
+    try:
+        from .. import listeners as _listeners
+        return _listeners.instance_printer_id() or None
+    except Exception:
+        return None
+
+
+def _camera_url(*, required=True):
+    """This listener's own configured or discovered Moonraker snapshot URL.
+
+    A printer whose camera is a stream override has no direct snapshot URL;
+    with ``required=False`` that reads as None so callers can use this
+    printer's go2rtc stream instead.
+    """
+    source = go2rtc.resolve_source(_config.cfg(), printer_id=_serving_printer_id())
     if source is None or not source.snapshot_url:
+        if not required:
+            return None
         raise RuntimeError("this printer has no Moonraker snapshot camera configured")
     return source.snapshot_url
 
@@ -3502,18 +3517,19 @@ def _camera_snapshot_bytes():
     if pin == "bambu":
         raise ValueError("services.camera_source is bambu, but this printer's camera "
                          "is the Moonraker webcam; no Bambu camera source exists here")
-    direct = _camera_url()
+    printer_id = _serving_printer_id()
+    direct = _camera_url(required=False)
     if pin == "moonraker":
-        return _fetch_snapshot(direct)
+        return _fetch_snapshot(_camera_url())
     if pin == "go2rtc":
-        fanout = go2rtc.fanout_frame_url(_config.cfg())
+        fanout = go2rtc.fanout_frame_url(_config.cfg(), printer_id=printer_id)
         if not fanout:
             raise ValueError("services.camera_source is go2rtc, but the go2rtc fan-out "
                              "is not running (it needs timelapse capture or live "
                              "viewing on, the bundled binary and a resolvable source)")
         return _fetch_snapshot(fanout)
     try:
-        fanout = go2rtc.fanout_frame_url(_config.cfg())
+        fanout = go2rtc.fanout_frame_url(_config.cfg(), printer_id=printer_id)
     except Exception:
         fanout = None
     if fanout:
@@ -3530,6 +3546,9 @@ def _camera_snapshot_bytes():
         except Exception:
             warn("visual watch: go2rtc fan-out snapshot failed; "
                 "falling back to the direct camera snapshot")
+    if direct is None:
+        raise RuntimeError("this printer has no Moonraker snapshot camera configured "
+                           "and its go2rtc stream is not available")
     return _fetch_snapshot(direct)
 
 
@@ -3640,7 +3659,7 @@ def _camera_missing_reason():
         if pin == "go2rtc" or _config.service_url("camera_snapshot_url"):
             return ""
         try:
-            fanout = go2rtc.fanout_frame_url(data)
+            fanout = go2rtc.fanout_frame_url(data, printer_id=_serving_printer_id())
         except Exception:
             fanout = None
         return "" if fanout else "no camera snapshot URL is configured (services.camera_snapshot_url)"

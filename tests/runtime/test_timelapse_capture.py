@@ -366,6 +366,41 @@ class FrameUrlTests(unittest.TestCase):
             self.assertNotIn("printer_second:", go2rtc.render_config(sources=sources))
             self.assertIsNone(timelapse_capture.frame_url(data, printer_id="second"))
 
+    def test_stream_names_are_collision_free(self):
+        data = make_data(Path("/cache"))
+        data["printers"] = [{"id": "default"}]
+        with mock.patch.object(settings, "default_printer_id", return_value="default"):
+            names = [go2rtc.stream_name(pid, data)
+                     for pid in ("a-b", "a_b", "A-b", "a b", "ab", "_")]
+        self.assertEqual(len(set(names)), len(names))
+        self.assertTrue(all(n.startswith("printer_") for n in names))
+        self.assertTrue(all(c.isalnum() or c == "_" for n in names for c in n))
+
+    def test_explicit_http_override_is_not_replaced_by_discovery(self):
+        data = make_data(Path("/cache"), capture_source_url="http://explicit.example/snap.jpg")
+        data["services"]["moonraker_url"] = "http://second.example:7125"
+        for webcams in ([], [{"enabled": True, "snapshot_url": "/webcam/snapshot.jpg"}]):
+            source = go2rtc.resolve_source(data, discover=lambda _url, w=webcams: w)
+            self.assertEqual(source.snapshot_url, "http://explicit.example/snap.jpg")
+
+    def test_listener_camera_alert_uses_its_own_printer_stream(self):
+        data = make_data(Path("/cache"), capture_source_url="rtsp://second.example/live")
+        calls = []
+
+        def fanout(cfg, environ=None, *, printer_id=None):
+            calls.append(printer_id)
+            return "http://127.0.0.1:1984/api/frame.jpeg?src=printer_second"
+
+        fetched = []
+        with mock.patch.object(_config, "cfg", return_value=data), \
+                mock.patch.object(mel, "_serving_printer_id", return_value="second"), \
+                mock.patch.object(mel.go2rtc, "fanout_frame_url", side_effect=fanout), \
+                mock.patch.object(mel, "_fetch_snapshot",
+                                  side_effect=lambda url: fetched.append(url) or JPEG):
+            self.assertEqual(mel._camera_snapshot_bytes(), JPEG)
+        self.assertEqual(calls, ["second"])
+        self.assertEqual(fetched, ["http://127.0.0.1:1984/api/frame.jpeg?src=printer_second"])
+
     def test_configured_moonraker_webcam_fallback_uses_its_own_endpoint(self):
         data = make_data(Path("/cache"))
         data["services"]["camera_snapshot_url"] = ""

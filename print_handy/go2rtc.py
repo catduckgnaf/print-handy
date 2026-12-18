@@ -161,7 +161,7 @@ def needed_by(data=None) -> tuple:
     return tuple(needed)
 
 
-def fanout_frame_url(data=None, environ=None) -> str | None:
+def fanout_frame_url(data=None, environ=None, *, printer_id=None) -> str | None:
     """The go2rtc stills URL when go2rtc should be running, else None.
 
     go2rtc should be running exactly when a feature needs the fan-out
@@ -178,13 +178,17 @@ def fanout_frame_url(data=None, environ=None) -> str | None:
         data = settings.current() if data is None else data
         if not needed_by(data) or not binary_present(environ):
             return None
-        if resolve_source(data) is None:
+        source = resolve_source(data, printer_id=printer_id)
+        if source is None:
             return None
     except Exception as exc:
         logging.getLogger(__name__).warning(
             "Could not resolve go2rtc frame URL: %s", type(exc).__name__)
         return None
-    return f"http://127.0.0.1:1984/api/frame.jpeg?src={stream_name()}"
+    return f"http://127.0.0.1:1984/api/frame.jpeg?src={source.name or GO2RTC_STREAM_NAME}"
+
+
+_STREAM_SAFE = frozenset("abcdefghijklmnopqrstuvwxyz0123456789")
 
 
 def stream_name(printer_id=None, data=None) -> str:
@@ -207,8 +211,12 @@ def stream_name(printer_id=None, data=None) -> str:
         logging.getLogger(__name__).warning(
             "Could not identify default printer for go2rtc stream: %s",
             type(exc).__name__)
-    safe = "".join(ch.lower() if ch.isalnum() else "_" for ch in str(printer_id)).strip("_")
-    return "printer_" + (safe or "unknown")
+    # Injective encoding: lowercase ASCII letters and digits pass through;
+    # every other character (including "_" and uppercase) becomes "_" plus
+    # six hex digits, so distinct IDs such as "a-b" and "a_b" never share a
+    # stream key.
+    safe = "".join(ch if ch in _STREAM_SAFE else f"_{ord(ch):06x}" for ch in str(printer_id))
+    return "printer_" + (safe or "_empty")
 
 
 def resolve_source(data=None, *, printer_id=None, discover=None) -> CameraSource | None:
@@ -255,12 +263,13 @@ def resolve_source(data=None, *, printer_id=None, discover=None) -> CameraSource
         return None
     moonraker = (data.get("services", {}).get("moonraker_url") or "").strip()
     configured_url = (data.get("services", {}).get("camera_snapshot_url") or "").strip()
-    url = (override if not stream_override else "") or configured_url
+    explicit = override if not stream_override else ""
+    url = explicit or configured_url
     # Settings derives this legacy URL from the Moonraker host when no
     # explicit camera URL is set. Prefer Moonraker's actual registered
     # webcam path in that case (for example /webcam/snapshot.jpg).
     derived = False
-    if moonraker and configured_url.endswith("/webcam/?action=snapshot"):
+    if moonraker and not explicit and configured_url.endswith("/webcam/?action=snapshot"):
         derived = True
     if moonraker and (not url or derived):
         try:
