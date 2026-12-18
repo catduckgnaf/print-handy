@@ -4083,9 +4083,10 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
         layered = bool(manifest.get('layer_changes'))
         layer_single_choice = None
         color_plan = None  # #1473: set when a proposed/remembered mapping was offered
-        # The earliest safe point to offer a bed preheat (#2196): the printer is chosen and the
-        # operator is about to answer the color questions, then wait for the slice. The U1 bed
-        # takes about two minutes to reach 55 C, longer than the slice alone.
+        # Timing decision (#2209): offer once at the earliest safe point, after printer choice
+        # and before color questions, not a second time at slicing. This overlaps both the
+        # operator's answers and the slice; the offer retires when Ready is answered. The U1
+        # bed takes about two minutes to reach 55 C, longer than the slice alone.
         if delivery.PRINTER in delivery.methods():
             _open_preheat_offer(adapter, source, key, metadata, printer_id or job.get('printer_id'), job, state)
         if saved_decisions:

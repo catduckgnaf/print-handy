@@ -1131,6 +1131,31 @@ def test_start_refused_posts_no_roast(env, monkeypatch, tmp_path):
     assert not any('Roast that must not appear' in m for m in adapter.sent)
 
 
+def test_preheat_offer_is_opened_before_color_answers_in_real_link_intake(env, monkeypatch):
+    """#2209: choose the early offer, not a second offer at the slicing step.
+
+    Exercise prepare_link, not just the offer helper. The scripted adapter does
+    not send a heater command; the offer helper's separate tests cover its
+    button, retirement, and handoff behavior with a fake Moonraker.
+    """
+    opened = []
+    original = prepared_intake._open_preheat_offer
+
+    def track_open(adapter, *args):
+        opened.append(len(adapter.questions))
+        return original(adapter, *args)
+
+    monkeypatch.setattr(prepared_intake, '_open_preheat_offer', track_open)
+    adapter, _result, receipt = run_flow(env, [2, 0, 0], mid='preheat-timing')
+    assert receipt['status'] == 'STARTED'
+    assert opened, 'link intake never opened the preheat offer'
+    # This fixture has a multi-part color choice. The offer must be opened
+    # while that question is still ahead, rather than waiting for slicing.
+    color_questions = [i for i, q in enumerate(adapter.questions)
+                       if 'color' in q['question'].lower()]
+    assert color_questions and opened[0] <= color_questions[0]
+
+
 def test_preparation_metadata_mismatch_never_blocks_start(env, monkeypatch):
     """A Discord summary defect must not veto the exact already-approved print."""
     async def preparing(target):
