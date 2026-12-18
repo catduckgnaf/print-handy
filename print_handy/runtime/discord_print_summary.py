@@ -647,13 +647,39 @@ def _object_key(name):
     return re.sub(r"[^0-9a-z]", "", name.casefold())
 
 
+# Parsed per-object extrusion, keyed by file identity (path, size, mtime): one plate's G-code is
+# read once per intake instead of once per Ready question, spool projection and start breakdown.
+# A 57 MB U1 plate took seconds per parse on the bot's event loop (2026-12-17).
+_EXTRUSION_MEMO: dict = {}
+_EXTRUSION_MEMO_MAX = 16
+_EXTRUSION_LOCK = __import__("threading").Lock()  # callers run in worker threads
+
+
 def _object_extrusion(gcode):
     """{object key: mm of filament extruded inside that object's blocks}; {} when unknown.
 
     Copies of one object (Orca's 'copy N') add up under one key. Only E moves
     inside '; printing object' / EXCLUDE_OBJECT_START blocks count, net of
-    retractions, so the purge, skirt and wipe moves are nobody's.
+    retractions, so the purge, skirt and wipe moves are nobody's. Memoized while
+    the file is unchanged; the caller gets its own copy.
     """
+    try:
+        info = os.stat(gcode)
+        key = (os.fspath(gcode), info.st_size, info.st_mtime_ns)
+    except (OSError, TypeError):
+        return {}
+    with _EXTRUSION_LOCK:
+        cached = _EXTRUSION_MEMO.get(key)
+    if cached is None:
+        cached = _parse_object_extrusion(gcode)
+        with _EXTRUSION_LOCK:
+            if len(_EXTRUSION_MEMO) >= _EXTRUSION_MEMO_MAX:
+                _EXTRUSION_MEMO.pop(next(iter(_EXTRUSION_MEMO)))
+            _EXTRUSION_MEMO[key] = cached
+    return dict(cached)
+
+
+def _parse_object_extrusion(gcode):
     try:
         handle = open(gcode, errors="ignore")
     except (OSError, TypeError):
