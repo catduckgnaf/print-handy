@@ -3009,6 +3009,11 @@ async def _offer_preheat(adapter, source, key, metadata, printer_id, job, state,
     except Exception as exc:
         logger.warning("bed preheat failed", exc_info=True)
         note = f"Not heating the bed: the printer did not take the command ({type(exc).__name__})."
+        if session.heating:
+            # The command may have landed even though its reply was lost: keep the session
+            # with this intake and turn off whatever reached the printer (retried if needed).
+            box['session'] = session
+            await _settle_preheat(box, 'the heat command failed')
     try:
         await adapter.send(chat_id=str(source.chat_id), content=note, metadata=metadata)
     except Exception:

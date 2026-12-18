@@ -197,9 +197,11 @@ class BedPreheat:
                 raise PreheatRefused("the printer is not idle")
             if self._target(status, "heater_bed") != 0 or self._target(status, "extruder") != 0:
                 raise PreheatRefused("the printer is already heating")
-            self._script(f"M140 S{self.target_c:g}")
+            # Owned and registered before the command goes out: one that lands but loses its
+            # reply leaves heat this session still turns off (cancel reads the printer back).
             self.heating = True
             _active[self.printer_id] = self
+            self._script(f"M140 S{self.target_c:g}")
         return f"Bed heating to {self.target_c:g} °C."
 
     def settle_to_slice(self, sliced_bed_c: float | None) -> None:

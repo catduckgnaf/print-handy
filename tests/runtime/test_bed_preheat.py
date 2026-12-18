@@ -166,6 +166,37 @@ def test_an_abandoned_release_is_retried_by_the_next_preheat(monkeypatch):
     assert new_fake.scripts == ["M140 S60"]
 
 
+def test_a_heat_command_that_lands_but_errors_is_owned_and_turned_off():
+    class LandsThenErrors(FakeMoonraker):
+        def script(self, gcode):
+            super().script(gcode)
+            if gcode == "M140 S60":
+                raise OSError("reply lost")
+
+    fake = LandsThenErrors()
+    session = _session(fake)
+    with pytest.raises(OSError):
+        session.heat()
+    assert session.heating and preheat._active["snapmaker-u1"] is session
+    asyncio.run(prepared_intake._settle_preheat({"session": session}, "the heat command failed"))
+    assert fake.scripts == ["M140 S60", "M140 S0"] and fake.status["heater_bed"]["target"] == 0.0
+    assert session.done and "snapmaker-u1" not in preheat._active
+
+
+def test_a_heat_command_that_never_landed_is_released_without_a_reset():
+    class Refuses(FakeMoonraker):
+        def script(self, gcode):
+            self.scripts.append(gcode)
+            raise OSError("connection refused")
+
+    fake = Refuses()
+    session = _session(fake)
+    with pytest.raises(OSError):
+        session.heat()
+    asyncio.run(prepared_intake._settle_preheat({"session": session}, "the heat command failed"))
+    assert fake.scripts == ["M140 S60"] and session.done and "snapmaker-u1" not in preheat._active
+
+
 def test_settle_to_slice_only_lowers():
     fake = FakeMoonraker()
     session = _session(fake, target=60)
