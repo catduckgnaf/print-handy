@@ -69,6 +69,9 @@ def test_color_square_emoji_maps_common_colors_and_rejects_invalid_hex():
     assert fc.color_square_emoji("not a color") is None
     assert fc.color_square_text("Blue (`#008BDA`)") == "🟦 Blue (`#008BDA`)"
     assert fc.color_emoji_for_label("Blue (`#008BDA`)") == "🟦"
+    # Text without a name-and-hex pair (logs, plain prompts) passes through unchanged.
+    assert fc.color_square_text("Printer U1 is idle") == "Printer U1 is idle"
+    assert fc.color_square_text("hex #008BDA alone") == "hex #008BDA alone"
 
 
 # ------------------------------------------------------------- same_color

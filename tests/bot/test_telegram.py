@@ -210,6 +210,22 @@ def test_send_clarify_builds_an_inline_keyboard_within_the_callback_limit():
     assert all(len(d.encode()) <= 64 for d in data)
 
 
+def test_send_clarify_leaves_a_question_without_colors_unchanged():
+    # Issue 2188: prompts that name no color keep their plain text and labels.
+    stub = BotApiStub()
+    adapter = telegram.StandaloneAdapter(None, [USER], token=TOKEN, opener=stub)
+    cid = "cd" * 16
+    question = "Which printer should run this?"
+    labels = ["Black (`#000000`) U1", "Cancel"]
+    prompts.register(cid, "telegram:chat::user", question, labels)
+    result = run(adapter.send_clarify(chat_id=CHAT, question=question, choices=labels,
+                                      clarify_id=cid, session_key="flow"))
+    assert result.success
+    payload = stub.payloads("sendMessage")[-1]
+    assert payload["text"] == question
+    assert [row[0]["text"] for row in payload["reply_markup"]["inline_keyboard"]] == labels
+
+
 def _callback(cid, index, user=USER, query_id="q1"):
     return {"id": query_id, "from": {"id": int(user), "first_name": "Cat"},
             "data": f"pbq:{cid}:{index}",
