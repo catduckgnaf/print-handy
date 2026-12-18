@@ -9,6 +9,7 @@ only adapter module that imports ``discord``.
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from ..core import prompts
@@ -175,6 +176,8 @@ class StandaloneAdapter(BasePlatformAdapter):
     async def send_clarify(self, chat_id, question, choices, clarify_id, session_key, metadata=None):
         """One message with one button per choice. A press resolves ``clarify_id`` in the registry."""
         import discord
+        from ..core.filament_color import color_square_text
+        question = color_square_text(str(question))
         labels = [str(c) for c in choices][:MAX_BUTTONS]
         pieces = rest.discord_chunks(question)
         try:
@@ -182,11 +185,17 @@ class StandaloneAdapter(BasePlatformAdapter):
             for piece in pieces[:-1]:
                 await channel.send(piece, allowed_mentions=discord.AllowedMentions.none())
             view = discord.ui.View(timeout=None)
+            from ..core.filament_color import color_emoji_for_label
+            color_prompt = re.search(r"\b(?:color|colour|filament|spool)\b", str(question), re.I)
             for index, label in enumerate(labels):
                 style = (discord.ButtonStyle.secondary if _is_cancel(label)
                          else discord.ButtonStyle.primary)
-                view.add_item(discord.ui.Button(label=label[:LABEL_LIMIT], style=style,
-                                                custom_id=custom_id(clarify_id, index)))
+                button = discord.ui.Button(label=label[:LABEL_LIMIT], style=style,
+                                           custom_id=custom_id(clarify_id, index))
+                color_emoji = color_emoji_for_label(label) if color_prompt else None
+                if color_emoji:
+                    button.emoji = color_emoji
+                view.add_item(button)
             message = await channel.send(pieces[-1], view=view, allowed_mentions=discord.AllowedMentions.none())
         except Exception as exc:
             logger.warning("Discord button question failed: %r", exc)

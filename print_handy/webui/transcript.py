@@ -49,7 +49,7 @@ def _inline(line: str) -> str:
             value = code.group(1)
             # Show the actual color next to its accessible text, never as text contrast.
             if re.fullmatch(r'(?:\#|0[xX])?[0-9a-fA-F]{6,8}|\#[0-9a-fA-F]{3,4}', value):
-                out.append(swatch(value, preserve_alpha=True))
+                out.append(swatch(value, preserve_alpha=True, square=True))
             out.append(f"<code>{_esc(value)}</code>")
             continue
         for piece in _LINK.split(part):

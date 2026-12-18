@@ -210,6 +210,54 @@ def color_distance(a: Any, b: Any) -> float | None:
     return sum((x - y) ** 2 for x, y in zip(_lab(pa[0]), _lab(pb[0]))) ** 0.5
 
 
+# Emoji are a coarse display aid for chat surfaces that cannot render color.
+# Keep the sequence and values stable so every adapter makes the same choice.
+_COLOR_SQUARES = (
+    ("🟥", "FF0000"), ("🟧", "FF8000"), ("🟨", "FFFF00"),
+    ("🟩", "00FF00"), ("🟦", "0000FF"), ("🟪", "800080"),
+    ("🟫", "8B4513"), ("⬛", "000000"), ("⬜", "FFFFFF"),
+)
+
+
+def color_square_emoji(value: Any) -> str | None:
+    """Nearest colored-square emoji for a valid hex value, else None.
+
+    The emoji is only an approximation; callers should retain the exact hex
+    whenever it is available. CIE76 distance keeps the mapping consistent
+    with the color comparisons elsewhere in this module.
+    """
+    parsed = parse_hex(value)
+    if parsed is None:
+        return None
+    rgb = parsed[0]
+    return min(_COLOR_SQUARES, key=lambda item: color_distance(rgb, item[1]) or 0.0)[0]
+
+
+def color_square_text(value: Any) -> str:
+    """Prefix a name paired with a hex code with its approximate square emoji."""
+    if not isinstance(value, str):
+        return str(value or "")
+    pattern = re.compile(r"(?P<name>[A-Za-z][A-Za-z -]{0,30}?)\s+\((?P<hex>`?#(?:[0-9a-fA-F]{3,8})`?)\)")
+
+    def replace(match):
+        emoji = color_square_emoji(match.group("hex"))
+        name = match.group("name")
+        if not emoji or name.rstrip().endswith(tuple("🟥🟧🟨🟩🟦🟪🟫⬛⬜")):
+            return match.group(0)
+        return f"{emoji} {name} ({match.group('hex')})"
+
+    return pattern.sub(replace, value)
+
+
+def color_emoji_for_label(value: Any) -> str | None:
+    """Square emoji for a label that contains a hex or recognizable color name."""
+    parsed = parse_hex(value)
+    if parsed:
+        return color_square_emoji(parsed[0])
+    guess = derive(value)
+    return color_square_emoji(guess.hex) if guess else None
+
+
 def compare_colors(a: Any, b: Any) -> str:
     """``same`` / ``close`` / ``different`` by :data:`SAME_DELTA_E` and
     :data:`DIFFERENT_DELTA_E`, or ``unknown`` when either side has no hex."""

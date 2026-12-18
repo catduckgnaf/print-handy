@@ -199,6 +199,16 @@ def parse_reaction_event(event, room_id, bot_user_id=""):
              id=event.get("event_id"), ts=ts)
 
 
+def _matrix_color_html(text):
+    """Render emoji-prefixed color labels as exact colored squares in Matrix HTML."""
+    from ..core.filament_color import color_square_text
+    value = color_square_text(str(text))
+    escaped = html.escape(value)
+    square = re.compile(r"([🟥🟧🟨🟩🟦🟪🟫⬛⬜]) ([^<\n]{1,50}?) \((`?#?[0-9a-fA-F]{6}`?)\)")
+    return square.sub(lambda m: f'<font data-mx-color="#{m.group(3).strip("`#")}">■</font> '
+                      f'{m.group(2)} ({m.group(3)})', escaped)
+
+
 class StandaloneAdapter(BasePlatformAdapter):
     """Sends through the Matrix Client-Server API. ``allowed`` holds the @user:server IDs that may act."""
 
@@ -286,7 +296,9 @@ class StandaloneAdapter(BasePlatformAdapter):
 
     async def send_clarify(self, chat_id, question, choices, clarify_id, session_key, metadata=None):
         """The question plus a numbered choice list; answers come back as typed replies."""
-        labels = [str(c) for c in choices]
+        from ..core.filament_color import color_square_text
+        question = color_square_text(str(question))
+        labels = [color_square_text(str(c)) for c in choices]
         pieces = chunks(question, self.message_limit)
         try:
             for piece in pieces[:-1]:
@@ -295,7 +307,8 @@ class StandaloneAdapter(BasePlatformAdapter):
             listing = "\n".join(f"{index}. {label}" for index, label in enumerate(labels, 1))
             text = f"{pieces[-1]}\n\n{listing}\nReply with the number, or the choice text."
             event_id = await asyncio.to_thread(mx.send_message, self.homeserver, self.token,
-                                               str(chat_id), text, opener=self.opener)
+                                               str(chat_id), text, opener=self.opener,
+                                               formatted_body=_matrix_color_html(text))
         except Exception as exc:
             logger.warning("Matrix prompt failed: %r", exc)
             return SendResult(False, error=str(exc))

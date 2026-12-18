@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace as S
@@ -211,8 +212,15 @@ class StandaloneAdapter(BasePlatformAdapter):
                 if thread:
                     payload["message_thread_id"] = str(thread)
                 await asyncio.to_thread(self._call, "sendMessage", payload)
-            keyboard = [[{"text": label[:LABEL_LIMIT], "callback_data": custom_id(clarify_id, index)}]
-                        for index, label in enumerate(labels)]
+            from ..core.filament_color import color_emoji_for_label, color_square_text
+            question = color_square_text(str(question))
+            color_prompt = re.search(r"\b(?:color|colour|filament|spool)\b", str(question), re.I)
+            keyboard = []
+            for index, label in enumerate(labels):
+                emoji = color_emoji_for_label(label) if color_prompt else None
+                button_text = f"{emoji} {label}" if emoji else label
+                keyboard.append([{"text": button_text[:LABEL_LIMIT],
+                                  "callback_data": custom_id(clarify_id, index)}])
             payload = {"chat_id": str(chat_id), "text": pieces[-1],
                        "reply_markup": {"inline_keyboard": keyboard}}
             if thread:

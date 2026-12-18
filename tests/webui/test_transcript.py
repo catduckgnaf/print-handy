@@ -15,6 +15,13 @@ def test_reply_text_is_escaped_before_any_formatting():
     assert "<code>&lt;b&gt;</code>" in html
 
 
+def test_hex_code_has_a_square_swatch_with_a_contrast_border():
+    rendered = t.render_text("Choose Blue (`#008BDA`) or White (`#FFFFFF`)")
+    assert rendered.count('class="disc small square"') == 2
+    assert 'background: #008BDA' in rendered and 'background: #FFFFFF' in rendered
+    assert 'class="disc small square"' in rendered
+
+
 def test_links_are_clickable_and_cannot_break_out_of_the_attribute():
     html = t.render_text('see https://example.com/a?b=1&c=2. now')
     assert 'href="https://example.com/a?b=1&amp;c=2"' in html  # the full stop is not part of it

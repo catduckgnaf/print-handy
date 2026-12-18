@@ -181,14 +181,16 @@ def mention_content(text, mention_user_id=None):
 
 
 def send_message(homeserver, token, room_id, text, *, txn_id=None, opener=None, timeout=30,
-                 mention_user_id=None):
+                 mention_user_id=None, formatted_body=None):
     """One m.room.message text event. Returns the event id, or ''.
 
     Mentions nobody unless ``mention_user_id`` names one Matrix user
     (``mention_content``)."""
     body, mentions = mention_content(text, mention_user_id)
-    sent = send_event(homeserver, token, room_id, "m.room.message",
-                      {"msgtype": "m.text", "body": body, "m.mentions": mentions},
+    content = {"msgtype": "m.text", "body": body, "m.mentions": mentions}
+    if formatted_body is not None:
+        content.update({"format": "org.matrix.custom.html", "formatted_body": str(formatted_body)})
+    sent = send_event(homeserver, token, room_id, "m.room.message", content,
                       txn_id, opener=opener, timeout=timeout)
     return str((sent or {}).get("event_id") or "")
 

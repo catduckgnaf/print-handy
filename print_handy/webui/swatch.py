@@ -22,7 +22,7 @@ def css_hex(value):
     return f"#{hex_value}" if hex_value else None
 
 
-def swatch(value, *, size="small", empty=False, preserve_alpha=False):
+def swatch(value, *, size="small", empty=False, preserve_alpha=False, square=False):
     """A round color swatch for ``value``, or "" when it is not a color.
 
     ``size`` is ``"small"`` (inline, beside text) or ``"large"`` (the
@@ -37,6 +37,8 @@ def swatch(value, *, size="small", empty=False, preserve_alpha=False):
         if alpha is not None:
             color += f"{alpha:02X}"
     kind = "disc small" if size == "small" else "disc"
+    if square:
+        kind += " square"
     if color is None:
         if not empty:
             return ""

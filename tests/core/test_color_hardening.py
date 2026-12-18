@@ -52,6 +52,19 @@ def test_normalize_hex_is_a_thin_wrapper_that_still_refuses_a_list():
     assert fc.first_hex("bogus,00FF00") == "00FF00"
 
 
+def test_color_square_emoji_maps_common_colors_and_rejects_invalid_hex():
+    assert fc.color_square_emoji("#FF0000") == "🟥"
+    assert fc.color_square_emoji("00FF00") == "🟩"
+    assert fc.color_square_emoji("0000FF") == "🟦"
+    assert fc.color_square_emoji("FFFFFF") == "⬜"
+    assert fc.color_square_emoji("FEFEFE") == "⬜"
+    assert fc.color_square_emoji("000000") == "⬛"
+    assert fc.color_square_emoji("010101") == "⬛"
+    assert fc.color_square_emoji("8B4513") == "🟫"
+    assert fc.color_square_emoji("808080") in {"⬛", "⬜"}
+    assert fc.color_square_emoji("not a color") is None
+
+
 # ------------------------------------------------------------- same_color
 
 @pytest.mark.parametrize("a, b", [

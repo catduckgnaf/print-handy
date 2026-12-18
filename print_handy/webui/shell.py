@@ -369,6 +369,7 @@ button.danger[data-estop]:hover, button.danger[data-estop]:focus-visible { backg
 .slot .disc { margin-bottom: 0.375rem; }
 .disc { display: inline-block; width: 2.6rem; height: 2.6rem; border-radius: 50%; border: 2px solid var(--color-line); background: var(--color-bg); }
 .disc.small { width: 1.4rem; height: 1.4rem; vertical-align: middle; }
+.disc.square { border-radius: 2px; box-shadow: 0 0 0 1px var(--color-text); }
 .disc.empty { border-style: dashed; }
 .shelf-row { display: flex; align-items: center; gap: 0.5rem; margin: 0.25rem 0; }
 .recent-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.5rem 1rem; padding: 0.5rem 0; border-bottom: 1px solid var(--color-line); }
