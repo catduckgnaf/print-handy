@@ -20,7 +20,8 @@ SLOTS = {"1": {"spoolman_id": 11, "name": "White PLA", "material": "PLA", "hex":
 OPERATOR_AD5X = ["--nozzle", "0.4", "--nozzle-type", "hardened_steel"]
 OPERATOR_U1 = ["--nozzle", "0.4", "--nozzle-type", "hardened_steel"]
 FULL = {"nozzle": {"diameter_mm": 0.4, "type": "hardened_steel"}, "bed_mm": [220, 220],
-        "max_print_height_mm": 220}
+        "max_print_height_mm": 220, "moonraker_url": "http://printer.test:7125",
+        "axis_limits_mm": {"x": [0, 220], "y": [0, 220], "z": [0, 220]}}
 
 
 @pytest.fixture(autouse=True)

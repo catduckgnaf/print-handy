@@ -147,11 +147,12 @@ def test_settings_geometry_is_kept_not_reported_as_a_conflict(monkeypatch, capsy
     applied = hr.apply(pid, OPERATOR, view=VIEW)
     record = _read(path)
     assert applied["applied"] and record["bed_mm"] == [300, 300] and record["max_print_height_mm"] == 300
-    # The operator entry point exits ready and does not suggest --replace.
+    # The operator entry point reports the still-missing printer-specific start fields.
     hr.rollback(pid)
     monkeypatch.setattr("print_handy.settings.view_for", lambda _pid: VIEW)
-    assert hr.main(["--printer", pid, "--nozzle", "0.4", "--nozzle-type", "brass"]) == 0
+    assert hr.main(["--printer", pid, "--nozzle", "0.4", "--nozzle-type", "brass"]) == 2
     out = capsys.readouterr().out
+    assert "still missing: moonraker_url" in out and "still missing: axis_limits_mm" in out
     assert "conflict" not in out and "--replace" not in out
 
 
@@ -450,10 +451,10 @@ def test_cli_repair_previews_then_applies_then_rolls_back(monkeypatch, capsys):
     assert _run_cli(monkeypatch) == 2
     assert "still missing: nozzle.diameter_mm" in capsys.readouterr().out
     assert path.read_bytes() == before
-    assert _run_cli(monkeypatch, *flags) == 0 and path.read_bytes() == before
+    assert _run_cli(monkeypatch, *flags) == 2 and path.read_bytes() == before
     assert "Preview only" in capsys.readouterr().out
-    # Apply writes, keeps the slots and exits ready.
-    assert _run_cli(monkeypatch, *flags, "--apply") == 0
+    # Apply writes and keeps the slots, while reporting start fields it was not given.
+    assert _run_cli(monkeypatch, *flags, "--apply") == 2
     record = _read(path)
     assert record["filament_slots"] == SLOTS and record["nozzle"]["diameter_mm"] == 0.4
     # Rollback restores the exact earlier bytes.
