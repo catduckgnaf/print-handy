@@ -205,7 +205,7 @@ def _matrix_color_html(text):
     square = re.compile(
         r"(?:[🟥🟧🟨🟩🟦🟪🟫⬛⬜]\s*)?"
         r"(?P<name>[A-Za-z][A-Za-z -]{0,30}?)\s+"
-        r"\((?P<code>`?#(?:[0-9a-fA-F]{6})`?)\)"
+        r"\((?P<code>`?#(?:[0-9a-fA-F]{3,8})`?)\)"
     )
     out = []
     position = 0

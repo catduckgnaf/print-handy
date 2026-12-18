@@ -29,5 +29,12 @@ def test_matrix_clarify_keeps_plain_body_and_adds_exact_formatted_square(monkeyp
     assert '<font data-mx-color="#008BDA">■</font> Blue (`#008BDA`)' in sent["formatted_body"]
 
 
+
 def test_matrix_non_color_text_stays_plain_html():
     assert _matrix_color_html('No color here') == 'No color here'
+
+
+def test_matrix_color_markup_accepts_eight_digit_hex():
+    rendered = _matrix_color_html('Ocean (#11223344)')
+    assert '<font data-mx-color="#11223344">■</font>' in rendered
+    assert 'Ocean (#11223344)' in rendered
