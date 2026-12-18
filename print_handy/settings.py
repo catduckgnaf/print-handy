@@ -2661,6 +2661,16 @@ def current():
     scoped = _scoped.get()
     if scoped is not None:
         return scoped
+    return _resolved()
+
+
+def _resolved():
+    """The process's resolved settings, ignoring any open printer_scope.
+
+    Per-printer views are always built from these, never from another
+    printer's view: inside a U1 scope, view_for("flashforge-ad5x") must still
+    be the AD5X's settings, not the U1 view it would find through current().
+    """
     if _override is not None:
         return _override
     return _load_cached()
@@ -2720,7 +2730,7 @@ def view_for(printer_id, data=None):
     unchanged. The default printer's view is the resolved settings
     themselves.
     """
-    data = data or current()
+    data = data or _resolved()
     entry = by_id(printer_id, data)
     if entry["id"] == default_printer_id(data):
         return data

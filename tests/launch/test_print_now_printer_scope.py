@@ -122,3 +122,10 @@ def test_print_now_runs_the_start_inside_the_job_printers_scope(monkeypatch):
     print_now._print_now_accepting("JOB.json")
     assert seen == {"model": "snapmaker.u1", "native": False}
     assert printers.current().key == "flashforge.ad5x"
+
+
+def test_view_for_inside_a_scope_is_built_from_the_real_settings_not_the_scoped_view():
+    with settings.printer_scope(U1):
+        assert settings.view_for(AD5X)["printer"]["model"] == "flashforge.ad5x"
+        assert settings.view_for(AD5X)["services"]["moonraker_url"] == "http://ad5x.test:7125"
+        assert settings.view_for(U1)["printer"]["model"] == "snapmaker.u1"
