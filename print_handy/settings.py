@@ -40,6 +40,7 @@ def _yaml_load(stream):
 
 
 _YAML_ERRORS = (yaml.YAMLError,)
+from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
 
@@ -2596,6 +2597,34 @@ def unknown_settings_warning():
     return ("unknown setting(s) ignored — this version of Print Handy does not know them, "
             "so they were not applied (a configuration written for a newer release, or a "
             "typo?): " + "; ".join(_unknown_settings))
+
+
+@contextmanager
+def printer_scope(printer_id):
+    """Inside the block, current() is printer `printer_id`'s view; the previous settings come back after.
+
+    A start for a routed printer must read that printer's settings everywhere,
+    not only where an adapter is passed in: the launch gates and the start
+    waits call printers.current() and settings.current(), and outside a scope
+    those name the default printer. On 2026-12-17 a Snapmaker U1 start read the
+    default AD5X's native-screen flag and was refused because the U1 has no
+    ZMod display_off variable. No id, or an id the roster does not know, leaves
+    settings as they are (the caller's own roster check refuses an unknown id).
+    """
+    global _override
+    previous = _override
+    view = None
+    if printer_id:
+        try:
+            view = view_for(printer_id)
+        except SettingsError:
+            view = None
+    if view is not None:
+        _override = view
+    try:
+        yield
+    finally:
+        _override = previous
 
 
 def set_override(data):

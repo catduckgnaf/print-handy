@@ -3472,10 +3472,13 @@ def _print_now_accepting(target, wait_s=25, accept_default_z_offset=False, repri
         if yolo:
             print("YOLO: the operator chose to print without checks; failed checks are reported, "
                   "not enforced, except the axis limits and heater maximums.", flush=True)
-        out = _print_now_locked(target, wait_s=wait_s,
-                                accept_default_z_offset=accept_default_z_offset,
-                                reprint=reprint or bool(yolo), remap_slot_num=remap_slot_num,
-                                launch_target=launch, locked_printer_id=launch.printer_id)
+        # Every settings and printer read in this start is the job's printer, not the default one.
+        from print_handy import settings as _scope_settings  # print_now shadows `settings` locally
+        with _scope_settings.printer_scope(launch.printer_id):
+            out = _print_now_locked(target, wait_s=wait_s,
+                                    accept_default_z_offset=accept_default_z_offset,
+                                    reprint=reprint or bool(yolo), remap_slot_num=remap_slot_num,
+                                    launch_target=launch, locked_printer_id=launch.printer_id)
     finally:
         if clear_token is not None:
             _BED_CLEAR.reset(clear_token)
