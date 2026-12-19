@@ -830,6 +830,10 @@ jobs:
           # Flatpak Orca has its own /tmp. Keep scratch in the visible workspace.
           # Fresh state/cache per leg avoids remembered colors and warm inspection/G-code reuse.
           reports="$GITHUB_WORKSPACE/large-painted"
+          # Every leg runs this head's harness against its own checkout's package (PYTHONPATH), so both sides
+          # share one exit rule. The baseline's copy predates the one-copy fix and exits 1 at Ready when
+          # the copies prompt is never asked.
+          harness="$GITHUB_WORKSPACE/scripts/bench/elf_ready_bench.py"
           bench() {
             local root="$1" printer="$2" label="$3" scratch rc=0
             scratch=$(mktemp -d "$GITHUB_WORKSPACE/.slicer-work/bench-$label-XXXXXX")
@@ -839,7 +843,7 @@ jobs:
               export BENCH_HEAD="$(git rev-parse HEAD)" PYTHONPATH="$root" TMPDIR="$scratch/tmp"
               export PRINT_HANDY__PATHS__STATE_HOME="$scratch/home" PRINT_HANDY__PATHS__CACHE="$scratch/cache"
               export PRINT_HANDY__PATHS__ARCHIVE="$scratch/archive"
-              xvfb-run -a python scripts/bench/elf_ready_bench.py --source "$reports/model.3mf" \
+              xvfb-run -a python "$harness" --source "$reports/model.3mf" \
                 --job-record "$reports/JOB_$printer.json" --out "$reports/$label.json" --copies 1 --timeout 1200 \
                 --workdir "$scratch"
             ) || rc=$?
@@ -855,10 +859,10 @@ jobs:
           for run in 1 2; do bench "$GITHUB_WORKSPACE" ad5x "ad5x-$run"; done
       - name: Check every stage against the budgets
         # Each report is given as LABEL=PATH; the label picks the printer's table in budgets.toml.
+        # Only this head is held to the budgets; the baseline legs are judged by the comparison below.
         run: |
-          for exit_file in large-painted/*.exit; do test "$(<"$exit_file")" = 0; done
+          for exit_file in large-painted/u1-*.exit large-painted/ad5x-*.exit; do test "$(<"$exit_file")" = 0; done
           python -m tests.corpus.large_painted.check_budget \
-            u1=large-painted/baseline-u1-1.json u1=large-painted/baseline-u1-2.json \
             u1=large-painted/u1-1.json u1=large-painted/u1-2.json \
             ad5x=large-painted/ad5x-1.json ad5x=large-painted/ad5x-2.json \
             --budgets tests/corpus/large_painted/budgets.toml --summary "$GITHUB_STEP_SUMMARY"

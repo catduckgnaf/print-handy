@@ -44,13 +44,12 @@ def _measure(report, head, bench_exit):
 
 def compare(root, head):
     rows = []
-    for n in (1, 2):
-        def read(label):
-            stem = root / f'{label}-{n}'
-            return json.loads(stem.with_suffix('.json').read_text()), int(stem.with_suffix('.exit').read_text())
+    def read(stem):
+        return json.loads(stem.with_suffix('.json').read_text()), int(stem.with_suffix('.exit').read_text())
 
-        baseline, baseline_exit = read('baseline-u1')
-        current, current_exit = read('u1')
+    for n in (1, 2):
+        baseline, baseline_exit = read(root / f'baseline-u1-{n}')
+        current, current_exit = read(root / f'u1-{n}')
         before, old_slice, old_proposal = _measure(baseline, BASELINE, baseline_exit)
         after, new_slice, new_proposal = _measure(current, head, current_exit)
         if (baseline['source_sha256'] != current['source_sha256'] or baseline['selection'] != current['selection']
