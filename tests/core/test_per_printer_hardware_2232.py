@@ -216,12 +216,19 @@ printers:
     assert hardware.resolve_nozzle_type(u1_explicit, {"nozzle": {"type": "stock"}}) == (
         "hardened_steel", hardware.SOURCE_ENTRY_CONFIG)
     assert hardware.resolve_nozzle_type(u1_explicit, {}) == ("hardened_steel", hardware.SOURCE_ENTRY_CONFIG)
-    assert hardware.resolve_nozzle_diameter(u1_explicit, {}) == (0.6, hardware.SOURCE_ENTRY_CONFIG)
 
-    # A slice never takes the model's stock diameter: with no record and no entry value it gets none.
+    # A slice takes the recorded diameter only, never a configured or stock one: with no record it
+    # gets none and refuses. The dashboard shows what the settings say instead, and names the source.
+    assert hardware.resolve_nozzle_diameter(u1_explicit, {}) == (None, None)
     assert hardware.resolve_nozzle_diameter(u1_default, {}) == (None, None)
+    assert hardware.resolve_nozzle_diameter(u1_explicit, {}, allow_model_default=True) == (
+        0.6, hardware.SOURCE_ENTRY_CONFIG)
     assert hardware.resolve_nozzle_diameter(u1_default, {}, allow_model_default=True) == (
         0.4, hardware.SOURCE_MODEL_DEFAULT)
+    # The configured diameter reaches the record when the record is first seeded.
+    assert printer_state._seed_record(u1_explicit, "sv06")["nozzle"] == {
+        "diameter_mm": 0.6, "type": "hardened_steel", "installed": printer_state._seed_record(
+            u1_explicit, "sv06")["nozzle"]["installed"]}
 
     # Unknown printer view with no model or record raises instead of guessing hardened_steel.
     with pytest.raises(nozzle.NozzleError):
@@ -608,4 +615,6 @@ def test_webui_printer_editor_saves_a_single_printer_configs_hardware(webui):
     # The operator's own values, not the model's, now resolve where the record names no nozzle.
     assert hardware.resolve_nozzle_type(data, {"nozzle": {"type": "stock"}}) == (
         "hardened_steel", hardware.SOURCE_ENTRY_CONFIG)
-    assert hardware.resolve_nozzle_diameter(data, {}) == (0.6, hardware.SOURCE_ENTRY_CONFIG)
+    assert hardware.resolve_nozzle_diameter(data, {}, allow_model_default=True) == (
+        0.6, hardware.SOURCE_ENTRY_CONFIG)
+    assert hardware.resolve_nozzle_diameter(data, {}) == (None, None)  # a slice still needs the record

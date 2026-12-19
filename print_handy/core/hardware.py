@@ -150,12 +150,14 @@ def fitted_nozzle_type(state=None, *, adapter=None, view=None, printer_id=None) 
 
 def resolve_nozzle_diameter(view, state=None, *, model=None, tool_index: int | None = None,
                             allow_model_default: bool = False) -> tuple[float | None, str | None]:
-    """Resolve ``(diameter_mm, source)``: hardware record, then entry config, then model default.
+    """Resolve ``(diameter_mm, source)``: the hardware record's, and for display what stands in for it.
 
-    The recorded diameter wins, as the recorded type does. A record that names none takes the diameter
-    the operator set for this printer (its per-toolhead entry first when ``tool_index`` is given).
-    The model's stock size is a guess about what is fitted: it answers only with
-    ``allow_model_default`` (display), never for a slice, which gets ``(None, None)`` and refuses.
+    A slice takes the recorded diameter only, as it always has: the configured or stock size is a
+    statement about what should be fitted, not what is, so with no recorded diameter the answer is
+    ``(None, None)`` and the slice refuses with the repair command. The printer's configured
+    diameter still reaches the record, because a new record is seeded from this printer's settings.
+    ``allow_model_default`` (the dashboard) also answers with what the settings say when the record
+    names none: the per-toolhead entry, the diameter the operator set, then the model's own.
     """
     m = model_for(view, model)
     printer = (view or {}).get("printer") or {}
@@ -163,6 +165,8 @@ def resolve_nozzle_diameter(view, state=None, *, model=None, tool_index: int | N
     recorded = recorded_nozzle_diameter(state) if isinstance(state, dict) else None
     if recorded is not None:
         return float(recorded), SOURCE_HARDWARE_RECORD
+    if not allow_model_default:
+        return None, None
     if tool_index is not None:
         toolheads = printer.get("toolheads")
         if isinstance(toolheads, list) and 0 <= tool_index < len(toolheads):
@@ -175,8 +179,6 @@ def resolve_nozzle_diameter(view, state=None, *, model=None, tool_index: int | N
     cfg_dia = _positive_number(printer.get("nozzle_diameter_mm"))
     if explicit is not None and "nozzle_diameter_mm" in explicit and cfg_dia is not None:
         return cfg_dia, SOURCE_ENTRY_CONFIG
-    if not allow_model_default:
-        return None, None
     model_dia = _positive_number(model_printer_defaults(m).get("nozzle_diameter_mm"))
     if model_dia is not None:
         return model_dia, SOURCE_MODEL_DEFAULT
@@ -192,7 +194,9 @@ def resolve_toolheads(view, state=None, *, model=None, fallback_diameter: float 
     Each head resolves like the printer does (record, entry config, model default), reading its own
     ``toolheads`` entry before the printer-wide setting. The record names one nozzle for the whole
     printer, so a recorded type or diameter applies to every head and a per-toolhead entry answers
-    only where the record names none. ``fallback_*`` fill a head nothing else resolves.
+    only where the record names none. ``fallback_*`` are the slice's own resolved nozzle: with a
+    ``fallback_diameter`` every head without a recorded diameter takes it (a slice never reads a
+    configured diameter), and a head nothing names a type for takes ``fallback_type``.
     """
     m = model_for(view, model)
     printer = (view or {}).get("printer") or {}
