@@ -229,11 +229,14 @@ def test_wrong_nozzle_slice_refusal_offers_fix_and_reslices_on_the_job_profile(
     calls = []
 
     def fail_once(job_path, *args, **kwargs):
-        calls.append(str(job_path))
-        if len(calls) == 1:
-            raise slice_failure.SliceFailure(
-                'Pre-slice guard blocked: the job targets a 0.4 mm nozzle on a '
-                'different bed; no tuned profile matches', kind='guard')
+        # #2229 can start the private speculative slice before the color prompt; this flow's
+        # non-accept pick discards it, so only the intake's own slices count here.
+        if 'speculative_first' not in Path(job_path).parts:
+            calls.append(str(job_path))
+            if len(calls) == 1:
+                raise slice_failure.SliceFailure(
+                    'Pre-slice guard blocked: the job targets a 0.4 mm nozzle on a '
+                    'different bed; no tuned profile matches', kind='guard')
         return real_slice(job_path, *args, **kwargs)
 
     setattr_bound(monkeypatch, jobs_slice, 'slice_job', fail_once)

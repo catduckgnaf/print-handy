@@ -742,9 +742,9 @@ jobs:
     name: Large painted slice budget (real Orca, U1 and AD5X)
     # #2147 gate. A synthetic 4-color painted Bambu 3MF (800k triangles, tests/corpus/large_painted/make_model.py,
     # generated here, never committed) goes from link to Ready through scripts/bench/elf_ready_bench.py (the real
-    # prepared_intake flow and the pinned Orca; chat, site, printer and Spoolman canned; network blocked) once for
-    # the Snapmaker U1 and AD5X. Each printer is measured twice so the same job records two valid runs for
-    # comparison with the pre-#2177 baseline. tests/corpus/large_painted/check_budget.py then holds every stage to
+    # prepared_intake flow and the pinned Orca; chat, site, printer and Spoolman canned; network blocked).
+    # Measure both printers twice and pair U1 with its exact pre-#2177 revision on the same runner.
+    # tests/corpus/large_painted/check_budget.py then holds every stage to
     # tests/corpus/large_painted/budgets.toml: value <= ratio x the same run's Orca time AND <= an absolute ceiling.
     # Blocking (no continue-on-error). Rules: the budgets are re-recorded from the first green run of this job on
     # main, and a budget is never loosened without a linked issue. The gate reads the per-stage slice rows #2149
@@ -763,6 +763,9 @@ jobs:
       PYTHONPATH: ${{ github.workspace }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # The comparison and artifacts identify the submitted revision, not the synthetic merge.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
@@ -808,30 +811,71 @@ jobs:
           mkdir -p large-painted
           python -m tests.corpus.large_painted.make_model large-painted/model.3mf --size full | tee large-painted/model.json
           for p in u1 ad5x; do python -m tests.corpus.large_painted.make_job "$p" "large-painted/JOB_$p.json"; done
-      - name: Bench link to Ready on both printers (real Orca, one copy)
+      - name: Build the pre-#2177 baseline in its own checkout
         run: |
-          # Both printers always run: a failed bench is recorded here and judged by the budget check below.
-          # Flatpak Orca has its own /tmp, so the fit probe's scratch files (tempfile's dir) must live in the
-          # workspace it can see, as tests/corpus/harness.py arranges for the real-slicer corpus.
-          export TMPDIR="$GITHUB_WORKSPACE/.slicer-work/tmp"
-          mkdir -p "$TMPDIR"
-          for p in u1 ad5x; do
-            for run in 1 2; do
-              rc=0
-              xvfb-run -a python scripts/bench/elf_ready_bench.py --source large-painted/model.3mf \
-                --job-record "large-painted/JOB_$p.json" --out "large-painted/$p-$run.json" --copies 1 --timeout 1200 \
-                --workdir "$GITHUB_WORKSPACE/.slicer-work/bench-$p-$run" || rc=$?
-              echo "$p run $run bench exit $rc" | tee -a large-painted/bench-exits.txt
-            done
-          done
+          baseline=$(python -c 'from tests.corpus.large_painted.compare_choice import BASELINE; print(BASELINE)')
+          git fetch --no-tags --depth=1 origin "$baseline"
+          git worktree add --detach "$RUNNER_TEMP/2217-baseline" "$baseline"
+          cd "$RUNNER_TEMP/2217-baseline"
+          test "$(git rev-parse HEAD)" = "$baseline"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          mkdir -p native/bounds/print_handy/core
+          cp print_handy/__init__.py native/bounds/print_handy/__init__.py
+          cp print_handy/core/__init__.py native/bounds/print_handy/core/__init__.py
+          (cd native/bounds && maturin build --release --locked)
+          unzip -jo native/bounds/target/wheels/*.whl 'print_handy/core/_bounds_native*.so' -d print_handy/core
+          PYTHONPATH="$PWD" python -c "from print_handy.core import _bounds_native as m; print('baseline native kernel', m.__file__)"
+      - name: Bench paired U1 revisions and both AD5X repeats (real Orca, one copy)
+        run: |
+          # Flatpak Orca has its own /tmp. Keep scratch in the visible workspace.
+          # Fresh state/cache per leg avoids remembered colors and warm inspection/G-code reuse.
+          reports="$GITHUB_WORKSPACE/large-painted"
+          # Every leg runs this head's harness against its own checkout's package (PYTHONPATH), so both sides
+          # share one exit rule. The baseline's copy predates the one-copy fix and exits 1 at Ready when
+          # the copies prompt is never asked.
+          harness="$GITHUB_WORKSPACE/scripts/bench/elf_ready_bench.py"
+          bench() {
+            local root="$1" printer="$2" label="$3" scratch state rc=0
+            scratch=$(mktemp -d "$GITHUB_WORKSPACE/.slicer-work/bench-$label-XXXXXX")
+            state="${4:-$scratch}"
+            last_state="$state"
+            mkdir -p "$scratch/tmp"
+            (
+              cd "$root"
+              export BENCH_HEAD="$(git rev-parse HEAD)" PYTHONPATH="$root" TMPDIR="$scratch/tmp"
+              export PRINT_HANDY__PATHS__STATE_HOME="$state/home" PRINT_HANDY__PATHS__CACHE="$state/cache"
+              export PRINT_HANDY__PATHS__ARCHIVE="$state/archive"
+              xvfb-run -a python "$harness" --source "$reports/model.3mf" \
+                --job-record "$reports/JOB_$printer.json" --out "$reports/$label.json" --copies 1 --timeout 1200 \
+                --workdir "$scratch"
+            ) || rc=$?
+            printf '%s\n' "$rc" > "$reports/$label.exit"
+            echo "$label bench exit $rc" | tee -a "$reports/bench-exits.txt"
+          }
+          mkdir -p "$GITHUB_WORKSPACE/.slicer-work"
+          # Predeclare pairs and reverse their order on pair 2 to balance runner drift.
+          bench "$RUNNER_TEMP/2217-baseline" u1 baseline-u1-1
+          bench "$GITHUB_WORKSPACE" u1 u1-1
+          bench "$GITHUB_WORKSPACE" u1 u1-2
+          head_state="$last_state"
+          bench "$RUNNER_TEMP/2217-baseline" u1 baseline-u1-2
+          # The AD5X budgets were recorded with the audit already cached by the U1 runs of the same model
+          # (audit ~0.05 s on main). Reuse this head's U1 state so the AD5X legs are measured the same way.
+          for run in 1 2; do bench "$GITHUB_WORKSPACE" ad5x "ad5x-$run" "$head_state"; done
       - name: Check every stage against the budgets
-        # Each report is given as LABEL=PATH (check_budget's own syntax, not a shell assignment): the label
-        # picks the printer's table in budgets.toml, so both runs of a printer are held to the same budgets.
-        run: >-
-          python -m tests.corpus.large_painted.check_budget
-          u1=large-painted/u1-1.json u1=large-painted/u1-2.json
-          ad5x=large-painted/ad5x-1.json ad5x=large-painted/ad5x-2.json
-          --budgets tests/corpus/large_painted/budgets.toml --summary "$GITHUB_STEP_SUMMARY"
+        # Each report is given as LABEL=PATH; the label picks the printer's table in budgets.toml.
+        # Only this head is held to the budgets; the baseline legs are judged by the comparison below.
+        run: |
+          for exit_file in large-painted/u1-*.exit large-painted/ad5x-*.exit; do test "$(<"$exit_file")" = 0; done
+          python -m tests.corpus.large_painted.check_budget \
+            u1=large-painted/u1-1.json u1=large-painted/u1-2.json \
+            ad5x=large-painted/ad5x-1.json ad5x=large-painted/ad5x-2.json \
+            --budgets tests/corpus/large_painted/budgets.toml --summary "$GITHUB_STEP_SUMMARY"
+      - name: Record both #2217 choice-to-Ready comparisons
+        if: ${{ !cancelled() }}
+        run: |
+          python -m tests.corpus.large_painted.compare_choice large-painted --head "$(git rev-parse HEAD)" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --summary "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()
         with:

@@ -277,7 +277,10 @@ def flow_env(creator, tmp_path, monkeypatch):
     monkeypatch.setattr(oa, 'orca_plate_capacity', lambda path, st: 1)
 
     async def thread_heavy(func, *args, **kwargs):
-        return await asyncio.to_thread(func, *args, **kwargs)
+        # Like the real _heavy for substituted callables: a cancel waits for the thread, so a cancelled
+        # speculative slice cannot keep writing after its folder is discarded (#2229).
+        from print_handy.core import owned_worker
+        return await owned_worker.in_thread(func, *args, **kwargs)
     setattr_bound(monkeypatch, intake_worker, '_heavy', thread_heavy)
 
     sliced = []
