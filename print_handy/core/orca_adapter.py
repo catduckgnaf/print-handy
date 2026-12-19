@@ -1615,7 +1615,11 @@ def _validate_slice_decisions(manifest, color_decisions, state, resolve, *, obje
 
 
 def _resolve_slice_nozzle_diameter(state, printer, view=None):
-    """Resolve ``(diameter_mm, source)`` from entry config or hardware record; refuses if neither names one."""
+    """Resolve ``(diameter_mm, source)`` for a slice; refuses when nothing names what is fitted.
+
+    The hardware record's diameter, else the first head's when ``toolheads`` names a size for every
+    head. A printer-wide configured size alone never answers: it seeds the record instead.
+    """
     from . import hardware
     resolved_view = view if isinstance(view, dict) else (getattr(printer, 'config', None) or {})
     diameter, source = hardware.resolve_nozzle_diameter(
@@ -1636,7 +1640,7 @@ def _resolve_slice_nozzle_diameter(state, printer, view=None):
 
 
 def _recorded_nozzle_or_refuse(state, printer, view=None):
-    """The installed nozzle diameter (mm) from entry config or hardware record; refuses when neither names one."""
+    """The installed nozzle diameter (mm) for a slice (see :func:`_resolve_slice_nozzle_diameter`)."""
     diameter, _source = _resolve_slice_nozzle_diameter(state, printer, view=view)
     return diameter
 

@@ -263,6 +263,50 @@ printers:
         ("hardened_steel", 0.4, hardware.SOURCE_HARDWARE_RECORD)}
 
 
+def test_a_slice_takes_per_toolhead_sizes_only_when_every_head_names_one(tmp_path):
+    """Review finding on #2233: sizes set only in ``toolheads`` were refused before they were read."""
+    from print_handy.core.slice_refusal import SliceRefusal
+
+    def view_with(toolheads_yaml):
+        folder = tmp_path / f"config{len(list(tmp_path.iterdir()))}"
+        folder.mkdir()
+        return settings.view_for("u1", _load(folder, f"""
+printers:
+  - id: u1
+    model: snapmaker.u1
+    moonraker_url: http://u1.invalid:7125
+    toolheads:
+{toolheads_yaml}"""))
+
+    every_head = view_with("\n".join("      - nozzle_diameter_mm: 0.4" for _ in range(4)))
+    adapter = printers.get("snapmaker.u1", every_head)
+    # No recorded size: the per-toolhead entry is the operator's statement of what each head has.
+    assert orca_adapter._resolve_slice_nozzle_diameter({}, adapter, view=every_head) == (
+        0.4, hardware.SOURCE_ENTRY_CONFIG)
+    heads = hardware.resolve_toolheads(every_head, {}, fallback_diameter=0.4, tool_count=4)
+    assert {(t["nozzle_diameter_mm"], t["nozzle_diameter_source"]) for t in heads} == {
+        (0.4, hardware.SOURCE_ENTRY_CONFIG)}
+    # The record still wins where it names a size.
+    recorded = {"nozzle": {"type": "hardened_steel", "diameter_mm": 0.4}}
+    assert orca_adapter._resolve_slice_nozzle_diameter(recorded, adapter, view=every_head) == (
+        0.4, hardware.SOURCE_HARDWARE_RECORD)
+    # A list that leaves a head out is not that statement: the slice refuses, as it does with none.
+    some_heads = view_with("      - nozzle_diameter_mm: 0.4\n      - nozzle_type: hardened_steel")
+    assert hardware.toolhead_diameters(some_heads) is None
+    with pytest.raises(SliceRefusal, match="no valid nozzle diameter"):
+        orca_adapter._resolve_slice_nozzle_diameter({}, printers.get("snapmaker.u1", some_heads), view=some_heads)
+    # The printer-wide configured size alone never answers for a slice.
+    plain = settings.view_for("u1", _load(tmp_path, """
+printers:
+  - id: u1
+    model: snapmaker.u1
+    moonraker_url: http://u1.invalid:7125
+    nozzle_diameter_mm: 0.4
+"""))
+    with pytest.raises(SliceRefusal, match="no valid nozzle diameter"):
+        orca_adapter._resolve_slice_nozzle_diameter({}, printers.get("snapmaker.u1", plain), view=plain)
+
+
 def test_a_named_printer_never_reads_another_printers_hardware(tmp_path, monkeypatch):
     data = _load(tmp_path, TWO_PRINTERS_YAML)
     # This process serves the U1 (a listener's settings override, or an open printer_scope).
