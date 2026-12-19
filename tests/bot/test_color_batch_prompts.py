@@ -147,16 +147,59 @@ def test_spools_that_read_alike_keep_their_numbers():
 
 def test_color_plan_and_ready_choices_stay_whole_on_their_own_rows():
     """Labels that are not spools are never cut; a long one gets a Discord row of its own."""
-    from print_handy.bot.adapter import _discord_rows, _phone_button_labels
+    async def flow():
+        channel = _Channel()
+        adapter = StandaloneAdapter(_Client(channel), ["1"])
+        plan = ["Choose colors (Shoe shares one color)", "One color for everything", "Choose every part individually"]
+        ready = ["Slice and print now", "Slice and Download", "Scale the model", "Cancel print request"]
+        cases = [
+            ("Choose a color plan", plan, [[label] for label in plan]),
+            ("Ready to slice", ready, [ready[:2], ready[2:]]),  # Cancel is exactly 20 characters.
+        ]
+        for i, (question, labels, expected) in enumerate(cases):
+            result = await adapter.send_clarify(CHAT, question, labels, f"plan-ready-{i}", "flow")
+            assert result.success
+            rows = channel.sent[-1]["view"].to_components()
+            assert [[button["label"] for button in row["components"]] for row in rows] == expected
+    run(flow())
 
-    plan = ["Choose colors (Shoe shares one color)", "One color for everything", "Choose every part individually"]
-    ready = ["Slice and print now", "Slice and Download", "Scale the model", "Cancel print request"]
-    assert _phone_button_labels(plan) == plan and _phone_button_labels(ready) == ready
-    assert _discord_rows(plan) == [0, 1, 2]
-    assert _discord_rows(ready) == [0, 0, 1, 1]  # 'Cancel print request' is 20 characters
-    # More rows than Discord allows: leave the layout to Discord.
-    assert _discord_rows([f"Choice {n}" for n in range(12)]) is None
 
+def test_discord_long_choices_that_overflow_rows_use_a_select_and_keep_exact_answers():
+    """A large intake picker must not fall back to crowding long buttons together."""
+    async def flow():
+        channel = _Channel()
+        adapter = StandaloneAdapter(_Client(channel), ["1"])
+        cid = "long-picker-overflow"
+        question = "Choose a spool for this color"
+        labels = [f"Deep Ocean Blue Shade {i}, Silk PLA · #{i} · 800 g left" for i in range(1, 5)]
+        labels += ["Black PLA · #5 · 800 g left", "Choose another available spool"]
+        prompts.register(cid, "flow", question, labels)
+        result = await adapter.send_clarify(CHAT, question, labels, cid, "flow")
+        assert result.success
+        rows = channel.sent[-1]["view"].to_components()
+        assert len(rows) == len(rows[0]["components"]) == 1
+        select, = rows[0]["components"]
+        assert [option["label"] for option in select["options"]] == [
+            *(f"Deep Ocean Blue Shade {i} Silk PLA" for i in range(1, 5)),
+            "Black PLA", "Choose another available spool",
+        ]
+        interaction = _Interaction(select["custom_id"], select["options"][1]["value"])
+        assert await adapter.handle_click(interaction) is True
+        assert prompts._prompts[cid].answer == labels[1]
+        assert interaction.edited[-1]["view"] is None
+    run(flow())
+
+
+def test_discord_short_choices_that_overflow_two_per_row_still_use_buttons():
+    async def flow():
+        channel = _Channel()
+        adapter = StandaloneAdapter(_Client(channel), ["1"])
+        labels = [f"Choice {n}" for n in range(12)]
+        result = await adapter.send_clarify(CHAT, "Choose one", labels, "short-picker-overflow", "flow")
+        assert result.success
+        rows = channel.sent[-1]["view"].to_components()
+        assert [button["label"] for row in rows for button in row["components"]] == labels
+    run(flow())
 
 def test_six_groups_render_as_two_messages_five_rows_then_one():
     async def flow():
