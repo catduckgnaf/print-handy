@@ -55,29 +55,37 @@ def _fact(adapter, name):
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
-def _view(adapter, view):
+def _view(adapter, view, printer_id=None):
     if view is not None:
         return view
+    if printer_id:
+        return settings.view_for(printer_id)
     config = getattr(adapter, "config", None)
-    return config if isinstance(config, dict) else settings.current()
+    return config if isinstance(config, dict) else {}
 
 
-def nozzle_type(state=None, view=None):
-    """The fitted nozzle type a ceiling applies to: the hardware record's, else the configured one."""
-    recorded = ((state or {}).get("nozzle") or {}).get("type") if isinstance(state, dict) else None
-    if isinstance(recorded, str) and recorded.strip():
-        return recorded
-    from .nozzle import DEFAULT_NOZZLE_TYPE
-    return ((view or {}).get("printer") or {}).get("nozzle_type") or DEFAULT_NOZZLE_TYPE
+def nozzle_type(state=None, view=None, *, model=None):
+    """The fitted nozzle type a ceiling applies to: entry config, hardware record, then model default.
+
+    When none of those identifies a nozzle type, returns ``"brass"`` (the safest, lowest ceiling).
+    """
+    from . import hardware, nozzle as _nozzle
+    try:
+        resolved, _source = hardware.resolve_nozzle_type(view, state, model=model)
+        return resolved
+    except _nozzle.NozzleError:
+        return "brass"
 
 
-def ceiling(adapter, heater, *, state=None, view=None):
+def ceiling(adapter, heater, *, state=None, view=None, printer_id=None):
     """The highest target (°C) this printer's profile allows for ``heater``."""
-    view = _view(adapter, view)
+    view = _view(adapter, view, printer_id=printer_id)
+    model_obj = getattr(adapter, "model", None)
     if heater == "nozzle":
         from . import nozzle as _nozzle
         try:
-            canonical = _nozzle.normalize_nozzle_type(nozzle_type(state, view))
+            canonical = _nozzle.normalize_nozzle_type(
+                nozzle_type(state, view, model=model_obj), model=model_obj, config=view)
         except _nozzle.NozzleError:
             canonical = _nozzle.normalize_nozzle_type("brass")
         limit = float(_nozzle._nozzle_type_defaults()[canonical]["max_temperature_c"])
@@ -87,7 +95,10 @@ def ceiling(adapter, heater, *, state=None, view=None):
         bed = _fact(adapter, "max_bed_c")
         if bed is not None:
             return bed
-        temps = {**settings.DEFAULT_MATERIAL_TEMPS, **((view or {}).get("material_temps") or {})}
+        temps = {k: dict(v) for k, v in settings.DEFAULT_MATERIAL_TEMPS.items()}
+        for mat_key, row in ((view or {}).get("material_temps") or {}).items():
+            if isinstance(row, dict):
+                temps.setdefault(mat_key, {}).update(row)
         return float(max(row["bed"] for row in temps.values()
                          if isinstance(row, dict) and isinstance(row.get("bed"), (int, float))))
     if heater == "chamber":
@@ -96,21 +107,21 @@ def ceiling(adapter, heater, *, state=None, view=None):
     return UNKNOWN_HEATER_CEILING_C
 
 
-def refusal(adapter, heater, target, *, state=None, view=None):
+def refusal(adapter, heater, target, *, state=None, view=None, printer_id=None):
     """The refusal text for a target above the ceiling, or None when it is allowed."""
     try:
         value = float(target)
     except (TypeError, ValueError):
         return f"the {heater} target {target!r} is not a number"
-    limit = ceiling(adapter, heater, state=state, view=view)
+    limit = ceiling(adapter, heater, state=state, view=view, printer_id=printer_id)
     if not value <= limit:  # NaN is refused too
         return f"the {heater} target {value:g} C is above this printer's {limit:g} C {heater} ceiling"
     return None
 
 
-def require(adapter, heater, target, *, state=None, view=None):
+def require(adapter, heater, target, *, state=None, view=None, printer_id=None):
     """Raise HeaterCeilingError when ``target`` is above the ceiling."""
-    problem = refusal(adapter, heater, target, state=state, view=view)
+    problem = refusal(adapter, heater, target, state=state, view=view, printer_id=printer_id)
     if problem:
         raise HeaterCeilingError(problem)
 

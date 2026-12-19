@@ -37,6 +37,8 @@ SOURCE_BOT_PLATFORMS = "bot_platforms"
 SOURCE_VENDOR_SLICERS = "vendor_slicers"
 SOURCE_VENDOR_DELIVERY = "vendor_delivery"
 SOURCE_TIMEZONES = "timezones"
+SOURCE_MODEL_NOZZLE_TYPES = "model_nozzle_types"
+SOURCE_MODEL_NOZZLE_SIZES = "model_nozzle_sizes"
 # [services] camera_source without "bambu" unless a Bambu Lab printer is
 # configured: the pin resolves no camera at all on any other printer
 # (go2rtc.resolve_source; only the Bambu adapter has its own camera paths).
@@ -95,6 +97,10 @@ GROUP_OF = {
     "printer.model": "printers",
     "printer.slicer": "slicing",
     "printer.build_plate": "printers",
+    "printer.nozzle_type": "printers",
+    "printer.nozzle_diameter_mm": "printers",
+    "printer.tool_count": "printers",
+    "printer.max_print_height_mm": "printers",
     "printer.zmod_delivery_format": "printers",
     "printer.opencreator_flow_calibration": "printers",
     "printer.opencreator_purge": "printers",
@@ -438,6 +444,21 @@ CATALOG = (
            "preparation message warns when a material can damage it (PETG on smooth PEI).",
            choices=("", "smooth_pei", "textured_pei", "smooth_pc", "cool_plate", "cryogrip_glacier"),
            validator="settings build plate check", level="advanced"),
+    _field("printer", "nozzle_type", "Nozzle material", "picker",
+           "The nozzle material fitted on this printer, limited to what the model supports. "
+           "Empty uses the hardware record or the model default.",
+           choices_source=SOURCE_MODEL_NOZZLE_TYPES,
+           validator="settings printer nozzle check", level="advanced"),
+    _field("printer", "nozzle_diameter_mm", "Nozzle diameter (mm)", "picker",
+           "The nozzle diameter fitted on this printer, limited to sizes the model supports.",
+           choices_source=SOURCE_MODEL_NOZZLE_SIZES,
+           validator="settings printer nozzle size check", level="advanced"),
+    _field("printer", "tool_count", "Toolhead count", "number",
+           "Independent toolheads on a multi-tool printer. Single-tool models must stay at 1.",
+           validator="settings printer tool_count check", level="advanced"),
+    _field("printer", "max_print_height_mm", "Max print height (mm)", "number",
+           "Usable print height in millimeters. Non-generic models cannot exceed their model limit.",
+           validator="settings printer geometry check", level="advanced"),
     _field("printer", "zmod_delivery_format", "ZMod delivery format", "picker",
            "Flashforge/ZMod printers only: auto sends the sliced .gcode.3mf when the printer "
            "reports ZMod 1.7.5+ and plain .gcode otherwise; gcode always sends .gcode; "
@@ -1251,6 +1272,15 @@ def choices_for(field, *, model_key=None, data=None):
     if field.choices_source == SOURCE_TIMEZONES:
         from zoneinfo import available_timezones
         return tuple(sorted(available_timezones()))
+    if field.choices_source in (SOURCE_MODEL_NOZZLE_TYPES, SOURCE_MODEL_NOZZLE_SIZES):
+        if model_key is None and data is not None:
+            model_key = (data.get("printer") or {}).get("model")
+        if not model_key:
+            raise ValueError(f"{field.id}: choices need the configured printer model")
+        model = printers.MODELS[settings._model_key(model_key)]
+        if field.choices_source == SOURCE_MODEL_NOZZLE_TYPES:
+            return ("", *model.supported_nozzle_types)
+        return tuple(f"{size:g}" for size in model.supported_nozzle_sizes)
     if field.choices_source in (SOURCE_VENDOR_SLICERS, SOURCE_VENDOR_DELIVERY):
         if model_key is None and data is not None:
             model_key = (data.get("printer") or {}).get("model")

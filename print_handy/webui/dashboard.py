@@ -407,20 +407,28 @@ def hardware_facts(view, record):
     Every fact names where it came from; a missing record falls back to
     the configured nozzle and says so. Never raises.
     """
-    from ..core import nozzle as nozzle_module
+    from ..core import build_plate, hardware as hardware_module, nozzle as nozzle_module
     printer = (view or {}).get("printer") or {}
     record = record if isinstance(record, dict) else None
     fitted = (record or {}).get("nozzle") or {}
+    diameter_mm, dia_source = hardware_module.resolve_nozzle_diameter(
+        view, record, allow_model_default=True)
+    plate_key, plate_source = hardware_module.resolve_build_plate(view, record)
+    bed_mm, max_height_mm, _geom_source = hardware_module.resolve_bed_geometry(view, record)
     facts = {"source": "hardware record" if fitted else "settings",
-             "diameter_mm": _number(fitted.get("diameter_mm"))
-             or _number(printer.get("nozzle_diameter_mm")),
-             "type": None, "type_note": "", "installed": fitted.get("installed") or "",
+             "diameter_mm": diameter_mm if diameter_mm is not None else _number(printer.get("nozzle_diameter_mm")),
+             "diameter_source": dia_source or "",
+             "type": None, "nozzle_type_source": "", "type_note": "",
+             "installed": fitted.get("installed") or "",
+             "build_plate": plate_key, "build_plate_source": plate_source,
+             "bed_mm": bed_mm, "max_print_height_mm": max_height_mm,
              "z_offset_mm": _number((record or {}).get("z_offset_mm")),
              "z_offset_verified": bool((record or {}).get("z_offset_verified")),
              "temp_offset_c": None, "pending": [], "mesh_stale": False, "materials": []}
     try:
-        raw = nozzle_module.recorded_nozzle_type(fitted.get("type"), printer.get("nozzle_type"))
-        facts["type"] = nozzle_module.normalize_nozzle_type(raw)
+        resolved_type, type_source = hardware_module.resolve_nozzle_type(view, record)
+        facts["type"] = resolved_type
+        facts["nozzle_type_source"] = type_source
         defaults = nozzle_module._nozzle_type_defaults()[facts["type"]]
         override = ((view or {}).get("nozzle_temp_offsets") or {}).get(facts["type"])
         facts["temp_offset_c"] = (_number(override) if _number(override) is not None
@@ -437,6 +445,9 @@ def hardware_facts(view, record):
         if not isinstance(temps, dict):
             continue
         nozzle_c, bed_c = _number(temps.get("nozzle")), _number(temps.get("bed"))
+        plate_override = build_plate.bed_temperature_for_config(view, str(family))
+        if plate_override is not None:
+            bed_c = _number(plate_override[0])
         if nozzle_c is None or bed_c is None:
             continue
         facts["materials"].append({"family": str(family), "nozzle_c": nozzle_c + offset,

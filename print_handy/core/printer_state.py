@@ -330,7 +330,7 @@ def same_material(a, b):
     return bool(fa) and fa == fb
 
 
-def resolve_material_temperatures(material, filament, config=None):
+def resolve_material_temperatures(material, filament, config=None, *, printer_id=None):
     """Resolve validated nozzle/bed targets and provenance from a Spoolman filament."""
     import math
     family = material_family(material)
@@ -339,10 +339,14 @@ def resolve_material_temperatures(material, filament, config=None):
     # safety checks, but inherit their base polymer's thermal profile.
     thermal_family = family.split("-", 1)[0] if family.endswith(("-CF", "-GF", "-CARBONFIBER", "-GLASSFIBER")) else family
     thermal_family = aliases.get(thermal_family, thermal_family)
-    defaults = DEFAULT_MATERIAL_TEMPS.copy()
-    if config is None:
-        config = settings.current()
-    defaults.update(config.get("material_temps", {}))
+    if config is None and printer_id:
+        config = settings.view_for(printer_id)
+    defaults = {k: dict(v) for k, v in DEFAULT_MATERIAL_TEMPS.items()}
+    if config is not None:
+        for mat_key, row in (config.get("material_temps") or {}).items():
+            if isinstance(row, dict):
+                target = defaults.setdefault(mat_key, {})
+                target.update(row)
     if thermal_family not in defaults:
         raise ValueError(f"Unsupported filament material {material!r}; configure a recognized material profile, no PLA fallback is allowed")
     base = defaults[thermal_family]
@@ -370,22 +374,18 @@ def resolve_material_temperatures(material, filament, config=None):
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)) or not 0 < float(value) <= 300:
             raise ValueError(f"Invalid {key} temperature {value!r} °C for {material}; expected a finite value from 1 to 300 °C")
         result[key] = float(value) if not float(value).is_integer() else int(value)
-    # A plate's own documented temperature is the most specific bed target;
+    # A plate's configured or documented temperature is the most specific bed target;
     # otherwise the Spoolman value and then the material default remain intact.
-    from . import build_plate
-    try:
-        plate_config = config if config is not None else settings.current()
-        plate = build_plate.normalize((plate_config.get("printer") or {}).get("build_plate"))
-    except build_plate.BuildPlateError:
-        plate = None
-    plate_bed = build_plate.material_bed_temperature(plate, thermal_family)
-    if plate_bed is not None:
-        result["bed"] = plate_bed
-        sources["bed"] = f"{build_plate.label(plate)} plate"
+    if config is not None:
+        from . import build_plate
+        resolved_plate = build_plate.bed_temperature_for_config(config, thermal_family)
+        if resolved_plate is not None:
+            result["bed"], sources["bed"] = resolved_plate
     return family, result, sources
 
 
-def _resolve_slice_temperatures(state, filament=None, fetch_filament=None, stored_ok=True, printer_model=None, printer_id=None):
+def _resolve_slice_temperatures(state, filament=None, fetch_filament=None, stored_ok=True,
+                                printer_model=None, printer_id=None, config=None):
     """Nozzle/bed targets for slicing the job's selected spool, resolved from that spool.
 
     The stored temps_c is a printer-wide record: `set --spool` writes it, but slot
@@ -402,6 +402,7 @@ def _resolve_slice_temperatures(state, filament=None, fetch_filament=None, store
     Returns (temps_c, temperature_resolution). Unknown materials raise; no PLA fallback.
     """
     printer_id = printer_id or state.get("printer_id")
+    plate_config = config if config is not None else (settings.view_for(printer_id) if printer_id else None)
     spool = state.get("spool") or {}
     material = spool.get("material")
     stored, resolution = state.get("temps_c"), state.get("temperature_resolution") or {}
@@ -415,19 +416,18 @@ def _resolve_slice_temperatures(state, filament=None, fetch_filament=None, store
         # A plate's explicit bed temperature outranks a spool-attested bed
         # target, while the stored nozzle remains valid for this exact spool.
         from . import build_plate
-        current = settings.view_for(printer_id) if printer_id else settings.current()
-        plate = build_plate.plate_from_config(current)
         thermal_family = material_family(material).split("-", 1)[0]
-        plate_bed = build_plate.material_bed_temperature(plate, thermal_family)
-        if plate_bed is None:
+        resolved_plate = build_plate.bed_temperature_for_config(plate_config, thermal_family)
+        if resolved_plate is None:
             return dict(stored), resolution
+        plate_bed, bed_source = resolved_plate
         temperatures = {**stored, "bed": plate_bed}
         resolution = dict(resolution)
         layers = dict(resolution.get("layer_temperatures") or {})
         layers["bed"] = plate_bed
         layers["bed_initial_layer"] = plate_bed
         sources = dict(resolution.get("sources") or {})
-        sources["bed"] = f"{build_plate.label(plate)} plate"
+        sources["bed"] = bed_source
         resolution.update(layer_temperatures=layers, sources=sources,
                           source=" / ".join(dict.fromkeys(sources.values())))
         return temperatures, resolution
@@ -442,7 +442,7 @@ def _resolve_slice_temperatures(state, filament=None, fetch_filament=None, store
         filament = None
     try:
         family, targets, sources = resolve_material_temperatures(
-            material, filament or {}, config=settings.view_for(printer_id) if printer_id else None)
+            material, filament or {}, config=plate_config)
     except ValueError as exc:
         raise RuntimeError(str(exc)) from exc
     # Orca vendor temperatures are the material defaults when available; explicit
@@ -450,12 +450,14 @@ def _resolve_slice_temperatures(state, filament=None, fetch_filament=None, store
     # targets together so slicing and artifact verification share one resolution.
     # The caller passes the active adapter's model explicitly. State is persisted across
     # adapter changes and may contain a stale printer_model, so it is never authoritative.
-    if printer_model is None:
+    if printer_model is None and plate_config is not None:
+        printer_model = (plate_config.get("printer") or {}).get("model")
+    if printer_model is None and printer_id:
         try:
             from .. import printers as _printers
             printer_model = getattr(getattr(_printers.current(), "model", None), "key", None)
         except (KeyError, TypeError, ValueError):
-            printer_model = settings.current().get("printer", {}).get("model")
+            printer_model = None
     model = printer_model
     targets.update({"nozzle_initial_layer": targets["nozzle"], "bed_initial_layer": targets["bed"]})
     try:
@@ -523,13 +525,12 @@ def _resolve_slice_temperatures(state, filament=None, fetch_filament=None, store
     # The configured plate target governs both regular and initial-layer bed
     # temperatures, even when a vendor profile supplied a distinct first-layer value.
     from . import build_plate
-    plate_config = settings.view_for(printer_id) if printer_id else settings.current()
-    plate = build_plate.plate_from_config(plate_config)
-    plate_bed = build_plate.material_bed_temperature(plate, family.split("-", 1)[0])
-    if plate_bed is not None:
+    resolved_plate = build_plate.bed_temperature_for_config(plate_config, family.split("-", 1)[0])
+    if resolved_plate is not None:
+        plate_bed, bed_source = resolved_plate
         targets["bed"] = plate_bed
         targets["bed_initial_layer"] = plate_bed
-        sources["bed"] = f"{build_plate.label(plate)} plate"
+        sources["bed"] = bed_source
     return ({"nozzle": targets["nozzle"], "bed": targets["bed"]},
             {"material_family": family, "material": material, "spoolman_id": spool.get("spoolman_id"),
              "layer_temperatures": {"nozzle": targets["nozzle_initial_layer"],
@@ -574,14 +575,16 @@ def with_job_bed_override(state, job):
     return {**state, JOB_BED_OVERRIDE_KEY: bed}
 
 
-def slice_temperatures(state, filament=None, fetch_filament=None, stored_ok=True, printer_model=None, printer_id=None):
+def slice_temperatures(state, filament=None, fetch_filament=None, stored_ok=True,
+                       printer_model=None, printer_id=None, config=None):
     """Nozzle/bed targets for slicing the job's selected spool (see _resolve_slice_temperatures).
 
     A state carrying a per-job bed target (with_job_bed_override) answers
     with that bed for the first layer and every later layer; the nozzle and
     every other field resolve exactly as without it.
     """
-    temps, resolution = _resolve_slice_temperatures(state, filament, fetch_filament, stored_ok, printer_model, printer_id)
+    temps, resolution = _resolve_slice_temperatures(
+        state, filament, fetch_filament, stored_ok, printer_model, printer_id, config=config)
     bed = job_bed_override(state.get(JOB_BED_OVERRIDE_KEY)) if isinstance(state, dict) else None
     if bed is None:
         return temps, resolution
@@ -617,7 +620,7 @@ def _is_active_spool(state, record):
 
 
 def multicolor_slot_temperatures(state, slots, fetch_filament=None, *, shared_heater=True, label="slot",
-                                 reference_material=None):
+                                 reference_material=None, printer_id=None, config=None):
     """Per-slot temperatures for one multicolor job, under the one rule every multi-filament printer follows.
 
     ``slots`` is the job's slot records (material, spoolman_id) in tool order. Rule: the job's spools
@@ -637,12 +640,14 @@ def multicolor_slot_temperatures(state, slots, fetch_filament=None, *, shared_he
                            ". Only finishes of one material family (PLA with Silk PLA or PLA+) can share a "
                            "job; slice each material separately")
     spool = state.get("spool") or {}
+    eff_printer_id = printer_id or state.get("printer_id")
     out = []
     for record in records:
         slot_state = {**state, "spool": {**spool, "spoolman_id": record.get("spoolman_id"),
                                          "material": record.get("material"), "name": record.get("name")}}
         out.append(slice_temperatures(slot_state, None, fetch_filament,
-                                      stored_ok=_is_active_spool(state, record)))
+                                      stored_ok=_is_active_spool(state, record),
+                                      printer_id=eff_printer_id, config=config))
     for key, shared, noun in (("nozzle", shared_heater, "nozzle"), ("bed", True, "bed")):
         if not shared:
             continue
@@ -1735,10 +1740,13 @@ def main():
         spool_hex = filament_color.first_hex(f.get("color_hex")) or filament_color.first_hex(f.get("multi_color_hexes"))
         if spool_hex:
             st["spool"]["hex"] = spool_hex
-        family, targets, sources = resolve_material_temperatures(f.get("material"), f)
+        cli_printer_id = st.get("printer_id")
+        family, targets, sources = resolve_material_temperatures(
+            f.get("material"), f, printer_id=cli_printer_id)
         from .nozzle import effective_nozzle_temperature, recorded_nozzle_type
+        cli_view = settings.view_for(cli_printer_id) if cli_printer_id else None
         nozzle_type = recorded_nozzle_type((st.get("nozzle") or {}).get("type"), _model_nozzle_default())
-        effective_nozzle_temperature(nozzle_type, targets["nozzle"])
+        effective_nozzle_temperature(nozzle_type, targets["nozzle"], config=cli_view)
         st["temps_c"] = {"nozzle": targets["nozzle"], "bed": targets["bed"]}
         st["temperature_resolution"] = {"material_family": family, "material": f.get("material"),
                                          "spoolman_id": a.spool, "sources": sources,

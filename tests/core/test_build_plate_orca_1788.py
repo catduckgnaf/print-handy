@@ -34,15 +34,19 @@ def test_editor_offers_unknown_and_every_plate():
     assert printer_settings._choice_label(row("entry.build_plate", "Build plate", "picker"), "") == "Unknown (not set)"
 
 
-def test_resolver_uses_current_plate_when_config_is_omitted(monkeypatch):
+def test_resolver_does_not_inherit_current_plate_when_config_is_omitted(monkeypatch):
     from print_handy import settings
     from print_handy.core import printer_state
 
     monkeypatch.setattr(settings, "current", lambda: {"printer": {"build_plate": "cryogrip_glacier"}})
     _family, targets, sources = printer_state.resolve_material_temperatures(
         "PLA", {"settings_bed_temp": 70})
-    assert targets["bed"] == 50
-    assert sources["bed"] == "BIQU CryoGrip Pro Glacier plate"
+    assert targets["bed"] == 70
+    assert sources["bed"] == "Spoolman filament"
+    _family, configured, configured_sources = printer_state.resolve_material_temperatures(
+        "PLA", {"settings_bed_temp": 70}, config={"printer": {"build_plate": "cryogrip_glacier"}})
+    assert configured["bed"] == 50
+    assert configured_sources["bed"] == "BIQU CryoGrip Pro Glacier plate"
 
 
 def test_glacier_plate_is_used_for_the_printer_named_by_stored_slice_state(monkeypatch):

@@ -1614,23 +1614,17 @@ def _validate_slice_decisions(manifest, color_decisions, state, resolve, *, obje
     return validate_decisions(manifest, color_decisions, state, resolve)
 
 
-def _recorded_nozzle_or_refuse(state, printer):
-    """The installed nozzle diameter (mm) this printer's hardware record names; refuses when it names none.
-
-    A record can exist with no ``nozzle`` section: the slots-only record a spool reconcile writes when
-    the printer had no record yet (the printer was added by configuration, so nothing seeded one).
-    Slicing needs the installed diameter to pick the tuned profile, the tower width and the
-    G-code check, so it is the recorded one only: never the model's stock size or the configured one.
-    """
-    from .printer_state import recorded_nozzle_diameter
-    diameter = recorded_nozzle_diameter(state)
+def _resolve_slice_nozzle_diameter(state, printer, view=None):
+    """Resolve ``(diameter_mm, source)`` from entry config or hardware record; refuses if neither names one."""
+    from . import hardware
+    resolved_view = view if isinstance(view, dict) else (getattr(printer, 'config', None) or {})
+    diameter, source = hardware.resolve_nozzle_diameter(
+        resolved_view, state, model=getattr(printer, 'model', None), allow_model_default=False)
     if diameter is None:
         from .slice_refusal import missing_nozzle, printer_id_for_moonraker
-        config = getattr(printer, 'config', None) or {}
+        config = resolved_view if isinstance(resolved_view, dict) else {}
         url = (config.get('services') or {}).get('moonraker_url') if isinstance(config, dict) else None
         try:
-            # The adapter carries no roster id; its Moonraker address names the one printer, so the
-            # repair command beside the fix names it too (the fix itself resolves it the same way).
             printer_id = printer_id_for_moonraker(url)
         except Exception as exc:  # the command keeps its placeholder; the refusal still stands
             logger.debug('no roster id for the nozzle refusal (%s: %s)', type(exc).__name__, exc)
@@ -1638,6 +1632,12 @@ def _recorded_nozzle_or_refuse(state, printer):
         raise missing_nozzle(
             f'the {printer.label} hardware record has no valid nozzle diameter; refusing to assume one',
             printer_label=printer.label, printer_id=printer_id, moonraker_url=url)
+    return diameter, source
+
+
+def _recorded_nozzle_or_refuse(state, printer, view=None):
+    """The installed nozzle diameter (mm) from entry config or hardware record; refuses when neither names one."""
+    diameter, _source = _resolve_slice_nozzle_diameter(state, printer, view=view)
     return diameter
 
 
@@ -1745,8 +1745,17 @@ def export_per_part_for_slice(source, folder, state, color_decisions, *, item_sh
     if rotation is not None and (preserve_layout or item_shifts or fit_by_object is not None):
         raise ValueError('rotation is only supported for whole-model slicing')
     printer = adapter or printers.current()
+    if printer_id:
+        try:
+            printer_view = settings.view_for(printer_id)
+        except settings.SettingsError:
+            printer_view = getattr(printer, 'config', None) or {}
+    elif adapter is not None and isinstance(getattr(adapter, 'config', None), dict):
+        printer_view = adapter.config
+    else:
+        printer_view = getattr(printer, 'config', None) or {}
     _geometry_kw = {'printer_id': printer_id, 'adapter': adapter} if printer_id else {'adapter': printer}
-    nozzle_dia = _recorded_nozzle_or_refuse(state, printer)
+    nozzle_dia, nozzle_dia_source = _resolve_slice_nozzle_diameter(state, printer, view=printer_view)
     from .color_geometry import effective_tower_mm
     from .nozzle import UntunedNozzleError, get_tuned_nozzle_profile
     from .printer_geometry import resolve_printer_geometry
@@ -1814,6 +1823,15 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
     source, folder = Path(source), Path(folder)
     # An explicit adapter (a job prepared for another model) brings its own templates; the default keeps TEMPLATES.
     printer = adapter or printers.current()
+    if printer_id:
+        try:
+            printer_view = settings.view_for(printer_id)
+        except settings.SettingsError:
+            printer_view = getattr(printer, 'config', None) or {}
+    elif adapter is not None and isinstance(getattr(adapter, 'config', None), dict):
+        printer_view = adapter.config
+    else:
+        printer_view = getattr(printer, 'config', None) or {}
     templates = printer.templates_dir() if adapter is not None else TEMPLATES
     # The export geometry is the job's own printer's: a roster entry of the default
     # printer's model passes no adapter (it keeps TEMPLATES) but may carry its own
@@ -1870,7 +1888,7 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
     _process_text = (templates / 'process.json').read_text()
     process, destination_process = json.loads(_process_text), json.loads(_process_text)
     template_nozzle_dia = float(machine.get('nozzle_diameter', [NOZZLE_MM])[0] if isinstance(machine.get('nozzle_diameter'), list) else machine.get('nozzle_diameter', NOZZLE_MM))
-    nozzle_dia = _recorded_nozzle_or_refuse(state, printer)
+    nozzle_dia, nozzle_dia_source = _resolve_slice_nozzle_diameter(state, printer, view=printer_view)
     if not isinstance(state.get('spool'), dict):
         # A record with no active-spool section reads as the empty spool a fresh or unassigned record
         # has. A job that maps its toolheads or slots takes its spool from them; any other job still
@@ -2106,11 +2124,21 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
     # The configured build plate (#1788): name Orca's bed type so the G-code, the start macro and the
     # bed temperature key agree with the plate on the printer. Unset leaves the template's bed type alone,
     # and a vendor profile that pins its own plate (Bambu Lab) keeps it.
-    from .build_plate import orca_bed_type, plate_from_config
-    _bed = None if printer.vendor_material_profiles else orca_bed_type(plate_from_config(printer.config))
+    from . import hardware
+    from .build_plate import orca_bed_type
+    _plate, _plate_source = hardware.resolve_build_plate(printer_view, state)
+    _bed = None if printer.vendor_material_profiles else orca_bed_type(_plate)
     if _bed is not None:
         process['curr_bed_type'] = _bed[0]
         _selected('operator', ['curr_bed_type'])
+    # Explicit per-entry geometry overrides update the machine template's printable bounds.
+    _explicit_hw = settings.explicit_hardware_keys(printer_view)
+    _view_printer = (printer_view.get('printer') or {}) if isinstance(printer_view, dict) else {}
+    if _explicit_hw is not None and 'bed_mm' in _explicit_hw and isinstance(_view_printer.get('bed_mm'), (list, tuple)) and len(_view_printer['bed_mm']) == 2:
+        _bx, _by = float(_view_printer['bed_mm'][0]), float(_view_printer['bed_mm'][1])
+        machine['printable_area'] = ['0x0', f'{_bx:g}x0', f'{_bx:g}x{_by:g}', f'0x{_by:g}']
+    if _explicit_hw is not None and 'max_print_height_mm' in _explicit_hw and isinstance(_view_printer.get('max_print_height_mm'), (int, float)):
+        machine['printable_height'] = f"{float(_view_printer['max_print_height_mm']):g}"
     selected_by.pop('brim_type', None)
     process.update({'filter_out_gap_fill': '0', 'gap_fill_target': carried.get('gap_fill_target', compat_registry.get_rule('gap-fill-default').parameters['default']),
                     'enable_support': author.get('enable_support', '0'), 'brim_width': str(brim) if brim is not None else author.get('brim_width', '0')})
@@ -2146,18 +2174,33 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
     machine['machine_start_gcode'] = printer.machine_start_gcode(machine['machine_start_gcode'], mesh)
     machine['machine_end_gcode'] = printer.machine_end_gcode(machine.get('machine_end_gcode', ''))
     machine['default_print_profile'] = process['name']
-    raw_nozzle_type = ((state.get('nozzle') or {}).get('type')
-                       or settings.current().get('printer', {}).get('nozzle_type')
-                       or 'hardened_steel')
-    from .nozzle import normalize_nozzle_type
-    nozzle_type = normalize_nozzle_type(raw_nozzle_type)
+    nozzle_type, nozzle_type_source = hardware.resolve_nozzle_type(
+        printer_view, state, model=getattr(printer, 'model', None))
     machine['nozzle_type'] = nozzle_type
     # Orca pairs nozzle_diameter entries with extruders: repeat the job's
     # diameter for every extruder the template declares (four on the Creator
-    # models) instead of collapsing the list to one entry (P2-104).
+    # models), applying per-toolhead overrides when configured (#2232).
     _template_nozzles = machine.get('nozzle_diameter')
     _extruder_count = len(_template_nozzles) if isinstance(_template_nozzles, list) and _template_nozzles else 1
-    machine['nozzle_diameter'] = [str(nozzle_dia)] * _extruder_count
+    _toolheads = hardware.resolve_toolheads(
+        printer_view, state, model=getattr(printer, 'model', None),
+        fallback_diameter=nozzle_dia, fallback_type=nozzle_type, tool_count=_extruder_count)
+    for _th in _toolheads:
+        if _th['nozzle_type'] is None:
+            _th['nozzle_type'] = nozzle_type
+            _th['nozzle_type_source'] = nozzle_type_source
+        if _th['nozzle_diameter_mm'] not in supported_sizes or get_tuned_nozzle_profile(_th['nozzle_diameter_mm']) is None:
+            raise UntunedNozzleError(
+                f"toolhead {_th['index']} nozzle {_th['nozzle_diameter_mm']:g} mm has no tuned profile on printer {printer.label!r}")
+    machine['nozzle_diameter'] = [str(_th['nozzle_diameter_mm']) for _th in _toolheads]
+    _hw_msg = (f"SLICE HARDWARE: nozzle {nozzle_dia:g} mm ({nozzle_dia_source}), "
+               f"{nozzle_type} ({nozzle_type_source}), plate {_plate or 'unset'} ({_plate_source})")
+    if len(_toolheads) > 1 and any(
+            _th['nozzle_type'] != nozzle_type or _th['nozzle_diameter_mm'] != nozzle_dia
+            for _th in _toolheads):
+        _hw_msg += " [toolheads: " + ", ".join(
+            f"T{_th['index']} {_th['nozzle_diameter_mm']:g}mm {_th['nozzle_type']}" for _th in _toolheads) + "]"
+    print(_hw_msg, flush=True)
     if tuned_profile is not None:
         machine['printer_variant'] = str(tuned_profile.diameter_mm)
         machine['min_layer_height'] = [str(tuned_profile.min_layer_height)]
@@ -2259,7 +2302,7 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
         _selected('compatibility_fallback', ['support_style'])
         author_notes.append(tree_note)
     from .nozzle import get_nozzle_type_adjustments
-    adj = get_nozzle_type_adjustments(nozzle_type)
+    adj = get_nozzle_type_adjustments(nozzle_type, config=printer_view)
     machine['nozzle_temperature_range_high'] = [str(int(adj['max_temperature_c']))]
     slots = state.get('filament_slots') or {}
     spool_filament = None  # the selected spool's Spoolman filament, when this slice fetches it
@@ -2377,7 +2420,8 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
     if isinstance(model_key, str) and model_key:
         state = {**state, 'printer_model': model_key}
     temps_c, resolution = slice_temperatures(state, spool_filament, _fetch_filament,
-                                            printer_model=model_key, printer_id=printer_id)
+                                            printer_model=model_key, printer_id=printer_id,
+                                            config=printer_view)
     layer_temperatures = resolution.get('layer_temperatures') or {}
     temps_for_checks = {**temps_c,
                         'nozzle_initial_layer': layer_temperatures.get('nozzle', temps_c['nozzle']),
@@ -2398,7 +2442,7 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
         """This material family's [material_tuning] row (settings.DEFAULT_MATERIAL_TUNING unless the operator
         set it)."""
         from .printer_state import material_family
-        return (settings.current().get("material_tuning") or {}).get(material_family(material)) or {}
+        return ((printer_view.get("material_tuning") or {}) if isinstance(printer_view, dict) else {}).get(material_family(material)) or {}
 
     from . import filament_type as _ftype
     from . import orca_profile_db
@@ -2450,7 +2494,8 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
         data.update({'name': name, 'filament_settings_id': [name]})
         return data, note
 
-    def job_filament(material, density, temps_c, colour, bed_c=None, ftype=None, slot=None):
+    def job_filament(material, density, temps_c, colour, bed_c=None, ftype=None, slot=None,
+                     tool_nozzle_type=None):
         """(filament profile Orca receives for one spool, its effective nozzle target, profile note).
 
         A printer with a vendor profile per material (Bambu Lab) already returned that profile as the template.
@@ -2460,11 +2505,14 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
         pick the vendor sub-type profile); ``slot`` names the tool in a multi-slot or multi-toolhead job.
         """
         import copy
-        nozzle_temp = effective_nozzle_temperature(nozzle_type, float(temps_c['nozzle']))
+        eff_nozzle_type = tool_nozzle_type or nozzle_type
+        eff_adj = (get_nozzle_type_adjustments(eff_nozzle_type, config=printer_view)
+                   if eff_nozzle_type != nozzle_type else adj)
+        nozzle_temp = effective_nozzle_temperature(eff_nozzle_type, float(temps_c['nozzle']), config=printer_view)
         nozzle_initial_base = temps_c.get('nozzle_initial_layer', state.get('_layer_temperatures', {}).get('nozzle', temps_c['nozzle']))
         nozzle_initial_temp = (nozzle_temp if 'nozzle_initial_layer' not in temps_c
                                and printer.vendor_material_profiles else
-                               effective_nozzle_temperature(nozzle_type, float(nozzle_initial_base)))
+                               effective_nozzle_temperature(eff_nozzle_type, float(nozzle_initial_base), config=printer_view))
         if printer.vendor_material_profiles:
             data, note = copy.deepcopy(template_filament), 'vendor filament profile'
             include_nozzle_temperature(data, nozzle_temp)
@@ -2483,7 +2531,7 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
         if 'filament_flow_ratio' in data and data['filament_flow_ratio']:
             try:
                 base_flow = float(data['filament_flow_ratio'][0])
-                data['filament_flow_ratio'] = [str(round(base_flow * adj['flow_multiplier'], 4))]
+                data['filament_flow_ratio'] = [str(round(base_flow * eff_adj['flow_multiplier'], 4))]
             except (TypeError, ValueError, IndexError):
                 logger.warning("ignoring invalid filament_flow_ratio %r from the profile",
                                data.get('filament_flow_ratio'))
@@ -2527,8 +2575,8 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
             except (TypeError, ValueError, IndexError):
                 emitted_flow = None
         state.setdefault('_flow_provenance', {})[material] = {
-            'nozzle_type': nozzle_type,
-            'flow_multiplier': adj.get('flow_multiplier'),
+            'nozzle_type': eff_nozzle_type,
+            'flow_multiplier': eff_adj.get('flow_multiplier'),
             'base_flow_ratio': base_flow,
             'material_tuning_flow_ratio': tuning.get("flow_ratio"),
             'profile_name': data.get('name'),
@@ -2635,7 +2683,8 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
         slot_temps = dict(zip(order, multicolor_slot_temperatures(
             state, records, _fetch_filament, shared_heater=shared_tool,
             label='tool' if shared_tool else 'toolhead',
-            reference_material=(state.get('spool') or {}).get('material'))))
+            reference_material=(state.get('spool') or {}).get('material'),
+            printer_id=printer_id, config=printer_view)))
         if shared_tool:
             # The host template is single-extruder: expand it to the tool
             # count and set the INDX tool change G-code (#1198).
@@ -2649,6 +2698,7 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
             if tool in used:
                 record = state['filament_slots'][str(position)]
                 temps, resolution = slot_temps[tool]
+                _th_type = _toolheads[tool]['nozzle_type'] if tool < len(_toolheads) else nozzle_type
                 data, tool_nozzle, _note = job_filament(
                     record['material'], record.get('density', state['spool']['density']),
                     {**temps,
@@ -2656,7 +2706,7 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
                      'bed_initial_layer': resolution.get('layer_temperatures', {}).get('bed', temps['bed'])},
                     slot_hex(position, record) if record.get('hex') else filament['filament_colour'][0], bed_c=job_bed,
                     ftype=_ftype.from_text(record['material'], record.get('name') or record.get('color')),
-                    slot=position)
+                    slot=position, tool_nozzle_type=_th_type)
                 gate_nozzle_temp = max(gate_nozzle_temp, tool_nozzle)
                 print(f"SLICE TEMPERATURES: toolhead {position} {record['material']} nozzle {temps['nozzle']} °C, "
                       f"bed {job_bed} °C ({resolution.get('source')})", flush=True)
@@ -2714,7 +2764,8 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
         records = [state['filament_slots'][str(mapping[tool])] for tool in order]
         slot_temps = multicolor_slot_temperatures(
             state, records, _fetch_filament, shared_heater=True, label='slot',
-            reference_material=(state.get('spool') or {}).get('material'))
+            reference_material=(state.get('spool') or {}).get('material'),
+            printer_id=printer_id, config=printer_view)
         job_bed = slot_temps[0][0]['bed']
         for tool, record, (temps, resolution) in zip(order, records, slot_temps):
             physical_slot = mapping[tool]
@@ -2831,15 +2882,15 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
     # Protected-key differences here include adapter-sanctioned profile assembly
     # (for example the resolved start-G-code template), not untrusted overrides.
     # Only block on geometric/tooling findings that this adapter can establish.
-    nozzle_type = ((state.get('nozzle') or {}).get('type')
-                   or settings.current().get('printer', {}).get('nozzle_type')
-                   or 'hardened_steel')
     used_materials = []
     if mapped_profile and mapping:
+        from .nozzle import check_nozzle_material_safety
         for tool, physical_slot in mapping.items():
             slot = state.get('filament_slots', {}).get(str(physical_slot))
             if slot and slot.get('material'):
                 used_materials.append(slot['material'])
+                if multi_tool and int(tool) < len(_toolheads):
+                    check_nozzle_material_safety(_toolheads[int(tool)]['nozzle_type'], slot['material'])
     if not used_materials:
         used_materials = filament.get('filament_type') or [state.get('spool', {}).get('material')]
     gate = pre_slice(bounds=bounds_xy, bed=bed, profile=effective_profile,
@@ -3348,7 +3399,18 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
                     'layer_temperatures': (state.get('temperature_resolution') or {}).get('layer_temperatures', {}),
                     'flow_provenance': state.get('_flow_provenance'),
                     'temperature_resolution': state.get('temperature_resolution'),
-                    'build_plate': plate_from_config(printer.config),
+                    'build_plate': _plate,
+                    'hardware_resolution': {
+                        'nozzle_type': nozzle_type,
+                        'nozzle_type_source': nozzle_type_source,
+                        'nozzle_diameter_mm': nozzle_dia,
+                        'nozzle_diameter_source': nozzle_dia_source,
+                        'build_plate': _plate,
+                        'build_plate_source': _plate_source,
+                        **({'toolheads': _toolheads} if len(_toolheads) > 1 and any(
+                            _th['nozzle_type'] != nozzle_type or _th['nozzle_diameter_mm'] != nozzle_dia
+                            for _th in _toolheads) else {}),
+                    },
                     'config_sha256': {str(p): digest(p) for p in configs}, 'geometry': geometry,
                     'slice_guard': {'status': 'warnings' if warnings else 'ok', 'warnings': warnings,
                                     'effective_settings': post_gate.effective_settings},

@@ -100,6 +100,17 @@ _ENTRY_LABELS = {
                     "and the slicer's default plate stands. Set, the slicer uses "
                     "that plate's bed type and temperature. Glacier uses a bed target "
                     "within its PLA and PETG ranges."),
+    "nozzle_type": ("Nozzle material",
+                    "The nozzle material fitted on this printer, limited to what "
+                    "this model supports. Empty uses the hardware record or model default."),
+    "nozzle_diameter_mm": ("Nozzle diameter (mm)",
+                           "The nozzle diameter fitted on this printer, limited to "
+                           "sizes this model supports."),
+    "tool_count": ("Toolhead count",
+                   "Number of independent toolheads on this multi-tool printer."),
+    "max_print_height_mm": ("Max print height (mm)",
+                            "Usable print height in millimeters. Non-generic models "
+                            "cannot exceed the model's maximum."),
     "chat_id": ("Chat channel",
                 "The channel or room this printer answers in, on the "
                 "platform the bot runs (Discord channel ID, Telegram "
@@ -192,17 +203,120 @@ def _entry_row(key, state, *, model, writable_shape):
                      "to the settings file.")
     elif not writable_shape:
         lock_note = ""  # the section-level roster note carries the reason
-    kind = "picker" if key in ("model", "build_plate") else "text"
+    kind = "picker" if key in ("model", "build_plate", "nozzle_type", "nozzle_diameter_mm") else "text"
     choices = ()
     if key == "model":
         choices = tuple(sorted(printers.MODELS,
                                key=lambda k: (printers.MODELS[k].label.casefold(), k)))
     elif key == "build_plate":
         choices = ("", *build_plate.PLATES)
+    elif key == "nozzle_type":
+        choices = ("", *model.supported_nozzle_types)
+    elif key == "nozzle_diameter_mm":
+        choices = ("", *(f"{size:g}" for size in model.supported_nozzle_sizes))
     return Row(name=f"entry.{key}", label=label, kind=kind, help=help_text,
                value=key_state.value, choices=choices,
                source=_SOURCE_LABELS.get(key_state.source, key_state.source),
                locked=locked, lock_note=lock_note)
+
+
+def _plate_temp_materials(view):
+    base = list(settings.DEFAULT_MATERIAL_TEMPS)
+    for key in sorted((view.get("printer") or {}).get("plate_temps") or {}):
+        norm = str(key).strip().upper()
+        if norm and norm not in base:
+            base.append(norm)
+    return tuple(base)
+
+
+def _hardware_rows(data, printer_id, *, model, view, entry_state, all_values, is_legacy):
+    """Hardware editor rows: build plate, plate_temps table, nozzle pickers, tool_count, bed/height."""
+    prefix = "printer" if is_legacy else "entry"
+    writable = True if is_legacy else entry_state.writable
+    model_printer = model.defaults().get("printer") or {}
+    model_bed = model_printer.get("bed_mm")
+    model_h = model_printer.get("max_print_height_mm")
+    is_generic = model.key in settings.GENERIC_GEOMETRY_MODELS
+    bed_hint = (
+        "Custom bed dimensions in mm."
+        if is_generic or not model_bed
+        else f"Model limit: {float(model_bed[0]):g} × {float(model_bed[1]):g} mm."
+    )
+    h_hint = (
+        "Custom max print height in mm."
+        if is_generic or model_h is None
+        else f"Model limit: {float(model_h):g} mm."
+    )
+    if is_legacy:
+        rows = [
+            _catalog_row(all_values["printer.build_plate"], view),
+            _catalog_row(all_values["printer.nozzle_type"], view),
+            _catalog_row(all_values["printer.nozzle_diameter_mm"], view),
+        ]
+        if model.color_system == "multi_tool":
+            rows.append(_catalog_row(all_values["printer.tool_count"], view))
+        else:
+            rows.append(Row(name="", label="Toolhead count", kind="static",
+                            value="1 (single-tool model)"))
+        cur_bed = (view.get("printer") or {}).get("bed_mm") or model_bed or ["", ""]
+        rows.append(Row(name=f"{prefix}.bed_mm_x", label="Bed width X (mm)", kind="text",
+                        value=f"{float(cur_bed[0]):g}" if cur_bed[0] != "" else "",
+                        help=bed_hint))
+        rows.append(Row(name=f"{prefix}.bed_mm_y", label="Bed depth Y (mm)", kind="text",
+                        value=f"{float(cur_bed[1]):g}" if cur_bed[1] != "" else "",
+                        help=bed_hint))
+        rows.append(_catalog_row(all_values["printer.max_print_height_mm"], view))
+    else:
+        rows = [
+            _entry_row("build_plate", entry_state, model=model, writable_shape=writable),
+            _entry_row("nozzle_type", entry_state, model=model, writable_shape=writable),
+            _entry_row("nozzle_diameter_mm", entry_state, model=model, writable_shape=writable),
+        ]
+        if model.color_system == "multi_tool":
+            rows.append(_entry_row("tool_count", entry_state, model=model, writable_shape=writable))
+        else:
+            rows.append(Row(name="", label="Toolhead count", kind="static",
+                            value="1 (single-tool model)"))
+        bed_state = entry_state.keys["bed_mm"]
+        bed_vals = bed_state.value if isinstance(bed_state.value, list) and len(bed_state.value) == 2 else (model_bed or ["", ""])
+        bed_locked = bed_state.env_overridden or not writable
+        rows.append(Row(name=f"{prefix}.bed_mm_x", label="Bed width X (mm)", kind="text",
+                        value=f"{float(bed_vals[0]):g}" if bed_vals[0] != "" else "",
+                        help=bed_hint, source=_SOURCE_LABELS.get(bed_state.source, bed_state.source),
+                        locked=bed_locked))
+        rows.append(Row(name=f"{prefix}.bed_mm_y", label="Bed depth Y (mm)", kind="text",
+                        value=f"{float(bed_vals[1]):g}" if bed_vals[1] != "" else "",
+                        help=bed_hint, source=_SOURCE_LABELS.get(bed_state.source, bed_state.source),
+                        locked=bed_locked))
+        rows.append(_entry_row("max_print_height_mm", entry_state, model=model, writable_shape=writable))
+    # Plate temperatures table
+    plate = build_plate.plate_from_config(view)
+    overrides = build_plate.plate_temps_from_config(view)
+    table_rows = []
+    for mat in _plate_temp_materials(view):
+        builtin = build_plate.PLATE_MATERIAL_TEMPS.get(plate or "", {}).get(mat)
+        default_bed = ((view.get("material_temps") or {}).get(mat) or {}).get("bed")
+        hint = (f"plate default {builtin:g} °C" if builtin is not None
+                else f"material {default_bed:g} °C" if isinstance(default_bed, (int, float))
+                else "")
+        table_rows.append({
+            "material": mat,
+            "name": f"{prefix}.plate_temps.{mat}",
+            "value": f"{overrides[mat]:g}" if mat in overrides else "",
+            "hint": hint,
+        })
+    pt_locked = not writable
+    pt_source = ""
+    if not is_legacy:
+        pt_state = entry_state.keys["plate_temps"]
+        pt_locked = pt_state.env_overridden or not writable
+        pt_source = _SOURCE_LABELS.get(pt_state.source, pt_state.source)
+    rows.append(Row(
+        name=f"{prefix}.plate_temps", label="Plate temperatures (°C)", kind="plate_temps",
+        help="Optional per-material bed temperatures for this printer's plate, overriding the built-in plate table. Leave blank to keep the default.",
+        value=table_rows, source=pt_source, locked=pt_locked,
+    ))
+    return rows
 
 
 def _entry_connection_rows(state, *, model, writable_shape):
@@ -245,6 +359,8 @@ def build_model(data, printer_id, *, environ=None):
         connection = [_catalog_row(all_values[fid], view) for fid in connection_ids]
         slicing = []
         for fid in _SLICING:
+            if fid == "printer.build_plate":
+                continue
             if fid == "delivery.methods":
                 row = _catalog_row(all_values[fid], view)
                 row.note = "Shared by every printer on this install."
@@ -254,8 +370,11 @@ def build_model(data, printer_id, *, environ=None):
                     slicing.append(_catalog_row(all_values[fid], view))
             else:
                 slicing.append(_catalog_row(all_values[fid], view))
+        hardware = _hardware_rows(
+            data, printer_id, model=model, view=view, entry_state=entry_state,
+            all_values=all_values, is_legacy=True)
         sections = [("Printer", identity), ("Connection", connection),
-                    ("Slicing and delivery", slicing)]
+                    ("Hardware", hardware), ("Slicing and delivery", slicing)]
         return PageModel(printer_id, _printer_choices(data), "legacy", sections,
                          catalog_values=all_values, is_default=is_default)
     # Roster shapes: the entry carries identity, channel and connection.
@@ -265,7 +384,7 @@ def build_model(data, printer_id, *, environ=None):
                 _entry_row("chat_id", entry_state, model=model, writable_shape=writable_shape)]
     connection = _entry_connection_rows(entry_state, model=model,
                                         writable_shape=writable_shape)
-    slicing = [_entry_row("build_plate", entry_state, model=model, writable_shape=writable_shape)]
+    slicing = []
     delivery_row = _catalog_row(all_values["delivery.methods"], view)
     delivery_row.note = "Delivery methods are install-wide ([delivery] stays " \
                         "shared by every printer); edited here for convenience."
@@ -300,8 +419,11 @@ def build_model(data, printer_id, *, environ=None):
                        "YAML settings files, so this printer's own fields "
                        "are read-only here: edit the TOML file by hand, or "
                        "point PRINT_HANDY_CONFIG at a .yaml file.")
+    hardware = _hardware_rows(
+        data, printer_id, model=model, view=view, entry_state=entry_state,
+        all_values=all_values, is_legacy=False)
     sections = [("Printer", identity), ("Connection", connection),
-                ("Slicing and delivery", slicing)]
+                ("Hardware", hardware), ("Slicing and delivery", slicing)]
     return PageModel(printer_id, _printer_choices(data), entry_state.shape,
                      sections, roster_note=roster_note,
                      catalog_values=all_values, entry_state=entry_state,
@@ -313,11 +435,28 @@ def build_model(data, printer_id, *, environ=None):
 def _control(row, value, *, disabled):
     name = _esc(row.name)
     dis = " disabled" if disabled else ""
+    if row.kind == "plate_temps":
+        dis = " disabled" if disabled else ""
+        lines = ['<table class="plate-temps"><thead><tr><th>Material</th><th>Bed (°C)</th><th>Default</th></tr></thead><tbody>']
+        for item in (value or ()):
+            mat = _esc(item["material"])
+            fname = _esc(item["name"])
+            val = _esc(item["value"])
+            hint = _esc(item["hint"])
+            lines.append(
+                f'<tr><td>{mat}</td>'
+                f'<td><input type="text" inputmode="decimal" name="{fname}" value="{val}" placeholder="default"{dis}></td>'
+                f'<td class="muted">{hint}</td></tr>'
+            )
+        lines.append("</tbody></table>")
+        return "".join(lines)
     if row.kind == "static":
         return f"<span>{_esc(_show(value))}</span>"
     if row.kind == "picker":
         choices = [str(c) for c in row.choices]
-        current = "" if value is None else str(value)
+        current = ("" if value is None
+                   else f"{value:g}" if isinstance(value, float)
+                   else str(value))
         if current and current not in choices:
             choices = [current, *choices]
         options = "".join(
@@ -343,6 +482,12 @@ def _choice_label(row, choice):
             return model.label
     if row.name in ("printer.build_plate", "entry.build_plate"):
         return build_plate.PLATES.get(str(choice), "Unknown (not set)" if not choice else str(choice))
+    if row.name in ("printer.nozzle_type", "entry.nozzle_type"):
+        if not choice:
+            return "Model default / hardware record"
+        return str(choice).replace("_", " ")
+    if row.name in ("printer.nozzle_diameter_mm", "entry.nozzle_diameter_mm"):
+        return "Model default / hardware record" if not choice else f"{choice} mm"
     return str(choice)
 
 
@@ -455,7 +600,13 @@ def _entry_catalog_id(key, model):
 
 
 def parse_submission(form, model):
-    """(entry_changes, catalog_changes, submitted, errors) for one POST.
+    """(entry_changes, catalog_changes, submitted, errors) for one POST."""
+    entry_changes, catalog_changes, submitted, errors, _legacy_hw = _parse_submission_full(form, model)
+    return entry_changes, catalog_changes, submitted, errors
+
+
+def _parse_submission_full(form, model):
+    """(entry_changes, catalog_changes, submitted, errors, legacy_hw_changes) for one POST.
 
     Catalog fields go through pages.parse_form against the page's field
     subset, so conversion and diffing match /config exactly. Entry keys
@@ -468,7 +619,8 @@ def parse_submission(form, model):
     # absence is the operator clearing every box.
     catalog_ids = [row.name for _heading, rows in model.sections for row in rows
                    if row.name and not row.name.startswith("entry.")
-                   and row.kind != "static"
+                   and row.kind not in ("static", "plate_temps")
+                   and not row.name.endswith((".bed_mm_x", ".bed_mm_y"))
                    and (row.name in form or row.kind == "multi")]
     subset = [model.catalog_values[fid] for fid in catalog_ids
               if fid in model.catalog_values]
@@ -476,13 +628,18 @@ def parse_submission(form, model):
     submitted.update(cat_submitted)
     errors.update(cat_errors)
     entry_changes = {}
+    legacy_hw_changes = {}
     if model.entry_state is not None and model.entry_state.shape != "legacy":
         writable = model.entry_state.writable
         for _heading, rows in model.sections:
             for row in rows:
-                if not row.name.startswith("entry."):
+                if not row.name.startswith("entry.") or row.kind == "plate_temps":
+                    continue
+                if row.name.endswith((".bed_mm_x", ".bed_mm_y")):
                     continue
                 key = row.name[len("entry."):]
+                if row.name not in form:
+                    continue
                 raw = form.get(row.name)
                 submitted[row.name] = list(raw) if raw is not None else []
                 if row.locked or not writable:
@@ -490,7 +647,70 @@ def parse_submission(form, model):
                 value = (raw[0] if raw else "").strip()
                 if value != model.entry_state.keys[key].value:
                     entry_changes[key] = value
-    return entry_changes, catalog_changes, submitted, errors
+        # Parse bed_mm X/Y pair only when present in the submission.
+        if "entry.bed_mm_x" in form or "entry.bed_mm_y" in form:
+            rx = (form.get("entry.bed_mm_x") or [""])[0].strip()
+            ry = (form.get("entry.bed_mm_y") or [""])[0].strip()
+            submitted["entry.bed_mm_x"] = [rx]
+            submitted["entry.bed_mm_y"] = [ry]
+            bed_state = model.entry_state.keys["bed_mm"]
+            if not bed_state.env_overridden and writable:
+                if not rx and not ry:
+                    if bed_state.value:
+                        entry_changes["bed_mm"] = []
+                else:
+                    try:
+                        pair = [float(rx), float(ry)]
+                    except ValueError:
+                        errors["entry.bed_mm_x"] = "Enter both bed width X and depth Y as positive numbers."
+                    else:
+                        if pair != bed_state.value:
+                            entry_changes["bed_mm"] = pair
+        # Parse plate_temps table only when at least one input is submitted.
+        pt_row = next((r for _h, rs in model.sections for r in rs if r.name == "entry.plate_temps"), None)
+        if pt_row is not None and any(item["name"] in form for item in pt_row.value):
+            pt_state = model.entry_state.keys["plate_temps"]
+            if not pt_state.env_overridden and writable:
+                new_pt = {}
+                for item in pt_row.value:
+                    raw_val = (form.get(item["name"]) or [""])[0].strip() if item["name"] in form else item["value"]
+                    if not raw_val:
+                        continue
+                    try:
+                        fval = float(raw_val)
+                    except ValueError:
+                        errors["entry.plate_temps"] = f"{item['material']} plate temperature must be a number in °C."
+                        break
+                    new_pt[item["material"]] = int(fval) if fval.is_integer() else fval
+                else:
+                    current_pt = pt_state.value if isinstance(pt_state.value, dict) else {}
+                    if new_pt != current_pt:
+                        entry_changes["plate_temps"] = new_pt
+    else:
+        if "printer.bed_mm_x" in form or "printer.bed_mm_y" in form:
+            rx = (form.get("printer.bed_mm_x") or [""])[0].strip()
+            ry = (form.get("printer.bed_mm_y") or [""])[0].strip()
+            if rx or ry:
+                try:
+                    legacy_hw_changes["bed_mm"] = [float(rx), float(ry)]
+                except ValueError:
+                    errors["printer.bed_mm_x"] = "Enter both bed width X and depth Y as positive numbers."
+        pt_row = next((r for _h, rs in model.sections for r in rs if r.name == "printer.plate_temps"), None)
+        if pt_row is not None and any(item["name"] in form for item in pt_row.value):
+            new_pt = {}
+            for item in pt_row.value:
+                raw_val = (form.get(item["name"]) or [""])[0].strip() if item["name"] in form else item["value"]
+                if not raw_val:
+                    continue
+                try:
+                    fval = float(raw_val)
+                except ValueError:
+                    errors["printer.plate_temps"] = f"{item['material']} plate temperature must be a number in °C."
+                    break
+                new_pt[item["material"]] = int(fval) if fval.is_integer() else fval
+            else:
+                legacy_hw_changes["plate_temps"] = new_pt
+    return entry_changes, catalog_changes, submitted, errors, legacy_hw_changes
 
 
 def _entry_write_errors(printer_id, changes, *, environ):
@@ -573,7 +793,7 @@ def save(data, printer_id, form, *, environ=None, confirmed=()):
     the submission validates first.
     """
     model = build_model(data, printer_id, environ=environ)
-    entry_changes, catalog_changes, submitted, errors = parse_submission(form, model)
+    entry_changes, catalog_changes, submitted, errors, legacy_hw_changes = _parse_submission_full(form, model)
     if errors:
         return "form", model, submitted, errors, ()
     moves = _pending_moves(data, model, entry_changes, catalog_changes,
@@ -586,7 +806,8 @@ def save(data, printer_id, form, *, environ=None, confirmed=()):
         pairs, warnings, entry_pairs = config_api.write_printer_settings(
             printer_id, entry_changes,
             {field.id: value for field, value in catalog_changes.items()},
-            environ=environ, rebind=confirmed)
+            environ=environ, rebind=confirmed,
+            legacy_hardware_changes=legacy_hw_changes or None)
     except config_api.WebUIConfigError as exc:
         errors.update({"_general": str(exc)})
         return "form", model, submitted, errors, ()

@@ -61,6 +61,40 @@ class SettingsError(ValueError):
     pass
 
 
+class _ResolvedSettings(dict):
+    """Settings mapping that carries internal per-printer metadata without adding dict keys."""
+
+    __slots__ = ("_hardware_explicit", "_entry_explicit", "_base_material_temps")
+
+    def __init__(self, data=(), *, hardware_explicit=None, entry_explicit=None,
+                 base_material_temps=None):
+        super().__init__(data)
+        self._hardware_explicit = hardware_explicit
+        self._entry_explicit = entry_explicit
+        self._base_material_temps = base_material_temps
+
+    def __deepcopy__(self, memo):
+        copied = _ResolvedSettings(
+            copy.deepcopy(dict(self), memo),
+            hardware_explicit=copy.deepcopy(self._hardware_explicit, memo),
+            entry_explicit=copy.deepcopy(self._entry_explicit, memo),
+            base_material_temps=copy.deepcopy(self._base_material_temps, memo),
+        )
+        return copied
+
+
+HARDWARE_EXPLICIT_KEYS = frozenset({
+    "build_plate", "plate_temps", "nozzle_type", "nozzle_diameter_mm",
+    "tool_count", "toolheads", "bed_mm", "max_print_height_mm", "material_temps",
+})
+GENERIC_GEOMETRY_MODELS = frozenset({"klipper.generic", "octoprint.marlin"})
+
+
+def explicit_hardware_keys(view) -> frozenset[str] | None:
+    """Hardware keys explicitly set for this printer view, or None for a synthetic mapping."""
+    return getattr(view, "_hardware_explicit", None)
+
+
 # Setting keys renamed before 2.4.0 (#672, #1095, #1157, #1323). The old spelling is no
 # longer read (#1817): it is refused by name in a config file and as PRINT_HANDY__SECTION__KEY,
 # because each one would otherwise fall back to a default silently (hermes_home to an empty
@@ -82,6 +116,8 @@ OPEN_SECTIONS = {"cold_pull", "nozzle_temp_offsets", "material_temps", "material
 # Keys that can be optionally specified even if absent from base home.yaml.
 OPTIONAL_KEYS = {("printer", "nozzle_type"): str, ("printer", "tool_count"): int,
                  ("printer", "build_plate"): str,
+                 ("printer", "plate_temps"): dict,
+                 ("printer", "toolheads"): list,
                  ("printer", "zmod_delivery_format"): str,
                  ("printer", "opencreator_flow_calibration"): str,
                  ("printer", "opencreator_purge"): str,
@@ -186,19 +222,21 @@ PRINTER_ENTRY_STR_KEYS = ("name", "moonraker_url", "moonraker_ws_url", "octoprin
 # accounting authority outright, so a print is never counted twice.
 SPOOL_ACCOUNTING_VALUES = ("", "auto", "print_handy", "printer")
 PRINTER_ENTRY_INT_KEYS = ("start_confirm_s", "tool_count")
-# Geometry overrides (P1-83): an Other/generic printer's measured build
-# volume, spelled exactly as [printer]'s keys. File-only: a list is not
-# expressible in the indexed environment spelling.
+PRINTER_ENTRY_FLOAT_KEYS = ("nozzle_diameter_mm",)
+# Geometry overrides (P1-83): custom measured build volume, spelled exactly as
+# [printer]'s keys. File-only: a list is not expressible in the indexed env spelling.
 PRINTER_ENTRY_GEOMETRY_KEYS = ("bed_mm", "max_print_height_mm")
-# The printer's fitted accessories (#1198): a list of accessory tables, validated
-# by printers/accessories.py against this entry's model. File-only like the
-# geometry lists, and per printer: it is projected into this printer's view only.
-PRINTER_ENTRY_LIST_KEYS = ("accessories",)
+# Per-printer structured lists and tables (file-only, never leaked across entries).
+PRINTER_ENTRY_LIST_KEYS = ("accessories", "toolheads")
+PRINTER_ENTRY_DICT_KEYS = ("plate_temps", "material_temps")
 PRINTER_ENTRY_KEYS = frozenset({"id", "model", "chat_id",
                                 *PRINTER_ENTRY_STR_KEYS, *PRINTER_ENTRY_INT_KEYS,
-                                *PRINTER_ENTRY_GEOMETRY_KEYS, *PRINTER_ENTRY_LIST_KEYS})
+                                *PRINTER_ENTRY_FLOAT_KEYS,
+                                *PRINTER_ENTRY_GEOMETRY_KEYS, *PRINTER_ENTRY_LIST_KEYS,
+                                *PRINTER_ENTRY_DICT_KEYS})
 PRINTER_ENTRY_ENV_TYPES = {key: str for key in ("chat_id", *PRINTER_ENTRY_STR_KEYS)}
 PRINTER_ENTRY_ENV_TYPES.update({key: int for key in PRINTER_ENTRY_INT_KEYS})
+PRINTER_ENTRY_ENV_TYPES.update({key: float for key in PRINTER_ENTRY_FLOAT_KEYS})
 # Entry keys whose value names the environment variable holding a printer secret;
 # load() hands those names to the log redactor (#2036).
 PRINTER_SECRET_ENV_KEYS = ("lan_access_code_env", "api_key_env", "octoprint_api_key_env",
@@ -482,6 +520,9 @@ def _from_env(home, environ, declared=None):
                 if key in PRINTER_ENTRY_LIST_KEYS:
                     raise SettingsError(f"${name}: [printers] {key} is a list of tables, set in the "
                                         "config file only; the environment cannot express it")
+                if key in PRINTER_ENTRY_DICT_KEYS:
+                    raise SettingsError(f"${name}: [printers] {key} is a mapping table, set in the "
+                                        "config file only; the environment cannot express it")
                 if key not in PRINTER_ENTRY_ENV_TYPES:
                     raise SettingsError(f"${name}: unknown [printers] entry key {key!r} "
                                         f"(entry keys: {', '.join(sorted(PRINTER_ENTRY_KEYS))})")
@@ -513,6 +554,9 @@ def _from_env(home, environ, declared=None):
         if key not in home.get(section, {}):
             if (section, key) in OPTIONAL_KEYS:
                 expected_type = OPTIONAL_KEYS[(section, key)]
+                if expected_type in (dict, list):
+                    raise SettingsError(f"${name}: [{section}] {key} is a structured {expected_type.__name__}, "
+                                        "set in the config file only; the environment cannot express it")
                 expected = expected_type() if expected_type in (bool, int, float) else ""
             else:
                 # Unknown setting (#1058): a variable a newer release added
@@ -917,8 +961,21 @@ def _check_roster(raw):
                     raise SettingsError(f"[printers] entry {pid!r}: {key} should be a whole "
                                         f"number, got {value!r}")
                 stub[key] = value
+            elif key in PRINTER_ENTRY_FLOAT_KEYS:
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)) or value <= 0:
+                    raise SettingsError(f"[printers] entry {pid!r}: {key} must be a positive "
+                                        f"number, got {value!r}")
+                stub[key] = float(value)
             elif key == "accessories":
                 stub[key] = _check_accessories(value, model, f"[printers] entry {pid!r} accessories")
+            elif key == "plate_temps":
+                stub[key] = _validate_plate_temps(value, f"[printers] entry {pid!r}: plate_temps")
+            elif key == "material_temps":
+                stub[key] = _validate_entry_material_temps(value, f"[printers] entry {pid!r}: material_temps")
+            elif key == "toolheads":
+                if not isinstance(value, list):
+                    raise SettingsError(f"[printers] entry {pid!r}: toolheads must be a list of tables, got {value!r}")
+                stub[key] = copy.deepcopy(value)
             else:
                 stub[key] = value
         stubs.append(stub)
@@ -942,6 +999,159 @@ def _check_accessories(raw, model, label):
         raise SettingsError(f"{label}: {exc}") from None
 
 
+def _validate_plate_temps(raw, label):
+    """Validate a per-printer plate_temps table: {MATERIAL_FAMILY: temp_c}."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise SettingsError(f"{label} must be a mapping of material names to bed temperatures in °C, got {raw!r}")
+    from .core.printer_state import material_family
+    cleaned = {}
+    for key, value in raw.items():
+        if not isinstance(key, str) or not key.strip():
+            raise SettingsError(f"{label}: material key must be a non-empty string, got {key!r}")
+        if (isinstance(value, bool) or not isinstance(value, (int, float))
+                or not math.isfinite(float(value)) or not 0 < float(value) <= 300):
+            raise SettingsError(f"{label}.{key} must be between 1 and 300 °C, got {value!r}")
+        family = material_family(key) or key.strip().upper()
+        fval = float(value)
+        cleaned[family] = int(fval) if fval.is_integer() else fval
+    return cleaned
+
+
+def _validate_entry_material_temps(raw, label):
+    """Validate a per-entry material_temps override: {FAMILY: {nozzle?, bed?}}."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise SettingsError(f"{label} must be a mapping of material families to temperature tables, got {raw!r}")
+    cleaned = {}
+    for family_key, profile in raw.items():
+        if not isinstance(family_key, str) or not family_key.strip():
+            raise SettingsError(f"{label}: material key must be a non-empty string, got {family_key!r}")
+        family = family_key.strip().upper()
+        if not isinstance(profile, dict) or not profile or not set(profile).issubset({"nozzle", "bed"}):
+            raise SettingsError(f"{label}.{family} must be a non-empty table with nozzle and/or bed")
+        entry_profile = {}
+        for tkey, value in profile.items():
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not math.isfinite(float(value)) or not 0 < float(value) <= 300):
+                raise SettingsError(f"{label}.{family}.{tkey} must be between 1 and 300 °C, got {value!r}")
+            fval = float(value)
+            entry_profile[tkey] = int(fval) if fval.is_integer() else fval
+        cleaned[family] = entry_profile
+    return cleaned
+
+
+def _merge_material_temps(base, override):
+    """Deep-merge per-material {nozzle, bed} overrides onto the install-wide base."""
+    merged = copy.deepcopy(base)
+    for family, profile in (override or {}).items():
+        if isinstance(profile, dict):
+            target = merged.setdefault(family, {})
+            if isinstance(target, dict):
+                target.update(copy.deepcopy(profile))
+            else:
+                merged[family] = copy.deepcopy(profile)
+    return merged
+
+
+def _match_nozzle_size(raw, model, label):
+    """Match a nozzle diameter to model.supported_nozzle_sizes within 0.01 mm."""
+    if (isinstance(raw, bool) or not isinstance(raw, (int, float))
+            or not math.isfinite(float(raw)) or float(raw) <= 0):
+        raise SettingsError(f"{label} must be a positive number, got {raw!r}")
+    dia = float(raw)
+    matched = next((float(s) for s in model.supported_nozzle_sizes if abs(float(s) - dia) < 0.01), None)
+    if matched is None:
+        supported = ", ".join(f"{s:g}" for s in sorted(model.supported_nozzle_sizes))
+        raise SettingsError(f"{label} {dia:g} is not supported by model {model.key!r} (supported: {supported})")
+    return matched
+
+
+def _validate_toolheads(raw, model, tool_count, label):
+    """Validate optional per-toolhead nozzle list for multi-tool printers."""
+    if raw is None:
+        return None
+    if not isinstance(raw, list):
+        raise SettingsError(f"{label} must be a list of toolhead tables, got {raw!r}")
+    if not raw:
+        return []
+    if model.color_system != "multi_tool" and (tool_count or 1) <= 1:
+        raise SettingsError(f"{label}: per-toolhead nozzles apply only to multi-tool models ({model.key!r} is single tool)")
+    limit = int(tool_count or 1)
+    if len(raw) > limit:
+        raise SettingsError(f"{label}: has {len(raw)} entries but tool_count is {limit}")
+    from .core.nozzle import NozzleError, normalize_nozzle_type
+    cleaned = []
+    for index, item in enumerate(raw):
+        item_label = f"{label}[{index}]"
+        if not isinstance(item, dict):
+            raise SettingsError(f"{item_label} must be a table, got {item!r}")
+        unknown = sorted(set(item) - {"nozzle_type", "nozzle_diameter_mm"})
+        if unknown:
+            raise SettingsError(f"{item_label}: unknown key(s) {', '.join(unknown)} (allowed: nozzle_type, nozzle_diameter_mm)")
+        row = {}
+        if "nozzle_type" in item and item["nozzle_type"] is not None:
+            raw_type = item["nozzle_type"]
+            try:
+                norm_type = normalize_nozzle_type(raw_type, model=model)
+            except NozzleError as exc:
+                raise SettingsError(f"{item_label}.nozzle_type: {exc}") from None
+            if norm_type not in model.supported_nozzle_types:
+                supported_types = ", ".join(sorted(model.supported_nozzle_types))
+                raise SettingsError(f"{item_label}.nozzle_type {raw_type!r} is not supported by model {model.key!r} (supported: {supported_types})")
+            row["nozzle_type"] = norm_type
+        if "nozzle_diameter_mm" in item and item["nozzle_diameter_mm"] is not None:
+            row["nozzle_diameter_mm"] = _match_nozzle_size(
+                item["nozzle_diameter_mm"], model, f"{item_label}.nozzle_diameter_mm")
+        cleaned.append(row)
+    return cleaned
+
+
+def _validate_geometry_limits(printer, model, label="[printer]"):
+    """Validate bed_mm and max_print_height_mm, enforcing model limits for non-generic models."""
+    bed = printer.get("bed_mm")
+    if bed is not None:
+        if (not isinstance(bed, (list, tuple)) or len(bed) != 2
+                or not all(isinstance(v, (int, float)) and not isinstance(v, bool)
+                           and math.isfinite(float(v)) and float(v) > 0 for v in bed)):
+            raise SettingsError(f"{label} bed_mm must be two positive numbers, got {bed!r}")
+        printer["bed_mm"] = [float(v) for v in bed]
+    height = printer.get("max_print_height_mm")
+    if height is not None:
+        if (isinstance(height, bool) or not isinstance(height, (int, float))
+                or not math.isfinite(float(height)) or float(height) <= 0):
+            raise SettingsError(f"{label} max_print_height_mm must be a positive number, got {height!r}")
+        printer["max_print_height_mm"] = float(height)
+    if model.key in GENERIC_GEOMETRY_MODELS:
+        return
+    model_printer = model.defaults().get("printer") or {}
+    model_bed = model_printer.get("bed_mm")
+    if printer.get("bed_mm") is not None and isinstance(model_bed, (list, tuple)) and len(model_bed) == 2:
+        bx, by = printer["bed_mm"]
+        mx, my = float(model_bed[0]), float(model_bed[1])
+        if bx > mx or by > my:
+            raise SettingsError(f"{label} bed_mm [{bx:g}, {by:g}] exceeds model {model.key!r} limit [{mx:g}, {my:g}]")
+    model_height = model_printer.get("max_print_height_mm")
+    if printer.get("max_print_height_mm") is not None and isinstance(model_height, (int, float)):
+        hz, mz = printer["max_print_height_mm"], float(model_height)
+        if hz > mz:
+            raise SettingsError(f"{label} max_print_height_mm {hz:g} exceeds model {model.key!r} limit {mz:g}")
+
+
+def _effective_tool_count(data, model):
+    """Tool count including any fitted multi-tool accessory (for validating toolheads)."""
+    printer = data.get("printer") or {}
+    count = int(printer.get("tool_count") or 1)
+    for acc in data.get("accessories") or ():
+        if isinstance(acc, dict) and isinstance(acc.get("tool_count"), int):
+            count = max(count, acc["tool_count"])
+    if count == 1 and model.color_system == "multi_tool":
+        count = int((model.defaults().get("printer") or {}).get("tool_count") or 1)
+    return count
+
+
 def _project_entry(data, stub):
     """Fold the default (first) roster entry into the legacy singleton sections.
 
@@ -962,14 +1172,16 @@ def _project_entry(data, stub):
     # nozzle_type / tool_count are [printer] overrides: set only when the entry sets them. The
     # defaults base is built from this entry's model (see load()), so a value already there is
     # that model's own default — the same value a legacy config for the model resolves to.
-    for key in ("nozzle_type", "tool_count", "build_plate"):
+    for key in ("nozzle_type", "nozzle_diameter_mm", "tool_count", "build_plate", "plate_temps", "toolheads"):
         if key in stub:
-            printer[key] = stub[key]
+            printer[key] = copy.deepcopy(stub[key])
     # Geometry overrides likewise: the entry's measured build volume replaces
     # the model default in this printer's view only (P1-83).
     for key in PRINTER_ENTRY_GEOMETRY_KEYS:
         if key in stub:
-            printer[key] = stub[key]
+            printer[key] = copy.deepcopy(stub[key])
+    if stub.get("material_temps"):
+        data["material_temps"] = _merge_material_temps(data.get("material_temps") or {}, stub["material_temps"])
     services = data.setdefault("services", {})
     for key in ("moonraker_url", "moonraker_ws_url", "camera_snapshot_url"):
         services[key] = stub.get(key, "")
@@ -1051,12 +1263,14 @@ def _capture_entry(data, stub):
         "spoolman_url": services.get("spoolman_url", ""),
         "spoolman_accounting": str((data.get("spool") or {}).get("accounting") or "").strip().lower(),
     }
-    for key in ("nozzle_type", "tool_count", "build_plate"):
-        if key in printer:
-            entry[key] = printer[key]
+    for key in ("nozzle_type", "nozzle_diameter_mm", "tool_count", "build_plate", "plate_temps", "toolheads"):
+        if key in printer and printer[key] is not None:
+            entry[key] = copy.deepcopy(printer[key])
     for key in PRINTER_ENTRY_GEOMETRY_KEYS:
         if key in printer:
-            entry[key] = printer[key]
+            entry[key] = copy.deepcopy(printer[key])
+    if stub and stub.get("material_temps"):
+        entry["material_temps"] = copy.deepcopy(stub["material_temps"])
     if data.get("accessories"):
         entry["accessories"] = copy.deepcopy(data["accessories"])
     return entry
@@ -1081,13 +1295,16 @@ def _normalize_build_plate(printer):
 
 
 def _validate_entry_overrides(scratch, model):
-    """An entry's nozzle_type / tool_count overrides, checked as [printer]'s are in validate()."""
+    """An entry's hardware overrides, checked as [printer]'s are in validate()."""
     printer = scratch["printer"]
+    if "nozzle_diameter_mm" in printer and printer["nozzle_diameter_mm"] is not None:
+        printer["nozzle_diameter_mm"] = _match_nozzle_size(
+            printer["nozzle_diameter_mm"], model, "[printer] nozzle_diameter_mm")
     nozzle_type = printer.get("nozzle_type")
     if nozzle_type is not None:
         from .core.nozzle import NozzleError, normalize_nozzle_type
         try:
-            norm_type = normalize_nozzle_type(nozzle_type)
+            norm_type = normalize_nozzle_type(nozzle_type, model=model, config=scratch)
         except NozzleError as exc:
             raise SettingsError(f"[printer] nozzle_type: {exc}") from None
         if norm_type not in model.supported_nozzle_types:
@@ -1095,10 +1312,16 @@ def _validate_entry_overrides(scratch, model):
             raise SettingsError(f"[printer] nozzle_type {nozzle_type!r} is not supported by model {model.key!r} (supported: {supported_types})")
         printer["nozzle_type"] = norm_type
     _normalize_build_plate(printer)
+    if printer.get("plate_temps") is not None:
+        printer["plate_temps"] = _validate_plate_temps(printer["plate_temps"], "[printer] plate_temps")
+    _validate_geometry_limits(printer, model, "[printer]")
     if "tool_count" in printer:
         printer["tool_count"] = _positive(scratch, "printer", "tool_count", int)
         if printer["tool_count"] != 1 and model.color_system != "multi_tool":
             raise SettingsError(f"[printer] tool_count must be 1 for model {model.key!r} (single tool)")
+    if printer.get("toolheads") is not None:
+        printer["toolheads"] = _validate_toolheads(
+            printer["toolheads"], model, _effective_tool_count(scratch, model), "[printer] toolheads")
 
 
 def _validate_entry(stub):
@@ -1139,14 +1362,14 @@ def _validate_entry(stub):
     # entry must resolve the same way or its consumers see a thinner
     # printer than the model describes.
     model_printer = model.defaults().get("printer") or {}
-    for key in ("nozzle_type", "tool_count", "build_plate"):
+    for key in ("nozzle_type", "nozzle_diameter_mm", "tool_count", "build_plate", "plate_temps", "toolheads"):
         if key in model_printer:
-            scratch["printer"][key] = model_printer[key]
+            scratch["printer"][key] = copy.deepcopy(model_printer[key])
         if key in stub:
-            scratch["printer"][key] = stub[key]
+            scratch["printer"][key] = copy.deepcopy(stub[key])
     for key in PRINTER_ENTRY_GEOMETRY_KEYS:
         if key in stub:
-            scratch["printer"][key] = stub[key]
+            scratch["printer"][key] = copy.deepcopy(stub[key])
     try:
         _check_service_urls(scratch["services"])
         accounting = str(stub.get("spoolman_accounting") or "").strip().lower()
@@ -1177,6 +1400,7 @@ def _check_chat_claims(data, entries):
 # Legacy per-printer locations a declared roster replaces, as environment names.
 _MIXED_ENV_NAMES = ("PRINT_HANDY__PRINTER__MODEL", "PRINT_HANDY__PRINTER__NAME",
                     "PRINT_HANDY__PRINTER__VENDOR", "PRINT_HANDY__PRINTER__NOZZLE_TYPE",
+                    "PRINT_HANDY__PRINTER__NOZZLE_DIAMETER_MM",
                     "PRINT_HANDY__PRINTER__TOOL_COUNT", "PRINT_HANDY__SERVICES__MOONRAKER_URL",
                     "PRINT_HANDY__SERVICES__MOONRAKER_WS_URL", "PRINT_HANDY__SERVICES__OCTOPRINT_URL",
                     "PRINT_HANDY__SERVICES__CAMERA_SNAPSHOT_URL", "PRINT_HANDY__BAMBU__LAN_HOST",
@@ -1201,7 +1425,7 @@ def _legacy_offenders(extra):
     for key in ("model", "name", "vendor"):
         if printer.get(key):
             offenders.append(f"[printer] {key}")
-    for key in ("nozzle_type", "tool_count", "build_plate"):
+    for key in ("nozzle_type", "nozzle_diameter_mm", "tool_count", "build_plate", "plate_temps", "toolheads"):
         if printer.get(key) is not None:
             offenders.append(f"[printer] {key}")
     services = section("services")
@@ -2240,7 +2464,7 @@ def _validate_purge(data):
         zmod["plugins"] = [name.lower() for name in plugins]
 
 
-def validate(data):
+def validate(data, *, _explicit=None):
     """Normalize types and fail loudly on a typo instead of slicing with a bad bed."""
     # [[printers]] (#333): an explicit roster projects its first (default) entry into the legacy
     # singleton sections, so every check below validates that entry exactly as it validates a
@@ -2258,8 +2482,8 @@ def validate(data):
                             "entry of the printer it is fitted to (an `accessories` list inside that "
                             "[[printers]] entry)")
     stubs = _check_roster(raw_roster) if raw_roster is not None else None
-    if stubs is not None:
-        _project_entry(data, stubs[0])
+    # Save and validate the install-wide [material_temps] base BEFORE projecting
+    # the default roster entry's per-entry override so other printers never inherit it.
     material_temps = data.setdefault("material_temps", {})
     for family, defaults in DEFAULT_MATERIAL_TEMPS.items():
         profile = material_temps.setdefault(family, defaults.copy())
@@ -2268,6 +2492,9 @@ def validate(data):
         for key, value in profile.items():
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value <= 300:
                 raise SettingsError(f"[material_temps] {family}.{key} must be between 1 and 300 °C, got {value!r}")
+    base_material_temps = copy.deepcopy(material_temps)
+    if stubs is not None:
+        _project_entry(data, stubs[0])
     tuning = data.get("material_tuning")
     if tuning is None:
         tuning = data["material_tuning"] = {}
@@ -2350,14 +2577,13 @@ def validate(data):
         # against the model it resolved to; the roster case was projected above.
         data["accessories"] = _check_accessories(top_accessories, model, "[accessories]")
     nozzle_size = data["printer"]["nozzle_diameter_mm"]
-    if nozzle_size not in model.supported_nozzle_sizes:
-        supported = ", ".join(f"{s:g}" for s in sorted(model.supported_nozzle_sizes))
-        raise SettingsError(f"[printer] nozzle_diameter_mm {nozzle_size:g} is not supported by model {key!r} (supported: {supported})")
+    data["printer"]["nozzle_diameter_mm"] = _match_nozzle_size(nozzle_size, model, "[printer] nozzle_diameter_mm")
+    _validate_geometry_limits(data["printer"], model, "[printer]")
     nozzle_type = data["printer"].get("nozzle_type")
     if nozzle_type is not None:
         from .core.nozzle import NozzleError, normalize_nozzle_type
         try:
-            norm_type = normalize_nozzle_type(nozzle_type)
+            norm_type = normalize_nozzle_type(nozzle_type, model=model, config=data)
         except NozzleError as exc:
             raise SettingsError(f"[printer] nozzle_type: {exc}") from None
         if norm_type not in model.supported_nozzle_types:
@@ -2365,6 +2591,8 @@ def validate(data):
             raise SettingsError(f"[printer] nozzle_type {nozzle_type!r} is not supported by model {key!r} (supported: {supported_types})")
         data["printer"]["nozzle_type"] = norm_type
     _normalize_build_plate(data["printer"])
+    if data["printer"].get("plate_temps") is not None:
+        data["printer"]["plate_temps"] = _validate_plate_temps(data["printer"]["plate_temps"], "[printer] plate_temps")
     if model.color_system != "multi_slot" and data["printer"]["filament_slots"] != 1:
         # The class carries this now: both AD5X profiles are multi_slot (one tool,
         # several IFS bays), so no per-model exception is needed here. Stock
@@ -2377,6 +2605,9 @@ def validate(data):
         data["printer"]["tool_count"] = _positive(data, "printer", "tool_count", int)
         if data["printer"]["tool_count"] != 1 and model.color_system != "multi_tool":
             raise SettingsError(f"[printer] tool_count must be 1 for model {key!r} (single tool)")
+    if data["printer"].get("toolheads") is not None:
+        data["printer"]["toolheads"] = _validate_toolheads(
+            data["printer"]["toolheads"], model, _effective_tool_count(data, model), "[printer] toolheads")
     _validate_vendor_choices(data, model)
     for key, default in (("start_macro", "PRINT_START"), ("end_macro", "PRINT_END")):
         macro = data["printer"].setdefault(key, default)
@@ -2415,8 +2646,18 @@ def validate(data):
         entries = [_capture_entry(data, stubs[0])]
         entries.extend(_validate_entry(stub) for stub in stubs[1:])
         _check_chat_claims(data, entries)
+        entry_explicit = {
+            stub["id"]: frozenset(k for k in stub if k in HARDWARE_EXPLICIT_KEYS)
+            for stub in stubs
+        }
     else:
         entries = [_capture_entry(data, None)]
+        explicit_set = _explicit if _explicit is not None else frozenset()
+        legacy_hw = frozenset(
+            key for section_name, key in explicit_set
+            if section_name == "printer" and key in HARDWARE_EXPLICIT_KEYS
+        )
+        entry_explicit = {entries[0]["id"]: legacy_hw}
     data["printers"] = entries
     for key, value in data["paths"].items():
         if key in ("ffmpeg", "piper") and "/" not in value:
@@ -2467,7 +2708,13 @@ def validate(data):
         raise SettingsError("[orca] templates must be a folder path")
     path = Path(templates).expanduser()
     data["orca"]["templates"] = path if path.is_absolute() else ROOT / path
-    return data
+    default_id = entries[0]["id"]
+    return _ResolvedSettings(
+        data,
+        hardware_explicit=entry_explicit.get(default_id, frozenset()),
+        entry_explicit=entry_explicit,
+        base_material_temps=base_material_temps,
+    )
 
 
 def user_config_path(environ):
@@ -2567,7 +2814,7 @@ def load(home=None, local=None, environ=None, user=None):
     data = _merge(data, env_layer)
     # layout.spacing fills the gap/margin keys; a key the operator set anywhere wins.
     apply_spacing_preset(data, _explicit_keys(home_data, extra, env_layer))
-    data = validate(data)
+    data = validate(data, _explicit=_explicit_keys(extra, env_layer))
     # A legacy single-printer config has one entry too, captured from its [services] and
     # [flashforge_stock] sections, so its custom variable names are registered here as well.
     logs.add_secret_env_names(entry.get(key) for entry in data["printers"]
@@ -2737,6 +2984,9 @@ def view_for(printer_id, data=None):
     if entry["id"] == default_printer_id(data):
         return data
     view = copy.deepcopy(data)
+    base_mt = getattr(data, "_base_material_temps", None)
+    if base_mt is not None:
+        view["material_temps"] = copy.deepcopy(base_mt)
     model = printer_registry.MODELS[entry["model"]]
     defaults = model.defaults()
     for section in ("printer", "layout", "prime_tower", "cold_pull"):
@@ -2761,7 +3011,14 @@ def view_for(printer_id, data=None):
         path = Path(templates).expanduser()
         view["orca"]["templates"] = path if path.is_absolute() else ROOT / path
     view["printers"] = data["printers"]
-    return view
+    entry_explicit = getattr(data, "_entry_explicit", None)
+    hw_explicit = entry_explicit.get(entry["id"], frozenset()) if isinstance(entry_explicit, dict) else None
+    return _ResolvedSettings(
+        view,
+        hardware_explicit=hw_explicit,
+        entry_explicit=copy.deepcopy(entry_explicit) if isinstance(entry_explicit, dict) else None,
+        base_material_temps=copy.deepcopy(base_mt) if base_mt is not None else None,
+    )
 
 
 def generated_templates_dir(model, data=None):

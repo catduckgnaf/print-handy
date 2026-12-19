@@ -165,7 +165,9 @@ def _control(field, value, *, data, disabled):
             size = min(max(len(choices), 2), 8)
             return (f'<select id="f-{name}" name="{name}" multiple size="{size}"{dis}>'
                     f'{options}</select>')
-        current = "" if value is None else str(value)
+        current = ("" if value is None
+                   else f"{value:g}" if isinstance(value, float)
+                   else str(value))
         if current and current not in choices:
             choices = [current, *choices]  # show the real value, never a silent substitute
         choices = _ordered_choices(field, choices)
@@ -742,6 +744,15 @@ def parse_form(form, field_values, *, only=None):
                 continue
         else:
             value = (raw[0] if raw else "").strip()
+            if (field.kind == "picker" and value
+                    and isinstance(field_value.value, (int, float))
+                    and not isinstance(field_value.value, bool)):
+                try:
+                    value = (int(value) if isinstance(field_value.value, int)
+                             else float(value))
+                except ValueError:
+                    errors[field.id] = f"{field.label} must be a valid number."
+                    continue
         # An optional key absent from every layer (None) submitted empty is not a change.
         if value != field_value.value and not (value == "" and field_value.value is None):
             changes[field] = value

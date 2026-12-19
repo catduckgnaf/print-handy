@@ -6781,7 +6781,8 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
             logger.debug("could not read the start targets from the G-code", exc_info=True)
         bed_details = []
         try:
-            bed_details = print_summary.preparation_bed_details(exact_job, first)
+            bed_details = (print_summary.preparation_bed_details(exact_job, first)
+                           + print_summary.preparation_hardware_details(exact_job, first))
         except Exception:
             logger.debug("could not read the bound build plate details", exc_info=True)
         prep_msg = ' · '.join(['Preparing to start']

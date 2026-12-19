@@ -519,6 +519,29 @@ def preparation_bed_details(job, gcode):
             f"Bed temperature source: {safe_label(source.get('bed'), 'not recorded')}"]
 
 
+def preparation_hardware_details(job, gcode):
+    """Name any fallback hardware source recorded on the selected artifact (#2232)."""
+    job = job or {}
+    selected = next((row for row in job.get("derived_plates") or ()
+                     if row.get("gcode") == str(gcode)), None)
+    provenance = ((selected if selected is not None else job).get("provenance") or {})
+    hw = provenance.get("hardware_resolution") or {}
+    if not isinstance(hw, dict):
+        return []
+    parts = []
+    dia = hw.get("nozzle_diameter_mm")
+    dia_src = hw.get("nozzle_diameter_source")
+    nt = hw.get("nozzle_type")
+    nt_src = hw.get("nozzle_type_source")
+    if dia is not None and dia_src and dia_src != "entry config":
+        parts.append(f"{float(dia):g} mm ({dia_src})")
+    if nt and nt_src and nt_src != "entry config":
+        parts.append(f"{str(nt).replace('_', ' ')} ({nt_src})")
+    if not parts:
+        return []
+    return [f"Nozzle: {', '.join(parts)}"]
+
+
 def format_preparation(job, plate=None):
     """Exact bound job/plate summary used before starting; never re-resolves a filename.
 

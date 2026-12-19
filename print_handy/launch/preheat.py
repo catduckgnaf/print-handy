@@ -44,14 +44,22 @@ class PreheatRefused(RuntimeError):
 
 def material_bed_c(material: str, view: dict | None = None) -> float | None:
     """The configured bed temperature for one material on one printer, or None when unknown."""
-    from ..core import printer_state
+    from ..core import build_plate, printer_state
     if not material:
         return None
     family = printer_state.material_family(material)
     if family.endswith(("-CF", "-GF", "-CARBONFIBER", "-GLASSFIBER")):
         family = family.split("-", 1)[0]
     family = _ALIASES.get(family, family)
-    temps = {**printer_state.DEFAULT_MATERIAL_TEMPS, **((view or {}).get("material_temps") or {})}
+    if view is not None:
+        plate_bed = build_plate.bed_temperature_for_config(view, family)
+        if plate_bed is not None:
+            return float(plate_bed[0])
+    temps = {k: dict(v) for k, v in printer_state.DEFAULT_MATERIAL_TEMPS.items()}
+    if view is not None:
+        for mat_key, row in (view.get("material_temps") or {}).items():
+            if isinstance(row, dict):
+                temps.setdefault(mat_key, {}).update(row)
     row = temps.get(family)
     try:
         bed = float((row or {}).get("bed"))

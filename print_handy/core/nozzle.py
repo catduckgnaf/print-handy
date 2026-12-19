@@ -335,7 +335,7 @@ def _nozzle_type_defaults() -> dict[str, dict[str, float]]:
         raise NozzleError(f"invalid nozzle type configuration in {path}: {exc}") from exc
 
 
-def get_nozzle_type_adjustments(nozzle_type: str | None) -> dict[str, float]:
+def get_nozzle_type_adjustments(nozzle_type: str | None, *, config: dict | None = None) -> dict[str, float]:
     """Return validated thermal and flow characteristics for a nozzle type.
 
     A per-type offset in ``[nozzle_temp_offsets]`` overrides the data-file default.
@@ -347,20 +347,24 @@ def get_nozzle_type_adjustments(nozzle_type: str | None) -> dict[str, float]:
     PC, PA/nylon, composites such as Silk/CF/GF variants, …) and is never
     special-cased to one filament.
     """
-    norm = normalize_nozzle_type(nozzle_type) if nozzle_type else DEFAULT_NOZZLE_TYPE
+    norm = normalize_nozzle_type(nozzle_type, config=config) if nozzle_type else DEFAULT_NOZZLE_TYPE
     values = _nozzle_type_defaults()[norm].copy()
-    try:
-        from .. import settings
-        override = settings.current().get("nozzle_temp_offsets", {}).get(norm, values["temp_offset_c"])
-    except (ImportError, AttributeError):
-        override = values["temp_offset_c"]
+    if config is not None:
+        override = (config.get("nozzle_temp_offsets") or {}).get(norm, values["temp_offset_c"])
+    else:
+        try:
+            from .. import settings
+            override = settings.current().get("nozzle_temp_offsets", {}).get(norm, values["temp_offset_c"])
+        except (ImportError, AttributeError):
+            override = values["temp_offset_c"]
     if isinstance(override, bool) or not isinstance(override, (int, float)) or not -10 <= override <= 15:
         raise NozzleError(f"temperature offset for {norm} must be between -10 and +15 °C, got {override!r}")
     values["temp_offset_c"] = float(override)
     return values
 
 
-def effective_nozzle_temperature(nozzle_type: str | None, base_temperature_c: float | int) -> float:
+def effective_nozzle_temperature(nozzle_type: str | None, base_temperature_c: float | int,
+                                 *, config: dict | None = None) -> float:
     """Resolve requested temperature plus offset, refusing rather than clamping above max.
 
     Generic over filament materials (#513, catduck's direction): callers pass
@@ -370,15 +374,16 @@ def effective_nozzle_temperature(nozzle_type: str | None, base_temperature_c: fl
     material parameter: the compensation must not be special-cased per
     filament (e.g. only for Silk PLA).
     """
-    adjustments = get_nozzle_type_adjustments(nozzle_type)
+    adjustments = get_nozzle_type_adjustments(nozzle_type, config=config)
     effective = float(base_temperature_c) + adjustments["temp_offset_c"]
-    check_nozzle_temperature_safety(nozzle_type or DEFAULT_NOZZLE_TYPE, effective)
+    check_nozzle_temperature_safety(nozzle_type or DEFAULT_NOZZLE_TYPE, effective, config=config)
     return effective
 
 
-def check_nozzle_temperature_safety(nozzle_type: str, temperature_c: float | int) -> None:
+def check_nozzle_temperature_safety(nozzle_type: str, temperature_c: float | int,
+                                    *, config: dict | None = None) -> None:
     """Validate the effective requested temperature against the nozzle's safe limit."""
-    norm_type = normalize_nozzle_type(nozzle_type)
+    norm_type = normalize_nozzle_type(nozzle_type, config=config)
     max_temp = _nozzle_type_defaults()[norm_type]["max_temperature_c"]
     if float(temperature_c) > max_temp:
         # Name the canonical type, not the raw label: "stock" or "Hardened Steel" both read as
@@ -389,10 +394,34 @@ def check_nozzle_temperature_safety(nozzle_type: str, temperature_c: float | int
         )
 
 
-def normalize_nozzle_type(raw: str) -> str:
+def _stock_type_for(model=None, config: dict | None = None) -> str | None:
+    """Resolve a model/config's factory nozzle type without touching settings.current()."""
+    printer = (config or {}).get("printer") or {}
+    declared = printer.get("nozzle_type")
+    if isinstance(declared, str) and declared.strip() and declared.strip().lower() != "stock":
+        return declared
+    if model is None and printer.get("model"):
+        try:
+            from .. import printers
+            model = printers.MODELS.get(printer.get("model"))
+        except Exception:
+            model = None
+    if model is not None:
+        model_default = (model.defaults().get("printer") or {}).get("nozzle_type")
+        if isinstance(model_default, str) and model_default.strip() and model_default.strip().lower() != "stock":
+            return model_default
+        types = tuple(getattr(model, "supported_nozzle_types", ()) or ())
+        if types:
+            return "brass" if "brass" in types else types[0]
+    return None
+
+
+def normalize_nozzle_type(raw: str, *, model=None, config: dict | None = None) -> str:
     """Normalize a nozzle type string to its canonical identifier.
 
-    Raises NozzleError if the type cannot be mapped.
+    Raises NozzleError if the type cannot be mapped. When ``model`` or ``config``
+    is supplied, ``"stock"`` resolves against that printer without calling
+    ``settings.current()``.
     """
     if not isinstance(raw, str) or not raw.strip():
         raise NozzleError(f"nozzle type must be a non-empty string, got {raw!r}")
@@ -401,7 +430,10 @@ def normalize_nozzle_type(raw: str) -> str:
         # The seeded "stock" record says only that the factory nozzle is fitted, not what it is.
         # Resolve it per model; with no model to ask, assume the softest option, brass, so abrasive
         # filament is refused rather than waved through as stainless.
-        return normalize_nozzle_type(_model_stock_type() or "brass")
+        resolved = (_stock_type_for(model=model, config=config)
+                    if (model is not None or config is not None)
+                    else _model_stock_type())
+        return normalize_nozzle_type(resolved or "brass", model=model, config=config)
     # Also support space-separated variants
     if cleaned in NOZZLE_TYPE_ALIASES:
         return NOZZLE_TYPE_ALIASES[cleaned]
