@@ -2634,7 +2634,7 @@ def _print_octoprint(adapter, state, gcode, job, job_path, wait_s, reprint):
             from ..core import heater_ceiling
             from ..core.nozzle import effective_nozzle_temperature
             temps = _with_gcode_temperatures(state, Path(gcode).read_text(errors='ignore'))['temps_c']
-            hotend = effective_nozzle_temperature((state.get('nozzle') or {}).get('type', 'hardened_steel'), temps['nozzle'])
+            hotend = effective_nozzle_temperature(printer_state.recorded_nozzle_type(state, adapter), temps['nozzle'])
             for heater, target in (('nozzle', hotend), ('bed', temps['bed'])):
                 heater_ceiling.require(adapter, heater, target, state=state)
         except (RuntimeError, ValueError) as exc:
@@ -2778,7 +2778,7 @@ def _print_bambu(adapter, state, gcode, job, job_path, wait_s, reprint):
             for accepted_key in material_accept.used():
                 if accepted_key.startswith("tray|"):
                     # The accepted tray's material against the nozzle, shown (#1336).
-                    material_accept.recheck_loaded_nozzle(printer_state.recorded_nozzle_type(state),
+                    material_accept.recheck_loaded_nozzle(printer_state.recorded_nozzle_type(state, adapter),
                                                           accepted_key.split("|")[-1])
                     require_mechanical_limits(gcode, state, adapter)
         except RuntimeError as exc:

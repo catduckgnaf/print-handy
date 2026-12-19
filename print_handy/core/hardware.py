@@ -1,19 +1,24 @@
 """Per-printer hardware resolution and provenance (#2232).
 
-Single precedence order everywhere a printer's hardware is read:
-1. Entry config (explicit value in the printer's roster entry or settings view)
-2. Hardware record (the printer's persisted state record)
+One order everywhere a printer's nozzle is read:
+1. Hardware record (the printer's persisted state record: what is fitted)
+2. Entry config (a value the operator set in the printer's roster entry or settings view)
 3. Model default (from the printer model registry)
 
-No silent hard-coded guess is returned when none of the three supplies a value,
-and every resolver returns the source label alongside the resolved value so
-slice logs and preparation messages can name fallbacks explicitly.
+The build plate and the bed geometry have no record of their own in most installs, so they read the
+entry config first. No silent hard-coded guess is returned when no layer supplies a value, and every
+resolver returns the source label alongside the value so slice logs and preparation messages can
+name a fallback. The slice and every check of its G-code resolve the nozzle type through
+``fitted_nozzle_type``, so they cannot disagree about the nozzle-type temperature offset.
 """
 from __future__ import annotations
 
+import logging
 import math
 
 from . import build_plate, nozzle
+
+logger = logging.getLogger(__name__)
 
 SOURCE_ENTRY_CONFIG = "entry config"
 SOURCE_HARDWARE_RECORD = "hardware record"
@@ -26,20 +31,26 @@ def model_for(view, model=None):
     if model is not None:
         return model
     model_key = ((view or {}).get("printer") or {}).get("model")
-    if not model_key:
+    if not isinstance(model_key, str) or not model_key:
         return None
-    try:
-        from .. import printers
-        return printers.MODELS.get(model_key)
-    except Exception:
-        return None
+    from .. import printers
+    return printers.MODELS.get(model_key)
+
+
+def model_printer_defaults(model) -> dict:
+    """The model's own ``[printer]`` defaults, or {} for no model or a stand-in that declares none."""
+    defaults = getattr(model, "defaults", None)
+    if not callable(defaults):
+        return {}
+    printer = (defaults() or {}).get("printer")
+    return printer if isinstance(printer, dict) else {}
 
 
 def model_default_nozzle_type(model) -> str | None:
     """The model's declared default nozzle type, else brass if supported, else its first type."""
     if model is None:
         return None
-    declared = (model.defaults().get("printer") or {}).get("nozzle_type")
+    declared = model_printer_defaults(model).get("nozzle_type")
     if isinstance(declared, str) and declared.strip() and declared.strip().lower() != "stock":
         return declared.strip()
     types = tuple(getattr(model, "supported_nozzle_types", ()) or ())
@@ -60,31 +71,41 @@ def _positive_number(value) -> float | None:
     return fval if math.isfinite(fval) and fval > 0 else None
 
 
+def _named_type(value) -> str | None:
+    """A nozzle type string that names a type ("stock" only says the factory nozzle is fitted)."""
+    if isinstance(value, str) and value.strip() and value.strip().lower() != "stock":
+        return value.strip()
+    return None
+
+
 def resolve_nozzle_type(view, state=None, *, model=None, tool_index: int | None = None) -> tuple[str, str]:
-    """Resolve ``(canonical_nozzle_type, source)`` with entry config > hardware record > model default.
+    """Resolve ``(canonical_nozzle_type, source)``: hardware record, then entry config, then model default.
+
+    The hardware record is what is fitted: a type it names wins (catduck's call on #2232, so a nozzle
+    change recorded through the bot is never overridden by an older setting). A record that names no
+    type, or says ``"stock"`` (the factory nozzle, type unconfirmed), takes this printer's configured
+    ``nozzle_type`` (its per-toolhead entry first when ``tool_index`` is given), then the model's own
+    default. A loaded settings view says whether the operator set the key; otherwise its value is the
+    model default the loader merged in and is reported as such.
 
     Raises ``nozzle.NozzleError`` when no layer supplies a nozzle type (never guesses hardened steel).
     """
     m = model_for(view, model)
     printer = (view or {}).get("printer") or {}
+    recorded = _named_type(((state or {}).get("nozzle") or {}).get("type")) if isinstance(state, dict) else None
+    if recorded:
+        return nozzle.normalize_nozzle_type(recorded, model=m, config=view), SOURCE_HARDWARE_RECORD
     if tool_index is not None:
         toolheads = printer.get("toolheads")
         if isinstance(toolheads, list) and 0 <= tool_index < len(toolheads):
             entry = toolheads[tool_index]
-            if isinstance(entry, dict) and isinstance(entry.get("nozzle_type"), str) and entry["nozzle_type"].strip():
+            if isinstance(entry, dict) and _named_type(entry.get("nozzle_type")):
                 return nozzle.normalize_nozzle_type(entry["nozzle_type"], model=m, config=view), SOURCE_ENTRY_CONFIG
-    explicit = _explicit_keys(view)
-    cfg_type = printer.get("nozzle_type")
-    cfg_present = isinstance(cfg_type, str) and cfg_type.strip() and cfg_type.strip().lower() != "stock"
-    is_explicit_entry = (
-        (explicit is not None and "nozzle_type" in explicit and cfg_present)
-        or (explicit is None and cfg_present)
-    )
-    if is_explicit_entry:
-        return nozzle.normalize_nozzle_type(cfg_type, model=m, config=view), SOURCE_ENTRY_CONFIG
-    recorded = ((state or {}).get("nozzle") or {}).get("type") if isinstance(state, dict) else None
-    if isinstance(recorded, str) and recorded.strip() and recorded.strip().lower() != "stock":
-        return nozzle.normalize_nozzle_type(recorded, model=m, config=view), SOURCE_HARDWARE_RECORD
+    configured = _named_type(printer.get("nozzle_type"))
+    if configured:
+        explicit = _explicit_keys(view)
+        source = SOURCE_ENTRY_CONFIG if explicit is None or "nozzle_type" in explicit else SOURCE_MODEL_DEFAULT
+        return nozzle.normalize_nozzle_type(configured, model=m, config=view), source
     default_type = model_default_nozzle_type(m)
     if default_type:
         return nozzle.normalize_nozzle_type(default_type, model=m, config=view), SOURCE_MODEL_DEFAULT
@@ -93,15 +114,55 @@ def resolve_nozzle_type(view, state=None, *, model=None, tool_index: int | None 
     )
 
 
+def view_for_state(state=None, *, adapter=None, view=None, printer_id=None):
+    """The settings view of the printer a state belongs to.
+
+    In order: the given view, the adapter's own config, the roster entry the caller or the state names,
+    and last the default printer's view. No id means the default printer everywhere a record is loaded
+    (``printer_state.load()``), so a state with no identity is the default printer's.
+    """
+    if isinstance(view, dict):
+        return view
+    config = getattr(adapter, "config", None)
+    if isinstance(config, dict):
+        return config
+    from .. import settings
+    wanted = printer_id or (state.get("printer_id") if isinstance(state, dict) else None)
+    if wanted:
+        try:
+            return settings.view_for(wanted)
+        except (KeyError, settings.SettingsError):
+            logger.debug("no roster entry %r for the hardware view; using the default printer's", wanted)
+    return settings.current()
+
+
+def fitted_nozzle_type(state=None, *, adapter=None, view=None, printer_id=None) -> str:
+    """The canonical nozzle type a job on this printer is sliced and verified against.
+
+    One answer for the slice and for every check of its G-code: a verifier that resolved the type
+    another way would compute another nozzle-type temperature offset and refuse a correct file.
+    Raises ``nozzle.NozzleError`` when nothing names a type.
+    """
+    resolved_view = view_for_state(state, adapter=adapter, view=view, printer_id=printer_id)
+    resolved, _source = resolve_nozzle_type(resolved_view, state, model=getattr(adapter, "model", None))
+    return resolved
+
+
 def resolve_nozzle_diameter(view, state=None, *, model=None, tool_index: int | None = None,
                             allow_model_default: bool = False) -> tuple[float | None, str | None]:
-    """Resolve ``(diameter_mm, source)`` with entry config > hardware record > model default.
+    """Resolve ``(diameter_mm, source)``: hardware record, then entry config, then model default.
 
-    When ``allow_model_default`` is False (the slice guard for missing nozzles), returns ``(None, None)``
-    if neither entry config nor the hardware record names a valid diameter.
+    The recorded diameter wins, as the recorded type does. A record that names none takes the diameter
+    the operator set for this printer (its per-toolhead entry first when ``tool_index`` is given).
+    The model's stock size is a guess about what is fitted: it answers only with
+    ``allow_model_default`` (display), never for a slice, which gets ``(None, None)`` and refuses.
     """
     m = model_for(view, model)
     printer = (view or {}).get("printer") or {}
+    from .printer_state import recorded_nozzle_diameter
+    recorded = recorded_nozzle_diameter(state) if isinstance(state, dict) else None
+    if recorded is not None:
+        return float(recorded), SOURCE_HARDWARE_RECORD
     if tool_index is not None:
         toolheads = printer.get("toolheads")
         if isinstance(toolheads, list) and 0 <= tool_index < len(toolheads):
@@ -114,13 +175,9 @@ def resolve_nozzle_diameter(view, state=None, *, model=None, tool_index: int | N
     cfg_dia = _positive_number(printer.get("nozzle_diameter_mm"))
     if explicit is not None and "nozzle_diameter_mm" in explicit and cfg_dia is not None:
         return cfg_dia, SOURCE_ENTRY_CONFIG
-    from .printer_state import recorded_nozzle_diameter
-    recorded = recorded_nozzle_diameter(state) if isinstance(state, dict) else None
-    if recorded is not None:
-        return float(recorded), SOURCE_HARDWARE_RECORD
     if not allow_model_default:
         return None, None
-    model_dia = _positive_number(((m.defaults().get("printer") or {}).get("nozzle_diameter_mm")) if m else None)
+    model_dia = _positive_number(model_printer_defaults(m).get("nozzle_diameter_mm"))
     if model_dia is not None:
         return model_dia, SOURCE_MODEL_DEFAULT
     if cfg_dia is not None:
@@ -130,40 +187,32 @@ def resolve_nozzle_diameter(view, state=None, *, model=None, tool_index: int | N
 
 def resolve_toolheads(view, state=None, *, model=None, fallback_diameter: float | None = None,
                       fallback_type: str | None = None, tool_count: int | None = None) -> list[dict]:
-    """Resolve per-toolhead nozzle type and diameter (with sources) for all ``tool_count`` heads."""
+    """Resolve per-toolhead nozzle type and diameter (with sources) for all ``tool_count`` heads.
+
+    Each head resolves like the printer does (record, entry config, model default), reading its own
+    ``toolheads`` entry before the printer-wide setting. The record names one nozzle for the whole
+    printer, so a recorded type or diameter applies to every head and a per-toolhead entry answers
+    only where the record names none. ``fallback_*`` fill a head nothing else resolves.
+    """
     m = model_for(view, model)
     printer = (view or {}).get("printer") or {}
     count = tool_count
     if count is None:
         count = printer.get("tool_count")
-        if not isinstance(count, int) or count < 1:
-            count = int(((m.defaults().get("printer") or {}).get("tool_count")) if m else 1) or 1
-    base_dia, base_dia_src = (
-        (float(fallback_diameter), SOURCE_HARDWARE_RECORD)
-        if fallback_diameter is not None
-        else resolve_nozzle_diameter(view, state, model=m, allow_model_default=True)
-    )
-    if fallback_type is not None:
-        base_type, base_type_src = fallback_type, None
-    else:
-        try:
-            base_type, base_type_src = resolve_nozzle_type(view, state, model=m)
-        except nozzle.NozzleError:
-            base_type, base_type_src = None, None
-    toolheads = printer.get("toolheads")
+        if not isinstance(count, int) or isinstance(count, bool) or count < 1:
+            count = model_printer_defaults(m).get("tool_count")
+            if not isinstance(count, int) or isinstance(count, bool) or count < 1:
+                count = 1
     resolved = []
     for index in range(int(count)):
-        entry = toolheads[index] if isinstance(toolheads, list) and index < len(toolheads) and isinstance(toolheads[index], dict) else {}
-        if isinstance(entry.get("nozzle_type"), str) and entry["nozzle_type"].strip():
-            nt = nozzle.normalize_nozzle_type(entry["nozzle_type"], model=m, config=view)
-            nt_src = SOURCE_ENTRY_CONFIG
-        else:
-            nt, nt_src = base_type, base_type_src
-        th_dia = _positive_number(entry.get("nozzle_diameter_mm"))
-        if th_dia is not None:
-            nd, nd_src = th_dia, SOURCE_ENTRY_CONFIG
-        else:
-            nd, nd_src = base_dia, base_dia_src
+        try:
+            nt, nt_src = resolve_nozzle_type(view, state, model=m, tool_index=index)
+        except nozzle.NozzleError:
+            nt, nt_src = fallback_type, None
+        nd, nd_src = resolve_nozzle_diameter(view, state, model=m, tool_index=index,
+                                             allow_model_default=fallback_diameter is None)
+        if nd is None and fallback_diameter is not None:
+            nd, nd_src = float(fallback_diameter), None
         resolved.append({
             "index": index,
             "nozzle_type": nt,
@@ -182,10 +231,11 @@ def resolve_build_plate(view, state=None) -> tuple[str | None, str]:
     if isinstance(state, dict) and state.get("build_plate"):
         try:
             recorded = build_plate.normalize(state.get("build_plate"))
-            if recorded:
-                return recorded, SOURCE_HARDWARE_RECORD
-        except build_plate.BuildPlateError:
-            pass
+        except build_plate.BuildPlateError as exc:
+            logger.warning("ignoring the hardware record's build plate: %s", exc)
+            recorded = None
+        if recorded:
+            return recorded, SOURCE_HARDWARE_RECORD
     return None, SOURCE_UNSET
 
 
@@ -210,7 +260,7 @@ def resolve_bed_geometry(view, state=None, *, model=None) -> tuple[list[float] |
     rec_bed = _valid_bed((state or {}).get("bed_mm")) if isinstance(state, dict) else None
     rec_h = _positive_number((state or {}).get("max_print_height_mm")) if isinstance(state, dict) else None
 
-    model_printer = (m.defaults().get("printer") or {}) if m else {}
+    model_printer = model_printer_defaults(m)
     def_bed = _valid_bed(model_printer.get("bed_mm"))
     def_h = _positive_number(model_printer.get("max_print_height_mm"))
 

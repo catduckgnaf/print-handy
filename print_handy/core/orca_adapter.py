@@ -2131,14 +2131,23 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
     if _bed is not None:
         process['curr_bed_type'] = _bed[0]
         _selected('operator', ['curr_bed_type'])
-    # Explicit per-entry geometry overrides update the machine template's printable bounds.
+    # A bed size or height the operator set for this printer (#2232) narrows the machine template's
+    # printable bounds to it. One larger than the model's own is never written here: the template
+    # keeps the model's reach, and doctor reports the drift (settings.geometry_limit_problems).
     _explicit_hw = settings.explicit_hardware_keys(printer_view)
     _view_printer = (printer_view.get('printer') or {}) if isinstance(printer_view, dict) else {}
-    if _explicit_hw is not None and 'bed_mm' in _explicit_hw and isinstance(_view_printer.get('bed_mm'), (list, tuple)) and len(_view_printer['bed_mm']) == 2:
-        _bx, _by = float(_view_printer['bed_mm'][0]), float(_view_printer['bed_mm'][1])
-        machine['printable_area'] = ['0x0', f'{_bx:g}x0', f'{_bx:g}x{_by:g}', f'0x{_by:g}']
-    if _explicit_hw is not None and 'max_print_height_mm' in _explicit_hw and isinstance(_view_printer.get('max_print_height_mm'), (int, float)):
-        machine['printable_height'] = f"{float(_view_printer['max_print_height_mm']):g}"
+    _model = getattr(printer, 'model', None)
+    for _key in ('bed_mm', 'max_print_height_mm'):
+        if _explicit_hw is None or _key not in _explicit_hw or _view_printer.get(_key) is None:
+            continue
+        _over = settings.geometry_limit_problems({_key: _view_printer[_key]}, _model)
+        if _over:
+            print(f"SLICE HARDWARE: configured {_over[0]}; the slicer keeps the model's own", flush=True)
+        elif _key == 'bed_mm':
+            _bx, _by = float(_view_printer['bed_mm'][0]), float(_view_printer['bed_mm'][1])
+            machine['printable_area'] = ['0x0', f'{_bx:g}x0', f'{_bx:g}x{_by:g}', f'0x{_by:g}']
+        else:
+            machine['printable_height'] = f"{float(_view_printer['max_print_height_mm']):g}"
     selected_by.pop('brim_type', None)
     process.update({'filter_out_gap_fill': '0', 'gap_fill_target': carried.get('gap_fill_target', compat_registry.get_rule('gap-fill-default').parameters['default']),
                     'enable_support': author.get('enable_support', '0'), 'brim_width': str(brim) if brim is not None else author.get('brim_width', '0')})
@@ -2442,7 +2451,7 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
         """This material family's [material_tuning] row (settings.DEFAULT_MATERIAL_TUNING unless the operator
         set it)."""
         from .printer_state import material_family
-        return ((printer_view.get("material_tuning") or {}) if isinstance(printer_view, dict) else {}).get(material_family(material)) or {}
+        return (settings.current().get("material_tuning") or {}).get(material_family(material)) or {}
 
     from . import filament_type as _ftype
     from . import orca_profile_db

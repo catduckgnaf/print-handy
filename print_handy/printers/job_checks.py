@@ -146,7 +146,7 @@ def material_problems(text, state):
                 "material", f"G-code filament_type {m!r} is not a loaded material ({names})", m, names)]
 
 
-def temperature_problems(text, state, materials=None, *, reuse_temperature_scan=False):
+def temperature_problems(text, state, materials=None, *, reuse_temperature_scan=False, adapter=None):
     """The heater targets must be the recorded ones: in the file's own config block and in a heater command.
 
     Nozzle: the effective target (the recorded target plus the nozzle-type offset). The first filament's
@@ -160,9 +160,10 @@ def temperature_problems(text, state, materials=None, *, reuse_temperature_scan=
     from ..core.nozzle import NozzleError, effective_nozzle_temperature
     from ..core.printer_state import recorded_nozzle_type
     try:
-        nozzle = effective_nozzle_temperature(recorded_nozzle_type(state), float(temps["nozzle"]))
+        fitted = recorded_nozzle_type(state, adapter)
+        nozzle = effective_nozzle_temperature(fitted, float(temps["nozzle"]))
         nozzle_initial = effective_nozzle_temperature(
-            recorded_nozzle_type(state), float(temps.get("nozzle_initial_layer", temps["nozzle"])))
+            fitted, float(temps.get("nozzle_initial_layer", temps["nozzle"])))
     except NozzleError as exc:
         return [f"recorded nozzle temperature is not usable: {exc}"]
     float(temps["bed"])
@@ -193,6 +194,6 @@ def recorded_job_problems(text, adapter, state, *, reuse_temperature_scan=False)
     """Material, nozzle diameter and heater problems of text against state; [] when there is no state."""
     if not state:
         return []
-    del adapter  # the checks are the same on every printer; the argument keeps the guards' call shape
+    # The checks are the same on every printer; the adapter only names whose nozzle type applies (#2232).
     return (nozzle_problems(text, state) + material_problems(text, state)
-            + temperature_problems(text, state, reuse_temperature_scan=reuse_temperature_scan))
+            + temperature_problems(text, state, reuse_temperature_scan=reuse_temperature_scan, adapter=adapter))

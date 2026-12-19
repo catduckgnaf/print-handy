@@ -61,35 +61,42 @@ def _view(adapter, view, printer_id=None):
     if printer_id:
         return settings.view_for(printer_id)
     config = getattr(adapter, "config", None)
-    return config if isinstance(config, dict) else {}
+    return config if isinstance(config, dict) else settings.current()
 
 
 def nozzle_type(state=None, view=None, *, model=None):
-    """The fitted nozzle type a ceiling applies to: entry config, hardware record, then model default.
+    """The fitted nozzle type a ceiling applies to, or None when nothing names one.
 
-    When none of those identifies a nozzle type, returns ``"brass"`` (the safest, lowest ceiling).
+    The hardware record's type first, then this printer's configured one, each resolved against this
+    printer's own model (a recorded ``"stock"`` is that model's factory nozzle, not another
+    printer's). Raises ``nozzle.NozzleError`` for a type that cannot be mapped.
     """
-    from . import hardware, nozzle as _nozzle
-    try:
-        resolved, _source = hardware.resolve_nozzle_type(view, state, model=model)
-        return resolved
-    except _nozzle.NozzleError:
-        return "brass"
+    from . import nozzle as _nozzle
+    recorded = ((state or {}).get("nozzle") or {}).get("type") if isinstance(state, dict) else None
+    named = recorded if isinstance(recorded, str) and recorded.strip() else (
+        ((view or {}).get("printer") or {}).get("nozzle_type"))
+    if not isinstance(named, str) or not named.strip():
+        return None
+    return _nozzle.normalize_nozzle_type(named, model=model, config=view)
 
 
 def ceiling(adapter, heater, *, state=None, view=None, printer_id=None):
     """The highest target (°C) this printer's profile allows for ``heater``."""
     view = _view(adapter, view, printer_id=printer_id)
-    model_obj = getattr(adapter, "model", None)
     if heater == "nozzle":
         from . import nozzle as _nozzle
-        try:
-            canonical = _nozzle.normalize_nozzle_type(
-                nozzle_type(state, view, model=model_obj), model=model_obj, config=view)
-        except _nozzle.NozzleError:
-            canonical = _nozzle.normalize_nozzle_type("brass")
-        limit = float(_nozzle._nozzle_type_defaults()[canonical]["max_temperature_c"])
         model = _fact(adapter, "max_hotend_c")
+        try:
+            canonical = nozzle_type(state, view, model=getattr(adapter, "model", None))
+        except _nozzle.NozzleError:
+            canonical = "brass"
+        if canonical is None:
+            # Neither the record nor the settings name a nozzle: the model's own hotend maximum
+            # stands, and with no such fact the softest nozzle's (never a hardened-steel guess).
+            if model is not None:
+                return model
+            canonical = "brass"
+        limit = float(_nozzle._nozzle_type_defaults()[canonical]["max_temperature_c"])
         return min(limit, model) if model is not None else limit
     if heater == "bed":
         bed = _fact(adapter, "max_bed_c")

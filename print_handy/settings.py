@@ -1109,8 +1109,8 @@ def _validate_toolheads(raw, model, tool_count, label):
     return cleaned
 
 
-def _validate_geometry_limits(printer, model, label="[printer]"):
-    """Validate bed_mm and max_print_height_mm, enforcing model limits for non-generic models."""
+def _normalize_geometry(printer, label="[printer]"):
+    """Check the shape of bed_mm and max_print_height_mm and store them as floats."""
     bed = printer.get("bed_mm")
     if bed is not None:
         if (not isinstance(bed, (list, tuple)) or len(bed) != 2
@@ -1124,20 +1124,35 @@ def _validate_geometry_limits(printer, model, label="[printer]"):
                 or not math.isfinite(float(height)) or float(height) <= 0):
             raise SettingsError(f"{label} max_print_height_mm must be a positive number, got {height!r}")
         printer["max_print_height_mm"] = float(height)
-    if model.key in GENERIC_GEOMETRY_MODELS:
-        return
+
+
+def geometry_limit_problems(printer, model):
+    """How a bed_mm / max_print_height_mm pair exceeds what ``model`` itself can reach; [] when it does not.
+
+    A named model's own bed and height are what its steppers and slicer profile allow, so a larger
+    value is a problem for anything that writes one (the Web UI printer editor refuses it) or applies
+    one to the slicer's printable area. The loader still accepts it, as it always has: a settings
+    file that loaded before keeps loading, and ``doctor`` reports the drift from the template.
+    The generic models have no geometry of their own to exceed.
+    """
+    if model is None or model.key in GENERIC_GEOMETRY_MODELS:
+        return []
     model_printer = model.defaults().get("printer") or {}
-    model_bed = model_printer.get("bed_mm")
-    if printer.get("bed_mm") is not None and isinstance(model_bed, (list, tuple)) and len(model_bed) == 2:
-        bx, by = printer["bed_mm"]
+    problems = []
+    bed, model_bed = printer.get("bed_mm"), model_printer.get("bed_mm")
+    if (isinstance(bed, (list, tuple)) and len(bed) == 2
+            and isinstance(model_bed, (list, tuple)) and len(model_bed) == 2):
+        bx, by = float(bed[0]), float(bed[1])
         mx, my = float(model_bed[0]), float(model_bed[1])
         if bx > mx or by > my:
-            raise SettingsError(f"{label} bed_mm [{bx:g}, {by:g}] exceeds model {model.key!r} limit [{mx:g}, {my:g}]")
-    model_height = model_printer.get("max_print_height_mm")
-    if printer.get("max_print_height_mm") is not None and isinstance(model_height, (int, float)):
-        hz, mz = printer["max_print_height_mm"], float(model_height)
-        if hz > mz:
-            raise SettingsError(f"{label} max_print_height_mm {hz:g} exceeds model {model.key!r} limit {mz:g}")
+            problems.append(f"bed_mm [{bx:g}, {by:g}] exceeds model {model.key!r} limit [{mx:g}, {my:g}]")
+    height, model_height = printer.get("max_print_height_mm"), model_printer.get("max_print_height_mm")
+    if (isinstance(height, (int, float)) and not isinstance(height, bool)
+            and isinstance(model_height, (int, float))):
+        if float(height) > float(model_height):
+            problems.append(f"max_print_height_mm {float(height):g} exceeds model {model.key!r} "
+                            f"limit {float(model_height):g}")
+    return problems
 
 
 def _effective_tool_count(data, model):
@@ -1314,7 +1329,7 @@ def _validate_entry_overrides(scratch, model):
     _normalize_build_plate(printer)
     if printer.get("plate_temps") is not None:
         printer["plate_temps"] = _validate_plate_temps(printer["plate_temps"], "[printer] plate_temps")
-    _validate_geometry_limits(printer, model, "[printer]")
+    _normalize_geometry(printer, "[printer]")
     if "tool_count" in printer:
         printer["tool_count"] = _positive(scratch, "printer", "tool_count", int)
         if printer["tool_count"] != 1 and model.color_system != "multi_tool":
@@ -1400,7 +1415,6 @@ def _check_chat_claims(data, entries):
 # Legacy per-printer locations a declared roster replaces, as environment names.
 _MIXED_ENV_NAMES = ("PRINT_HANDY__PRINTER__MODEL", "PRINT_HANDY__PRINTER__NAME",
                     "PRINT_HANDY__PRINTER__VENDOR", "PRINT_HANDY__PRINTER__NOZZLE_TYPE",
-                    "PRINT_HANDY__PRINTER__NOZZLE_DIAMETER_MM",
                     "PRINT_HANDY__PRINTER__TOOL_COUNT", "PRINT_HANDY__SERVICES__MOONRAKER_URL",
                     "PRINT_HANDY__SERVICES__MOONRAKER_WS_URL", "PRINT_HANDY__SERVICES__OCTOPRINT_URL",
                     "PRINT_HANDY__SERVICES__CAMERA_SNAPSHOT_URL", "PRINT_HANDY__BAMBU__LAN_HOST",
@@ -1425,7 +1439,9 @@ def _legacy_offenders(extra):
     for key in ("model", "name", "vendor"):
         if printer.get(key):
             offenders.append(f"[printer] {key}")
-    for key in ("nozzle_type", "nozzle_diameter_mm", "tool_count", "build_plate", "plate_temps", "toolheads"):
+    # [printer] nozzle_diameter_mm is not listed: a roster written before #2232 could not carry the
+    # diameter on an entry, so a settings file may still set it here for its first printer.
+    for key in ("nozzle_type", "tool_count", "build_plate", "plate_temps", "toolheads"):
         if printer.get(key) is not None:
             offenders.append(f"[printer] {key}")
     services = section("services")
@@ -2578,7 +2594,7 @@ def validate(data, *, _explicit=None):
         data["accessories"] = _check_accessories(top_accessories, model, "[accessories]")
     nozzle_size = data["printer"]["nozzle_diameter_mm"]
     data["printer"]["nozzle_diameter_mm"] = _match_nozzle_size(nozzle_size, model, "[printer] nozzle_diameter_mm")
-    _validate_geometry_limits(data["printer"], model, "[printer]")
+    _normalize_geometry(data["printer"], "[printer]")
     nozzle_type = data["printer"].get("nozzle_type")
     if nozzle_type is not None:
         from .core.nozzle import NozzleError, normalize_nozzle_type

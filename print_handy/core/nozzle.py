@@ -349,14 +349,13 @@ def get_nozzle_type_adjustments(nozzle_type: str | None, *, config: dict | None 
     """
     norm = normalize_nozzle_type(nozzle_type, config=config) if nozzle_type else DEFAULT_NOZZLE_TYPE
     values = _nozzle_type_defaults()[norm].copy()
-    if config is not None:
-        override = (config.get("nozzle_temp_offsets") or {}).get(norm, values["temp_offset_c"])
-    else:
-        try:
-            from .. import settings
-            override = settings.current().get("nozzle_temp_offsets", {}).get(norm, values["temp_offset_c"])
-        except (ImportError, AttributeError):
-            override = values["temp_offset_c"]
+    # [nozzle_temp_offsets] is one install-wide table, not per-printer hardware: the slice and every
+    # check of its G-code read it from the same place, so ``config`` only resolves "stock" above.
+    try:
+        from .. import settings
+        override = settings.current().get("nozzle_temp_offsets", {}).get(norm, values["temp_offset_c"])
+    except (ImportError, AttributeError):
+        override = values["temp_offset_c"]
     if isinstance(override, bool) or not isinstance(override, (int, float)) or not -10 <= override <= 15:
         raise NozzleError(f"temperature offset for {norm} must be between -10 and +15 °C, got {override!r}")
     values["temp_offset_c"] = float(override)
@@ -400,20 +399,8 @@ def _stock_type_for(model=None, config: dict | None = None) -> str | None:
     declared = printer.get("nozzle_type")
     if isinstance(declared, str) and declared.strip() and declared.strip().lower() != "stock":
         return declared
-    if model is None and printer.get("model"):
-        try:
-            from .. import printers
-            model = printers.MODELS.get(printer.get("model"))
-        except Exception:
-            model = None
-    if model is not None:
-        model_default = (model.defaults().get("printer") or {}).get("nozzle_type")
-        if isinstance(model_default, str) and model_default.strip() and model_default.strip().lower() != "stock":
-            return model_default
-        types = tuple(getattr(model, "supported_nozzle_types", ()) or ())
-        if types:
-            return "brass" if "brass" in types else types[0]
-    return None
+    from . import hardware
+    return hardware.model_default_nozzle_type(hardware.model_for(config, model))
 
 
 def normalize_nozzle_type(raw: str, *, model=None, config: dict | None = None) -> str:

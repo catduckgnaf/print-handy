@@ -520,7 +520,11 @@ def preparation_bed_details(job, gcode):
 
 
 def preparation_hardware_details(job, gcode):
-    """Name any fallback hardware source recorded on the selected artifact (#2232)."""
+    """Name the nozzle the selected artifact was sliced for when the hardware record did not name it (#2232).
+
+    The record is what is fitted. A nozzle taken from the printer's settings or from the model
+    default instead is a fallback, so the preparation message says which one stood in.
+    """
     job = job or {}
     selected = next((row for row in job.get("derived_plates") or ()
                      if row.get("gcode") == str(gcode)), None)
@@ -529,17 +533,18 @@ def preparation_hardware_details(job, gcode):
     if not isinstance(hw, dict):
         return []
     parts = []
-    dia = hw.get("nozzle_diameter_mm")
-    dia_src = hw.get("nozzle_diameter_source")
-    nt = hw.get("nozzle_type")
-    nt_src = hw.get("nozzle_type_source")
-    if dia is not None and dia_src and dia_src != "entry config":
-        parts.append(f"{float(dia):g} mm ({dia_src})")
-    if nt and nt_src and nt_src != "entry config":
-        parts.append(f"{str(nt).replace('_', ' ')} ({nt_src})")
-    if not parts:
-        return []
-    return [f"Nozzle: {', '.join(parts)}"]
+    for value, source, shown in (
+            (hw.get("nozzle_diameter_mm"), hw.get("nozzle_diameter_source"),
+             lambda v: f"{float(v):g} mm"),
+            (hw.get("nozzle_type"), hw.get("nozzle_type_source"),
+             lambda v: str(v).replace("_", " "))):
+        if value is None or not source or source == "hardware record":
+            continue
+        try:
+            parts.append(f"{shown(value)} ({safe_label(source, 'source not recorded')})")
+        except (TypeError, ValueError):
+            continue
+    return [f"Nozzle: {', '.join(parts)}"] if parts else []
 
 
 def format_preparation(job, plate=None):

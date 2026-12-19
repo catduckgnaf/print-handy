@@ -738,7 +738,12 @@ def parse_form(form, field_values, *, only=None):
             if sorted(value) == sorted(str(v) for v in field_value.value):
                 continue
         elif field.kind == "number":
-            value, error = _parse_number(field, (raw[0] if raw else "").strip())
+            text = (raw[0] if raw else "").strip()
+            if not text and field_value.value is None:
+                # An optional number no layer sets (a model-default tool count
+                # or print height) submitted empty is not a change, and not an error.
+                continue
+            value, error = _parse_number(field, text)
             if error:
                 errors[field.id] = error
                 continue

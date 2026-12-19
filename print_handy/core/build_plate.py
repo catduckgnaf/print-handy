@@ -178,13 +178,14 @@ def warnings(materials: Iterable[str], plate: str | None) -> list[str]:
 
 
 def plate_for(printer_id: str | None = None) -> str | None:
-    """The configured build plate for a printer, or None when unset, missing id, or unreadable."""
-    if not printer_id:
-        return None
+    """The configured build plate for a printer, or None when unset or unreadable.
+
+    No id reads settings.current(): this process's printer, or the one an open printer_scope names.
+    """
     from .. import settings
 
     try:
-        view = settings.view_for(printer_id)
+        view = settings.view_for(printer_id) if printer_id else settings.current()
         return normalize((view.get("printer") or {}).get("build_plate"))
     except Exception:
         import logging

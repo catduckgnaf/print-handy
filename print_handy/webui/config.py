@@ -939,10 +939,29 @@ def _prepare_printer_entry(printer_id, changes, *, config_path, home, environ,
             changed = True
     if not changed:
         return None
+    if any(key in cleaned for key in settings.PRINTER_ENTRY_GEOMETRY_KEYS):
+        _refuse_oversize_geometry(entry, entry.get("model"), "printers entry")
     if not validate:
         return target, candidate, []
     text, tolerated = _validate_candidate(candidate, target, home=home, environ=environ)
     return target, text, tolerated
+
+
+def _refuse_oversize_geometry(printer, model_key, label):
+    """Refuse a bed size or print height larger than the printer's own model reaches.
+
+    The loader accepts one (a settings file that loaded before keeps loading), so the page that
+    writes the value is where a new one is held to the model (settings.geometry_limit_problems).
+    """
+    try:
+        model = printers.MODELS.get(settings._model_key(model_key)) if model_key else None
+    except settings.SettingsError:
+        model = None  # an unknown model is the loader's refusal to word, not this check's
+    problems = settings.geometry_limit_problems(
+        {key: printer.get(key) for key in settings.PRINTER_ENTRY_GEOMETRY_KEYS
+         if printer.get(key) not in (None, "", [])}, model)
+    if problems:
+        raise WebUIConfigError(f"{label} {problems[0]}; nothing was written")
 
 
 def check_printer_entry(printer_id, changes, *, config_path=None, home=None, environ=None):
@@ -1016,7 +1035,8 @@ def pending_rebinds(changes, *, config_path=None, home=None, environ=None):
 
 
 def _write_changes_locked(changes, *, config_path, home, environ, timestamp,
-                          rebind=(), credential_check=True, entry_update=None):
+                          rebind=(), credential_check=True, entry_update=None,
+                          printer_update=None):
     """The write_changes core: the write itself, returning
     ``(changed, warnings)`` — the ``(section, key)`` pairs written, in
     the order given, and the tolerated closed-table violations this
@@ -1030,7 +1050,7 @@ def _write_changes_locked(changes, *, config_path, home, environ, timestamp,
             raise WebUIConfigError(f"{raw_field!r} is not a Web UI catalog field; nothing was written")
         items.append((field, list(value) if isinstance(value, tuple) else value))
     target = Path(config_path) if config_path is not None else settings_file_path(environ)
-    if not items and entry_update is None:
+    if not items and entry_update is None and not printer_update:
         # Nothing submitted is a no-op save too: it answers for the file
         # it leaves in place, like a save whose values all match.
         return [], _note_noop_write(target, home=home, environ=environ)
@@ -1069,6 +1089,23 @@ def _write_changes_locked(changes, *, config_path, home, environ, timestamp,
         if section.get(field.key, _MISSING) != value:
             changed.append((field.section, field.key))
         section[field.key] = value
+    # The structured [printer] hardware keys of a single-printer config (bed_mm, plate_temps): no
+    # catalog field can carry a list or a table, so the printer page hands them over here and they
+    # are validated and written with everything else, in the one write.
+    if printer_update:
+        printer = candidate.setdefault("printer", {})
+        if not isinstance(printer, dict):
+            raise WebUIConfigError(f"{target}: [printer] is not a mapping; nothing was written")
+        for key, value in printer_update.items():
+            if value:
+                if printer.get(key) != value:
+                    printer[key] = value
+                    changed.append(("printer", key))
+            elif key in printer:
+                del printer[key]  # a blank value clears the key back to the model default
+                changed.append(("printer", key))
+        if not printer:
+            candidate.pop("printer", None)
     if not changed and not entry_changed:
         return [], _note_noop_write(target, home=home, environ=environ)
     moves = []
@@ -1113,52 +1150,16 @@ def write_printer_settings(printer_id, entry_changes, catalog_changes, *,
     environ = os.environ if environ is None else environ
     target = Path(config_path) if config_path is not None else settings_file_path(environ)
     with _WRITE_LOCK:
-        extra_pairs = []
-        if legacy_hardware_changes:
-            # Structured legacy printer keys (bed_mm, plate_temps) are written
-            # alongside catalog changes through the same validated transaction.
-            current = settings._read(target) if target.is_file() else {}
-            candidate = copy.deepcopy(current)
-            printer = candidate.setdefault("printer", {})
-            for key, raw_val in legacy_hardware_changes.items():
-                if key not in ("bed_mm", "plate_temps"):
-                    raise WebUIConfigError(f"printer.{key}: not an editable hardware field")
-                val = _coerce_entry_change(key, raw_val)
-                if val:
-                    if printer.get(key) != val:
-                        printer[key] = val
-                        extra_pairs.append(("printer", key))
-                elif key in printer:
-                    del printer[key]
-                    extra_pairs.append(("printer", key))
-            if extra_pairs and not catalog_changes and not entry_changes:
-                text, tolerated = _validate_candidate(candidate, target, home=home, environ=environ)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                stamp = timestamp or datetime.now().strftime("%Y%m%d-%H%M%S")
-                _backup(target, stamp)
-                _write_settings_file(target, text)
-                return extra_pairs, _note_tolerated(target, tolerated), []
-            if extra_pairs:
-                # Merge catalog changes directly into the same validated write.
-                pairs, warnings = _write_changes_locked(
-                    catalog_changes, config_path=target, home=home, environ=environ,
-                    timestamp=timestamp, rebind=rebind,
-                    entry_update=(printer_id, entry_changes) if entry_changes else None)
-                updated = settings._read(target) if target.is_file() else {}
-                up_printer = updated.setdefault("printer", {})
-                for key, raw_val in legacy_hardware_changes.items():
-                    val = _coerce_entry_change(key, raw_val)
-                    if val:
-                        up_printer[key] = val
-                    else:
-                        up_printer.pop(key, None)
-                text, tolerated = _validate_candidate(updated, target, home=home, environ=environ)
-                _write_settings_file(target, text)
-                return [*pairs, *extra_pairs], [*warnings, *_note_tolerated(target, tolerated)], [(printer_id, key) for key in entry_changes]
+        printer_update = {}
+        for key, raw_val in dict(legacy_hardware_changes or {}).items():
+            if key not in ("bed_mm", "plate_temps"):
+                raise WebUIConfigError(f"printer.{key}: not an editable hardware field; nothing was written")
+            printer_update[key] = _coerce_entry_change(key, raw_val)
         pairs, warnings = _write_changes_locked(
             catalog_changes, config_path=target, home=home, environ=environ,
             timestamp=timestamp, rebind=rebind,
-            entry_update=(printer_id, entry_changes) if entry_changes else None)
+            entry_update=(printer_id, entry_changes) if entry_changes else None,
+            printer_update=printer_update)
         return pairs, warnings, [(printer_id, key) for key in entry_changes]
 
 

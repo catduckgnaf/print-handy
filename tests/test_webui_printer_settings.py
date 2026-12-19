@@ -354,7 +354,7 @@ class PrinterEntryWriterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             _local, env, _data = self.start(tmp, ROSTER)
             with self.assertRaisesRegex(config_api.WebUIConfigError, "not an editable"):
-                config_api.write_printer_entry("mk4s", {"bed_mm": [1, 2]}, environ=env)
+                config_api.write_printer_entry("mk4s", {"accessories": [1, 2]}, environ=env)
             with self.assertRaisesRegex(config_api.WebUIConfigError, "one line"):
                 config_api.write_printer_entry("mk4s", {"name": "two\nlines"}, environ=env)
 

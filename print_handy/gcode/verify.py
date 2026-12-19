@@ -160,7 +160,7 @@ def _verify_lines(text, adapter=None):
     return GcodeLines(text, _VERIFY_LINE_PREFIXES + tuple(macros))
 
 
-def _with_gcode_temperatures(state, text, recorded=None, lines=None):
+def _with_gcode_temperatures(state, text, recorded=None, lines=None, adapter=None):
     """state with temps_c set to what this G-code's own spool resolves to (printer_state.gcode_temperatures),
     so a slot job sliced at its spool's temperature is checked against that, not the printer-wide record.
 
@@ -196,7 +196,7 @@ def _with_gcode_temperatures(state, text, recorded=None, lines=None):
         materials = split_config_list(listed) if listed is not None else []
     except ValueError:
         materials = []
-    own = _mismatch_own_temperatures(state, text, materials)
+    own = _mismatch_own_temperatures(state, text, materials, adapter)
     if own is not None:
         return {**state, 'temps_c': own}
 
@@ -229,14 +229,18 @@ def _with_gcode_temperatures(state, text, recorded=None, lines=None):
             record = spoolman_client.get_spool(spool_id, base_url=base)
             return None if not record or record.get('archived') else record.get('filament')
         try:
-            temps = printer_state.gcode_temperatures(state, materials, fetch, text, lines=lines)
+            # The job's own printer resolves its temperatures: the same plate and material table
+            # the slice read (#2232), not the default printer's.
+            config = getattr(adapter, 'config', None)
+            temps = printer_state.gcode_temperatures(state, materials, fetch, text, lines=lines,
+                                                     config=config if isinstance(config, dict) else None)
         except (RuntimeError, ValueError) as exc:
             raise RuntimeError(f"G-code temperature check failed: {exc}") from exc
     return {**state, 'temps_c': temps}
 
 
 @GcodeArtifact.read_once
-def _mismatch_own_temperatures(state, text, materials):
+def _mismatch_own_temperatures(state, text, materials, adapter=None):
     """The G-code's own temperatures, when it was sliced for another material than the loaded one (#1336).
 
     A sliced-versus-loaded mismatch is a warning the operator may accept with
@@ -275,7 +279,7 @@ def _mismatch_own_temperatures(state, text, materials):
     if nozzle_normal is None or bed_normal is None:
         return None
     try:
-        offset = get_nozzle_type_adjustments(printer_state.recorded_nozzle_type(state))['temp_offset_c']
+        offset = get_nozzle_type_adjustments(printer_state.recorded_nozzle_type(state, adapter))['temp_offset_c']
     except NozzleError:
         return None
     # The file carries the effective target (base plus the nozzle-type offset); temps_c holds the base.
@@ -345,9 +349,9 @@ def verify_gcode_offline(gcode_path, state, adapter=None, recorded_temps=None, s
         # file (OpenCreator, #1490): there is no start macro line or native
         # heater prefix to demand, and print end is firmware-owned. Verify
         # the start the firmware would synthesize, the nozzle, and bounds.
-        state = _with_gcode_temperatures(state, text, recorded_temps, lines=lines)
+        state = _with_gcode_temperatures(state, text, recorded_temps, lines=lines, adapter=adapter)
         from ..core.nozzle import effective_nozzle_temperature as _effective
-        nozzle_type = (state.get('nozzle') or {}).get('type') or settings.current().get('printer', {}).get('nozzle_type') or 'hardened_steel'
+        nozzle_type = printer_state.recorded_nozzle_type(state, adapter)
         hotend = _effective(nozzle_type, float(state['temps_c']['nozzle']))
         bed = state['temps_c']['bed']
         errors += synthesis_problems(text, bed, hotend)
@@ -384,9 +388,9 @@ def verify_gcode_offline(gcode_path, state, adapter=None, recorded_temps=None, s
             print(f'MATERIAL WARNING: {warning}', flush=True)
         return {'bounds_mm': bounds, 'nozzle': nozzle, 'offline': True,
                 'material_warnings': material_warnings}
-    state = _with_gcode_temperatures(state, text, recorded_temps, lines=lines)
+    state = _with_gcode_temperatures(state, text, recorded_temps, lines=lines, adapter=adapter)
     from ..core.nozzle import effective_nozzle_temperature
-    nozzle_type = (state.get('nozzle') or {}).get('type') or settings.current().get('printer', {}).get('nozzle_type') or 'hardened_steel'
+    nozzle_type = printer_state.recorded_nozzle_type(state, adapter)
     try:
         hotend = effective_nozzle_temperature(nozzle_type, float(state['temps_c']['nozzle']))
     except Exception as exc:
@@ -434,7 +438,7 @@ def _verify_offline(gcode_path, state, adapter=None, recorded_temps=None):
         _material_temperature_contract(state)
     except RuntimeError as exc:
         raise RuntimeError(f'offline G-code verification failed: {exc}') from exc
-    problems = adapter.gcode_problems(text, _with_gcode_temperatures(state, text, recorded_temps))
+    problems = adapter.gcode_problems(text, _with_gcode_temperatures(state, text, recorded_temps, adapter=adapter))
     if problems:
         raise RuntimeError(material_accept.message(problems, 'offline G-code verification failed: '))
     return {'offline': True, 'connection': adapter.connection}
@@ -499,8 +503,8 @@ def verify_gcode(gcode_path, adapter=None, state=None, printer_id=None, recorded
         errors.append("invalid ZMod MD5 checksum")
     native = adapter.has_native_screen
     mode = _mr(st, "/printer/objects/query?save_variables")["result"]["status"]["save_variables"]["variables"].get("display_off") if native else None
-    nozzle_type = (st.get("nozzle") or {}).get("type") or settings.current().get("printer", {}).get("nozzle_type") or "hardened_steel"
-    st = _with_gcode_temperatures(st, text, recorded_temps, lines=lines)
+    nozzle_type = printer_state.recorded_nozzle_type(st, adapter)
+    st = _with_gcode_temperatures(st, text, recorded_temps, lines=lines, adapter=adapter)
     from ..core.printer_state import _material_temperature_contract
     try:
         _material_temperature_contract(st)
@@ -920,7 +924,7 @@ def _after_material_accept(gcode_path, adapter, state):
     """
     from ..launch.gates import require_mechanical_limits  # launch imports gcode, not the reverse
     require_mechanical_limits(gcode_path, state, adapter)
-    material_accept.recheck_loaded_nozzle(printer_state.recorded_nozzle_type(state or {}),
+    material_accept.recheck_loaded_nozzle(printer_state.recorded_nozzle_type(state or {}, adapter),
                                           ((state or {}).get('spool') or {}).get('material'))
 
 

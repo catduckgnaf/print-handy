@@ -265,7 +265,9 @@ def _hardware_rows(data, printer_id, *, model, view, entry_state, all_values, is
         rows.append(Row(name=f"{prefix}.bed_mm_y", label="Bed depth Y (mm)", kind="text",
                         value=f"{float(cur_bed[1]):g}" if cur_bed[1] != "" else "",
                         help=bed_hint))
-        rows.append(_catalog_row(all_values["printer.max_print_height_mm"], view))
+        height_row = _catalog_row(all_values["printer.max_print_height_mm"], view)
+        height_row.note = h_hint
+        rows.append(height_row)
     else:
         rows = [
             _entry_row("build_plate", entry_state, model=model, writable_shape=writable),
@@ -288,7 +290,9 @@ def _hardware_rows(data, printer_id, *, model, view, entry_state, all_values, is
                         value=f"{float(bed_vals[1]):g}" if bed_vals[1] != "" else "",
                         help=bed_hint, source=_SOURCE_LABELS.get(bed_state.source, bed_state.source),
                         locked=bed_locked))
-        rows.append(_entry_row("max_print_height_mm", entry_state, model=model, writable_shape=writable))
+        height_row = _entry_row("max_print_height_mm", entry_state, model=model, writable_shape=writable)
+        height_row.note = h_hint
+        rows.append(height_row)
     # Plate temperatures table
     plate = build_plate.plate_from_config(view)
     overrides = build_plate.plate_temps_from_config(view)
@@ -436,20 +440,18 @@ def _control(row, value, *, disabled):
     name = _esc(row.name)
     dis = " disabled" if disabled else ""
     if row.kind == "plate_temps":
-        dis = " disabled" if disabled else ""
-        lines = ['<table class="plate-temps"><thead><tr><th>Material</th><th>Bed (°C)</th><th>Default</th></tr></thead><tbody>']
+        body = []
         for item in (value or ()):
-            mat = _esc(item["material"])
-            fname = _esc(item["name"])
-            val = _esc(item["value"])
-            hint = _esc(item["hint"])
-            lines.append(
-                f'<tr><td>{mat}</td>'
-                f'<td><input type="text" inputmode="decimal" name="{fname}" value="{val}" placeholder="default"{dis}></td>'
-                f'<td class="muted">{hint}</td></tr>'
-            )
-        lines.append("</tbody></table>")
-        return "".join(lines)
+            label = f'{item["material"]} bed temperature in °C'
+            body.append((
+                _esc(item["material"]),
+                f'<input type="text" inputmode="decimal" name="{_esc(item["name"])}" '
+                f'value="{_esc(item["value"])}" placeholder="default" '
+                f'aria-label="{_esc(label)}"{dis}>',
+                {"html": _esc(item["hint"]), "class": "muted"},
+            ))
+        return shell.render_table(("Material", "Bed (°C)", "Default"), body,
+                                  table_class="plate-temps", scroll=False)
     if row.kind == "static":
         return f"<span>{_esc(_show(value))}</span>"
     if row.kind == "picker":
@@ -690,7 +692,15 @@ def _parse_submission_full(form, model):
         if "printer.bed_mm_x" in form or "printer.bed_mm_y" in form:
             rx = (form.get("printer.bed_mm_x") or [""])[0].strip()
             ry = (form.get("printer.bed_mm_y") or [""])[0].strip()
-            if rx or ry:
+            submitted["printer.bed_mm_x"] = [rx]
+            submitted["printer.bed_mm_y"] = [ry]
+            shown = {row.name: str(row.value) for _h, rows in model.sections for row in rows
+                     if row.name in ("printer.bed_mm_x", "printer.bed_mm_y")}
+            if (rx, ry) == (shown.get("printer.bed_mm_x", ""), shown.get("printer.bed_mm_y", "")):
+                pass  # the size shown (the model's own, or the one already set) submitted back: no change
+            elif not rx and not ry:
+                legacy_hw_changes["bed_mm"] = []  # cleared: back to the model's own bed
+            else:
                 try:
                     legacy_hw_changes["bed_mm"] = [float(rx), float(ry)]
                 except ValueError:
@@ -801,6 +811,19 @@ def save(data, printer_id, form, *, environ=None, confirmed=()):
     unconfirmed = [move for move in moves if move.setting not in set(confirmed)]
     if unconfirmed:
         return "form", model, submitted, {}, moves
+    # A single-printer config's bed size and height are held to the printer's own model here: the
+    # loader still accepts a larger one, so the page that would write it refuses it by name.
+    proposed = {}
+    if legacy_hw_changes.get("bed_mm"):
+        proposed["bed_mm"] = legacy_hw_changes["bed_mm"]
+    for field, value in catalog_changes.items():
+        if field.id == "printer.max_print_height_mm" and value not in (None, ""):
+            proposed["max_print_height_mm"] = value
+    if proposed:
+        printer_model, _view = _model_of(data, printer_id)
+        over = settings.geometry_limit_problems(proposed, printer_model)
+        if over:
+            return "form", model, submitted, {"_general": f"[printer] {over[0]}; nothing was written."}, ()
     changed, warnings = [], []
     try:
         pairs, warnings, entry_pairs = config_api.write_printer_settings(
