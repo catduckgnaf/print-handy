@@ -43,7 +43,11 @@ def test_natural_part_two_reopens_checkpoint_and_slices_only_that_plate(flow_env
     original = json.loads(first_job.read_text())
     checkpoint = original['source_checkpoint']
     assert checkpoint['launch_approval'] is None
-    assert not flow_env.sliced
+    # #2229 arms the private speculative first slice before the color prompt, so a fast slicer can
+    # finish it before the interruption. Nothing outside that scratch folder is sliced, and the
+    # cancelled intake deletes the folder.
+    assert not [path for path in flow_env.sliced if 'speculative_first' not in Path(path).parts]
+    assert not (first_job.parent / 'speculative_first').exists()
 
     def no_download(*args, **kwargs):
         pytest.fail('The resumed intake must use the local archive')
