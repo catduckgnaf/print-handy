@@ -27,6 +27,9 @@ MAX_BUTTONS = 25
 LABEL_LIMIT = 80
 PHONE_LABEL_LIMIT = 20
 DISCORD_ROWS = 5
+SELECT_LABEL_LIMIT = 100
+# The first index that cannot be a button; batch selects keep their existing label values.
+_INDEXED_SELECT = MAX_BUTTONS
 # A spool picker label (#792): 'Black Matte, PETG HS · #22 · 812 g left' or 'Matte White · PLA+ · #21 · 1000 g left'.
 _SPOOL_DETAIL = re.compile(r"^(?P<head>.+?)\s*·\s*#(?P<id>\d+)\s*·\s*[^·]*$")
 
@@ -63,7 +66,8 @@ def _phone_button_labels(choices):
 def _discord_rows(labels, limit=PHONE_LABEL_LIMIT, per_row=2):
     """Discord row per button (#2199): short labels two to a row, a longer one alone on its row.
 
-    None when that needs more than Discord's five rows; Discord then fills each row itself.
+    None when that needs more than Discord's five rows; the caller then uses a select for
+    mixed/long choices or lets Discord pack an all-short set.
     """
     rows, row, used = [], 0, 0
     for label in labels:
@@ -226,7 +230,7 @@ class StandaloneAdapter(BasePlatformAdapter):
         return True
 
     async def send_clarify(self, chat_id, question, choices, clarify_id, session_key, metadata=None):
-        """One message with one button per choice. A press resolves ``clarify_id`` in the registry."""
+        """One message with buttons or a select. A press resolves ``clarify_id`` in the registry."""
         import discord
         from ..core.filament_color import color_square_text
         question = color_square_text(str(question))
@@ -241,16 +245,20 @@ class StandaloneAdapter(BasePlatformAdapter):
             color_prompt = re.search(r"\b(?:color|colour|filament|spool)\b", str(question), re.I)
             shown = _phone_button_labels(labels)
             rows = _discord_rows(shown)
-            for index, label in enumerate(labels):
-                style = (discord.ButtonStyle.secondary if _is_cancel(label)
-                         else discord.ButtonStyle.primary)
-                color_emoji = color_emoji_for_label(label) if color_prompt else None
-                button = discord.ui.Button(label=shown[index][:LABEL_LIMIT], style=style,
-                                           custom_id=custom_id(clarify_id, index),
-                                           row=rows[index] if rows else None)
-                if color_emoji:
-                    button.emoji = color_emoji
-                view.add_item(button)
+            emojis = [color_emoji_for_label(label) if color_prompt else None for label in labels]
+            if rows is None and any(len(text) > PHONE_LABEL_LIMIT for text in shown):
+                view.add_item(discord.ui.Select(
+                    placeholder="Choose one",
+                    options=[discord.SelectOption(label=text[:SELECT_LABEL_LIMIT], value=str(index), emoji=emoji)
+                             for index, (text, emoji) in enumerate(zip(shown, emojis, strict=True))],
+                    custom_id=custom_id(clarify_id, _INDEXED_SELECT), row=0))
+            else:
+                for index, (label, text, emoji) in enumerate(zip(labels, shown, emojis, strict=True)):
+                    style = (discord.ButtonStyle.secondary if _is_cancel(label)
+                             else discord.ButtonStyle.primary)
+                    view.add_item(discord.ui.Button(label=text[:LABEL_LIMIT], style=style, emoji=emoji,
+                                                    custom_id=custom_id(clarify_id, index),
+                                                    row=rows[index] if rows else None))
             message = await channel.send(pieces[-1], view=view, allowed_mentions=discord.AllowedMentions.none())
         except Exception as exc:
             logger.warning("Discord button question failed: %r", exc)
@@ -501,6 +509,9 @@ class StandaloneAdapter(BasePlatformAdapter):
                 return True
         labels = row["choices"] if row else (self.registry.choices(cid) or [])
         if is_select:
+            if index == _INDEXED_SELECT:
+                select_answer = next((label for i, label in enumerate(labels[:MAX_BUTTONS])
+                                      if str(i) == select_answer), None)
             if select_answer not in labels:
                 await interaction.response.send_message("That question already closed. Nothing changed.",
                                                         ephemeral=True)

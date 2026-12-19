@@ -139,6 +139,8 @@ Required environment: `DISCORD_BOT_TOKEN`, `PRINT_HANDY__DISCORD__CHAT_ID`,
   buttons. "print it" after a link prints that link (the intake names the model and asks first); "print the last one again" and "print again" reprint the last job that actually printed (when that job's source model is gone, the bot names it and points to `/print-again` rather than picking an older model). "print 57" (or "print #57", "reprint 57", "print 57 again") reprints
   print #57 behind the same bed-clear button as `/print-again 57`; an unknown number gets a "no such print"
   reply pointing at `/print-again list`, not the help text. A bare number on its own is not a print request.
+  Discord gives longer intake choices their own button rows. If those rows will not fit in one
+  message, choose from the drop-down menu instead. The choices and confirmations are the same.
 * `/spool` walks you through spools with buttons: it asks whether you are adding a **new** spool or
   **changing** the spool in a slot (listing and screen sync stay in the same menu). Adding offers the
   filament types already in the Spoolman database first, picking a known type supplies its color and
