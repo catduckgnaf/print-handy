@@ -456,9 +456,11 @@ def _run_offer(monkeypatch, press):
         box = {"session": None}
         token = prepared_intake._PREHEAT.set(box)
         try:
-            prepared_intake._open_preheat_offer(adapter, S(chat_id="c"), "k", None, "snapmaker-u1", {}, {})
+            await prepared_intake._open_preheat_offer(adapter, S(chat_id="c"), "k", None, "snapmaker-u1", {}, {})
             first = box["offer"]
-            prepared_intake._open_preheat_offer(adapter, S(chat_id="c"), "k", None, "snapmaker-u1", {}, {})
+            # The offer is posted before the open returns: the next question lands below it.
+            assert adapter.clarify, "the next question could post before the preheat offer"
+            await prepared_intake._open_preheat_offer(adapter, S(chat_id="c"), "k", None, "snapmaker-u1", {}, {})
             assert box["offer"] is first  # one offer per intake
             for _ in range(200):
                 if box["holder"].get("cid") and adapter.clarify:
@@ -469,7 +471,7 @@ def _run_offer(monkeypatch, press):
                 gateway().resolve_gateway_clarify(cid, prepared_intake.PREHEAT_LABEL)
                 await asyncio.wait_for(asyncio.shield(first), 5)
             await prepared_intake._close_box_offer(adapter)
-            prepared_intake._open_preheat_offer(adapter, S(chat_id="c"), "k", None, "snapmaker-u1", {}, {})
+            await prepared_intake._open_preheat_offer(adapter, S(chat_id="c"), "k", None, "snapmaker-u1", {}, {})
             assert box["offer"] is first  # closed for good: never offered again
             return box, cid
         finally:
@@ -488,7 +490,8 @@ def test_unanswered_offer_retires_when_the_ready_question_is_answered(monkeypatc
 def test_pressing_the_offer_heats_and_hands_the_session_to_the_intake(monkeypatch):
     session, adapter, box, cid = _run_offer(monkeypatch, press=True)
     assert session.heated == 1 and box["session"] is session
-    assert adapter.sent == ["Bed heating to 60 °C."]
+    # Its answer line says so; a separate "Bed heating" post landed under the next question.
+    assert adapter.sent == []
     assert adapter.retired == []  # an answered prompt is not retired again
 
 
@@ -510,3 +513,66 @@ def test_every_link_intake_start_goes_through_the_preheat_hand_off():
     loop after the Ready answer; it must hand the preheat off there, never call print-now directly."""
     calls = _start_calls(prepared_intake._prepare_link)
     assert calls and set(calls) == {"_start_after_preheat"}
+
+
+class KlipperBlip(FakeMoonraker):
+    """Klipper's idle_timeout reads "Printing" for a moment after any heater command."""
+
+    def __init__(self, blips, **kw):
+        super().__init__(**kw)
+        self.blips_left = 0
+        self.blips = blips
+
+    def script(self, gcode):
+        super().script(gcode)
+        self.blips_left = self.blips
+
+    def query(self, path):
+        status = super().query(path)
+        if self.blips_left:
+            self.blips_left -= 1
+            status["idle_timeout"]["state"] = "Printing"
+        return status
+
+
+def test_hand_off_waits_out_klippers_busy_blip_after_its_own_reset(monkeypatch):
+    # Snapmaker U1, 2026-12-19: the read-back right after M140 S0 saw idle_timeout "Printing"
+    # and the start was refused for a reset the hand-off itself had sent.
+    monkeypatch.setattr(preheat, "RESET_SETTLE_S", 0)
+    fake = KlipperBlip(blips=0)
+    session = _session(fake)
+    session.heat()
+    fake.blips = 3
+    assert session.hand_off() is True
+    assert fake.scripts == ["M140 S60", "M140 S0"] and session.cold
+
+
+def test_hand_off_still_refuses_when_the_printer_stays_busy(monkeypatch):
+    monkeypatch.setattr(preheat, "RESET_SETTLE_S", 0)
+    fake = KlipperBlip(blips=0)
+    session = _session(fake)
+    session.heat()
+    fake.blips = preheat.RESET_SETTLE_READS + 5
+    assert session.hand_off() is False
+    assert "printing" in session.readback and "bed target 0" in session.readback
+
+
+def test_a_hand_off_refusal_names_what_the_printer_read_back(monkeypatch):
+    monkeypatch.setattr(preheat, "RESET_SETTLE_S", 0)
+    fake = KlipperBlip(blips=0)
+    session = _session(fake)
+    session.heat()
+    fake.blips = preheat.RESET_SETTLE_READS + 5
+    (ok, detail), started = _start_with(session, monkeypatch)
+    assert not ok and started == [] and prepared_intake._safe_preupload_refusal(detail)
+    assert "busy or its bed target was changed" not in detail
+    text = prepared_intake._launch_refusal_text(detail)
+    assert text.startswith("Didn't start: before starting I turn my bed preheat back over")
+    assert "bed target 0" in text and "press Retry" in text
+
+
+def test_cool_plate_preheats_pla_at_the_cool_plate_target():
+    view = {"printer": {"build_plate": "cool_plate"},
+            "material_temps": {"PLA": {"nozzle": 215, "bed": 60}}}
+    assert preheat.bed_target_c(["PLA"], view) == 35
+    assert preheat.bed_target_c(["TPU"], view) == 30

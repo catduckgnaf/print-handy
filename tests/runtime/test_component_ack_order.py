@@ -305,3 +305,40 @@ def test_picker_selection_acknowledges_before_the_bind_confirmation_reread(tmp_p
     asyncio.run(on_interaction(click))
     assert "slow" in order and order[0] == "ack", order
     assert order[-1] == "edit" and "Bind spool" in (order.texts[-1] or ""), (order, order.texts)
+
+
+def test_an_accepted_retry_posts_the_start_card_for_the_warmup_edit(tmp_path, monkeypatch):
+    # 2026-12-19: Retry edited its prompt to "Print accepted by the printer." and recorded
+    # nothing, so the listener's claimed start never said anything again.
+    from tests.runtime.test_stop_button_view import _install
+    from print_handy.runtime import print_alert_buttons as pab, print_next
+    monkeypatch.setattr(pab, "STATE", tmp_path / "alerts.json")
+    _sent, on_interaction, plugin = _install(monkeypatch)
+    monkeypatch.setattr(plugin, "_state_dir", lambda: tmp_path)
+    folder = tmp_path / "model-link-intakes"
+    folder.mkdir()
+    target = {"gcode": "g.gcode", "gcode_sha256": "a" * 64}
+    receipt = {"intake_id": RID, "status": "START_REFUSED", "start_prompt_message_id": "m1",
+               "start_refusal_detail": "x", "retry_target": target}
+    (folder / f"{RID}.json").write_text(json.dumps(receipt))
+    from print_handy.core import prepared_intake as intake
+    monkeypatch.setattr(intake, "_safe_preupload_refusal", lambda detail: True)
+
+    async def start(target):
+        return True, "started"
+    monkeypatch.setattr(print_next, "start", start)
+    announced = []
+
+    async def announce(send, target, detail, **kw):
+        announced.append((target, detail))
+        return await send("Start accepted, waiting for the printer: g")
+    monkeypatch.setattr(plugin, "_announce_command_start", announce)
+    edits = []
+    click = _order_interaction(Order(), pab.retry_custom_id(RID))
+
+    async def edit(**kw):
+        edits.append(kw.get("content"))
+    click.message = S(id="m1", edit=edit)
+    asyncio.run(on_interaction(click))
+    assert announced == [(target, "started")]
+    assert edits == ["Start accepted, waiting for the printer: g"]

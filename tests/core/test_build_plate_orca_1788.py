@@ -106,3 +106,25 @@ def test_glacier_temperature_overrides_spoolman_only_for_its_printer():
         _family, other, other_sources = printer_state.resolve_material_temperatures(material, spool, ad5x)
         assert other["bed"] == 70
         assert other_sources["bed"] == "Spoolman filament"
+
+
+def test_cool_plate_prints_pla_and_tpu_at_orcas_cool_plate_targets(monkeypatch):
+    # 2026-12-19, Snapmaker U1: the cool plate printed PLA at the spool's 60 °C.
+    from print_handy import settings
+    from print_handy.core import printer_state
+
+    monkeypatch.setattr(settings, "current", lambda: {"printer": {"build_plate": "cool_plate"}})
+    _family, targets, sources = printer_state.resolve_material_temperatures(
+        "PLA", {"settings_bed_temp": 60})
+    assert targets["bed"] == 35
+    assert sources["bed"] == "cool plate"
+    _family, targets, _sources = printer_state.resolve_material_temperatures("TPU", {})
+    assert targets["bed"] == 30
+    assert build_plate.material_bed_temperature("cool_plate", "PETG") is None
+
+
+def test_petg_and_abs_on_the_cool_plate_warn():
+    lines = build_plate.warnings(["PETG", "ABS", "PLA"], "cool_plate")
+    assert len(lines) == 2
+    assert lines[0].startswith("PETG is not made for the cool plate")
+    assert lines[1].startswith("ABS is not made for the cool plate")
