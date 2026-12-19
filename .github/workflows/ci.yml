@@ -835,14 +835,16 @@ jobs:
           # the copies prompt is never asked.
           harness="$GITHUB_WORKSPACE/scripts/bench/elf_ready_bench.py"
           bench() {
-            local root="$1" printer="$2" label="$3" scratch rc=0
+            local root="$1" printer="$2" label="$3" scratch state rc=0
             scratch=$(mktemp -d "$GITHUB_WORKSPACE/.slicer-work/bench-$label-XXXXXX")
+            state="${4:-$scratch}"
+            last_state="$state"
             mkdir -p "$scratch/tmp"
             (
               cd "$root"
               export BENCH_HEAD="$(git rev-parse HEAD)" PYTHONPATH="$root" TMPDIR="$scratch/tmp"
-              export PRINT_HANDY__PATHS__STATE_HOME="$scratch/home" PRINT_HANDY__PATHS__CACHE="$scratch/cache"
-              export PRINT_HANDY__PATHS__ARCHIVE="$scratch/archive"
+              export PRINT_HANDY__PATHS__STATE_HOME="$state/home" PRINT_HANDY__PATHS__CACHE="$state/cache"
+              export PRINT_HANDY__PATHS__ARCHIVE="$state/archive"
               xvfb-run -a python "$harness" --source "$reports/model.3mf" \
                 --job-record "$reports/JOB_$printer.json" --out "$reports/$label.json" --copies 1 --timeout 1200 \
                 --workdir "$scratch"
@@ -855,8 +857,11 @@ jobs:
           bench "$RUNNER_TEMP/2217-baseline" u1 baseline-u1-1
           bench "$GITHUB_WORKSPACE" u1 u1-1
           bench "$GITHUB_WORKSPACE" u1 u1-2
+          head_state="$last_state"
           bench "$RUNNER_TEMP/2217-baseline" u1 baseline-u1-2
-          for run in 1 2; do bench "$GITHUB_WORKSPACE" ad5x "ad5x-$run"; done
+          # The AD5X budgets were recorded with the audit already cached by the U1 runs of the same model
+          # (audit ~0.05 s on main). Reuse this head's U1 state so the AD5X legs are measured the same way.
+          for run in 1 2; do bench "$GITHUB_WORKSPACE" ad5x "ad5x-$run" "$head_state"; done
       - name: Check every stage against the budgets
         # Each report is given as LABEL=PATH; the label picks the printer's table in budgets.toml.
         # Only this head is held to the budgets; the baseline legs are judged by the comparison below.
