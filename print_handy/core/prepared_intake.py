@@ -1958,6 +1958,11 @@ def _refusal_text(tail):
         return ("Didn't start: Print Handy hit an internal error while checking the printer, so nothing was "
                 "uploaded or started. There is nothing to fix on the printer; ask whoever runs Print Handy "
                 "to check its log, then press Retry.")
+    if raw.startswith('REFUSED: the bed preheat hand-off could not confirm'):
+        seen = re.search(r'cold bed target \((.*)\)\. Nothing', raw)
+        return ("Didn't start: before starting I turn my bed preheat back over to the print, and the printer "
+                f"did not read back idle with a cold bed target ({seen.group(1) if seen else 'unreadable'}). "
+                "Nothing was uploaded or started. If nothing else is using the printer, press Retry.")
     slot = re.match(r'REFUSED: (printer slot \d+ .+?) \(T\d+\)\.', raw)
     if slot:
         return (f"Didn't start: {slot.group(1)}. Fix the slot on the printer or the spool in Spoolman, "
@@ -2972,8 +2977,9 @@ async def _start_after_preheat(target):
             if not cold:
                 # Busy, or the bed target is no longer ours: that heat is left alone, so the
                 # start would not see the cold target it expects.
-                return False, ("REFUSED: the printer is busy or its bed target was changed since the "
-                               "bed preheat. Nothing uploaded or started.")
+                seen = getattr(session, 'readback', '') or 'nothing readable'
+                return False, ("REFUSED: the bed preheat hand-off could not confirm an idle printer with a "
+                               f"cold bed target ({seen}). Nothing uploaded or started.")
             break
     return await print_next.start(target)
 
@@ -3018,6 +3024,9 @@ async def _offer_preheat(adapter, source, key, metadata, printer_id, job, state,
         logger.debug("could not post the bed preheat offer", exc_info=True)
         cm.resolve_gateway_clarify(cid, cm.CANCELLED)
         return
+    finally:
+        if holder.get('posted') is not None:
+            holder['posted'].set()  # the next intake question may post now, below this one
     if not getattr(sent, 'success', True):
         cm.resolve_gateway_clarify(cid, cm.CANCELLED)
         return
@@ -3025,8 +3034,11 @@ async def _offer_preheat(adapter, source, key, metadata, printer_id, job, state,
     if answer != PREHEAT_LABEL:
         return
     try:
-        note = await asyncio.to_thread(session.heat)
+        await asyncio.to_thread(session.heat)
         box['session'] = session
+        # Heating as asked: the offer's own answer line already says so. A separate "Bed heating"
+        # post landed under whichever question came next and read as out of order (2026-12-19).
+        return
     except preheat.PreheatRefused as exc:
         note = f"Not heating the bed: {exc}."
     except Exception as exc:
@@ -3043,15 +3055,30 @@ async def _offer_preheat(adapter, source, key, metadata, printer_id, job, state,
         logger.debug("could not post the bed preheat note", exc_info=True)
 
 
-def _open_preheat_offer(adapter, source, key, metadata, printer_id, job, state):
-    """Post the bed preheat offer once per intake, alongside whatever question comes next."""
+PREHEAT_OFFER_POST_WAIT_S = 10.0
+
+
+async def _open_preheat_offer(adapter, source, key, metadata, printer_id, job, state):
+    """Post the bed preheat offer once per intake, before whatever question comes next.
+
+    The offer still runs beside the intake (its answer may come at any time), but the next
+    question waits until the offer is posted, or known not to be: posted together, the offer
+    and the color question raced and landed in either order (2026-12-19).
+    """
     box = _PREHEAT.get()
     if box is None or box.get('offer') is not None or box.get('offer_closed'):
         return
-    holder = {}
+    posted = asyncio.Event()
+    holder = {'posted': posted}
     box['holder'] = holder
-    box['offer'] = asyncio.ensure_future(_offer_preheat(adapter, source, key, metadata, printer_id,
-                                                        job, state, holder))
+    offer = asyncio.ensure_future(_offer_preheat(adapter, source, key, metadata, printer_id,
+                                                 job, state, holder))
+    offer.add_done_callback(lambda _task: posted.set())
+    box['offer'] = offer
+    try:
+        await asyncio.wait_for(asyncio.shield(posted.wait()), PREHEAT_OFFER_POST_WAIT_S)
+    except asyncio.TimeoutError:
+        logger.debug("bed preheat offer still not posted; the intake goes on without waiting")
 
 
 async def _close_box_offer(adapter, box=None):
@@ -4087,7 +4114,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
         # operator's answers and the slice; the offer retires when Ready is answered. The U1
         # bed takes about two minutes to reach 55 C, longer than the slice alone.
         if delivery.PRINTER in delivery.methods():
-            _open_preheat_offer(adapter, source, key, metadata, printer_id or job.get('printer_id'), job, state)
+            await _open_preheat_offer(adapter, source, key, metadata, printer_id or job.get('printer_id'), job, state)
         if saved_decisions:
             decisions = saved_decisions
         elif layered and not manifest['painted'] and getattr(job_adapter, 'color_system', None) == 'single':
@@ -4875,7 +4902,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
             if waiting and getattr(early, 'release', None) is not None and early.release.is_set():
                 # Still unoffered (no color question was asked): offer while the first slice runs.
                 if can_print:
-                    _open_preheat_offer(adapter, source, key, metadata, printer_id or latest.get('printer_id'),
+                    await _open_preheat_offer(adapter, source, key, metadata, printer_id or latest.get('printer_id'),
                                         latest, state)
                 try:
                     comparing = getattr(early, 'flagged', False)

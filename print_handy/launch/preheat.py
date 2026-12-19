@@ -32,6 +32,11 @@ from typing import Any, Callable, Iterable
 logger = logging.getLogger(__name__)
 
 IDLE_STATES = frozenset({"standby", "complete", "cancelled"})
+# Klipper's idle_timeout reads "Printing" for a moment after any heater command, M140 S0
+# included: the read-back right after the hand-off's reset saw that blip and refused a start
+# its own reset caused (Snapmaker U1, 2026-12-19). The read-back waits this long for it to pass.
+RESET_SETTLE_READS = 8
+RESET_SETTLE_S = 0.5
 _ALIASES = {"FLEXIBLE": "TPU", "NYLON": "PA", "POLYAMIDE": "PA"}
 
 _active_lock = threading.Lock()
@@ -51,6 +56,12 @@ def material_bed_c(material: str, view: dict | None = None) -> float | None:
     if family.endswith(("-CF", "-GF", "-CARBONFIBER", "-GLASSFIBER")):
         family = family.split("-", 1)[0]
     family = _ALIASES.get(family, family)
+    # The plate's own target comes first, as it does for the slice: a cool plate offered a
+    # 60 °C PLA preheat because this read only the material table (2026-12-19).
+    from ..core import build_plate
+    plate_bed = build_plate.material_bed_temperature(build_plate.plate_from_config(view), family)
+    if plate_bed is not None:
+        return float(plate_bed)
     temps = {**printer_state.DEFAULT_MATERIAL_TEMPS, **((view or {}).get("material_temps") or {})}
     row = temps.get(family)
     try:
@@ -120,6 +131,7 @@ class BedPreheat:
         self.done = False      # handed off or cancelled: never acts again
         self.abandoned = False  # its intake ended with the release still failing: retried by the next preheat
         self.cold = False       # the last release read the printer back idle with the bed target at 0
+        self.readback = ""      # what that release read back, for a refusal that names it
         self._owned = {self.target_c}  # every bed target this session has sent: any of them is still ours
 
     @classmethod
@@ -160,6 +172,32 @@ class BedPreheat:
         state = ((status or {}).get("print_stats") or {}).get("state")
         busy = ((status or {}).get("idle_timeout") or {}).get("state")
         return state in IDLE_STATES and busy != "Printing"
+
+    @classmethod
+    def describe(cls, status: dict) -> str:
+        """One plain line on the state a release read back: job state, busy flag, bed target."""
+        job = ((status or {}).get("print_stats") or {}).get("state") or "unknown"
+        busy = ((status or {}).get("idle_timeout") or {}).get("state") or "unknown"
+        bed = cls._target(status, "heater_bed")
+        return f"printer state {job}, {busy.lower()}, bed target {'unknown' if bed is None else f'{bed:g} °C'}"
+
+    def _settled_status(self) -> dict:
+        """The status after our own reset, once Klipper's post-command "Printing" blip has passed.
+
+        Only that blip is waited out: print_stats still idle, bed target already 0, idle_timeout
+        "Printing". A real start (print_stats printing) or someone else's target returns at once.
+        """
+        import time
+        status = self._status()
+        for _ in range(RESET_SETTLE_READS):
+            blip = (((status or {}).get("print_stats") or {}).get("state") in IDLE_STATES
+                    and self._target(status, "heater_bed") == 0
+                    and ((status or {}).get("idle_timeout") or {}).get("state") == "Printing")
+            if not blip:
+                break
+            time.sleep(RESET_SETTLE_S)
+            status = self._status()
+        return status
 
     def _ours(self, status: dict) -> bool:
         target = self._target(status, "heater_bed")
@@ -250,7 +288,7 @@ class BedPreheat:
             if self._idle(status) and self._ours(status):
                 self._script("M140 S0")
                 sent = True
-                after = self._status()
+                after = self._settled_status()
                 cold = self._idle(after) and self._target(after, "heater_bed") == 0
                 if not cold and self._idle(after) and self._ours(after):
                     # The reset did not take: still our heat, so stay heating and registered
@@ -263,6 +301,9 @@ class BedPreheat:
                 logger.info("bed preheat on %s left alone (%s): the printer is no longer idle at our target",
                             self.printer_id, reason)
         self.cold = cold
+        if not cold:
+            last = after if sent else status
+            self.readback = self.describe(last)
         self.done = True
         self.heating = False
         if locked:

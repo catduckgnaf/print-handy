@@ -381,7 +381,7 @@ def resolve_material_temperatures(material, filament, config=None):
     plate_bed = build_plate.material_bed_temperature(plate, thermal_family)
     if plate_bed is not None:
         result["bed"] = plate_bed
-        sources["bed"] = f"{build_plate.label(plate)} plate"
+        sources["bed"] = build_plate.source_label(plate)
     return family, result, sources
 
 
@@ -427,7 +427,7 @@ def _resolve_slice_temperatures(state, filament=None, fetch_filament=None, store
         layers["bed"] = plate_bed
         layers["bed_initial_layer"] = plate_bed
         sources = dict(resolution.get("sources") or {})
-        sources["bed"] = f"{build_plate.label(plate)} plate"
+        sources["bed"] = build_plate.source_label(plate)
         resolution.update(layer_temperatures=layers, sources=sources,
                           source=" / ".join(dict.fromkeys(sources.values())))
         return temperatures, resolution
@@ -529,7 +529,7 @@ def _resolve_slice_temperatures(state, filament=None, fetch_filament=None, store
     if plate_bed is not None:
         targets["bed"] = plate_bed
         targets["bed_initial_layer"] = plate_bed
-        sources["bed"] = f"{build_plate.label(plate)} plate"
+        sources["bed"] = build_plate.source_label(plate)
     return ({"nozzle": targets["nozzle"], "bed": targets["bed"]},
             {"material_family": family, "material": material, "spoolman_id": spool.get("spoolman_id"),
              "layer_temperatures": {"nozzle": targets["nozzle_initial_layer"],

@@ -26,9 +26,14 @@ PLATES = {
 
 #: Per-printer bed temperatures for plates with a manufacturer range. These
 #: targets are within the published Glacier ranges: PLA 45–55 °C and PETG
-#: 60–75 °C. Other materials continue through their usual resolution chain.
+#: 60–75 °C. The cool plate takes Orca's own Generic PLA/TPU cool_plate_temp
+#: (35 °C and 30 °C): before this a cool plate printed PLA at the spool's
+#: 60 °C, because every plate key was written with one bed target
+#: (2026-12-19, U1 bag clip). Other materials continue through their usual
+#: resolution chain.
 PLATE_MATERIAL_TEMPS = {
     "cryogrip_glacier": {"PLA": 50, "PETG": 67},
+    "cool_plate": {"PLA": 35, "TPU": 30},
 }
 
 
@@ -103,6 +108,12 @@ def label(plate: str | None) -> str:
     return PLATES.get(plate or "", "unknown plate")
 
 
+def source_label(plate: str | None) -> str:
+    """The plate as a temperature source ("smooth PEI plate", "cool plate"), never "plate plate"."""
+    name = label(plate)
+    return name if name.endswith("plate") else f"{name} plate"
+
+
 # Material families that bond to a plate hard enough to damage it, and what to
 # do instead. Each rule names its evidence. PETG fusing to smooth PEI is the
 # common, documented case (Prusa's knowledge base and Flashforge's plate
@@ -112,6 +123,11 @@ _RULES = (
     ({"PETG", "PCTG"}, "smooth_pei",
      "{material} can fuse to smooth PEI and tear the coating. Use the textured plate, "
      "or a thin layer of glue stick on this one."),
+    # Orca's generic PETG/ABS/ASA/PC profiles leave cool_plate_temp at 0: the
+    # cool plate is not rated for them (it warps above about 60 °C).
+    ({"PETG", "PCTG", "ABS", "ASA", "PC"}, "cool_plate",
+     "{material} is not made for the cool plate: it needs a hotter bed than that plate takes. "
+     "Swap to a PEI plate before printing."),
 )
 
 

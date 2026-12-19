@@ -2663,7 +2663,14 @@ def alert_button_handlers(bot, adapter):
         await asyncio.to_thread(save_receipt)
         if ok:
             logger.info('retry start accepted plan=%s part=%s', target.get('plan_id'), target.get('part_id'))
-            await interaction.message.edit(content='Print accepted by the printer.', view=None)
+            # The retried start is this plate's start post: the same card a first-time start
+            # posts, recorded for the listener's warmup edit. "Print accepted by the printer."
+            # was final, and the listener's claimed start then stayed silent (2026-12-19).
+
+            async def edit_prompt(content):
+                return await interaction.message.edit(content=content, view=None)
+            await _announce_command_start(edit_prompt, target, detail,
+                                          chat_id=str(getattr(interaction, 'channel_id', '') or '') or None)
             return
         raw = intake_questions._raw_preupload_refusal(detail)
         logger.warning('print retry refused detail=%s', intake.logs.redact(raw or detail))
