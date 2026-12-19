@@ -54,6 +54,7 @@ jobs:
       - name: Run focused U1 scan and verification tests
         run: python -m pytest -q tests/printers/test_u1_temperature_scan_2195.py tests/printers/test_u1_guard_scan_reuse_2195.py tests/printers/test_u1_offline_verification.py
       - name: Compare clean checkouts on the same generated plate
+        shell: bash
         run: |
           base=4ecc152b46453de6dc27c4443faf35e678ead8c7
           git worktree add --detach "$RUNNER_TEMP/u1-base" "$base"

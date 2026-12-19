@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 
 TEMPS = {"nozzle": 220, "bed": 55}
-STATE = {"nozzle": {"diameter_mm": 0.4, "type": "stainless_steel"},
+STATE = {"nozzle": {"diameter_mm": 0.4, "type": "brass"},
          "spool": {"material": "PLA"}, "temps_c": TEMPS,
          "bed_mm": [270, 270], "max_print_height_mm": 270,
          "axis_limits_mm": {axis: [0, 270] for axis in "xyz"}}

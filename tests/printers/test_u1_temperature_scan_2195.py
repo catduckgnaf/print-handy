@@ -20,7 +20,7 @@ def test_u1_sparse_temperature_scan_preserves_legacy_matches(text, monkeypatch):
 
 def test_u1_guard_and_offline_verify_share_temperature_scan(tmp_path, monkeypatch):
     adapter = adapter_for("snapmaker.u1")
-    state = {"nozzle": {"diameter_mm": 0.4, "type": "stainless_steel"}, "spool": {"material": "PLA"},
+    state = {"nozzle": {"diameter_mm": 0.4, "type": "brass"}, "spool": {"material": "PLA"},
              "temps_c": {"nozzle": 210, "bed": 60},
              "axis_limits_mm": {axis: [0, 270] for axis in "xyz"}}
     text = ("M109 S210\nM190 S60\nG90\nG1 X10 Y10 Z0.2\nT0\n"
