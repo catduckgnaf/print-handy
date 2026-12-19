@@ -1179,6 +1179,26 @@ def test_preparation_metadata_mismatch_never_blocks_start(env, monkeypatch):
     assert any(msg.startswith('Preparing to start') and '#unknown' not in msg for msg in adapter.log)
 
 
+def test_preparation_names_the_bound_plate_and_bed_temperature_source(env, monkeypatch):
+    from print_handy.core import build_plate
+
+    async def preparing(target):
+        env.starts.append(target)
+        return True, REAL_AWAITING
+
+    monkeypatch.setattr(print_next, 'start', preparing)
+    monkeypatch.setattr(build_plate, 'plate_for', lambda _pid: 'textured_pei')
+    monkeypatch.setattr(prepared_intake.print_summary, 'find_job', lambda _path: (
+        {'title': 'Test model', 'provenance': {'build_plate': 'cryogrip_glacier',
+         'temperature_resolution': {'sources': {'bed': 'BIQU CryoGrip Pro Glacier plate'}}}}, {}))
+    adapter, _result, receipt = run_flow(env, [2, 0, 0], mid='plate-source')
+    assert receipt['status'] == 'STARTED' and len(env.starts) == 1
+    prep = next(msg for msg in adapter.log if msg.startswith('Preparing to start'))
+    assert 'Build plate: BIQU CryoGrip Pro Glacier' in prep
+    assert 'Bed temperature source: BIQU CryoGrip Pro Glacier plate' in prep
+    assert 'textured PEI' not in prep
+
+
 def test_preparing_line_never_shows_the_jobs_first_number_as_this_starts(env, monkeypatch):
     """#1017: JOB.json keeps the job's FIRST print number, and this start mints
     its own at print-now. A job printed before is named as a reprint of its
