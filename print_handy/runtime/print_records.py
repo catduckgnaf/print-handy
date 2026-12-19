@@ -25,7 +25,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
-from ..core.print_stats import print_file_name
+from ..core.print_stats import _num, print_file_name
 from . import _config
 from . import state_file
 
@@ -437,7 +437,14 @@ def build_record_data(
         selected_option = None
     native = str(_first(stats, "state") or "complete").lower()
     status, success = TERMINAL_STATUS.get(native, (native, None))
-    used_mm = _first(stats, "filament_used") or _first(metadata, "filament_used")
+    # Measure only from print_stats/history. Total elapsed time includes startup,
+    # and file metadata is a slicer estimate, not evidence of deposition.
+    stopped_before_print = (status in ('failed', 'canceled', 'cancelled')
+                            and _num(stats.get('print_duration')) == 0
+                            and _num(stats.get('filament_used')) == 0)
+    used_mm = 0 if stopped_before_print else (_first(stats, "filament_used") or _first(metadata, "filament_used"))
+    duration = (0 if stopped_before_print else
+                _first(stats, "print_duration", "total_duration") or _first(metadata, "print_duration"))
     # P2-150: the record's identity (record_id, filename) hangs on
     # started_at. When the context does not carry one, Moonraker's
     # history start time — an epoch riding stats — names the same
@@ -492,8 +499,9 @@ def build_record_data(
         # P2-155: a launch-time accounting failure is pending the same way,
         # even when the completion-time lookup succeeds.
         "spoolman_usage_pending": True if usage_pending else None,
+        "stopped_before_print": True if stopped_before_print else None,
         "filament_used_mm": used_mm,
-        "print_duration_seconds": _first(stats, "print_duration", "total_duration") or _first(metadata, "print_duration"),
+        "print_duration_seconds": duration,
         "slicer_settings": slicer_settings,
         "author_directed_tree_supports": tree_supports,
         "physical_outcome": context.get("physical_outcome"),
@@ -608,7 +616,7 @@ _RECORD_FIELDS = (
     "project_id", "project_number", "project_run_id",
     "project_plate_id", "project_plate_suffix", "project_plate_ref",
     "project_source_kind", "project_component_ids", "project_part_keys",
-    "print_attempt_id", "moonraker_state",
+    "print_attempt_id", "moonraker_state", "stopped_before_print",
     "discord_chat_id", "started_by", "watch_mode", "watch_risk", "stop_reason", "stop_capture",
     "print_number_was",
 )
@@ -623,7 +631,7 @@ def _record_id(data: Mapping[str, Any]) -> str:
 def _record_json(data: Mapping[str, Any], cleanup_status: str = "pending") -> dict[str, Any]:
     record = {key: data.get(key) for key in _RECORD_FIELDS}
     record["record_id"] = _record_id(data)
-    if data.get("project_id"):
+    if data.get("project_id") and not data.get("stopped_before_print"):
         # One physical attempt is a distinct receipt, even for a reprinted
         # 82A. The human-facing plate alias remains 82A across attempts.
         record["print_attempt_id"] = record["record_id"]

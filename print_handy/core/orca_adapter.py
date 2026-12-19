@@ -3348,6 +3348,7 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
                     'layer_temperatures': (state.get('temperature_resolution') or {}).get('layer_temperatures', {}),
                     'flow_provenance': state.get('_flow_provenance'),
                     'temperature_resolution': state.get('temperature_resolution'),
+                    'build_plate': plate_from_config(printer.config),
                     'config_sha256': {str(p): digest(p) for p in configs}, 'geometry': geometry,
                     'slice_guard': {'status': 'warnings' if warnings else 'ok', 'warnings': warnings,
                                     'effective_settings': post_gate.effective_settings},

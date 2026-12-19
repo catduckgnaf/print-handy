@@ -27,6 +27,8 @@ The question ends with "Pressing a Slice and print button confirms the bed is cl
 
 Both slice variants run speculatively in the background when flagged. Because the operator makes the choice and confirms the bed is clear in one press, the print starts immediately with the chosen slice and no second question interrupts the start. The post-slice dialog remains only as a fallback for un-prechecked cache misses and never asks twice for the same recipe.
 
+The intake's **Preparing to start** message names the build plate and the source of the bed temperature saved with the selected slice. Older slices may show **unknown plate** or **not recorded** rather than guessing from the current printer settings.
+
 ## Phase 2 hardening
 
 - A fit-flow rotation's "no supports" is an estimate, not an answer. When a model is turned or stood on another face to fit, the offered row carries the overhang estimate it was measured with; a row whose button said "+ supports" is the operator's approval, but a supports-off estimate is recorded with `supports_source: fit_estimate`. The slice still runs with supports off, as the fit was verified, and a floating cantilever or floating region the slicer then reports still asks the support question; the operator's answer replaces the estimate on every slicing path. Before this, a part stood on end printed a cantilever with supports off and nobody asked.

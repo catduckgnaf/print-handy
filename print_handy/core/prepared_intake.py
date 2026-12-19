@@ -6780,9 +6780,15 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
             targets = await owned_worker.in_thread(lambda: start_targets_text(_gcode_head(first)))
         except Exception:
             logger.debug("could not read the start targets from the G-code", exc_info=True)
+        bed_details = []
+        try:
+            bed_details = print_summary.preparation_bed_details(exact_job, first)
+        except Exception:
+            logger.debug("could not read the bound build plate details", exc_info=True)
         prep_msg = ' · '.join(['Preparing to start']
                               + ([f'A reprint of print #{previous}; it gets its own new print number'] if previous else [])
-                              + ([targets] if targets else []))
+                              + ([targets] if targets else [])
+                              + bed_details)
         jobs_store._timing(jp, 'intake_start_tapped')
         receipt['retry_target'] = target
         receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')

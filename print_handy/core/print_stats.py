@@ -1180,7 +1180,10 @@ def aggregate(records, year=None, tz=None, events=None, enrichments=None):
     print numbers in scope.
     """
     resolved = _resolve_tz(tz)
-    records = [r for r in (records or []) if isinstance(r, dict)]
+    # Retain failed-start diagnostics on disk, but do not include them in print
+    # counts, rankings or consumption. Missing measurements are not proof of zero.
+    records = [r for r in (records or []) if isinstance(r, dict)
+               and r.get("stopped_before_print") is not True]
     years = years_available(records, resolved)
     if year is not None:
         year = int(year)

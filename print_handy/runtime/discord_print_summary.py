@@ -505,6 +505,20 @@ def plate_payload(kind, filename, archive=None, context_path=None):
     }
 
 
+def preparation_bed_details(job, gcode):
+    """Describe the selected artifact, never infer its saved bed source from today's settings."""
+    from ..core import build_plate
+
+    job = job or {}
+    selected = next((row for row in job.get("derived_plates") or ()
+                     if row.get("gcode") == str(gcode)), None)
+    provenance = ((selected if selected is not None else job).get("provenance") or {})
+    plate = provenance.get("build_plate")
+    source = (provenance.get("temperature_resolution") or {}).get("sources") or {}
+    return [f"Build plate: {build_plate.label(plate)}",
+            f"Bed temperature source: {safe_label(source.get('bed'), 'not recorded')}"]
+
+
 def format_preparation(job, plate=None):
     """Exact bound job/plate summary used before starting; never re-resolves a filename.
 
