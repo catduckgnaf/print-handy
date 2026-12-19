@@ -236,6 +236,42 @@ def test_speculative_color_plan_slice_adopted_on_accept_and_isolated_before_adop
     assert Path(slice_calls[0]).parent.name == "speculative_first"
 
 
+def test_settled_negative_fit_does_not_arm_color_speculation(tmp_path, monkeypatch):
+    src = _two_part_3mf(tmp_path / "fixture.3mf")
+    _, receipts = _setup_intake(tmp_path, monkeypatch, src)
+    calls = []
+    real_heavy = prepared_intake._heavy
+
+    async def heavy(func, *args, **kwargs):
+        if func is orca_adapter.orca_plate_capacity:
+            return 0  # complete while the intake is still auditing, before the color plan
+        return await real_heavy(func, *args, **kwargs)
+
+    async def start_speculative(self, *args, **kwargs):
+        calls.append("armed")
+
+    monkeypatch.setattr(prepared_intake, "_heavy", heavy)
+    monkeypatch.setattr(background_slice.BackgroundSlice, "start_speculative", start_speculative)
+    offered = []
+
+    class Adapter:
+        async def send(self, **kw):
+            return S(success=True)
+
+        async def send_clarify(self, **kw):
+            if list(kw.get("choices") or []) == ["Stop"]:
+                return S(success=True)
+            if _color_plan_question(kw["question"]):
+                offered.append(True)
+            prompts.resolve_gateway_clarify(kw["clarify_id"], prompts.CANCELLED)
+            return S(success=True)
+
+    asyncio.run(prepared_intake.prepare_link(_event("spec-settled-no-fit"), Adapter(),
+                                             _two_slot_state(), receipts, timeout=5))
+    assert offered, "test did not reach the color proposal"
+    assert not calls, "a refused fit claimed a speculative slice"
+
+
 @pytest.mark.parametrize("probe_outcome", ["no_fit", "error"])
 def test_speculative_slice_discarded_when_fit_probe_rules_out_a_fit(tmp_path, monkeypatch, probe_outcome):
     """#2217 review: the speculative slice starts beside the fit probe, so a probe that reports
@@ -835,9 +871,9 @@ def test_cancelling_the_color_watcher_never_cancels_the_shared_fit_probe():
     import inspect
 
     source = inspect.getsource(prepared_intake._prepare_link)
-    watcher_start = source.index("async def _watch_color_speculative(")
-    watcher_end = source.index("spec_watcher = _prefetch(_watch_color_speculative())", watcher_start)
-    assert "cap = await asyncio.shield(fit_probe)" in source[watcher_start:watcher_end]
+    watcher_start = source.index("async def _discard_if_no_fit(")
+    watcher_end = source.index("spec_watcher = _prefetch(_discard_if_no_fit())", watcher_start)
+    assert "cap = await asyncio.shield(probe)" in source[watcher_start:watcher_end]
 
     async def run():
         probe = asyncio.get_running_loop().create_future()
