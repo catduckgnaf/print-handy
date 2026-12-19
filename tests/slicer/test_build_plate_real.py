@@ -44,20 +44,21 @@ def _bed_heats(text):
     return {int(v) for v in re.findall(r"^M1[49]0 S(\d+)", text, re.M)} - {0}
 
 
-@pytest.mark.parametrize("plate,bed_type", [
-    (None, "Cool Plate"),
-    ("smooth_pei", "High Temp Plate"),
-    ("textured_pei", "Textured PEI Plate"),
-    ("smooth_pc", "Engineering Plate"),
-    ("cool_plate", "Cool Plate"),
+@pytest.mark.parametrize("plate,bed_type,expected_bed", [
+    (None, "Cool Plate", JOB_BED),
+    ("smooth_pei", "High Temp Plate", JOB_BED),
+    ("textured_pei", "Textured PEI Plate", JOB_BED),
+    ("smooth_pc", "Engineering Plate", JOB_BED),
+    ("cool_plate", "Cool Plate", 35),
+    ("cryogrip_glacier", "Cool Plate", 50),
 ])
-def test_plate_names_the_bed_type_and_the_bed_heater_keeps_its_temperature(plate, bed_type):
+def test_plate_names_the_bed_type_and_the_bed_heater_keeps_its_temperature(plate, bed_type, expected_bed):
     WORK.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:
         text = _slice(tmp, plate)
         assert _bed_type(text) == bed_type
         heats = _bed_heats(text)
-        # Print Handy writes the job's bed temperature to every plate's key, so each plate heats to exactly
-        # the job's bed temperature (the fixture's), never a stale or default plate temperature.
-        assert heats == {JOB_BED}
+        # Plate-specific PLA targets override the fixture's bed temperature;
+        # other plates use the fixture's value, never a stale Orca default.
+        assert heats == {expected_bed}
         print(plate, bed_type, heats)
