@@ -77,7 +77,7 @@ def gcode_problems(text, adapter, state=None):
     # The native U1 start/end (PRINT_START, SM_PRINT_*, PRINT_END), only for a file that uses it.
     problems += startup.native_problems(text, adapter, state)[0]
     # The loaded material, installed nozzle and heater targets (job_checks, shared with the other guards).
-    problems += job_checks.recorded_job_problems(text, adapter, state)
+    problems += job_checks.recorded_job_problems(text, adapter, state, reuse_temperature_scan=True)
     return problems
 
 

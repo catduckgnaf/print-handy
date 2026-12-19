@@ -72,6 +72,29 @@ def _macro_args(text, names):
     return [float(v) for v in re.findall(pattern, text, re.M)]
 
 
+# The alternatives are exactly the line prefixes of _commands and _macro_args. Keep the
+# remainder of each matching line unchanged so the original regexes still decide its targets.
+_TEMPERATURE_CANDIDATE = re.compile(r"^[ \t]*(?:M(?:10[49]|1[49]0)|[A-Z][A-Z0-9]*_[A-Z0-9_]+)\b[^\n]*", re.M)
+_last_temperature_targets = None
+
+
+def _collect_temperature_targets(text):
+    return (tuple(_commands(text, "M104") + _commands(text, "M109") + _macro_args(text, _NOZZLE_ARGS)),
+            tuple(_commands(text, "M140") + _commands(text, "M190") + _macro_args(text, _BED_ARGS)))
+
+
+def _u1_temperature_targets(text):
+    """Share only file facts across the U1 guard and verifier, never a state-dependent verdict."""
+    global _last_temperature_targets
+    cached = _last_temperature_targets
+    if cached is not None and (cached[0] is text or cached[0] == text):
+        return cached[1]
+    candidates = "\n".join(match.group() for match in _TEMPERATURE_CANDIDATE.finditer(text))
+    targets = _collect_temperature_targets(candidates)
+    _last_temperature_targets = (text, targets)
+    return targets
+
+
 def embedded_materials(text):
     """The filament_type per filament, unquoted (Orca quotes names with spaces), or []."""
     from ..core.orca_config import split_config_list
@@ -123,7 +146,7 @@ def material_problems(text, state):
                 "material", f"G-code filament_type {m!r} is not a loaded material ({names})", m, names)]
 
 
-def temperature_problems(text, state, materials=None):
+def temperature_problems(text, state, materials=None, *, reuse_temperature_scan=False):
     """The heater targets must be the recorded ones: in the file's own config block and in a heater command.
 
     Nozzle: the effective target (the recorded target plus the nozzle-type offset). The first filament's
@@ -144,16 +167,18 @@ def temperature_problems(text, state, materials=None):
         return [f"recorded nozzle temperature is not usable: {exc}"]
     float(temps["bed"])
     multi = len(embedded_materials(text)) > 1
+    nozzle_targets, bed_targets = (_u1_temperature_targets(text) if reuse_temperature_scan
+                                   else _collect_temperature_targets(text))
     problems = []
-    for label, normal, initial, config_normal, config_initial, commands, args in (
+    for label, normal, initial, config_normal, config_initial, targets in (
             ("nozzle", nozzle, nozzle_initial,
              _config_numbers(text, "nozzle_temperature"), _config_numbers(text, "nozzle_temperature_initial_layer"),
-             _commands(text, "M104") + _commands(text, "M109"), _macro_args(text, _NOZZLE_ARGS)),
+             nozzle_targets),
             ("bed", float(temps["bed"]), float(temps.get("bed_initial_layer", temps["bed"])),
              [v for key in _PLATE_KEYS for v in _config_numbers(text, key)[:None if multi else 1]],
              [v for key in _PLATE_KEYS for v in _config_numbers(text, key + "_initial_layer")[:None if multi else 1]],
-             _commands(text, "M140") + _commands(text, "M190"), _macro_args(text, _BED_ARGS))):
-        commanded = [v for v in commands + args if v > 0]
+             bed_targets)):
+        commanded = [v for v in targets if v > 0]
         matches = lambda value, wanted: math.isclose(value, wanted, abs_tol=1e-3)  # noqa: E731
         for layer, wanted, values in (("normal", normal, config_normal), ("initial-layer", initial, config_initial)):
             if values and not (any(matches(v, wanted) for v in values) if multi
@@ -164,9 +189,10 @@ def temperature_problems(text, state, materials=None):
     return problems
 
 
-def recorded_job_problems(text, adapter, state):
+def recorded_job_problems(text, adapter, state, *, reuse_temperature_scan=False):
     """Material, nozzle diameter and heater problems of text against state; [] when there is no state."""
     if not state:
         return []
     del adapter  # the checks are the same on every printer; the argument keeps the guards' call shape
-    return nozzle_problems(text, state) + material_problems(text, state) + temperature_problems(text, state)
+    return (nozzle_problems(text, state) + material_problems(text, state)
+            + temperature_problems(text, state, reuse_temperature_scan=reuse_temperature_scan))

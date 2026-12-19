@@ -37,7 +37,8 @@ jobs:
           cache-dependency-path: constraints.txt
       - name: Install pinned dependencies without building in the checkout
         run: |
-          git archive HEAD | tar -x -C "$(mkdir -p "$RUNNER_TEMP/u1-source" && printf '%s' "$RUNNER_TEMP/u1-source")"
+          mkdir -p "$RUNNER_TEMP/u1-source"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/u1-source"
           python -m pip install -c constraints.txt "$RUNNER_TEMP/u1-source[test]" 'maturin==1.16.0'
       - name: Install pinned Rust
         run: sh scripts/ci_install_rust.sh
@@ -50,6 +51,8 @@ jobs:
           cp "$GITHUB_WORKSPACE/print_handy/core/__init__.py" print_handy/core/
           maturin build --release --locked
           python -m pip install target/wheels/*.whl
+      - name: Run focused U1 scan and verification tests
+        run: python -m pytest -q tests/printers/test_u1_temperature_scan_2195.py tests/printers/test_u1_guard_scan_reuse_2195.py tests/printers/test_u1_offline_verification.py
       - name: Compare clean checkouts on the same generated plate
         run: |
           base=4ecc152b46453de6dc27c4443faf35e678ead8c7
@@ -66,10 +69,12 @@ jobs:
             for trial in 1 2; do
               for checkout in "$RUNNER_TEMP/u1-base" "$GITHUB_WORKSPACE"; do
                 short=$(git -C "$checkout" rev-parse --short HEAD)
+                enforce=()
+                if [ "$checkout" = "$GITHUB_WORKSPACE" ]; then enforce=(--enforce); fi
                 (
                   cd "$checkout"
                   PYTHONPATH="$checkout" python "$bench" --extension-dir "$extension_dir" \
-                    --impl "$impl" --label "$short-$trial"
+                    --impl "$impl" --label "$short-$trial" "${enforce[@]}"
                 ) | tee -a "$GITHUB_STEP_SUMMARY"
               done
             done
