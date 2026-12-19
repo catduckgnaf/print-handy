@@ -50,12 +50,17 @@ class FakeMessage:
 
     def selects(self):
         """(placeholder, custom_id, [option labels]) per select menu in the view (#1473)."""
+        return [(placeholder, cid, labels) for placeholder, cid, labels, _values in self.select_options()]
+
+    def select_options(self):
+        """(placeholder, custom_id, [option labels], [option values]) per select menu in the view."""
         found = []
         for item in (self.view.children if self.view else []):
             options = getattr(item, "options", None)
             if options:
                 found.append((getattr(item, "placeholder", None) or "", item.custom_id,
-                              [str(option.label) for option in options]))
+                              [str(option.label) for option in options],
+                              [str(option.value) for option in options]))
         return found
 
     async def edit(self, content=None, view=None, **kwargs):
@@ -248,6 +253,13 @@ class FakeDiscord:
                     self._sent_index[message.id] = len(self.sent)
                     self.sent.append(self.display_text(message))
                 return
+            indexed = self._indexed_prompt_select(message)
+            if indexed is not None:
+                # One clarify question whose choices overflow Discord's button rows (#2199): the
+                # select stands in for its buttons, so it is answered like buttons, against the
+                # message text, and the press carries the chosen option's index value.
+                self._answer_indexed_select(message, *indexed)
+                return
             # A batch question (#1473): one select menu per color group in a
             # single message. Each menu is answered by the same click rules,
             # matched against the menu's own question (its placeholder).
@@ -310,6 +322,37 @@ class FakeDiscord:
                 raise
         self.questions.append({"question": text, "choices": labels, "picked": labels[index]})
         self.press_soon(message, buttons[index][1])
+
+    def _indexed_prompt_select(self, message):
+        """(custom_id, labels, values) when the message's one select is a clarify question's
+        indexed stand-in for buttons (#2199); None for batch selects (#1473) and anything else."""
+        from print_handy.bot.adapter import _INDEXED_SELECT
+        from print_handy.bot.platform import parse_custom_id
+        menus = message.select_options()
+        if len(menus) != 1:
+            return None
+        _placeholder, cid, labels, values = menus[0]
+        parsed = parse_custom_id(cid)
+        if parsed is None or parsed[1] != _INDEXED_SELECT:
+            return None
+        return cid, labels, values
+
+    def _answer_indexed_select(self, message, cid, labels, values):
+        text = self.display_text(message)
+        self.events.append(("prompt", text))
+        if not self.auto:
+            self.questions.append({"question": text, "choices": labels, "picked": None})
+            return
+        try:
+            index = self.pick(text, labels)
+        except UnansweredQuestion as exc:
+            # Choose Cancel so the flow ends instead of waiting out the question timeout.
+            self.unanswered.append(str(exc))
+            index = next((i for i, label in enumerate(labels) if "cancel" in label.casefold()), None)
+            if index is None:
+                raise
+        self.questions.append({"question": text, "choices": labels, "picked": labels[index]})
+        self.press_soon(message, cid, values=[values[index]])
 
     def pick(self, question, labels):
         for rule in self.clicks:
