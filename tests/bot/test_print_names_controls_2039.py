@@ -113,6 +113,8 @@ def test_repeat_distinguishes_two_same_named_jobs_and_escapes_chat_output(cfg, t
         archive, "job-c--3", "/srv/private/vault/@everyone_Bracket_v2.3mf", "job-c", 100
     )
     assert sha_a != sha_b
+    from tests.print_number_fixtures import fingerprint_launches
+    fingerprint_launches()  # launched through Print Handy, so each repeats exactly
 
     started_targets = []
 
