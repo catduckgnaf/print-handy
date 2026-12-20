@@ -43,6 +43,20 @@ add an entry whenever a slowdown is reported or found (#1392).
 
 Newest first. "Guard" is what fails if it comes back; "none" is a known gap.
 
+### 2.3.9: Discord timing profile drift on EPYC 9V45 (cause unverified)
+- **Seen:** CI run 50535901060, `discord-timing` artifact, median of 5 on AMD EPYC 9V45. The per-CPU profile has 94 raised metrics across 81 cases versus the prior profile recorded for 2.3.4. The largest individual rise is 0.19 s; the default baseline and other CPU profiles are unchanged.
+- **Cause:** unverified; no case-specific runtime cause was isolated across the release-range changes. Each raised case retains `raised_from` and a fresh reason in `tests/corpus/timing_baseline.json` under `by_cpu["AMD EPYC 9V45 96-Core Processor"]`.
+- **Fix:** none claimed; this is a measurement re-record, not a code change.
+- **Guard:** `discord-timing` and its existing 0.35 s minimum slack and cumulative-drift rules; thresholds are unchanged.
+- **Lesson:** keep CPU-specific data separate and disclose unexplained drift rather than letting it silently affect the default profile.
+
+### 2.3.9: real-Orca first-prompt rises below same-runner repeat ranges (cause unverified)
+- **Seen:** CI run 50535901060, `slicer-timing-real` artifact, median of 3 on Intel Xeon 6975P-C. `plates-multicolor/direct` first-prompt rose 0.07→0.08 s and `witch-ghost-cults3d/direct` rose 0.05→0.06 s.
+- **Cause:** per-run cause is unverified. The 0.01 s median rises are smaller than the same-runner three-repeat ranges: 0.035 s for `plates-multicolor/direct` and 0.113 s for `witch-ghost-cults3d/direct`. The raised entries retain `raised_from` and record that context in `tests/corpus/timing_baseline_real_slicer.json`. The older 91-run spread is not used to explain these CPU-profile-specific rises.
+- **Fix:** none claimed. The real-Orca leg remains reporting-only for 2.3.9: the leave-one-out baseline still has 1,838 failing pairings of 8,190 at 10% tolerance and 1.0 s slack.
+- **Guard:** reporting-only real-slicer comparison and its variance record; no promotion to a required gate.
+- **Lesson:** a clean individual run is not enough to promote a noisy timing leg when the leave-one-out criterion still fails.
+
 ### 2.3.7: real-Orca witch-ghost wall time +0.33 s on the EPYC 9V74 runner since 2.3.4 (cause unverified)
 - **Seen:** `main` CI run 45431783584 at 6f44cc1 (`slicer-timing-real`, AMD EPYC 9V74), the first candidate baseline run for 2.3.7, measured `witch-ghost-cults3d/direct` at 13.30 s wall (repeats 13.30, 13.19, 13.32 s) against the 9V74 profile's 12.97 s, recorded for 2.3.4 from run 43685401435. That is +2.5%, inside the leg's +10% +1.0 s reporting limit, and outside this job's own 0.13 s repeat spread. The two other proposed raises in that run were not slowdowns: `plates-multicolor` fit check 0.0157 s rounds to 0.02 s against 0.01 s, and `stl-single-part` fit check 4.835 s rounds to 4.84 s against 4.83 s, inside its 4.79 to 4.87 s repeats.
 - **Cause:** unverified. It is not the OrcaSlicer 2.5.2 upgrade (#1875): run 45317564701 at b52b371, on the same CPU and still on Orca 2.5.1, already measured 13.26 s. It lies somewhere between 2.3.4 (595ef05) and b52b371; no bisection was run.

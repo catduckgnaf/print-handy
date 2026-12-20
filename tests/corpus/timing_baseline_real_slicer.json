@@ -68,67 +68,81 @@
   "Intel(R) Xeon(R) 6975P-C": {
    "cases": {
     "plates-multicolor/direct": {
-     "first_prompt_s": 0.07,
+     "first_prompt_s": 0.08,
      "fit_check_s": 0.01,
      "original": {
       "first_prompt_s": 0.07,
       "fit_check_s": 0.01,
       "wall_s": 1.2
      },
-     "wall_s": 1.2
+     "previous_reason": "",
+     "raised_from": {
+      "first_prompt_s": 0.07,
+      "fit_check_s": 0.01,
+      "wall_s": 1.2
+     },
+     "reason": "Each 0.01 s median rise is below the same-runner three-repeat range; per-run cause is unverified. See the 2.3.9 real-Orca entry in docs/history/PERFORMANCE-REGRESSIONS.md.",
+     "wall_s": 1.16
     },
     "rotation-fit/direct": {
      "first_prompt_s": 0.01,
-     "fit_check_s": 1.35,
+     "fit_check_s": 0.87,
      "original": {
       "first_prompt_s": 0.01,
       "fit_check_s": 1.35,
       "wall_s": 3.52
      },
-     "wall_s": 3.52
+     "wall_s": 2.88
     },
     "single-part/direct": {
      "first_prompt_s": 0.01,
-     "fit_check_s": 4.03,
+     "fit_check_s": 3.67,
      "original": {
       "first_prompt_s": 0.01,
       "fit_check_s": 4.03,
       "wall_s": 4.4
      },
-     "wall_s": 4.4
+     "wall_s": 4.02
     },
     "stl-large-plate/direct": {
      "first_prompt_s": 0.01,
-     "fit_check_s": 0.48,
+     "fit_check_s": 0.45,
      "original": {
       "first_prompt_s": 0.01,
       "fit_check_s": 0.48,
       "wall_s": 15.25
      },
-     "wall_s": 15.25
+     "wall_s": 14.56
     },
     "stl-single-part/direct": {
      "first_prompt_s": 0.01,
-     "fit_check_s": 4.03,
+     "fit_check_s": 3.66,
      "original": {
       "first_prompt_s": 0.01,
       "fit_check_s": 4.03,
       "wall_s": 4.39
      },
-     "wall_s": 4.39
+     "wall_s": 4.0
     },
     "witch-ghost-cults3d/direct": {
-     "first_prompt_s": 0.05,
-     "fit_check_s": 4.79,
+     "first_prompt_s": 0.06,
+     "fit_check_s": 3.94,
      "original": {
       "first_prompt_s": 0.05,
       "fit_check_s": 4.79,
       "wall_s": 11.55
      },
-     "wall_s": 11.55
+     "previous_reason": "",
+     "raised_from": {
+      "first_prompt_s": 0.05,
+      "fit_check_s": 4.79,
+      "wall_s": 11.55
+     },
+     "reason": "Each 0.01 s median rise is below the same-runner three-repeat range; per-run cause is unverified. See the 2.3.9 real-Orca entry in docs/history/PERFORMANCE-REGRESSIONS.md.",
+     "wall_s": 9.8
     }
    },
-   "recorded_from": "CI run 45438378964 (453d90d9dab6be4e19dc7666d69a098cc691fc5a), artifact slicer-timing-real, median of 3, runner CPU Intel(R) Xeon(R) 6975P-C"
+   "recorded_from": "CI run 50535901060 (aa90eac85a7f235018f16138387124fa56468f7a), artifact slicer-timing-real, median of 3, runner CPU Intel(R) Xeon(R) 6975P-C"
   }
  },
  "cases": {
