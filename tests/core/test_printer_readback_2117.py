@@ -132,6 +132,23 @@ def test_missing_nozzle_refusal_without_moonraker_only_explains():
     assert "repair" in refusal.next_step and "--nozzle" in refusal.next_step
 
 
+def test_octoprint_nozzle_refusal_names_its_printer_without_moonraker_fix():
+    from print_handy.core.orca_adapter import _resolve_slice_nozzle_diameter
+
+    class Printer:
+        label = "OctoPrint Ender-3"
+        model = None
+
+    view = {"printer": {"model": "octoprint.ender3"},
+            "services": {"octoprint_url": "http://octo.test:5000"}}
+    with pytest.raises(SliceRefusal) as refused:
+        _resolve_slice_nozzle_diameter(
+            {"filament_slots": SLOTS}, Printer(), view=view, printer_id="octo-one")
+
+    assert "--printer octo-one" in refused.value.next_step
+    assert refused.value.fix is None
+
+
 def test_orca_refusal_names_the_printer_moonraker_for_the_fix():
     from print_handy.core.orca_adapter import _recorded_nozzle_or_refuse
 
