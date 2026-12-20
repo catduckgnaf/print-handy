@@ -3008,6 +3008,13 @@ def view_for(printer_id, data=None):
     for section in ("printer", "layout", "prime_tower", "cold_pull"):
         if section in defaults:
             view[section] = copy.deepcopy(defaults[section])
+    # A [layout] key no model sets (max_merged_hours lives only in home.yaml and
+    # the operator's files) is an operator-wide limit, not a model value: keep
+    # the resolved one. Replacing the section wholesale dropped it, and a U1
+    # view then failed with KeyError: 'max_merged_hours' on 2026-12-20.
+    layout = view.setdefault("layout", {})
+    for key, value in (data.get("layout") or {}).items():
+        layout.setdefault(key, copy.deepcopy(value))
     _project_entry(view, dict(entry))
     _derive_service_urls(view["services"])
     if not view["timelapse"].get("mode_explicit"):

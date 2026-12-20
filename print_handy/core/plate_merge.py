@@ -31,7 +31,34 @@ from .. import settings
 
 _S = settings.current()
 
-MAX_MERGED_S = _S['layout']['max_merged_hours'] * 3600
+# home.yaml's shipped layout.max_merged_hours, used only when a settings view lacks the key.
+DEFAULT_MAX_MERGED_HOURS = 12.0
+
+
+def max_merged_s(data=None):
+    """The longest merged plate, in seconds, read from the settings in force now.
+
+    Read at use time, never at import: a module constant took whichever
+    printer_scope imported this module first, and crashed the import when that
+    scope's view had no layout.max_merged_hours (a U1 slice in a fresh process,
+    2026-12-20). A view without the key falls back to the shipped default.
+    """
+    layout = (data if data is not None else settings.current()).get('layout') or {}
+    hours = layout.get('max_merged_hours')
+    return float(DEFAULT_MAX_MERGED_HOURS if hours is None else hours) * 3600
+
+
+def _current_printer():
+    """[printer] of the settings in force now (a function body that names a local
+    ``settings`` cannot reach the module, so callers there use this)."""
+    return settings.current()['printer']
+
+
+def __getattr__(name):
+    # plate_merge.MAX_MERGED_S stays readable for existing callers, resolved per read.
+    if name == 'MAX_MERGED_S':
+        return max_merged_s()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 class SplitNeeded(RuntimeError):
@@ -819,7 +846,7 @@ def full_size_split_possible(source, manifest, bed=None, edge=None, brim_policy=
         from .orca_adapter import required_feature_edge
         edge = float(edge) + float(required_feature_edge(state or {}, brim_policy))
     from . import color_geometry
-    raw_bed = bed if bed is not None else ((state or {}).get('bed_mm') or _S['printer']['bed_mm'])
+    raw_bed = bed if bed is not None else ((state or {}).get('bed_mm') or _current_printer()['bed_mm'])
     bed_x, bed_y = bed_xy(raw_bed)
     if height is not None:
         height_limit = float(height)
@@ -828,7 +855,7 @@ def full_size_split_possible(source, manifest, bed=None, edge=None, brim_policy=
     elif state and state.get('max_print_height_mm') is not None:
         height_limit = float(state['max_print_height_mm'])
     else:
-        height_limit = float(_S['printer']['max_print_height_mm'])
+        height_limit = float(_current_printer()['max_print_height_mm'])
     try:
         with zipfile.ZipFile(source) as archive:
             settings = ET.fromstring(archive.read('Metadata/model_settings.config'))

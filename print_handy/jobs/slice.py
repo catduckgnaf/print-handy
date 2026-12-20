@@ -1089,9 +1089,10 @@ def _slice_fitted_assembly(job, job_path, src, manifest, decisions, view, fit, p
            if placed else None)
     text = Path(out).read_text(errors='ignore')
     estimate = gcode_estimate_s(text)
-    if estimate is not None and estimate > plate_merge.MAX_MERGED_S:
+    cap_s = plate_merge.max_merged_s()
+    if estimate is not None and estimate > cap_s:
         raise plate_merge.SplitNeeded(f'merged estimate {human_dur(estimate)} exceeds the '
-                                      f'{plate_merge.MAX_MERGED_S / 3600:g} h limit')
+                                      f'{cap_s / 3600:g} h limit')
     labelled = _gcode_object_count(text)
     if labelled and labelled != len(manifest['parts']):
         raise RuntimeError(f'merged G-code prints {labelled} objects but the source has {len(manifest["parts"])}')
@@ -1736,8 +1737,9 @@ def _slice_merged(job, job_path, src, manifest, decisions, view, verdict, st, br
         extra = {'geometry_report': geometry}
     text = Path(out).read_text(errors='ignore')
     estimate = gcode_estimate_s(text)
-    if estimate is not None and estimate > plate_merge.MAX_MERGED_S:
-        raise plate_merge.SplitNeeded(f'merged estimate {human_dur(estimate)} exceeds the {plate_merge.MAX_MERGED_S / 3600:g} h limit')
+    cap_s = plate_merge.max_merged_s()
+    if estimate is not None and estimate > cap_s:
+        raise plate_merge.SplitNeeded(f'merged estimate {human_dur(estimate)} exceeds the {cap_s / 3600:g} h limit')
     if placed_ids != verdict['objects_in']:
         raise RuntimeError('merged output does not account for every source object')
     labelled = _gcode_object_count(text)
@@ -1862,9 +1864,10 @@ def _slice_merged_multi_tool(job, job_path, src, manifest, decisions, view, verd
     placed_ids = sorted({p['object_id'] for p in manifest['parts'] if p['key'] in placed_keys}, key=str)
     text = Path(out).read_text(errors='ignore')
     estimate = gcode_estimate_s(text)
+    cap_s = plate_merge.max_merged_s()
     if merged_hours_cap_applies(verdict.get('plates_in')) and estimate is not None \
-            and estimate > plate_merge.MAX_MERGED_S:
-        raise plate_merge.SplitNeeded(f'merged estimate {human_dur(estimate)} exceeds the {plate_merge.MAX_MERGED_S / 3600:g} h limit')
+            and estimate > cap_s:
+        raise plate_merge.SplitNeeded(f'merged estimate {human_dur(estimate)} exceeds the {cap_s / 3600:g} h limit')
     if placed_ids != verdict['objects_in']:
         raise RuntimeError('merged output does not account for every source object')
     labelled = _gcode_object_count(text)
