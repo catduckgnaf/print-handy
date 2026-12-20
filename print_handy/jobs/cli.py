@@ -21,7 +21,7 @@ from .store import (
     _job_printer_id, intake_folder, save_filament_selection, set_color_decisions, stamp_job_printer,
     write_job,
 )
-from ..launch.print_now import ToolRemapRefused, print_now, record_start, remap_slot
+from ..launch.print_now import ToolRemapRefused, launch_starter, print_now, record_start, remap_slot
 from ..printers.base import MultiColorUnsupported
 
 
@@ -167,6 +167,7 @@ def _main():
     pn.add_argument("--accept-material-sha256",default=None,help="the SHA-256 of the G-code the material acceptance was given for; any other G-code asks again")
     pn.add_argument("--yolo",action="store_true",help="the operator vouches for the file: report failed checks instead of refusing, no single-use approval record (the bed-clear confirmation, mechanics, axis limits and heater maximums are never waived)")
     pn.add_argument("--bed-clear-sha256",default=None,help="the operator confirmed the bed is clear for the G-code with this SHA-256 (what the chat's Start button passes)")
+    pn.add_argument("--started-by",default=None,metavar="JSON",help="the chat user who asked for this start, as the chat's Start button passes it; without it the print records no starter and its posts ping nobody")
     pn.add_argument("--remap-slot", "--slot", dest="remap_slot", type=int, default=None, help="remap the file's one used tool to another physical IFS slot (1-4) without physical spool changes; a file using several tools is refused (use remap-slot --tool)")
     for x in (pn,f,s):
         x.add_argument("--accept-default-z-offset",action="store_true",help="the operator accepted the printer default Z offset for this start")
@@ -393,6 +394,9 @@ def _main():
         print(routine_phase(printer_state.load())); return
     pn_kw=dict(accept_default_z_offset=getattr(a,"accept_default_z_offset",False),reprint=getattr(a,"reprint",False),remap_slot_num=getattr(a,"remap_slot",None))
     if a.cmd=="print-now" and getattr(a,"yolo",False): pn_kw["yolo"]=True
+    # A print started here pings whoever this start names, and nobody when it
+    # names no one: never the job's earlier requester (the server CLI start).
+    pn_kw["started_by"]=launch_starter(getattr(a,"started_by",None))
     if a.cmd=="print-now":
         if getattr(a,"accept_material_mismatch",False): pn_kw["accept_material_mismatch"]=True
         if getattr(a,"accept_material",None): pn_kw["accept_material"]=tuple(a.accept_material)

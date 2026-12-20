@@ -697,6 +697,20 @@ def intake_plain_start_failure(detail):
     return prepared_intake.plain_start_failure(detail)
 
 
+def _tapped_by(interaction, target):
+    """``target`` naming the Discord user who tapped this Start button as its starter.
+
+    A button start is that user's print: its terminal post pings them, never
+    the job's intake requester or a starter a stored button target carried.
+    """
+    from types import SimpleNamespace
+    from print_handy.core import prepared_intake
+    user = getattr(interaction, 'user', None)
+    tapper = SimpleNamespace(user_id=str(getattr(user, 'id', '') or ''), platform=None,
+                             display_name=getattr(user, 'display_name', None))
+    return prepared_intake.with_starter(target, tapper)
+
+
 USE_LOADED_SPOOL = 'Use the loaded spool · bed is clear'
 SPOOL_CHANGED = 'spool changed since slicing'
 
@@ -2506,7 +2520,8 @@ def alert_button_handlers(bot, adapter):
         view = None
         ok, detail = False, ''
         try:
-            ok, detail = await print_next.start({**target, 'accept_spool_change': True} if accept_spool_change else target)
+            started = {**target, 'accept_spool_change': True} if accept_spool_change else target
+            ok, detail = await print_next.start(_tapped_by(interaction, started))
             message = None if ok else (f"Did not start {target['label']}. Not retrying. "
                                        f"`/print-next {alert['plan_id']} {alert['part_id']}` offers a fresh button.\n"
                                        + intake_plain_start_failure(detail))
@@ -2560,7 +2575,7 @@ def alert_button_handlers(bot, adapter):
         target = {**alert['target'], 'accept_material': list(alert.get('keys') or [])}
         await interaction.edit_original_response(content='Preparing to start as sliced.', view=None)
         try:
-            ok, detail = await print_next.start(target)
+            ok, detail = await print_next.start(_tapped_by(interaction, target))
         except Exception as exc:
             logger.exception('print as sliced start failed')
             await interaction.followup.send(_failure_post('Print as sliced', exc, 'Check the printer screen before retrying.',
@@ -2645,7 +2660,7 @@ def alert_button_handlers(bot, adapter):
 
         await interaction.edit_original_response(content='Checking the printer again before retrying this prepared print.', view=None)
         try:
-            ok, detail = await print_next.start(target)
+            ok, detail = await print_next.start(_tapped_by(interaction, target))
         except Exception as exc:
             # An exception out of the start is not a refusal: print-now may already have uploaded or
             # started the plate, so it is uncertain, never a reinstalled Retry (Codex on #182).

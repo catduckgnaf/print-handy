@@ -939,6 +939,12 @@ async def start(target: Mapping[str, Any], model_job: Path | None = None,
         argv.append("--reprint")
     if target.get("yolo"):
         argv.append("--yolo")
+    # Who asked for this start (prepared_intake.with_starter): print-now writes it
+    # onto JOB.json so the terminal post pings this print's starter. Without one,
+    # print-now records no starter and the print pings nobody.
+    starter = target.get("started_by")
+    if isinstance(starter, dict) and str(starter.get("user_id") or ""):
+        argv += ["--started-by", json.dumps(starter, sort_keys=True)]
     spawn = asyncio.create_task(asyncio.create_subprocess_exec(
         *argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
         cwd=str(settings.ROOT)))

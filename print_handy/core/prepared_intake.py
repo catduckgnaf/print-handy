@@ -125,6 +125,23 @@ def stamp_started_by(job, source):
         job['started_by'] = stamp
 
 
+def with_starter(target, source):
+    """A copy of a start ``target`` naming who asked for THIS start.
+
+    The terminal post pings the starter of the print it reports, not the
+    person whose link made the job: a reprint by someone else pings them,
+    and a start with no chat user behind it (``source`` None or without a
+    user id) carries no starter, so it pings nobody. print_next.start hands
+    the stamp to print-now, which writes it onto JOB.json as the print
+    starts. Any stamp the target already carried (a stored button target)
+    is dropped first, so a stale starter never rides along.
+    """
+    stamped = {key: value for key, value in dict(target).items() if key != 'started_by'}
+    if source is not None:
+        stamp_started_by(stamped, source)
+    return stamped
+
+
 def _new_stages(timing_path, offset):
     """Stage names appended to a job's TIMING.jsonl after byte ``offset``; never raises."""
     try:
@@ -3325,7 +3342,7 @@ async def _print_gcode_file_intake(event, adapter, root, path, timeout=None, pri
     ok, tail = await _with_stop(adapter, source, key, metadata,
                                 f'Yolo: printing {name} as sent, no checks.{note} '
                                 'Uploading to the printer. Press Stop to request cancellation.',
-                                print_next.start(target), allow_stop=True)
+                                print_next.start(with_starter(target, source)), allow_stop=True)
     await _post_yolo_waivers(adapter, source, metadata, tail, receipt, receipt_path)
     outcome = classify_start(ok, tail)
     receipt.update(status=outcome.status, uploaded=outcome.started is not False or outcome.pending,
@@ -6831,7 +6848,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 start_progress = {'stage_text': _start_step_text(jp, start_status)}
                 ok, tail = await _with_stop(adapter, source, key, metadata, start_status,
                                             _with_start_progress(adapter, source, metadata, jp,
-                                                                 _start_after_preheat(target),
+                                                                 _start_after_preheat(with_starter(target, source)),
                                                                  progress=start_progress),
                                             allow_stop=True, refusal_context=start_context,
                                             start_progress=start_progress)

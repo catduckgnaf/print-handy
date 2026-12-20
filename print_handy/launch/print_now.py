@@ -6,6 +6,7 @@ import hashlib, json, os, re, subprocess, time, zipfile
 import urllib.error
 import urllib.request
 import urllib.parse
+import contextvars
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
@@ -519,6 +520,70 @@ def _per_tool_filament_settings(text):
     return out
 
 
+# Who started THIS launch (the chat user the Start button names, or None for a
+# start nobody in chat asked for: the server CLI, the Web UI). _KEEP_STARTER is
+# a caller that names no launch starter at all (an in-process print_now or a
+# bare record-start), which keeps the job's stamp exactly as before.
+_KEEP_STARTER = object()
+_LAUNCH_STARTER = contextvars.ContextVar("print_now_launch_starter", default=_KEEP_STARTER)
+
+
+def launch_starter(raw):
+    """The ``--started-by`` JSON as a starter stamp, else None.
+
+    The stamp has prepared_intake.stamp_started_by's shape (platform, user_id,
+    optional display_name). Anything unreadable or without a user id names
+    nobody: recording only, so a bad value never refuses the start, and a
+    mention is never invented.
+    """
+    try:
+        value = json.loads(raw) if isinstance(raw, str) and raw.strip() else None
+    except ValueError:
+        logger.warning("print-now: unreadable --started-by %r; the print records no starter", raw)
+        return None
+    if not isinstance(value, dict) or not str(value.get("user_id") or "").strip():
+        return None
+    stamp = {"platform": str(value.get("platform") or "discord"), "user_id": str(value["user_id"]).strip()}
+    display_name = str(value.get("display_name") or "").strip()
+    if display_name:
+        stamp["display_name"] = display_name
+    return stamp
+
+
+def _apply_launch_starter(job, job_json):
+    """Write this launch's starter onto JOB.json; the job dict ``job`` is updated in place.
+
+    Every terminal post and alert resolves the print's job by its file and
+    pings the job's ``started_by`` (discord_print_summary.starter_user_id), so
+    the job must name the starter of the print now running, not whoever sent
+    the link: a reprint by someone else pings them, and a start nobody in chat
+    asked for pings nobody. A launch that named no starter (_KEEP_STARTER)
+    leaves the job as it is. Never raises: recording only.
+    """
+    starter = _LAUNCH_STARTER.get()
+    if starter is _KEEP_STARTER or not isinstance(job, dict) or job_json is None:
+        return
+    if job.get("started_by") == starter or (starter is None and "started_by" not in job):
+        return
+    try:
+        # A fresh read: other writers update JOB.json during a start.
+        fresh = json.loads(Path(job_json).read_text())
+        if not isinstance(fresh, dict):
+            return
+        if starter is None:
+            fresh.pop("started_by", None)
+        else:
+            fresh["started_by"] = dict(starter)
+        write_job(Path(job_json).parent, fresh)
+    except (OSError, ValueError):
+        logger.warning("start record: could not record this print's starter on %s", job_json, exc_info=True)
+        return
+    if starter is None:
+        job.pop("started_by", None)
+    else:
+        job["started_by"] = dict(starter)
+
+
 def _start_record_job(gcode):
     job, path = _job_record_for_gcode(gcode)
     # Convert keeps a JOB.json beside the slice, outside the workflow archive.
@@ -540,6 +605,9 @@ def record_start(gcode_path, moonraker_name=None, started_at=None, print_number=
     except OSError:
         logger.warning("start record: job lookup for the correlation id failed", exc_info=True)
         job, job_json = None, None
+    # This launch's starter lands on JOB.json before the start context is
+    # built from it, so the print record and every later ping agree.
+    _apply_launch_starter(job, job_json)
     if isinstance(job, dict):
         correlation_id = job_correlation.ensure(job)
         job_correlation.persist(job_json, correlation_id)
@@ -681,7 +749,9 @@ def _record_start_with_context(gcode_path, moonraker_name=None, started_at=None,
             ctx['planned_filament_mm'] = planned_mm
     if (job or {}).get('delivery_format'):
         ctx['delivery_format'] = job['delivery_format']
-    starter = (job or {}).get('started_by')
+    starter = _LAUNCH_STARTER.get()
+    if starter is _KEEP_STARTER:
+        starter = (job or {}).get('started_by')
     if isinstance(starter, dict) and starter.get('user_id'):
         # The intake-stamped requester rides the start context into the
         # print record, so the completion sidecar lookup can still name the
@@ -3517,7 +3587,7 @@ def _print_target_sha256(target):
 
 def print_now(target, wait_s=25, accept_default_z_offset=False, reprint=False, remap_slot_num=None,
               yolo=False, bed_clear=None, accept_material=(), accept_material_mismatch=False,
-              accept_material_sha256=None):
+              accept_material_sha256=None, started_by=_KEEP_STARTER):
     """Bed is confirmed clear: verify, upload, start, confirm, record. One command.
 
     The whole start holds the printer's interprocess control lock (P1-33):
@@ -3542,7 +3612,27 @@ def print_now(target, wait_s=25, accept_default_z_offset=False, reprint=False, r
     chat passes the SHA its question was asked for). It never waives the
     mechanical limits, and an accepted start re-checks the loaded material
     against the nozzle.
+
+    ``started_by`` is who asked for this start (a starter stamp, see
+    ``launch_starter``), or None when nobody in chat did. Recorded on JOB.json
+    and the print record as the print starts, it is the one person this
+    print's terminal post and alerts ping. Left out, the job's own stamp is
+    kept as it is.
     """
+    starter_token = _LAUNCH_STARTER.set(started_by)
+    try:
+        return _print_now_starter(target, wait_s=wait_s, accept_default_z_offset=accept_default_z_offset,
+                                  reprint=reprint, remap_slot_num=remap_slot_num, yolo=yolo,
+                                  bed_clear=bed_clear, accept_material=accept_material,
+                                  accept_material_mismatch=accept_material_mismatch,
+                                  accept_material_sha256=accept_material_sha256)
+    finally:
+        _LAUNCH_STARTER.reset(starter_token)
+
+
+def _print_now_starter(target, wait_s, accept_default_z_offset, reprint, remap_slot_num, yolo, bed_clear,
+                       accept_material, accept_material_mismatch, accept_material_sha256):
+    """print_now with this launch's starter set (see print_now)."""
     accept_sha = (_print_target_sha256(target)
                   if (accept_material or accept_material_mismatch) and accept_material_sha256 else None)
     with material_accept.accepting(accept_material, accept_all=accept_material_mismatch,
@@ -3592,6 +3682,8 @@ def _print_now_accepting(target, wait_s=25, accept_default_z_offset=False, repri
             job, job_path = _owning_job(g)
             if g.name == "JOB.json" and isinstance(job, dict) and job.get("gcode"):
                 g = Path(job["gcode"]).expanduser().resolve()
+            # A start no record_start ran for (still pending) names its starter too.
+            _apply_launch_starter(*_start_record_job(g))
             if g.is_file():
                 _record_intake_receipt_started(job, job_path, g, file_sha256(g), out)
         except Exception as exc:
