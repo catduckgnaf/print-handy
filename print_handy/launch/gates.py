@@ -212,6 +212,19 @@ def start_print_settings(text):
 
 _FIRST_TOOL = re.compile(r'^[ \t]*T(\d+)[ \t]*(?:;.*)?$', re.M)
 _BED_TARGET = {command: re.compile(rf'^[ \t]*{command}\b[^;\n]*?\bS({NUMBER})', re.M) for command in ("M190", "M140")}
+_NOZZLE_TARGET = {command: re.compile(rf'^[ \t]*{command}\b([^;\n]*)', re.M) for command in ("M109", "M104")}
+
+
+def _explicit_nozzle_target(text, index):
+    """The first nonzero M109 (else M104) target for toolhead ``index``; a line naming another T is skipped."""
+    for pattern in _NOZZLE_TARGET.values():
+        for match in pattern.finditer(text):
+            args = match.group(1)
+            target = re.search(rf'\bS({NUMBER})', args)
+            named = re.search(r'\bT(\d+)', args)
+            if target and float(target.group(1)) > 0 and (named is None or int(named.group(1)) == index):
+                return float(target.group(1))
+    return None
 
 
 def start_temperature_targets(text):
@@ -220,8 +233,9 @@ def start_temperature_targets(text):
     For a start macro that takes no temperature arguments (the U1's native
     PRINT_START heats with explicit M190/M109 lines). The nozzle is the first
     selected toolhead's slicer target (Orca writes one value per filament, so
-    toolhead 2 of four reads the second); the bed is the first nonzero M190,
-    else M140, target.
+    toolhead 2 of four reads the second), else the first nonzero M109 (then
+    M104) target for that toolhead; the bed is the first nonzero M190, else
+    M140, target.
     """
     from ..printers import job_checks
     text = text if isinstance(text, str) else ""
@@ -230,6 +244,9 @@ def start_temperature_targets(text):
     tool = _FIRST_TOOL.search(text)
     index = int(tool.group(1)) if tool else 0
     nozzle = nozzles[0] if len(nozzles) == 1 else nozzles[index] if index < len(nozzles) else None
+    if not (nozzle and nozzle > 0):
+        # No usable slicer target: an explicit heat line in the file still names one.
+        nozzle = _explicit_nozzle_target(text, index)
     bed = None
     for pattern in _BED_TARGET.values():
         bed = next((float(m.group(1)) for m in pattern.finditer(text) if float(m.group(1)) > 0), None)

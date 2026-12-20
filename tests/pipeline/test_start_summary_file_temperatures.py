@@ -49,3 +49,11 @@ def test_macro_arguments_still_win_and_missing_targets_are_worded():
     assert "targets nozzle 215 C, bed 55 C" in txt
     bare = launch_print_now.job_details({"title": "X"})
     assert "targets not found in the file" in bare and "unknown C" not in bare
+
+
+def test_explicit_m109_names_the_nozzle_when_the_slicer_config_is_absent():
+    # Review of #2244: a file with M109 but no nozzle_temperature keys still states its target.
+    from print_handy.launch.gates import start_temperature_targets
+    text = "PRINT_START\nM190 S55\nT1\nM109 S200 T0\nM109 S215 T1\nG1 X1 Y1\n"
+    assert start_temperature_targets(text) == (215.0, 55.0)
+    assert start_temperature_targets("M104 S0\nM109 S230\nM140 S60\n") == (230.0, 60.0)
