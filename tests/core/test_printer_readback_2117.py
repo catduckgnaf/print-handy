@@ -146,6 +146,8 @@ def test_octoprint_nozzle_refusal_names_its_printer_without_moonraker_fix():
             {"filament_slots": SLOTS}, Printer(), view=view, printer_id="octo-one")
 
     assert "--printer octo-one" in refused.value.next_step
+    assert "--nozzle <mm>" in refused.value.next_step
+    assert "--from-printer" not in refused.value.next_step
     assert refused.value.fix is None
 
 

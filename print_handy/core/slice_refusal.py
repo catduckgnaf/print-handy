@@ -161,13 +161,16 @@ def missing_nozzle(message: str, *, printer_label: str, printer_id: str | None =
     Moonraker address it only explains, naming the repair command.
     """
     pid = printer_id or "<printer id>"
-    command = (f"`python3 -m print_handy.core.printer_state repair --printer {pid} "
-               f"--from-printer --nozzle-type <type> --apply`")
+    if moonraker_url:
+        command = (f"`python3 -m print_handy.core.printer_state repair --printer {pid} "
+                   f"--from-printer --nozzle-type <type> --apply`")
+    else:
+        command = (f"`python3 -m print_handy.core.printer_state repair --printer {pid} "
+                   f"--nozzle <mm> --nozzle-type <type> --apply`")
     plain = f"The {printer_label} has no recorded nozzle diameter, so I stopped before slicing."
     if not moonraker_url:
         return SliceRefusal(message, plain=plain,
-                            next_step=f"Record the installed nozzle with {command} "
-                                      "(or `--nozzle <mm>`), then prepare the model again.")
+                            next_step=f"Record the installed nozzle with {command}, then prepare the model again.")
     fix = {"kind": "record_nozzle_from_printer"}
     if printer_id:
         fix["printer_id"] = str(printer_id)
