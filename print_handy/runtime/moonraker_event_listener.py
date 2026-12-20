@@ -4407,7 +4407,7 @@ class Listener:
         The watch above follows start claims, which expire after START_CLAIM_TTL_S. A lease
         left ``uncertain`` past that (a confirmation lost while the printer sat idle) had
         nothing watching it, and every later start on the printer was refused until someone
-        ran ``reconcile-launch`` on the server: 11 days on the AD5X before 2.3.9. The same
+        settled it by hand on the server: 11 days on the AD5X before 2.3.9. The same
         cold-standby evidence releases it here, only once the lease is older than
         ORPHANED_LEASE_MIN_AGE_S, never a ``leased`` or live ``submitting`` row
         (release_abandoned refuses those). Fail-soft like the polls beside it.
