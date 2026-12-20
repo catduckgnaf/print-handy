@@ -215,3 +215,32 @@ def test_an_unreadable_starter_names_nobody_and_never_refuses():
     assert launch_print_now.launch_starter(json.dumps({"platform": "discord"})) is None
     assert launch_print_now.launch_starter(json.dumps({"user_id": OPERATOR, "display_name": " Op "})) == {
         "platform": "discord", "user_id": OPERATOR, "display_name": "Op"}
+
+
+def test_update_job_holds_the_lock_so_no_write_lands_between_its_read_and_write(tmp_path, monkeypatch):
+    """Review of #2250: stamping the starter is a locked read-modify-write; a concurrent
+    write_job waits for it instead of landing in between and being discarded."""
+    import threading
+    import time as _time
+    from print_handy import settings
+    from print_handy.jobs import store
+    monkeypatch.setattr(settings, "state_dir", lambda: tmp_path / "state")
+    folder = tmp_path / "job"
+    folder.mkdir()
+    store.write_job(folder, {"title": "Shelf", "kept": True})
+    other = threading.Thread(target=store.write_job, args=(folder, {"title": "Shelf", "kept": True, "late": 1}))
+    seen = {}
+
+    def stamp(job):
+        other.start()
+        _time.sleep(0.3)
+        seen["writer_waited"] = other.is_alive()
+        job["started_by"] = {"platform": "discord", "user_id": "2"}
+
+    written = store.update_job(folder, stamp)
+    other.join(5)
+    assert seen["writer_waited"] is True
+    assert written["kept"] is True and written["started_by"]["user_id"] == "2"
+    final = json.loads((folder / "JOB.json").read_text())
+    assert final["late"] == 1  # the waiting write landed after, not lost in between
+    assert not list(folder.glob("*.lock"))  # the lock never lives in the job folder

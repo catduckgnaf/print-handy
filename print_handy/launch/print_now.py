@@ -31,7 +31,7 @@ from ..jobs.filament import (
 from ..jobs.store import (
     CONTEXT, RECORD_KEYS, _detail_tail, _job_adapter, _job_for_gcode, _job_record_for_gcode,
     _job_printer_id, _recorded_printer_id, _timing, decisions_digest, effective_color_decisions,
-    gcode_estimate_s, human_dur, remote_name, resolve_print_target, write_job,
+    gcode_estimate_s, human_dur, remote_name, resolve_print_target, update_job, write_job,
 )
 from .gates import (
     _BED_CLEAR, _YOLO, _claim_bed_clear, _gate, _native, _printer_phase, _refuse, _require_idle,
@@ -565,17 +565,18 @@ def _apply_launch_starter(job, job_json):
         return
     if job.get("started_by") == starter or (starter is None and "started_by" not in job):
         return
-    try:
-        # A fresh read: other writers update JOB.json during a start.
-        fresh = json.loads(Path(job_json).read_text())
-        if not isinstance(fresh, dict):
-            return
+    def stamp(fresh):
         if starter is None:
             fresh.pop("started_by", None)
         else:
             fresh["started_by"] = dict(starter)
-        write_job(Path(job_json).parent, fresh)
-    except (OSError, ValueError):
+
+    try:
+        # Read, stamp and write under the job's lock: other writers update JOB.json
+        # during a start, and none of their writes can be lost between this read and write.
+        if update_job(Path(job_json).parent, stamp) is None:
+            return
+    except OSError:
         logger.warning("start record: could not record this print's starter on %s", job_json, exc_info=True)
         return
     if starter is None:
