@@ -35,8 +35,10 @@ def test_summary_of_a_printer_without_temps_c_does_not_raise(monkeypatch, native
     _screen(monkeypatch, native)
     text = printer_state.summary(dict(U1_STATE))
     assert "Spoolman #26 Black PLA (PLA)" in text
-    assert "per slice" in text
-    assert "None" not in text
+    # The temperature part only: the native-screen layout also prints the
+    # record's z offsets, which this U1 record does not carry.
+    expected = "PLA, temperatures resolved per slice" if not native else "(PLA), temperatures per slice"
+    assert text.endswith(expected)
 
 
 def test_summary_with_temps_c_is_unchanged(monkeypatch):
