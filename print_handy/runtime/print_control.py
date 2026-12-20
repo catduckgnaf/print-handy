@@ -172,6 +172,26 @@ def _send(path: str, method: str = "GET", data: dict[str, Any] | None = None, ti
     return _call(path, method=method, data=data, timeout=timeout)
 
 
+def print_hours(printer_id: str | None = None) -> float:
+    """One printer's lifetime print time in hours, from Moonraker's history totals.
+
+    Moonraker nests the totals under ``job_totals`` and reports seconds
+    (``total_print_time`` is time spent printing, ``total_time`` includes
+    pauses). Every reader used to look one level too high, so the hours were
+    always missing: maintenance logging raised and the reminder loop saw 0.
+    A flat result is still read. Raises when no total is reported, so a
+    caller can say the hours are unknown instead of showing zero.
+    """
+    path = "/server/history/totals"
+    payload = _send(path, printer_id=printer_id) if printer_id else _call(path)
+    result = payload.get("result") or {}
+    totals = result.get("job_totals") if isinstance(result.get("job_totals"), dict) else result
+    for key in ("total_print_time", "total_time", "print_time"):
+        if totals.get(key) is not None:
+            return float(totals[key]) / 3600.0
+    raise RuntimeError("Moonraker history totals reported no print time")
+
+
 def status(printer_id: str | None = None) -> dict[str, Any]:
     """Moonraker job state plus Klipper host state (ready, shutdown, error, startup).
 

@@ -877,12 +877,14 @@ def _maintenance_detail_line(printer_id=None):
     """The start post's maintenance line, from the printing printer's own record (#334)."""
     try:
         maintenance = _external.load("maintenance")
-        _call = _external.load("print_control")._call
+        control = _external.load("print_control")
         runs = maintenance.load(**({"printer_id": printer_id} if printer_id else {})).get("runs", [])
         hours = None
         try:
-            data = _call("status")
-            hours = data.get("print_hours") if isinstance(data, dict) else None
+            # The printing printer's own history totals. This used to ask
+            # Moonraker for a path named "status" (no slash, default printer),
+            # which never answered, so every start said "print hours unknown".
+            hours = control.print_hours(printer_id)
         except Exception: logger.warning("maintenance history unavailable", exc_info=True)
         full = next((r for r in reversed(runs) if r.get("kind") == "full"), None)
         if full is None: return "- Maintenance: history unavailable"

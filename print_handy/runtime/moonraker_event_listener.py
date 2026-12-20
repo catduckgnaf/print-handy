@@ -4049,9 +4049,7 @@ def _maintenance_history_totals():
     raw seconds read as thousands of hours and retrigger reminders
     immediately after every maintenance run.
     """
-    payload = print_control._call('/server/history/totals')
-    result = payload.get('result') or {}
-    return float(result.get('total_time') or result.get('print_time') or 0.0) / 3600.0
+    return print_control.print_hours()
 
 
 async def maintenance_reminder_tick(listener):

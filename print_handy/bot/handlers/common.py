@@ -756,13 +756,7 @@ async def _announce_command_start(send, target, detail, job=None, plate=None, ch
 
 def _maintenance_hours_now(printer_id=None):
     from print_handy.runtime import print_control
-    payload = (print_control._send('/server/history/totals', printer_id=printer_id)
-               if printer_id else print_control._call('/server/history/totals'))
-    result = payload.get('result') or {}
-    seconds = result.get('total_time', result.get('print_time'))
-    if seconds is None:
-        raise RuntimeError('Moonraker history totals did not include total_time or print_time')
-    return float(seconds) / 3600.0
+    return print_control.print_hours(printer_id)
 
 
 def _cold_pull_temps():

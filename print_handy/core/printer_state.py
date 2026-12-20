@@ -1646,7 +1646,19 @@ def summary(st, calibration_owner="unknown", calibration_valid=None):
     spool = st.get("spool") or {}
     material = spool.get("material", "unknown")
     source = resolution.get("source", "resolved per slice")
-    temp_summary = f"{material} nozzle {st['temps_c']['nozzle']}°C, bed {st['temps_c']['bed']}°C ({source})"
+    # A per-slot printer (the U1) keeps no printer-wide temps_c: each slot's
+    # temperatures are resolved per slice. Say so instead of raising KeyError,
+    # which used to drop the whole start record.
+    temps = st.get("temps_c") or {}
+    nozzle_c, bed_c = temps.get("nozzle"), temps.get("bed")
+    if nozzle_c is None and bed_c is None:
+        temp_summary = f"{material}, temperatures resolved per slice"
+        temp_short = "temperatures per slice"
+    else:
+        nozzle_text = "unknown" if nozzle_c is None else f"{nozzle_c}°C"
+        bed_text = "unknown" if bed_c is None else f"{bed_c}°C"
+        temp_summary = f"{material} nozzle {nozzle_text}, bed {bed_text} ({source})"
+        temp_short = f"{'?' if nozzle_c is None else nozzle_c}/{'?' if bed_c is None else bed_c} C"
     # A freshly provisioned record names no spool yet (P1-7): the summary
     # says so instead of crashing on the absent spool fields.
     spool_summary = (f"Spoolman #{spool['spoolman_id']} {spool['name']} ({material})"
@@ -1672,7 +1684,7 @@ def summary(st, calibration_owner="unknown", calibration_valid=None):
             f"probe z_offset {((st.get('calibration_baseline') or {}).get('probe_z_offset', st.get('z_offset_mm')))}, "
             f"{calibration}, "
             f"{spool_summary}, "
-            f"{st['temps_c']['nozzle']}/{st['temps_c']['bed']} C")
+            f"{temp_short}")
 
 
 def fetch_spoolman_spool(spool_id, st=None):

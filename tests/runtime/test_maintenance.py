@@ -133,8 +133,8 @@ def test_start_post_maintenance_line_reads_the_printing_printers_record(monkeypa
 
     class Control:
         @staticmethod
-        def _call(path):
-            return {"print_hours": 1.0}
+        def print_hours(printer_id=None):
+            return 1.0
 
     monkeypatch.setattr(print_now._external, "load",
                         lambda name: Maintenance if name == "maintenance" else Control)
