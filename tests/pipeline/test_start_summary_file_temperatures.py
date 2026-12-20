@@ -57,3 +57,11 @@ def test_explicit_m109_names_the_nozzle_when_the_slicer_config_is_absent():
     text = "PRINT_START\nM190 S55\nT1\nM109 S200 T0\nM109 S215 T1\nG1 X1 Y1\n"
     assert start_temperature_targets(text) == (215.0, 55.0)
     assert start_temperature_targets("M104 S0\nM109 S230\nM140 S60\n") == (230.0, 60.0)
+
+
+def test_unqualified_heat_line_belongs_to_the_tool_active_at_that_line():
+    # Review of #2244: an unqualified M109 before T1 is toolhead 0's target, not toolhead 1's.
+    from print_handy.launch.gates import start_temperature_targets
+    text = "M109 S200\nT1\nM109 S215\nM140 S60\n"
+    assert start_temperature_targets(text) == (215.0, 60.0)
+    assert start_temperature_targets("T1\nM109 S190 T0\nM104 S205\nM190 S50\n") == (205.0, 50.0)

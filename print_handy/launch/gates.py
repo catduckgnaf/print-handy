@@ -212,19 +212,30 @@ def start_print_settings(text):
 
 _FIRST_TOOL = re.compile(r'^[ \t]*T(\d+)[ \t]*(?:;.*)?$', re.M)
 _BED_TARGET = {command: re.compile(rf'^[ \t]*{command}\b[^;\n]*?\bS({NUMBER})', re.M) for command in ("M190", "M140")}
-_NOZZLE_TARGET = {command: re.compile(rf'^[ \t]*{command}\b([^;\n]*)', re.M) for command in ("M109", "M104")}
+_NOZZLE_LINE = re.compile(r'^[ \t]*(M109|M104|T(\d+))\b([^;\n]*)', re.M)
 
 
 def _explicit_nozzle_target(text, index):
-    """The first nonzero M109 (else M104) target for toolhead ``index``; a line naming another T is skipped."""
-    for pattern in _NOZZLE_TARGET.values():
-        for match in pattern.finditer(text):
-            args = match.group(1)
-            target = re.search(rf'\bS({NUMBER})', args)
-            named = re.search(r'\bT(\d+)', args)
-            if target and float(target.group(1)) > 0 and (named is None or int(named.group(1)) == index):
-                return float(target.group(1))
-    return None
+    """The first nonzero M109 (else M104) target for toolhead ``index``.
+
+    A line naming T applies to that toolhead; an unqualified one applies to
+    the toolhead active at that point in the file (T0 until a tool change).
+    """
+    found = {}
+    active = 0
+    for match in _NOZZLE_LINE.finditer(text):
+        command, tool, args = match.group(1), match.group(2), match.group(3)
+        if tool is not None:
+            active = int(tool)
+            continue
+        if command in found:
+            continue
+        target = re.search(rf'\bS({NUMBER})', args)
+        named = re.search(r'\bT(\d+)', args)
+        applies_to = int(named.group(1)) if named else active
+        if target and float(target.group(1)) > 0 and applies_to == index:
+            found[command] = float(target.group(1))
+    return found.get("M109", found.get("M104"))
 
 
 def start_temperature_targets(text):
