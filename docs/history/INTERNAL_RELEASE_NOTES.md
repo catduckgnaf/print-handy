@@ -1,5 +1,22 @@
 # Print Handy Internal Release Notes
 
+# Version 2.3.9
+
+**Release Date:** pending publication.
+**Range:** 2.3.8..main at the release freeze (180 merged PRs; pre-release checklist #2234).
+**Live checks performed for this release:** none by this version-bump PR.
+**Not verified live:** owed printer, Discord, Printables, and real-install timing checks remain tracked/deferred on #2234; hardware follow-up remains on #1082. No hardware validation is claimed.
+
+- Upgrade and compatibility: per-printer hardware and temperature settings, nozzle-source behavior, parallel previews, source token login, per-printer API/serial variables, Spoolman image-default change, and updated OrcaSlicer, Bambu Studio and PrintGuard pins (PR #1991, #2025, #2077, #2093, #2113, #2138, #2139, #2177, #2233).
+- Printers and setup: second-printer setup, readiness and hardware-record repair, per-printer camera, maintenance, geometry, axis limits, exports and start-slot maps; side-by-side status reads (PR #1988, #1990, #2074, #2098, #2099, #2109, #2110, #2116, #2126, #2129, #2132, #2133, #2135, #2143, #2144, #2210, #2211, #2216).
+- Splits and slicing: full-size distribution plans, shorter split questions, straight diagonal placement, selected U1 toolhead slicing, and faster previews/intake with parallel work, reused geometry, native 3MF reads and cached/overlapped operations (PR #2003, #2008, #2013, #2028, #2030, #2031, #2033, #2034, #2075, #2085, #2091, #2110, #2111, #2115, #2141, #2146, #2164, #2165, #2166, #2167, #2168, #2169, #2170, #2177).
+- U1 and launch: native Snapmaker start sequence/macros, missing Moonraker/Spoolman handling, cool-plate temperatures, bed-clear preheat, and corrected start/refusal behavior (PR #2124, #2127, #2142, #2182, #2184, #2190, #2197, #2203, #2231).
+- Conversion and repairs: Web UI Convert, checked single-plate API starts, and checked copy-based repair operations (PR #1989, #1998, #2019, #2107, #2131, #2140, #2146).
+- UI, chat, spools and reliability: readable print names, multi-platform filament colors, restock data/API routes, mobile layout, notifications, slot/spool reconciliation, stale prompt protection, truthful start state, fit-check and 3MF fixes, plus firmware and adapter coverage (PR #1995, #1996, #1999, #2000, #2005, #2014, #2015, #2017, #2021, #2024, #2025, #2050, #2052, #2053, #2064, #2079, #2080, #2087, #2095, #2100, #2101, #2173, #2187, #2192, #2198, #2215, #2225, #2228, #2235, #2236, #2237, #2238).
+- Firmware contract/docs audits cover ZMod, OctoPrint, Marlin, Prusa Buddy, QIDI, OpenCreator and Forge-X. Forge-X support is documented and config-verified, not hardware-verified (PR #1984, #2086, #2113).
+
+Merged PRs covered by this release range: #1988, #1989, #1990, #1991, #1992, #1994, #1995, #1996, #1997, #1998, #1999, #2000, #2001, #2002, #2003, #2004, #2005, #2006, #2007, #2008, #2009, #2010, #2011, #2012, #2013, #2014, #2015, #2016, #2017, #2018, #2019, #2020, #2021, #2022, #2024, #2025, #2026, #2027, #2028, #2029, #2030, #2031, #2032, #2033, #2034, #2040, #2042, #2043, #2044, #2045, #2046, #2047, #2048, #2049, #2050, #2051, #2052, #2053, #2054, #2055, #2056, #2057, #2058, #2059, #2060, #2061, #2062, #2064, #2066, #2072, #2073, #2074, #2075, #2076, #2077, #2078, #2079, #2080, #2081, #2083, #2084, #2085, #2086, #2087, #2088, #2091, #2092, #2093, #2094, #2095, #2098, #2099, #2100, #2101, #2102, #2103, #2104, #2105, #2106, #2107, #2108, #2109, #2110, #2111, #2113, #2115, #2123, #2124, #2125, #2126, #2127, #2128, #2129, #2131, #2132, #2133, #2134, #2135, #2138, #2139, #2140, #2141, #2142, #2143, #2144, #2146, #2148, #2149, #2150, #2151, #2153, #2155, #2156, #2157, #2158, #2159, #2160, #2172, #2173, #2174, #2175, #2176, #2177, #2178, #2179, #2180, #2182, #2184, #2187, #2190, #2192, #2194, #2197, #2198, #2203, #2210, #2211, #2212, #2213, #2215, #2216, #2218, #2219, #2220, #2221, #2222, #2223, #2224, #2225, #2226, #2227, #2228, #2229, #2231, #2233, #2235, #2236, #2237, #2238, #2239.
+
 # Version 2.3.8
 
 **Release Date:** 2026-12-01 (prepared; not published)
