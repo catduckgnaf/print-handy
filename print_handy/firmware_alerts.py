@@ -786,12 +786,16 @@ def feed_notices(rows, state, *, skip_ids=(), channel="stable", installed=None):
         if release is not None:
             before = seen.get(row.id)
             if before is None or _is_newer(release, before):
-                if _notice_due(release, before, current, newer):
+                due = _notice_due(release, before, current, newer)
+                if due:
                     notices.append(ReleaseNotice(row.id, row.name, release.version,
                                                  release.url, row.update,
                                                  installed=current))
-                seen[row.id] = {"version": release.version,
-                                "published_at": release.published_at}
+                if due or row.id not in INSTALLED_LINES:
+                    # An installed-aware line records a release only once it was
+                    # noticed: a printer later reflashed older is still told.
+                    seen[row.id] = {"version": release.version,
+                                    "published_at": release.published_at}
         pre = getattr(row, "latest_prerelease", None)
         if pre is None or row.channel == "prerelease":
             continue
@@ -804,11 +808,13 @@ def feed_notices(rows, state, *, skip_ids=(), channel="stable", installed=None):
         key = f"{row.id}:prerelease"
         before = seen.get(key)
         if before is None or _is_newer(pre, before):
-            if _notice_due(pre, before, current, newer):
+            due = _notice_due(pre, before, current, newer)
+            if due:
                 notices.append(ReleaseNotice(row.id, row.name, pre.version,
                                              pre.url, row.update, track,
                                              installed=current))
-            seen[key] = {"version": pre.version, "published_at": pre.published_at}
+            if due or row.id not in INSTALLED_LINES:
+                seen[key] = {"version": pre.version, "published_at": pre.published_at}
     for row in rows:
         build = getattr(row, "latest_develop", None)
         current = str(installed.get(row.id) or "")

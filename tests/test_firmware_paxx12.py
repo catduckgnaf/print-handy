@@ -379,3 +379,13 @@ def test_a_release_install_never_gets_a_develop_notice(installed):
 ])
 def test_paxx12_develop_is_new(build, installed, new):
     assert fa.paxx12_develop_is_new(build, installed) is new
+
+
+def test_a_release_held_back_as_not_newer_is_noticed_after_a_reflash_to_older():
+    # Review of #2247: a release not noticed because the printer already ran it is not
+    # recorded, so the same printer reflashed to an older build is still told about it.
+    rows = _feed("2.2.0-paxx12-26").for_model("snapmaker.u1")
+    notices, seen = fa.feed_notices(rows, {}, installed={"paxx12": "2.2.0-paxx12-26"})
+    assert notices == [] and "paxx12" not in seen
+    [notice], seen = fa.feed_notices(rows, {fa.FEED_SEEN: seen}, installed={"paxx12": "2.1.2-paxx12-25"})
+    assert notice.version == "2.2.0-paxx12-26" and seen["paxx12"]["version"] == "2.2.0-paxx12-26"
