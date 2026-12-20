@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generated_at": "2026-12-19T15:04:27Z",
+ "generated_at": "2026-12-20T17:51:09Z",
  "source": "https://github.com/catduckgnaf/print-handy",
  "firmware": [
   {
@@ -86,6 +86,46 @@
    "latest_prerelease": null,
    "audited": "0.1.9",
    "stale": false
+  },
+  {
+   "id": "paxx12",
+   "kind": "firmware",
+   "name": "Snapmaker U1 Extended Firmware (paxx12)",
+   "repo": "paxx12-snapmaker-u1/SnapmakerU1-Extended-Firmware",
+   "feed": "releases",
+   "channel": "stable",
+   "models": [
+    "snapmaker.u1"
+   ],
+   "stock_models": [],
+   "update": "Install it at the printer with the project's own steps (https://snapmakeru1-extended-firmware.pages.dev/install): copy the release's .bin file to a FAT32 USB drive, then on the touchscreen open Settings, About, Firmware Version, Local Update; never during a print. Print Handy reports these releases and never installs them.",
+   "latest": {
+    "version": "2.0.0-paxx12-24",
+    "tag": "v2.0.0-paxx12-24",
+    "published_at": "2026-10-25T14:47:44Z",
+    "url": "https://github.com/paxx12-snapmaker-u1/SnapmakerU1-Extended-Firmware/releases/tag/v2.0.0-paxx12-24"
+   },
+   "latest_stable": {
+    "version": "2.0.0-paxx12-24",
+    "tag": "v2.0.0-paxx12-24",
+    "published_at": "2026-10-25T14:47:44Z",
+    "url": "https://github.com/paxx12-snapmaker-u1/SnapmakerU1-Extended-Firmware/releases/tag/v2.0.0-paxx12-24"
+   },
+   "latest_prerelease": {
+    "version": "2.1.2-paxx12-25",
+    "tag": "v2.1.2-paxx12-25",
+    "published_at": "2026-12-14T20:39:20Z",
+    "url": "https://github.com/paxx12-snapmaker-u1/SnapmakerU1-Extended-Firmware/releases/tag/v2.1.2-paxx12-25",
+    "track": "alpha"
+   },
+   "audited": null,
+   "stale": false,
+   "latest_develop": {
+    "version": "2.2.0-paxx12-develop-7a94b56",
+    "tag": "rolling",
+    "published_at": "2026-12-17T14:18:17Z",
+    "url": "https://github.com/paxx12-snapmaker-u1/SnapmakerU1-Extended-Firmware/releases/tag/rolling"
+   }
   },
   {
    "id": "helixscreen",
