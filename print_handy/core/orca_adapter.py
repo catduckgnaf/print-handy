@@ -2578,7 +2578,7 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
                 current = 0.0
             if current <= 0 or current > flow_max:
                 data['filament_max_volumetric_speed'] = [format(flow_max, 'g')]
-        # Variant travel and retraction behaviour (Silk: retract at layer change, wipe, lower lift) as
+        # Variant travel and retraction behavior (Silk: retract at layer change, wipe, lower lift) as
         # Orca's per-filament overrides, so they reach only this spool's tool. A vendor filament
         # profile (Bambu Lab) keeps its own.
         overrides = {} if printer.vendor_material_profiles else (variant.get('filament_overrides') or {})
