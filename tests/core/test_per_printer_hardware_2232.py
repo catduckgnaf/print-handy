@@ -118,10 +118,18 @@ printers:
     moonraker_url: http://custom.invalid:7125
     bed_mm: [350, 350]
     max_print_height_mm: 400
+  - id: octo
+    model: octoprint.marlin
+    octoprint_url: http://octoprint.invalid
+    bed_mm: [350, 350]
+    max_print_height_mm: 400
 """)
     custom = settings.view_for("custom", generic)["printer"]
     assert custom["bed_mm"] == [350.0, 350.0]
     assert settings.geometry_limit_problems(custom, printers.MODELS["klipper.generic"]) == []
+    octo = settings.view_for("octo", generic)["printer"]
+    assert octo["bed_mm"] == [350.0, 350.0]
+    assert settings.geometry_limit_problems(octo, printers.MODELS["octoprint.marlin"]) == []
     with pytest.raises(settings.SettingsError, match="bed_mm must be two positive numbers"):
         _load(tmp_path, """
 printers:

@@ -68,6 +68,18 @@ def test_heats_the_bed_only_never_the_nozzle():
     assert not any(s.startswith(("M104", "M109")) for s in fake.scripts)
 
 
+def test_preheat_is_rejected_for_octoprint(monkeypatch, tmp_path):
+    from print_handy import settings
+
+    local = tmp_path / "octoprint.yaml"
+    local.write_text("printers:\n  - id: octo\n    model: octoprint.ender3\n"
+                     "    octoprint_url: http://octoprint.test\n")
+    data = settings.load(home=settings.HOME, local=local, environ={})
+    monkeypatch.setattr(settings, "current", lambda: data)
+    with pytest.raises(preheat.PreheatRefused, match="only Moonraker"):
+        preheat.BedPreheat.for_printer("octo", ["PLA"])
+
+
 @pytest.mark.parametrize("kw", [
     {"state": "printing"}, {"state": "paused"}, {"state": "error"},
     {"busy": "Printing"}, {"bed": 70.0}, {"nozzle": 200.0},

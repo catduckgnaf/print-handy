@@ -13,6 +13,7 @@ from print_handy.launch import gates
 
 AD5X = "flashforge-ad5x"
 U1 = "snapmaker-u1"
+OCTO = "octoprint"
 
 
 @pytest.fixture(autouse=True)
@@ -20,7 +21,8 @@ def roster(tmp_path, monkeypatch):
     config = tmp_path / "roster.yaml"
     config.write_text("printers:\n"
                       f"  - id: {AD5X}\n    model: flashforge.ad5x\n    moonraker_url: http://ad5x.test:7125\n"
-                      f"  - id: {U1}\n    model: snapmaker.u1\n    moonraker_url: http://u1.test:7125\n")
+                      f"  - id: {U1}\n    model: snapmaker.u1\n    moonraker_url: http://u1.test:7125\n"
+                      f"  - id: {OCTO}\n    model: octoprint.ender3\n    octoprint_url: http://octo.test\n")
     monkeypatch.setattr(settings, "_override", settings.load(local=config, user=False, environ={}))
 
 
@@ -36,6 +38,14 @@ def test_a_u1_scope_makes_every_current_read_the_u1_and_restores_after():
         assert gates._native() is False
         assert settings.current()["services"]["moonraker_url"] == "http://u1.test:7125"
     assert settings.current() is before
+    assert printers.current().key == "flashforge.ad5x"
+
+
+def test_an_octoprint_scope_selects_its_address_and_non_native_adapter():
+    with settings.printer_scope(OCTO):
+        assert printers.current().key == "octoprint.ender3"
+        assert gates._native() is False
+        assert settings.current()["services"]["octoprint_url"] == "http://octo.test"
     assert printers.current().key == "flashforge.ad5x"
 
 
@@ -93,12 +103,16 @@ def test_the_default_printer_scope_is_the_default_settings():
         assert settings.current() is before
 
 
-def test_print_now_runs_the_start_inside_the_job_printers_scope(monkeypatch):
+@pytest.mark.parametrize(("printer_id", "expected_model"), [
+    (U1, "snapmaker.u1"),
+    (OCTO, "octoprint.ender3"),
+])
+def test_print_now_runs_the_start_inside_the_job_printers_scope(
+        monkeypatch, printer_id, expected_model):
     from print_handy.launch import print_now
+    from types import SimpleNamespace
 
-    class _Launch:
-        printer_id = U1
-
+    launch = SimpleNamespace(printer_id=printer_id)
     seen = {}
 
     def fake_locked(*_a, **_k):
@@ -106,7 +120,7 @@ def test_print_now_runs_the_start_inside_the_job_printers_scope(monkeypatch):
         seen["native"] = gates._native()
         return "START READBACK {}"
 
-    monkeypatch.setattr(print_now, "_resolve_launch_target", lambda target: _Launch())
+    monkeypatch.setattr(print_now, "_resolve_launch_target", lambda target: launch)
     monkeypatch.setattr(print_now, "_print_now_locked", fake_locked)
     monkeypatch.setattr(print_now, "_start_confirmed", lambda out: False)
     monkeypatch.setattr(print_now, "_start_pending", lambda out: False)
@@ -118,9 +132,9 @@ def test_print_now_runs_the_start_inside_the_job_printers_scope(monkeypatch):
         def release(self):
             pass
 
-    monkeypatch.setattr(print_now, "_print_now_control_lock", lambda launch: _Lock())
+    monkeypatch.setattr(print_now, "_print_now_control_lock", lambda _launch: _Lock())
     print_now._print_now_accepting("JOB.json")
-    assert seen == {"model": "snapmaker.u1", "native": False}
+    assert seen == {"model": expected_model, "native": False}
     assert printers.current().key == "flashforge.ad5x"
 
 

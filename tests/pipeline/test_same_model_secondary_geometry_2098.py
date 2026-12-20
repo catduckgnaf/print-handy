@@ -38,6 +38,21 @@ printers:
 """
 
 
+OCTOPRINT_TWO_SAME_MODEL = """
+printers:
+  - id: default-octo
+    name: Default OctoPrint
+    model: octoprint.ender3
+    octoprint_url: http://octo-default.invalid
+  - id: workshop-octo
+    name: Workshop OctoPrint
+    model: octoprint.ender3
+    octoprint_url: http://octo-workshop.invalid
+    bed_mm: [200, 180]
+    max_print_height_mm: 150
+"""
+
+
 class Exported(Exception):
     pass
 
@@ -49,6 +64,16 @@ def two_printers(tmp_path, monkeypatch):
     data = settings.load(home=settings.HOME, local=local, environ={})
     monkeypatch.setattr(settings, 'current', lambda: data)
     assert printers.current().key == 'flashforge.ad5m'
+    return data
+
+
+@pytest.fixture
+def two_octoprint_printers(tmp_path, monkeypatch):
+    local = tmp_path / "octoprint-roster.yaml"
+    local.write_text(OCTOPRINT_TWO_SAME_MODEL)
+    data = settings.load(home=settings.HOME, local=local, environ={})
+    monkeypatch.setattr(settings, "current", lambda: data)
+    assert printers.current().key == "octoprint.ender3"
     return data
 
 
@@ -75,6 +100,22 @@ def test_slice_model_resolves_the_named_printers_geometry(two_printers, tmp_path
                                  printer_id=SECONDARY)
     assert seen['geometry']['bed_mm'] == own['bed_mm']
     assert seen['geometry']['printer_id'] == SECONDARY
+
+
+def test_slice_model_resolves_octoprint_same_model_secondary_geometry(
+        two_octoprint_printers, tmp_path, monkeypatch):
+    own = printer_geometry.resolve_printer_geometry("workshop-octo")
+    default = printer_geometry.resolve_printer_geometry()
+    assert own["bed_mm"] == [200.0, 180.0, 150.0]
+    assert own["bed_mm"] != default["bed_mm"]
+    seen = _stop_at_export(monkeypatch)
+    source = layered(tmp_path / "octoprint-chroma.3mf")
+    decisions = _pause_decisions(source_colors.inventory(source))
+    with pytest.raises(Exported):
+        orca_adapter.slice_model(source, tmp_path / "octoprint-slice", _ad5m_st(),
+                                 color_decisions=decisions, printer_id="workshop-octo")
+    assert seen["geometry"]["bed_mm"] == own["bed_mm"]
+    assert seen["geometry"]["printer_id"] == "workshop-octo"
 
 
 def test_slice_job_exports_a_same_model_secondary_job_on_its_own_bed(two_printers, tmp_path, monkeypatch):

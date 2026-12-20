@@ -237,6 +237,55 @@ def test_sdcp_and_prusalink_entry_points_start_a_print(
 
 # -- the Moonraker routes' shared leased-upload steps -------------------------
 
+def test_octoprint_preflight_uses_its_recorded_nozzle_type_for_heating(monkeypatch, tmp_path):
+    from print_handy import printers, settings
+    from print_handy.core import nozzle
+
+    local = tmp_path / "octoprint.yaml"
+    local.write_text("""printers:
+  - id: octo
+    model: octoprint.ender3
+    octoprint_url: http://octoprint.test
+    nozzle_type: brass
+    bed_mm: [220, 220]
+    max_print_height_mm: 250
+    max_hotend_c: 260
+    max_bed_c: 100
+""")
+    config = settings.load(local=local, user=False, environ={})
+    adapter = printers.get("octoprint.ender3", settings.view_for("octo", config))
+    process_config = settings.load(user=False, environ={})
+    process_config["printer"]["nozzle_type"] = "hardened_steel"
+    monkeypatch.setattr(settings, "current", lambda: process_config)
+    monkeypatch.setattr(nozzle, "effective_nozzle_temperature",
+                        lambda kind, target, *a, **k: target + (5 if kind == "hardened_steel" else 0))
+
+    class Client:
+        def status(self):
+            return {}
+
+        def require_ready(self, _status):
+            return None
+
+    client = Client()
+    monkeypatch.setattr(adapter, "client", lambda: client)
+    monkeypatch.setattr(adapter, "normalize_status", lambda _raw: {"filename": ""})
+    monkeypatch.setattr(print_now, "_verify_routed", lambda *a, **k: None)
+    monkeypatch.setattr(print_now, "_refuse_multicolor", lambda _text: None)
+    monkeypatch.setattr(print_now, "_with_gcode_temperatures",
+                        lambda _state, _text: {"temps_c": {"nozzle": 215, "bed": 60}})
+    preflight = {}
+    monkeypatch.setattr(print_now, "_run_transport_launch",
+                        lambda spec, **_kwargs: preflight.update(spec.preflight()) or preflight)
+    gcode = tmp_path / "plate.gcode"
+    gcode.write_text("\n".join(("M104 S215", "M140 S60", "")))
+    state = {"temps_c": {"nozzle": 215, "bed": 60}}
+
+    result = print_now._print_octoprint(adapter, state, gcode, {}, tmp_path / "JOB.json", 5, False)
+    assert result["hotend"] == 215
+    assert result["hotend"] != 220
+
+
 def test_bed_clear_phases_check_then_consume(monkeypatch):
     calls = []
     monkeypatch.setattr(print_now, "_claim_bed_clear",

@@ -100,6 +100,24 @@ def test_external_print_gets_one_start_one_pause_alert_one_terminal(tmp_path):
     assert posts.retires == [(REMOTE, "Print complete.")]
 
 
+def test_octoprint_listener_does_not_consume_another_printers_start_claim(tmp_path, monkeypatch):
+    from print_handy.runtime import start_claims
+
+    claim_file = tmp_path / "claims.json"
+    monkeypatch.setattr(start_claims, "START_CLAIMS", claim_file)
+    start_claims.start_claim_time(REMOTE, path=claim_file, printer_id="other-printer")
+
+    posts = Posts()
+    rig = fel.FamilyListener(
+        "octoprint", scripted([st("standby", ""), st("printing"), st("complete")]),
+        printer_id="octo", start_poster=posts.start, pause_poster=posts.pause,
+        terminal_poster=posts.terminal, retirer=posts.retire, beat=posts.beat,
+        sleep=lambda _s: None, clock=lambda: 0.0, state_path=tmp_path / "octo.json")
+    drive(rig, 3)
+    assert posts.starts == [("started", REMOTE)]
+    assert posts.terminals == [("complete", REMOTE)]
+
+
 def test_claimed_print_is_the_monitors_not_the_listeners(tmp_path):
     rig, posts = listener(tmp_path, [
         st("standby", ""), st("printing"), st("paused"), st("complete")],

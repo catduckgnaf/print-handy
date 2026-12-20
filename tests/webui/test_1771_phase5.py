@@ -2,7 +2,8 @@
 import tempfile
 from pathlib import Path
 
-from print_handy import settings
+from print_handy import printers, settings
+from print_handy.core import readiness_levels
 from print_handy.webui import (
     cost_page,
     dashboard,
@@ -100,6 +101,24 @@ def test_unavailable_printer_is_one_row_without_a_ring_or_dash_tiles():
     assert "no Moonraker URL is configured" in html
     assert "ring-wrap" not in html and "temp-box" not in html and "—" not in html
     assert 'href="/printers"' in html
+
+
+def test_status_address_table_covers_every_registered_connection(tmp_path):
+    connections = {model.vendor.connection for model in printers.MODELS.values()
+                   if model.vendor is not None} - {"offline"}
+    assert connections == set(status._ADDRESS_KEYS)
+    assert set(status._ADDRESS_KEYS.values()) <= set(readiness_levels._ADDRESS_KEYS)
+
+    for connection, address_key in status._ADDRESS_KEYS.items():
+        model_key = next(key for key, model in printers.MODELS.items()
+                         if model.vendor is not None and model.vendor.connection == connection)
+        value = "printer.invalid" if address_key in {"host", "lan_host"} else "http://printer.invalid"
+        for address, expected in ((None, False), (value, True)):
+            local = tmp_path / f"{connection}-{int(expected)}.yaml"
+            address_line = f"    {address_key}: {address}\n" if address else ""
+            local.write_text(f"printers:\n  - id: {connection}\n    model: {model_key}\n{address_line}")
+            data = settings.load(local=local, environ={})
+            assert status.printer_address_state(data)["configured"] is expected, connection
 
 
 _HEALTHY_SNAP = {
