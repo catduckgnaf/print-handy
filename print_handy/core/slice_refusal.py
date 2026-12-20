@@ -164,7 +164,7 @@ def missing_nozzle(message: str, *, printer_label: str, printer_id: str | None =
     command = (f"`python3 -m print_handy.core.printer_state repair --printer {pid} "
                f"--from-printer --nozzle-type <type> --apply`")
     plain = f"The {printer_label} has no recorded nozzle diameter, so I stopped before slicing."
-    if not (printer_id or moonraker_url):
+    if not moonraker_url:
         return SliceRefusal(message, plain=plain,
                             next_step=f"Record the installed nozzle with {command} "
                                       "(or `--nozzle <mm>`), then prepare the model again.")

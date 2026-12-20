@@ -1614,7 +1614,7 @@ def _validate_slice_decisions(manifest, color_decisions, state, resolve, *, obje
     return validate_decisions(manifest, color_decisions, state, resolve)
 
 
-def _resolve_slice_nozzle_diameter(state, printer, view=None):
+def _resolve_slice_nozzle_diameter(state, printer, view=None, printer_id=None):
     """Resolve ``(diameter_mm, source)`` for a slice; refuses when nothing names what is fitted.
 
     The hardware record's diameter, else the first head's when ``toolheads`` names a size for every
@@ -1628,20 +1628,21 @@ def _resolve_slice_nozzle_diameter(state, printer, view=None):
         from .slice_refusal import missing_nozzle, printer_id_for_moonraker
         config = resolved_view if isinstance(resolved_view, dict) else {}
         url = (config.get('services') or {}).get('moonraker_url') if isinstance(config, dict) else None
-        try:
-            printer_id = printer_id_for_moonraker(url)
-        except Exception as exc:  # the command keeps its placeholder; the refusal still stands
-            logger.debug('no roster id for the nozzle refusal (%s: %s)', type(exc).__name__, exc)
-            printer_id = None
+        resolved_printer_id = printer_id
+        if not resolved_printer_id:
+            try:
+                resolved_printer_id = printer_id_for_moonraker(url)
+            except Exception as exc:  # the command keeps its placeholder; the refusal still stands
+                logger.debug('no roster id for the nozzle refusal (%s: %s)', type(exc).__name__, exc)
         raise missing_nozzle(
             f'the {printer.label} hardware record has no valid nozzle diameter; refusing to assume one',
-            printer_label=printer.label, printer_id=printer_id, moonraker_url=url)
+            printer_label=printer.label, printer_id=resolved_printer_id, moonraker_url=url)
     return diameter, source
 
 
-def _recorded_nozzle_or_refuse(state, printer, view=None):
+def _recorded_nozzle_or_refuse(state, printer, view=None, printer_id=None):
     """The installed nozzle diameter (mm) for a slice (see :func:`_resolve_slice_nozzle_diameter`)."""
-    diameter, _source = _resolve_slice_nozzle_diameter(state, printer, view=view)
+    diameter, _source = _resolve_slice_nozzle_diameter(state, printer, view=view, printer_id=printer_id)
     return diameter
 
 
@@ -1759,7 +1760,7 @@ def export_per_part_for_slice(source, folder, state, color_decisions, *, item_sh
     else:
         printer_view = getattr(printer, 'config', None) or {}
     _geometry_kw = {'printer_id': printer_id, 'adapter': adapter} if printer_id else {'adapter': printer}
-    nozzle_dia, nozzle_dia_source = _resolve_slice_nozzle_diameter(state, printer, view=printer_view)
+    nozzle_dia, nozzle_dia_source = _resolve_slice_nozzle_diameter(state, printer, view=printer_view, printer_id=printer_id)
     from .color_geometry import effective_tower_mm
     from .nozzle import UntunedNozzleError, get_tuned_nozzle_profile
     from .printer_geometry import resolve_printer_geometry
@@ -1892,7 +1893,7 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
     _process_text = (templates / 'process.json').read_text()
     process, destination_process = json.loads(_process_text), json.loads(_process_text)
     template_nozzle_dia = float(machine.get('nozzle_diameter', [NOZZLE_MM])[0] if isinstance(machine.get('nozzle_diameter'), list) else machine.get('nozzle_diameter', NOZZLE_MM))
-    nozzle_dia, nozzle_dia_source = _resolve_slice_nozzle_diameter(state, printer, view=printer_view)
+    nozzle_dia, nozzle_dia_source = _resolve_slice_nozzle_diameter(state, printer, view=printer_view, printer_id=printer_id)
     if not isinstance(state.get('spool'), dict):
         # A record with no active-spool section reads as the empty spool a fresh or unassigned record
         # has. A job that maps its toolheads or slots takes its spool from them; any other job still
