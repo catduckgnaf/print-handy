@@ -1,10 +1,10 @@
 """The job command line: ``python3 -m print_handy.core.model_job`` (fetch, slice, print-now,
 reconcile-launch and the rest). The old module still runs it.
 """
-import argparse, json, os, shutil, sys, time
+import argparse, contextlib, json, os, shutil, sys, time
 from pathlib import Path
 
-from .. import printers
+from .. import printers, settings
 from ..core import launch_state, material_accept, printer_state
 from ..core.filament_warnings import FilamentWarningPending
 from ..core.threemf_canonical import intake_working_copy
@@ -67,6 +67,30 @@ def _print_now_cli(target, **kw):
         if launch_state.submitted():
             raise SystemExit(f"UNCERTAIN: the start was sent and then failed: {reason}") from exc
         raise SystemExit(f"REFUSED: {reason}. Nothing started.") from exc
+
+
+def _job_printer(job_json):
+    """The roster printer a saved job belongs to, and that printer's hardware record.
+
+    A job routed to a non-default printer (#335) records that printer's id;
+    its color and filament choices bind against that printer's slot table,
+    never the default printer's (Snapmaker U1, 2026-12-20: U1 slot 2's spool
+    was refused as a mismatch against the AD5X's slot 2). A missing or
+    unreadable JOB.json falls back to the default printer, as before.
+    """
+    try:
+        job = json.loads(Path(job_json).read_text())
+    except (OSError, ValueError):
+        job = None
+    printer_id = _job_printer_id(job)
+    return printer_id, printer_state.load(printer_id)
+
+
+def _job_printer_scope(printer_id):
+    """Every settings and printer read inside is the job's printer; the default printer is left as is."""
+    if printer_id == settings.default_printer_id():
+        return contextlib.nullcontext()
+    return settings.printer_scope(printer_id)
 
 
 def _print_filament_warning_packet(job_json, pending, resume):
@@ -219,8 +243,10 @@ def _main():
         manifest = inventory(job['downloaded_file'])
         job['color_manifest'], job['color_prompts'] = manifest, prompts(manifest)
         if a.cmd == 'color-select':
-            set_color_decisions(job, validate_decisions(manifest, json.loads(Path(a.decisions_json).read_text()),
-                                                        printer_state.load(), resolve_filament_selection))
+            job_pid, job_state = _job_printer(path)
+            with _job_printer_scope(job_pid):
+                set_color_decisions(job, validate_decisions(manifest, json.loads(Path(a.decisions_json).read_text()),
+                                                            job_state, resolve_filament_selection))
         write_job(path.parent, job)
         print(json.dumps({'manifest': manifest, 'questions': prompts(manifest),
                           'decisions': job.get('color_decisions')}, indent=2))
@@ -325,7 +351,9 @@ def _main():
     if a.cmd=="record-start":
         record_start(a.gcode, a.moonraker_name, a.started_at); return
     if a.cmd=="filament-select":
-        selection = resolve_filament_selection(printer_state.load(), vars(a))
+        job_pid, job_state = _job_printer(a.job_json)
+        with _job_printer_scope(job_pid):
+            selection = resolve_filament_selection(job_state, vars(a))
         selection = save_filament_selection(a.job_json, selection)
         print("FILAMENT SELECTION RECORDED " + json.dumps(selection))
         return
@@ -384,32 +412,35 @@ def _main():
             os.environ["PRINT_ACCEPT_SPOOL_CHANGE"] = "1"
             print("SPOOL CHANGE ACCEPTED: slots may hold a different spool than at slicing (same material family)", flush=True)
         _print_now_cli(a.target, **pn_kw); return
-    st=printer_state.load()
     if a.cmd=="slice":
         if not a.approved: raise SystemExit("REFUSED: explicit slicing approval required")
-        if a.printer:
-            _job = json.loads(Path(a.job_json).read_text()); _job["printer_model"] = a.printer
-            write_job(Path(a.job_json).parent, _job)
-        if getattr(a, 'accept_filament_warnings', False):
-            try:
-                record_filament_warning_acknowledgement(a.job_json)
-            except (ValueError, OSError) as ack_error:
-                raise SystemExit(f"REFUSED: {ack_error}")
-        try:
-            if not intake_unit_confirmation(a.job_json, units=a.units, interactive=sys.stdin.isatty()):
-                return
-            if not intake_color_choices(a.job_json, st, a.color_mode, a.color_slot, sys.stdin.isatty()):
-                return
-            if a.separate:
-                _job = json.loads(Path(a.job_json).read_text()); _job["plate_mode"] = "separate"
+        # The job's own printer (#335): its slots, state and adapter, not the default printer's.
+        job_pid, st = _job_printer(a.job_json)
+        with _job_printer_scope(job_pid):
+            if a.printer:
+                _job = json.loads(Path(a.job_json).read_text()); _job["printer_model"] = a.printer
                 write_job(Path(a.job_json).parent, _job)
-            out=slice_job(a.job_json, brim_override=a.brim)
-        except FilamentWarningPending as pending:
-            _print_filament_warning_packet(
-                a.job_json, pending, f'slice {a.job_json} --approved --accept-filament-warnings')
+            if getattr(a, 'accept_filament_warnings', False):
+                try:
+                    record_filament_warning_acknowledgement(a.job_json)
+                except (ValueError, OSError) as ack_error:
+                    raise SystemExit(f"REFUSED: {ack_error}")
+            try:
+                if not intake_unit_confirmation(a.job_json, units=a.units, interactive=sys.stdin.isatty()):
+                    return
+                if not intake_color_choices(a.job_json, st, a.color_mode, a.color_slot, sys.stdin.isatty()):
+                    return
+                if a.separate:
+                    _job = json.loads(Path(a.job_json).read_text()); _job["plate_mode"] = "separate"
+                    write_job(Path(a.job_json).parent, _job)
+                out=slice_job(a.job_json, brim_override=a.brim)
+            except FilamentWarningPending as pending:
+                _print_filament_warning_packet(
+                    a.job_json, pending, f'slice {a.job_json} --approved --accept-filament-warnings')
+                return
+            if a.print_now: print_now(out, **pn_kw)
             return
-        if a.print_now: print_now(out, **pn_kw)
-        return
+    st=printer_state.load()
     ok,probs,facts=printer_state.check(st)
     _print_check_warnings(facts)
     if not ok: raise SystemExit("I could not check the printer before starting, so nothing was sliced, uploaded or started. "
