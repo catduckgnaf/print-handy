@@ -233,6 +233,8 @@ def test_discord_print_number_still_works_with_chat_llm_off(no_llm_cfg, tmp_path
     monkeypatch.setenv("REPRINT_QUEUE_STATE", str(tmp_path / "reprint_queue.json"))
     _printed(tmp_path, "older-widget--a", "Older Widget", 200)
     _printed(tmp_path, "newer-widget--b", "Newer Widget", 100)
+    from tests.print_number_fixtures import fingerprint_launches
+    fingerprint_launches()
     router = Router()
     discord, core = make(no_llm_cfg, router=router)
     started = []

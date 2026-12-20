@@ -417,6 +417,8 @@ def test_print_again_failed_start_uses_sanitized_title_2039(cfg, tmp_path, monke
     hostile = "/srv/private/vault/@everyone_Bracket_v2.3mf"
     _job, gcode, sha = _make_archived_job(archive, "hostile--1", hostile, "hostile", 100)
     assert sha != SHA_A
+    from tests.print_number_fixtures import fingerprint_launches
+    fingerprint_launches()
 
     started_targets = []
 

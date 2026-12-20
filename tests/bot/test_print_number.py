@@ -20,6 +20,7 @@ from tests.handler_namespace import plugin as handler_plugin
 from print_handy.runtime import discord_print_summary as summary
 from print_handy.runtime import print_control as pc
 from print_handy.runtime import print_next
+from tests.print_number_fixtures import fingerprint_launches
 
 
 def run(coro):
@@ -48,6 +49,7 @@ def archive(tmp_path, monkeypatch):
     monkeypatch.setenv("REPRINT_QUEUE_STATE", str(tmp_path / "reprint_queue.json"))
     older = _printed(tmp_path, "older-widget--a", "Older Widget", 200)
     newer = _printed(tmp_path, "newer-widget--b", "Newer Widget", 100)
+    fingerprint_launches()  # both launched through Print Handy, so both repeat exactly
     return older, newer
 
 

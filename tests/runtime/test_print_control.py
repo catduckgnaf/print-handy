@@ -178,20 +178,8 @@ def _isolate_numbers_and_queue(tmp_path, monkeypatch):
 
 
 def _as_minted(tmp_path):
-    """Number the archive's launches, then give each the fingerprint a minted launch records.
-
-    A launch the list only discovered has no fingerprint of the bytes that ran,
-    so "print N" offers a re-slice for it. Tests about number resolution stand
-    in for launches minted at start, which carry the hash of the G-code they sent.
-    """
-    import hashlib
-    print_control.printed_jobs(tmp_path)
-    path = tmp_path / "print_numbers.json"
-    registry = json.loads(path.read_text())
-    for entry in registry["launches"]:
-        if entry.get("artifact") and Path(entry["artifact"]).is_file():
-            entry["gcode_sha256"] = hashlib.sha256(Path(entry["artifact"]).read_bytes()).hexdigest()
-    path.write_text(json.dumps(registry))
+    from tests.print_number_fixtures import fingerprint_launches
+    fingerprint_launches(tmp_path)
 
 
 def _three(tmp_path):
