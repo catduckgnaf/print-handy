@@ -869,6 +869,7 @@ def _check_object_labels(text, manifest, geometry=None):
     if labelled and labelled != expected:
         raise RuntimeError(f'merged G-code prints {labelled} objects but {expected} were sliced '
                            f'(the source has {len(manifest["parts"])} parts)')
+    return labelled
 
 
 def _orca_timing(job_path, provenance, **extra):
@@ -1111,7 +1112,7 @@ def _slice_fitted_assembly(job, job_path, src, manifest, decisions, view, fit, p
     if estimate is not None and estimate > plate_merge.MAX_MERGED_S:
         raise plate_merge.SplitNeeded(f'merged estimate {human_dur(estimate)} exceeds the '
                                       f'{plate_merge.MAX_MERGED_S / 3600:g} h limit')
-    _check_object_labels(text, manifest, geometry)
+    labelled = _check_object_labels(text, manifest, geometry)
     _timing(job_path, 'verify_begin')
     check = verify_gcode_offline(out, st, adapter)
     _timing(job_path, 'verify_done')
@@ -1758,7 +1759,7 @@ def _slice_merged(job, job_path, src, manifest, decisions, view, verdict, st, br
         raise plate_merge.SplitNeeded(f'merged estimate {human_dur(estimate)} exceeds the {plate_merge.MAX_MERGED_S / 3600:g} h limit')
     if placed_ids != verdict['objects_in']:
         raise RuntimeError('merged output does not account for every source object')
-    _check_object_labels(text, manifest, geometry)
+    labelled = _check_object_labels(text, manifest, geometry)
     _timing(job_path, 'verify_begin')
     check = verify_gcode_offline(out, st, _job_adapter(job))
     _timing(job_path, 'verify_done')
@@ -1883,7 +1884,7 @@ def _slice_merged_multi_tool(job, job_path, src, manifest, decisions, view, verd
         raise plate_merge.SplitNeeded(f'merged estimate {human_dur(estimate)} exceeds the {plate_merge.MAX_MERGED_S / 3600:g} h limit')
     if placed_ids != verdict['objects_in']:
         raise RuntimeError('merged output does not account for every source object')
-    _check_object_labels(text, manifest, geometry)
+    labelled = _check_object_labels(text, manifest, geometry)
     _timing(job_path, 'verify_begin')
     check = verify_gcode_offline(out, st, _job_adapter(job))
     _timing(job_path, 'verify_done')
