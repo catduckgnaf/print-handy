@@ -116,7 +116,7 @@ def test_status_address_table_covers_every_registered_connection(tmp_path):
         for address, expected in ((None, False), (value, True)):
             local = tmp_path / f"{connection}-{int(expected)}.yaml"
             address_line = f"    {address_key}: {address}\n" if address else ""
-            serial_line = "    lan_serial: test-serial\n" if address and address_key == "lan_host" else ""
+            serial_line = "    lan_serial: testserial\n" if address and address_key == "lan_host" else ""
             local.write_text(f"printers:\n  - id: {connection}\n    model: {model_key}\n{address_line}{serial_line}")
             data = settings.load(local=local, environ={})
             assert status.printer_address_state(data)["configured"] is expected, connection
