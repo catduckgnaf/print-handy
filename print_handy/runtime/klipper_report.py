@@ -319,7 +319,13 @@ def start_refusal(store: list[dict[str, Any]], since: float) -> str:
 
 def build(filename: str, status: dict[str, Any], store: list[dict[str, Any]], log_tail: str,
           *, by_bot: bool, now: float | None = None, job: dict[str, Any] | None = None,
-          stop_reason: str = "") -> str:
+          stop_reason: str = "", paused_first: bool = False) -> str:
+    """The cancel report text.
+
+    ``paused_first`` is True when the job sat paused when the cancel came. A
+    fault that paused it (a filament jam, a runout) did not end it: the cancel
+    did, so the headline says cancelled and the fault is named as the pause.
+    """
     from . import print_alert_buttons as pab
     from .. import printers
     now = time.time() if now is None else now
@@ -357,13 +363,16 @@ def build(filename: str, status: dict[str, Any], store: list[dict[str, Any]], lo
         until = job_ended + JOB_END_GRACE if job_ended is not None else None
         current_print_errors = [line for line, is_error in console_entries(store, window, limit=50, until=until)
                                 if is_error]
-    printer_error = bool(current_print_errors) and not by_bot
+    printer_error = bool(current_print_errors) and not by_bot and not paused_first
     if printer_error:
         lines = ["**Stopped by a printer error.** " + printers.current().display_name + " report:"]
         lines.append("**Stop reason:** " + current_print_errors[-1])
     else:
         lines = [f"**Print cancelled {who}.** {printers.current().display_name} report:"]
-        if stop_reason:
+        pause_cause = (current_print_errors[-1] if current_print_errors else stop_reason) if paused_first else ""
+        if pause_cause:
+            lines.append("**Paused earlier by the printer:** " + pause_cause)
+        elif stop_reason:
             lines.append("**Stop reason:** " + stop_reason)
     where = []
     if info.get("current_layer") and info.get("total_layer"):
@@ -407,7 +416,7 @@ def build(filename: str, status: dict[str, Any], store: list[dict[str, Any]], lo
     return text if len(text) <= 1990 else text[:1950].rsplit("\n", 1)[0] + "\n(report trimmed)\n```"
 
 
-def report(filename: str, stop_reason: str = "") -> str:
+def report(filename: str, stop_reason: str = "", *, paused_first: bool = False) -> str:
     """Collect everything live and build the text. Each source fails independently."""
     status: dict[str, Any] = {}
     store: list[dict[str, Any]] = []
@@ -433,7 +442,8 @@ def report(filename: str, stop_reason: str = "") -> str:
             tail = resp.read().decode("utf-8", "replace")
     except Exception:
         __import__("logging").getLogger(__name__).warning("Suppressed exception in best-effort runtime operation", exc_info=True)
-    text = build(filename, status, store, tail, by_bot=cancelled_by_bot(), job=job, stop_reason=stop_reason)
+    text = build(filename, status, store, tail, by_bot=cancelled_by_bot(), job=job, stop_reason=stop_reason,
+                 paused_first=paused_first)
     if not status:
         text += "\n(Couldn't read live printer state; report is partial.)"
     return text

@@ -419,7 +419,7 @@ def capture_stop(filename, trigger):
         return ""
 
 
-def post_cancel_report(filename, reason=None, *, operator_cancel=False, identity=None):
+def post_cancel_report(filename, reason=None, *, operator_cancel=False, identity=None, paused_first=False):
     """Full Klipper report on a cancel nobody asked for; title plus roast for the bot's own.
 
     ``operator_cancel`` is True only for a Moonraker "cancelled" transition (not a
@@ -427,6 +427,8 @@ def post_cancel_report(filename, reason=None, *, operator_cancel=False, identity
     marker fresh, the operator asked for it and the short post is enough (#1373).
     ``identity`` keys the roast to this print, as the error post's is (#2038):
     keyed by file name alone, a cancelled reprint repeated the last cancel's line.
+    ``paused_first`` is True when the job was paused when the cancel came: a
+    fault that paused it is named as the pause, never as what stopped it.
     """
     roast_key = f"cancelled:{identity or filename}"
     if reason is None:
@@ -448,7 +450,8 @@ def post_cancel_report(filename, reason=None, *, operator_cancel=False, identity
     try:
         from . import klipper_report
         try:
-            report_text = klipper_report.report(filename, reason)
+            report_text = (klipper_report.report(filename, reason, paused_first=True) if paused_first
+                           else klipper_report.report(filename, reason))
         except TypeError:
             report_text = klipper_report.report(filename)
         text = (report_text if report_text.startswith("**Stopped by a printer error.")
@@ -5458,7 +5461,7 @@ class Listener:
         elif old == "printing" and new_state == "paused":
             await self._apply_pause_transition(old, new_state)
         elif old in ("printing", "paused") and (new_state in TERMINAL or gone):
-            await self._apply_terminal_notice(new_state, gone, identity)
+            await self._apply_terminal_notice(new_state, gone, identity, old)
         ended = new_state in ("complete", "cancelled", "error", "standby") and old in ("printing", "paused")
         # #1648: read before the bookkeeping closes the session and the
         # announcer runs (its plan partial clears the plan's clips).
@@ -5876,7 +5879,7 @@ class Listener:
                 await self._post_pause_alert_or_fallback(
                     paused_message(self.filename), "paused:other")
 
-    async def _apply_terminal_notice(self, new_state, gone, identity):
+    async def _apply_terminal_notice(self, new_state, gone, identity, old=None):
         """Transition side effect: a terminal transition's cancel or error notice."""
         self.last_pause_was_runout = False
         # Ended into standby gets the cancelled notice: the print stopped
@@ -5907,7 +5910,8 @@ class Listener:
                 reason = None
             task = asyncio.create_task(asyncio.to_thread(
                 post_cancel_report, self.filename, reason,
-                operator_cancel=(new_state == "cancelled" and not gone), identity=identity))
+                operator_cancel=(new_state == "cancelled" and not gone), identity=identity,
+                **({"paused_first": True} if old == "paused" else {})))
             self.background_tasks.add(task)
             task.add_done_callback(self.background_tasks.discard)
             from . import klipper_report

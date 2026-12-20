@@ -37,7 +37,7 @@ from .gates import (
     _require_idle_before_mapped_launch, _require_launch_checkpoint_clear,
     _verify_filament_readiness, _waive, mesh_readiness, partial_job_refusal,
     require_current_artifact, require_mechanical_limits, screen_z_offset, start_print_settings,
-    validate_native_start, validate_saved_mesh_start, yolo_active,
+    start_temperature_targets, validate_native_start, validate_saved_mesh_start, yolo_active,
 )
 from ..printers.base import MultiColorUnsupported
 
@@ -896,12 +896,43 @@ def _maintenance_detail_line(printer_id=None):
     except Exception: return "- Maintenance: history unavailable"
 
 
+def _temperature_targets_line(hot, bed):
+    """The start post's target temperatures, with a missing one worded, never "unknown C"."""
+    def c(v):
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            return f"{v:g} C"
+        return f"{v} C" if v not in (None, "") else None
+    hot, bed = c(hot), c(bed)
+    if hot is None and bed is None:
+        return "targets not found in the file"
+    missing = "not found in the file"
+    return f"targets nozzle {hot or missing}, bed {bed or missing}"
+
+
+def _temperature_material_line(hardware, selection):
+    """The material the targets were resolved for: the selected slot's, else the printer's recorded spool."""
+    picked = selection.get("material") if isinstance(selection, dict) else None
+    material = picked or ((hardware or {}).get("spool") or {}).get("material")
+    source = ((hardware or {}).get("temperature_resolution") or {}).get("source")
+    return (f"- Temperature material: {material or 'not recorded'}; "
+            + (f"source: {source}" if source else "source not recorded"))
+
+
 def job_details(out, *, hardware=None, selection=None, settings=None, record_path=None, z_notice=None, live=None,
-                screen_z=None, mesh=None, printer=None, nozzle_mm=None, calibration=True, printer_id=None):
-    """Compact public summary; accounting, telemetry and paths stay in structured records."""
+                screen_z=None, mesh=None, printer=None, nozzle_mm=None, calibration=True, printer_id=None,
+                gcode_text=None):
+    """Compact public summary; accounting, telemetry and paths stay in structured records.
+
+    ``gcode_text`` supplies the targets when the start macro takes no
+    temperature arguments (the U1's native start heats with M190/M109 lines).
+    """
     def u(v): return v if v not in (None, "") else "unknown"
     args = (settings or {}).get("args") or {}
     bed = args.get("BED_TEMP") or args.get("BED"); hot = args.get("EXTRUDER_TEMP") or args.get("HOTEND")
+    if gcode_text and (bed is None or hot is None):
+        file_hot, file_bed = start_temperature_targets(gcode_text)
+        hot = hot if hot is not None else file_hot
+        bed = bed if bed is not None else file_bed
     chan = (f"slot {selection.get('slot')}: {u(selection.get('color'))} {u(selection.get('material'))}"
             if isinstance(selection, dict) and selection.get("slot") is not None else None)
     grams = out.get("filament_g")
@@ -917,8 +948,8 @@ def job_details(out, *, hardware=None, selection=None, settings=None, record_pat
         f"- Estimated time: {u(out.get('print_time'))} printing + ~5 min warmup; finish {finish}",
         f"- Filament: {f'{grams} g' if grams is not None else 'unknown'}; {u(chan)}",
         f"- Printer: {u(printer)}",
-        f"- Stock nozzle: {u(nozzle_mm)} mm; targets nozzle {u(hot)} C, bed {u(bed)} C",
-        *([f"- Temperature material: {u((hardware or {}).get('spool', {}).get('material'))}; source: {u((hardware or {}).get('temperature_resolution', {}).get('source'))}"] if hardware else []),
+        f"- Stock nozzle: {u(nozzle_mm)} mm; {_temperature_targets_line(hot, bed)}",
+        *([_temperature_material_line(hardware, selection)] if hardware else []),
         *([f"- Calibration: Z offset {z}; {mesh_line(mesh)}"] if calibration else []),
         *([(hardware or {})["opencreator_backup_lanes"]] if (hardware or {}).get("opencreator_backup_lanes") else []),
         _maintenance_detail_line(printer_id),
@@ -3281,14 +3312,73 @@ def _start_pending(out):
     return bool(out.get("accepted")) and str(out.get("phase") or "") in start_truth.PENDING_PHASES
 
 
+def _job_verified_artifact(job, gcode, sha):
+    """Whether ``gcode`` with hash ``sha`` is the job's own verified slice artifact.
+
+    True only when the job passed verification (``gcode_verified``), names
+    this file among its artifacts, and its ``artifact_binding`` recorded
+    exactly this hash for it. Anything else is not the job's artifact.
+    """
+    if not isinstance(job, dict) or job.get("gcode_verified") is not True:
+        return False
+    binding = job.get("artifact_binding")
+    recorded = binding.get("gcode_sha256") if isinstance(binding, dict) else None
+    if isinstance(recorded, str):
+        hashes = {recorded}
+    elif isinstance(recorded, dict):
+        hashes = {str(value) for value in recorded.values()}
+    else:
+        return False
+    try:
+        from ..jobs.store import artifact_gcodes
+        paths = {str(Path(path).expanduser().resolve()) for path in artifact_gcodes(job)}
+    except (OSError, TypeError, ValueError):
+        return False
+    return sha in hashes and str(Path(gcode).resolve()) in paths
+
+
+def _adopt_reslice(path, receipt, gcode, sha):
+    """Record a re-sliced artifact on the job's own intake receipt; True when written.
+
+    A re-slice of the intake's job (slice_job on its JOB.json) makes a new
+    verified artifact the receipt never saw. The receipt records its hash
+    and file, and a receipt the failed slice left at SLICE_FAILED becomes
+    SLICED, so the start can be settled on it. Other statuses are kept.
+    """
+    updated = dict(receipt)
+    hashes = dict(updated.get("gcode_sha256") or {})
+    hashes[str(gcode)] = sha
+    gcodes = [str(item) for item in updated.get("gcodes") or []]
+    updated.update(gcode_sha256=hashes, gcodes=[*gcodes, str(gcode)] if str(gcode) not in gcodes else gcodes,
+                   resliced_at=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
+    if updated.get("status") == "SLICE_FAILED":
+        updated.update(status="SLICED", sliced=True)
+        for stale in ("slice_error", "failure"):
+            updated.pop(stale, None)
+    try:
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(updated, indent=2) + "\n")
+        os.replace(tmp, path)
+    except OSError as exc:
+        logger.warning("intake receipt %s could not record the re-sliced %s: %s", path.name, gcode, exc)
+        return False
+    receipt.clear()
+    receipt.update(updated)
+    logger.info("intake receipt %s records the re-sliced %s (hash %s)", path.name, gcode, sha)
+    return True
+
+
 def _find_intake_receipt(job, job_path, gcode, sha):
     """(path, receipt) of the intake receipt owning this exact artifact, else (None, None).
 
     A receipt owns the artifact when the hash it recorded for this G-code
     (``gcode_sha256``) equals the artifact's hash. A candidate tied to this
     job — by its intake_id, its JOB.json or its G-code list — whose recorded
-    hash differs (or that records no hash for the artifact) is a mismatch:
-    it is logged and that receipt is left alone (#970).
+    hash differs is a mismatch: it is logged and that receipt is left alone
+    (#970). A receipt tied by intake_id or JOB.json that records no hash for
+    the artifact owns it only when the artifact is the job's own verified
+    slice with this hash (a re-slice after a failed intake slice): the
+    receipt then records it. Otherwise it is a mismatch, as above.
     """
     iid = job.get("intake_id") if isinstance(job, dict) else None
     gname = str(gcode)
@@ -3315,8 +3405,9 @@ def _find_intake_receipt(job, job_path, gcode, sha):
             if key in hashes:
                 recorded = hashes[key]
                 break
-        tied = bool((iid and receipt.get("intake_id") == iid)
-                    or (job_json and receipt.get("job_json") == job_json)
+        same_job = bool((iid and receipt.get("intake_id") == iid)
+                        or (job_json and receipt.get("job_json") == job_json))
+        tied = bool(same_job
                     or gname in (receipt.get("gcodes") or [])
                     or resolved in (receipt.get("gcodes") or []))
         if recorded is not None:
@@ -3325,6 +3416,8 @@ def _find_intake_receipt(job, job_path, gcode, sha):
             logger.warning("intake receipt hash mismatch: receipt %s recorded %s for %s, "
                            "artifact hash is %s; receipt left unchanged",
                            path.name, recorded, gname, sha)
+        elif same_job and _job_verified_artifact(job, gcode, sha) and _adopt_reslice(path, receipt, gcode, sha):
+            return path, receipt
         elif tied:
             logger.warning("intake receipt hash mismatch: receipt %s records no hash for %s, "
                            "artifact hash is %s; receipt left unchanged", path.name, gname, sha)
@@ -3808,7 +3901,7 @@ def _print_now_locked(target, wait_s=25, accept_default_z_offset=False, reprint=
                                record_path=record_path, z_notice=z_notice, live=live,
                                screen_z=screen_z, mesh=mesh, printer=st.get("printer") or (None if adapter.multi_slot else adapter.label),
                                nozzle_mm=(st.get("nozzle") or {}).get("diameter_mm"), calibration=adapter.has_native_screen,
-                               printer_id=_recorded_printer_id(job))
+                               printer_id=_recorded_printer_id(job), gcode_text=text)
     print("PRINT STARTED " + json.dumps(out))
     print(out["details"])
     clock_note = launch_state.clock_warning(launch_state.printer_clock_skew(st.get("moonraker_url")))
