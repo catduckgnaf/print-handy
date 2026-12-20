@@ -594,9 +594,16 @@ class ReleaseNotice:
 
 
 def _is_newer(release, seen) -> bool:
-    """Whether a feed release is newer than the one last recorded for a printer."""
+    """Whether a feed release is newer than the one last recorded for a printer.
+
+    Two paxx12 release builds are ordered by their own scheme (stock version,
+    then build number), never by publish date; other versions by date.
+    """
     if not isinstance(seen, dict) or release.version == seen.get("version"):
         return False
+    mine, theirs = paxx12_version(release.version), paxx12_version(seen.get("version"))
+    if mine is not None and theirs is not None and mine[1] is not None and theirs[1] is not None:
+        return _release_key(release.version) > _release_key(seen.get("version"))
     before = seen.get("published_at")
     if release.published_at and isinstance(before, str) and before:
         # Same ISO shape on both sides: an older date is a withdrawn

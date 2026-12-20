@@ -389,3 +389,15 @@ def test_a_release_held_back_as_not_newer_is_noticed_after_a_reflash_to_older():
     assert notices == [] and "paxx12" not in seen
     [notice], seen = fa.feed_notices(rows, {fa.FEED_SEEN: seen}, installed={"paxx12": "2.1.2-paxx12-25"})
     assert notice.version == "2.2.0-paxx12-26" and seen["paxx12"]["version"] == "2.2.0-paxx12-26"
+
+
+def test_a_later_paxx12_build_on_the_same_stock_version_is_news_by_build_number():
+    # Review of #2247: same-stock builds are ordered by build number, not by publish date.
+    from types import SimpleNamespace as R
+    seen = {"version": "2.0.0-paxx12-24", "published_at": "2027-02-01T00:00:00Z"}
+    assert fa._is_newer(R(version="2.0.0-paxx12-25", published_at="2027-01-01T00:00:00Z"), seen)
+    assert not fa._is_newer(R(version="2.0.0-paxx12-23", published_at="2027-03-01T00:00:00Z"), seen)
+    rows = _feed("2.0.0-paxx12-25").for_model("snapmaker.u1")
+    [notice], _seen = fa.feed_notices(rows, {fa.FEED_SEEN: {"paxx12": seen}},
+                                      installed={"paxx12": "2.0.0-paxx12-24"})
+    assert notice.version == "2.0.0-paxx12-25"
