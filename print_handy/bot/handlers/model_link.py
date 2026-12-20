@@ -59,9 +59,16 @@ async def model_link_dispatch(event, gateway, **kwargs):
     text = getattr(event, 'text', '')
     reuse = None
     followup_link = False
+    # The re-slice choice of a numbered reprint (print_again): the archived
+    # job whose saved source the intake slices again, with a fresh printer
+    # pick in a shared channel instead of the job's old printer.
+    reslice_job = kwargs.get('reslice_job')
+    ask_printer = bool(kwargs.get('ask_printer'))
     # An already-sliced G-code drop prints only as an explicit yolo (core/yolo.py).
-    gcode_drop = None if model_link(text) else _yolo.gcode_file(event)
-    if not (model_link(text) or model_files(event) or gcode_drop):
+    gcode_drop = None if (reslice_job is not None or model_link(text)) else _yolo.gcode_file(event)
+    if reslice_job is not None:
+        reuse = dict(reslice_job)
+    elif not (model_link(text) or model_files(event) or gcode_drop):
         import re
         resume_match = re.fullmatch(r"\s*(?:please\s+)?print\s+part\s+([1-9][0-9]{0,5})(?:\s+of\s+the\s+file)?\s*[.!]?\s*",
                                     text, re.IGNORECASE)
@@ -203,7 +210,7 @@ async def model_link_dispatch(event, gateway, **kwargs):
                 followup_link = True
         if reuse is None and not (model_link(text) or model_files(event)):
             return None
-    linked = model_link(text)
+    linked = None if reslice_job is not None else model_link(text)
     if linked and not followup_link:
         # Only a link present in the user's own message is (re-)stored. A
         # link the dispatcher itself prepended for a follow-up must not
@@ -238,7 +245,7 @@ async def model_link_dispatch(event, gateway, **kwargs):
             # and falling through would silently print on it. A reprint reuses
             # an archived job, and the job already knows its printer.
             chosen = None
-            if reuse is not None:
+            if reuse is not None and not ask_printer:
                 try:
                     from ...jobs import store as jobs_store
                     chosen = jobs_store._job_printer_id(reuse)

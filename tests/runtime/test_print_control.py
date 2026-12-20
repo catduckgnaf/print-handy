@@ -249,8 +249,12 @@ def test_each_plate_launch_of_one_job_gets_its_own_number(tmp_path):
     (run / "JOB.json").write_text(json.dumps({"title": "Multi", "gcode": str(gcodes[-1])}))
     rows = print_control.printed_jobs(tmp_path)
     assert [(r["index"], r["title"]) for r in rows] == [(2, "Multi"), (1, "Multi")]
-    # Resolving print #1 re-slices from the job's current artifact, as before.
-    assert print_control.resolve_print("1", tmp_path)["gcode"] == str(gcodes[-1].resolve())
+    # Print #1's own slice is no longer the job's current one: "print 1"
+    # never substitutes the newer slice; it asks for a re-slice instead.
+    from print_handy.runtime.print_next import ReprintNeedsReslice
+    with pytest.raises(ReprintNeedsReslice, match="re-sliced after it"):
+        print_control.resolve_print("1", tmp_path)
+    assert print_control.resolve_print("2", tmp_path)["gcode"] == str(gcodes[-1].resolve())
 
 
 def test_old_numbers_from_the_per_job_registry_keep_working(tmp_path):

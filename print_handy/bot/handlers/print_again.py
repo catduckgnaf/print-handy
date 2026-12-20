@@ -27,6 +27,38 @@ def _job_owner_pid(job_json):
         return None
 
 
+class _Reslice(Exception):
+    """Leave the exact-reprint path for a re-slice of the job's saved source."""
+
+    def __init__(self, job, lead=None):
+        super().__init__('re-slice chosen')
+        self.job = job
+        self.lead = lead
+
+
+def _reslice_source(job_json):
+    """(archived job, None) when its saved source can be sliced again, else (None, why)."""
+    from print_handy.core.prepared_intake import LastPrintNotReusable, reusable_job
+    try:
+        return reusable_job(job_json), None
+    except LastPrintNotReusable as exc:
+        return None, exc.reason
+
+
+async def _exact_impossible(job_json, lead):
+    """An exact reprint cannot run: offer the re-slice, or say why neither can.
+
+    Never a silent substitution of another slice, and never a dead end when
+    the saved source can still be sliced: the re-slice goes through the
+    normal intake, where the printer and colors are picked again.
+    """
+    from print_handy.runtime import print_next
+    job, why = await asyncio.to_thread(_reslice_source, job_json)
+    if job is None:
+        raise print_next.NextPlateError(f"{lead} It cannot be re-sliced either: {why}")
+    raise _Reslice(job, f"{lead} Re-slicing it instead: pick the printer and colors.")
+
+
 def _reprint_queue_printer(source, gateway, channel_pid, pc):
     """(printer id whose reprint queue this channel reads, refusal text or None).
 
@@ -75,8 +107,10 @@ async def print_again_dispatch(event, gateway, **kwargs):
     if query.casefold() in ('list', 'ls', 'history'):
         rows = await asyncio.to_thread(pc.printed_jobs)
         if channel_pid is not None:
-            # A routed channel lists only its own printer's prints (#335).
-            rows = [row for row in rows if _job_owner_pid(row['job_json']) == channel_pid]
+            # A routed channel lists only its own printer's prints (#335):
+            # the printer each print ran on when recorded, else its job's.
+            rows = [row for row in rows
+                    if (row.get('printer_id') or _job_owner_pid(row['job_json'])) == channel_pid]
         await adapter.send(chat_id=source.chat_id, metadata=metadata, content=pc.printed_list_text(rows))
         return {'action': 'skip', 'reason': 'print again list handled'}
     queue_pid, queue_refusal = channel_pid, None
@@ -107,6 +141,7 @@ async def print_again_dispatch(event, gateway, **kwargs):
         return {'action': 'skip', 'reason': 'print again prompt already active'}
     _seen[key] = time.monotonic()
     scope_targets = None
+    reslice_job = None
     try:
         is_next = query.casefold() in ('next', 'continue')
         if is_next:
@@ -123,25 +158,37 @@ async def print_again_dispatch(event, gateway, **kwargs):
                 # refusal below, unchanged.
                 target = await asyncio.to_thread(pc.resolve_last_print, printer_id=channel_pid)
             else:
-                target = await asyncio.to_thread(pc.resolve_print, query)
+                try:
+                    target = await asyncio.to_thread(pc.resolve_print, query)
+                except print_next.ReprintNeedsReslice as exc:
+                    # Print N's own G-code or printer is not what it was: no
+                    # other slice stands in for it. Say why, then re-slice.
+                    await _exact_impossible(
+                        exc.job_json, f"Print #{exc.number} ({print_name_label(exc.title)}) "
+                                      f"cannot be repeated exactly: {exc.reason}.")
             target['copies'] = copies
             question = pc.again_question(target)
-        target_owner = _job_owner_pid(target['job_json'])
+        # "print N" carries the printer N ran on; other targets name the job's.
+        target_owner = target.get('printer_id') or _job_owner_pid(target['job_json'])
         if channel_pid is not None and target_owner is not None and target_owner != channel_pid:
             # The channel is the target (#335): never offer another printer's
             # job for a bed-clear confirmation in this channel. An owner that
             # cannot be read from the record proves no mismatch; resolve_print
             # built the target from that same archive, and the start path
-            # re-reads and validates the record before anything moves.
-            raise print_next.NextPlateError(
-                f"that print belongs to {_printer_label(target_owner)}, "
-                f"not this channel's printer ({_printer_label(channel_pid)})")
+            # re-reads and validates the record before anything moves. A
+            # re-slice for this channel's own printer is still offered.
+            refusal = (f"that print belongs to {_printer_label(target_owner)}, "
+                       f"not this channel's printer ({_printer_label(channel_pid)})")
+            if is_next or scope_targets:
+                raise print_next.NextPlateError(refusal)
+            await _exact_impossible(target['job_json'], refusal[:1].upper() + refusal[1:]
+                                    + ', so it cannot be repeated exactly here.')
         live_key = gateway._session_key_for_source(source)
         if not pid:
             candidates = _undecided_printer_ids(source, gateway)
             if candidates:
                 # Shared channel (#536): the job record names its printer.
-                _owner = _job_owner_pid(target['job_json'])
+                _owner = target_owner
                 pid = _routed_form(_owner)
                 live_key = _live_key_for(source, gateway, _owner)
         if not is_next and copies == 1 and pc.parse_plate_ref(query) is None:
@@ -172,9 +219,19 @@ async def print_again_dispatch(event, gateway, **kwargs):
                     await adapter.send(chat_id=source.chat_id, metadata=metadata,
                                        content='Cancelled or expired. Nothing uploaded or started.')
                     return {'action': 'skip', 'reason': 'print again scope cancelled'}
+        # Beside the exact reprint, a re-slice of the saved source: another
+        # printer, other colors, the other intake choices (never for a queued
+        # copy or a project run, which repeat verified plates only).
+        offer_job = None
+        if not is_next and not scope_targets:
+            offer_job, _why = await asyncio.to_thread(_reslice_source, target['job_json'])
+        choices = ([pc.AGAIN_LABEL, pc.AGAIN_RESLICE_LABEL, pc.AGAIN_CANCEL_LABEL] if offer_job is not None
+                   else [pc.AGAIN_LABEL, pc.AGAIN_CANCEL_LABEL])
         answer = await _confirm(adapter, source, metadata, 'print-again', question,
-                                [pc.AGAIN_LABEL, pc.AGAIN_CANCEL_LABEL], (globals().get('_config').question_timeout_s() if globals().get('_config') else 1800),
+                                choices, (globals().get('_config').question_timeout_s() if globals().get('_config') else 1800),
                                 live_key=live_key, approval=True)
+        if answer == pc.AGAIN_RESLICE_LABEL and offer_job is not None:
+            raise _Reslice(offer_job)
         if answer != pc.AGAIN_LABEL:
             message = 'Cancelled or expired. Nothing uploaded or started.'
         else:
@@ -232,6 +289,8 @@ async def print_again_dispatch(event, gateway, **kwargs):
                 message += '\n' + await _offer_force_restart(adapter, source, metadata, pc, detail,
                                                              live_key=live_key,
                                                              **_pkw(pid))
+    except _Reslice as chosen:
+        reslice_job, message = chosen.job, chosen.lead
     except print_next.NextPlateError as exc:
         message = f'Nothing to print again: {exc}. Nothing uploaded or started.'
     except Exception as exc:
@@ -241,7 +300,19 @@ async def print_again_dispatch(event, gateway, **kwargs):
         _seen.pop(key, None)
     if message:
         await adapter.send(chat_id=source.chat_id, content=message, metadata=metadata)
+    if reslice_job is not None:
+        # The normal model intake on the saved source (no download): in a
+        # shared channel it asks which printer, then the colors; in a printer
+        # channel it prepares for that channel's printer.
+        from .model_link import model_link_dispatch
+        return await model_link_dispatch(event, gateway, reslice_job=reslice_job, ask_printer=True)
     return {'action': 'skip', 'reason': 'deterministic print again handled'}
+
+
+def print_name_label(title):
+    """A print title made safe for chat."""
+    from print_handy.core import print_name
+    return print_name.chat_label(title)
 
 
 # --- handler interface (#1323) ---

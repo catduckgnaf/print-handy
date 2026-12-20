@@ -1140,14 +1140,37 @@ def last_printed_job(archive=None, printer_id=None):
             continue
         if printer_id is not None and str(jobs_store._job_printer_id(job)) != str(printer_id):
             continue
-        title = str(job.get('title') or job_path.parent.name)
-        if not job.get('selected_source'):
-            raise LastPrintNotReusable(title, 'it has no saved source model to slice again')
-        f = Path(job.get('downloaded_file') or '')
-        if not (f.is_file() and f.stat().st_size > 0):
-            raise LastPrintNotReusable(title, 'its source model file is no longer on disk')
-        return job
+        return _check_reusable(job, job_path)
     return None
+
+
+def _check_reusable(job, job_path):
+    """``job`` when its saved source can be sliced again, else LastPrintNotReusable."""
+    title = str(job.get('title') or Path(job_path).parent.name)
+    if not job.get('selected_source'):
+        raise LastPrintNotReusable(title, 'it has no saved source model to slice again')
+    f = Path(job.get('downloaded_file') or '')
+    if not (f.is_file() and f.stat().st_size > 0):
+        raise LastPrintNotReusable(title, 'its source model file is no longer on disk')
+    return job
+
+
+def reusable_job(job_path):
+    """The archived JOB.json at ``job_path`` when its saved source can be sliced again.
+
+    The re-slice choice of a numbered reprint starts the normal intake on
+    this job's saved source (no download), the same way "print it again"
+    does. Raises LastPrintNotReusable naming why when it cannot: the record
+    is unreadable, it saved no source, or the source file is gone. Read only.
+    """
+    job_path = Path(job_path)
+    try:
+        job = json.loads(job_path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        raise LastPrintNotReusable(job_path.parent.name, 'its job record can no longer be read') from None
+    if not isinstance(job, dict):
+        raise LastPrintNotReusable(job_path.parent.name, 'its job record can no longer be read')
+    return _check_reusable(job, job_path)
 
 
 def reuse_job(prev):

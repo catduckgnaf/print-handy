@@ -43,6 +43,9 @@ RESUME_LABEL = "Resume print now"
 KEEP_LABEL = "Keep paused"
 AGAIN_LABEL = "Print again · bed is clear"
 AGAIN_CANCEL_LABEL = "Cancel"
+# Beside the exact reprint: prepare the job's saved model again, choosing
+# the printer and colors in the normal intake.
+AGAIN_RESLICE_LABEL = "Re-slice · pick printer and colors"
 REBOOT_LABEL = "Force restart printer now"
 CANCEL_REBOOT_LABEL = "Cancel restart"
 
@@ -482,6 +485,9 @@ def _printed_jobs_locked(archive: Path | None = None, numbers_path: Path | None 
             continue
         entry = {"number": next_number, "job": str(group["job_json"]),
                  "artifact": group["artifact"], "at": group["launched_at"]}
+        discovered_printer = _discovered_printer(group)
+        if discovered_printer:
+            entry["printer_id"] = discovered_printer
         next_number += 1
         launches.append(entry)
         group_number[group["artifact"]] = entry["number"]
@@ -496,6 +502,15 @@ def _printed_jobs_locked(archive: Path | None = None, numbers_path: Path | None 
             title = None
         return str(title or job_path.parent.name)
 
+    by_number = {e["number"]: e for e in launches}
+
+    def facts_of(number: int, artifact: str) -> dict[str, Any]:
+        # The print's own artifact, printer and hash, as recorded for it.
+        entry = by_number.get(number) or {}
+        return {"artifact": entry.get("artifact") or artifact,
+                "printer_id": entry.get("printer_id"),
+                "gcode_sha256": entry.get("gcode_sha256")}
+
     rows: list[dict[str, Any]] = []
     matched_numbers: set[int] = set()
     for group in groups.values():
@@ -503,7 +518,7 @@ def _printed_jobs_locked(archive: Path | None = None, numbers_path: Path | None 
         matched_numbers.add(number)
         rows.append({"title": title_of(group["job_json"]), "job_json": group["job_json"],
                      "record": group["record"], "launched_at": group["launched_at"],
-                     "index": number})
+                     "index": number, **facts_of(number, group["artifact"])})
     # Earlier launches of an artifact whose record file was later rewritten
     # by a reprint: still real prints with their own numbers. Their reprint
     # target is the same job/artifact, reached through its surviving record.
@@ -520,9 +535,26 @@ def _printed_jobs_locked(archive: Path | None = None, numbers_path: Path | None 
         matched_numbers.add(entry["number"])
         rows.append({"title": title_of(job_path), "job_json": job_path,
                      "record": group["record"], "launched_at": float(entry["at"]),
-                     "index": entry["number"]})
+                     "index": entry["number"], **facts_of(entry["number"], group["artifact"])})
     rows.sort(key=lambda r: (-r["launched_at"], -r["index"]))
     return rows
+
+
+def _discovered_printer(group: dict[str, Any]) -> str | None:
+    """The printer of a launch nobody minted, when it can still be known.
+
+    Only while the launched artifact is still its job's current slice: then
+    the job's printer is the printer that slice was made for. After a
+    re-slice the job may name another printer, so nothing is recorded.
+    """
+    try:
+        job = json.loads(Path(group["job_json"]).read_text(encoding="utf-8"))
+        if not isinstance(job, dict) or Path(group["artifact"]).resolve() not in _current_artifacts(job):
+            return None
+    except Exception as exc:
+        __import__("logging").getLogger(__name__).debug("discovered launch printer unknown: %s", exc)
+        return None
+    return _job_printer_of(group["job_json"])
 
 
 # A launch entry minted at start time and the launch record file for the same
@@ -592,8 +624,15 @@ def _load_number_registry(numbers_path: Path | None = None) -> dict[str, Any]:
             at = float(entry.get("at") or 0)
         except (TypeError, ValueError):
             at = 0.0
-        launches.append({"number": number, "job": str(entry.get("job") or ""),
-                         "artifact": str(entry.get("artifact") or ""), "at": at})
+        kept = {"number": number, "job": str(entry.get("job") or ""),
+                "artifact": str(entry.get("artifact") or ""), "at": at}
+        # The printer and G-code hash a launch ran with (recorded at mint
+        # time since 2.3.9). Entries written before that have neither.
+        for field in ("printer_id", "gcode_sha256"):
+            value = entry.get(field)
+            if isinstance(value, str) and value:
+                kept[field] = value
+        launches.append(kept)
     held = {e["number"] for e in launches}
     first_prints = data.get("numbers")
     for job, number in (first_prints.items() if isinstance(first_prints, dict) else ()):
@@ -656,25 +695,65 @@ def _save_number_registry(registry: dict[str, Any], numbers_path: Path | None = 
     os.replace(tmp, path)
 
 
+def _job_printer_of(job_path: Path | str) -> str | None:
+    """The roster printer a JOB.json belongs to right now, or None when unreadable."""
+    try:
+        job = json.loads(Path(job_path).read_text(encoding="utf-8"))
+        from ..jobs import store as jobs_store
+
+        return str(jobs_store._job_printer_id(job)) if isinstance(job, dict) else None
+    except Exception as exc:
+        __import__("logging").getLogger(__name__).debug("job printer unreadable for %s: %s", job_path, exc)
+        return None
+
+
+def _launch_facts(job_path: Path, artifact: Any) -> dict[str, str]:
+    """What one launch ran: its job's printer and its G-code's hash, when knowable.
+
+    Read at mint time, when the job's printer is the printer the launch went
+    to (the launch path resolves the printer from this same JOB.json). A
+    fact that cannot be read is left out, never guessed.
+    """
+    facts: dict[str, str] = {}
+    printer_id = _job_printer_of(job_path)
+    if printer_id:
+        facts["printer_id"] = printer_id
+    try:
+        if artifact and Path(str(artifact)).is_file():
+            digest = hashlib.sha256()
+            with Path(str(artifact)).open("rb") as handle:
+                for block in iter(lambda: handle.read(1 << 20), b""):
+                    digest.update(block)
+            facts["gcode_sha256"] = digest.hexdigest()
+    except OSError as exc:
+        # No hash recorded: the exact-reprint check then rests on the file being current.
+        __import__("logging").getLogger(__name__).warning("launch G-code not hashed for %s: %s", artifact, exc)
+    return facts
+
+
 def mint_launch_number(job_path: Path, at: float | None = None, artifact: Any = None,
                        numbers_path: Path | None = None) -> int:
+    facts = _launch_facts(job_path, artifact)  # hashing stays outside the registry lock
     with _RegistryLock(numbers_path):
-        return _mint_launch_number_locked(job_path, at, artifact, numbers_path)
+        return _mint_launch_number_locked(job_path, at, artifact, numbers_path, facts)
 
 
 def _mint_launch_number_locked(job_path: Path, at: float | None = None, artifact: Any = None,
-                       numbers_path: Path | None = None) -> int:
+                       numbers_path: Path | None = None,
+                       facts: dict[str, str] | None = None) -> int:
     """Mint the next permanent print number for ONE launch of a job.
 
     Every launch mints its own number, including a reprint of a job that
-    already has one.
+    already has one. The entry records the printer and G-code hash the
+    launch ran with, so "print N" can repeat exactly that print later.
     """
     registry = _load_number_registry(numbers_path)
     launches = registry["launches"]
     number = max((e["number"] for e in launches), default=0) + 1
     key = str(Path(job_path))
     launches.append({"number": number, "job": key,
-                     "artifact": str(artifact) if artifact else "", "at": float(at or time.time())})
+                     "artifact": str(artifact) if artifact else "", "at": float(at or time.time()),
+                     **(facts or {})})
     _save_number_registry(registry, numbers_path)
     return number
 
@@ -830,7 +909,7 @@ def resolve_print(query: str = "", archive: Path | None = None) -> dict[str, Any
         hit = next((r for r in rows if r["index"] == n), None)
         if hit is None:
             raise NextPlateError(f"there is no print #{n}. Type /print-again list")
-        return _target_from_record(hit["record"], archive)
+        return _exact_print_target(hit, archive)
     if parse_plate_ref(query):
         # An exact plate alias (82A) targets that plate (#1008). When no
         # project plate carries the alias, fall through to the title paths —
@@ -1167,6 +1246,76 @@ def resolve_last_print(archive: Path | None = None, printer_id: str | None = Non
     return _target_from_record(records[0], archive)
 
 
+def _printer_configured(printer_id: str) -> bool:
+    """True unless the roster can be read and does not hold ``printer_id``.
+
+    The same roster view the launch path resolves the printer from.
+    """
+    try:
+        ids = {str(entry.get("id")) for entry in settings.printers()}
+    except Exception as exc:
+        # Roster unreadable here; the start path checks the printer again.
+        __import__("logging").getLogger(__name__).debug("roster unreadable for the reprint check: %s", exc)
+        return True
+    return str(printer_id) in ids
+
+
+def _several_printers() -> bool:
+    try:
+        return len(settings.printers()) > 1
+    except Exception as exc:
+        __import__("logging").getLogger(__name__).debug("roster unreadable for the question: %s", exc)
+        return False
+
+
+def _exact_print_target(row: dict[str, Any], archive: Path) -> dict[str, Any]:
+    """"Print N": exactly what print N ran, on the printer it ran on. Read only.
+
+    The target is print N's own G-code artifact, hashed now and checked
+    against the hash recorded when N was numbered, on N's recorded printer.
+    Nothing is ever substituted: when that exact print cannot be repeated
+    (its file is gone or changed, the job was re-sliced since, or its
+    printer moved or left the roster) this raises ReprintNeedsReslice with
+    the reason, and chat offers a re-slice instead. Entries numbered before
+    printers were recorded fall back to the job's current printer.
+    """
+    from .print_next import ReprintNeedsReslice, _printer_name, _sha256
+
+    number = int(row["index"])
+    title = str(row.get("title") or "")
+    launched = Path(str(row.get("artifact") or _artifact_for(Path(str(row["record"]))))).resolve()
+    job_path = _job_for(launched, archive) or Path(str(row["job_json"]))
+    recorded = str(row["printer_id"]) if row.get("printer_id") else None
+    try:
+        job = json.loads(job_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise ReprintNeedsReslice(number, title, str(job_path), "its job record can no longer be read",
+                                  printer_id=recorded) from None
+    title = str(job.get("title") or title or job_path.parent.name)
+    current_printer = _job_printer_of(job_path)
+    ran_on = recorded or current_printer
+
+    def blocked(reason: str) -> ReprintNeedsReslice:
+        return ReprintNeedsReslice(number, title, str(job_path), reason, printer_id=ran_on)
+
+    if ran_on and not _printer_configured(ran_on):
+        raise blocked(f"it ran on {print_name.chat_safe(_printer_name(ran_on))}, which is no longer set up")
+    if recorded and current_printer and recorded != current_printer:
+        raise blocked(f"it ran on {print_name.chat_safe(_printer_name(recorded))}, and the job has since been "
+                      f"prepared for {print_name.chat_safe(_printer_name(current_printer))}")
+    if not launched.is_file():
+        raise blocked("its G-code file is gone")
+    sha = _sha256(launched)
+    if row.get("gcode_sha256") and sha != row["gcode_sha256"]:
+        raise blocked("its G-code file has changed since it ran")
+    if launched not in _current_artifacts(job):
+        raise blocked("the job was re-sliced after it, so its G-code is no longer the job's current slice")
+    return {"plan_id": "print-again", "part_id": job_path.parent.name[:60], "label": title, "where": "",
+            "title": title, "copy": int(time.time()), "quantity": 1, "reprint": True, "resliced": False,
+            "job_json": str(job_path), "gcode": str(launched), "gcode_sha256": sha,
+            "index": number, "printer_id": ran_on}
+
+
 def _target_from_record(record: Path, archive: Path) -> dict[str, Any]:
     from .print_next import NextPlateError, _sha256
 
@@ -1353,7 +1502,15 @@ def again_question(target: dict[str, Any]) -> str:
         per, totals = _per_copy_clause(seconds, grams), _totals_clause(seconds, grams, copies, f"All {copies} copies")
         if per and totals:
             figures = f" Each copy: {per}. {totals}."
-    return f"Print {_shown(target['title'], print_number=target.get('index'))} again from the start?{note}{many}{figures}\nConfirm the bed is clear."
+    on = ""
+    if target.get("printer_id") and _several_printers():
+        # "print N" repeats N on the printer N ran on: name it, so the bed to
+        # clear is never a guess when there is more than one printer.
+        from .print_next import _printer_name
+
+        on = f" on {print_name.chat_safe(_printer_name(target['printer_id']))}"
+    return (f"Print {_shown(target['title'], print_number=target.get('index'))} again from the start{on}?"
+            f"{note}{many}{figures}\nConfirm the bed is clear.")
 
 
 def next_copy_question(target: dict[str, Any]) -> str:

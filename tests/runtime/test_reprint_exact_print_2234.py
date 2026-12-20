@@ -1,0 +1,131 @@
+"""'print N' repeats exactly what print N ran (#2234). Offline; no printer.
+
+Before this, resolve_print took the printer from the job's CURRENT
+JOB.json and, when print N's own slice was no longer current, silently
+substituted the job's newest slice — possibly made for another printer.
+Now the registry records the printer and G-code hash per print number at
+mint time, and 'print N' either returns N's own artifact on N's printer or
+raises ReprintNeedsReslice naming what changed. Old registry entries
+without a recorded printer still resolve as before.
+"""
+import copy
+import json
+
+import pytest
+
+from print_handy import settings
+from print_handy.runtime import _config, print_control
+from print_handy.runtime.print_next import NextPlateError, ReprintNeedsReslice
+
+U1 = "snapmaker-u1"
+AD5X = "flashforge-ad5x"
+
+
+@pytest.fixture(autouse=True)
+def two_printers(tmp_path, monkeypatch):
+    data = copy.deepcopy(_config.cfg())
+    base = copy.deepcopy(data["printers"][0])
+    data["printers"] = [{**base, "id": U1, "name": "U1"}, {**base, "id": AD5X, "name": "AD5X"}]
+    monkeypatch.setattr(_config, "_override", data)
+    monkeypatch.setattr(settings, "_override", data)  # the roster the launch path reads
+    monkeypatch.setattr(print_control, "PRINT_NUMBERS", tmp_path / "print_numbers.json")
+    monkeypatch.setenv("REPRINT_QUEUE_STATE", str(tmp_path / "reprint_queue.json"))
+    return data
+
+
+def _launched(tmp_path, printer_id, *, mint=True):
+    """One job sliced for ``printer_id`` and launched once; returns (job_json, gcode, number)."""
+    run = tmp_path / "wall-hook--a"
+    d = run / "sliced/orca/first"
+    d.mkdir(parents=True)
+    g = d / "plate_1.gcode"
+    g.write_text(f"; sliced for {printer_id}\nG1 X1\n")
+    job_json = run / "JOB.json"
+    job_json.write_text(json.dumps({"title": "Wall Hook", "gcode": str(g), "printer_id": printer_id}))
+    (d / "plate_1.launch.json").write_text(json.dumps({"file": "wall-hook.gcode"}))
+    number = print_control.mint_launch_number(job_json.resolve(), artifact=g.resolve()) if mint else None
+    return job_json, g, number
+
+
+def _reslice_for(job_json, printer_id):
+    """Re-slice the job for another printer after it printed (no launch of the new slice)."""
+    d = job_json.parent / "sliced/orca/second"
+    d.mkdir(parents=True)
+    g2 = d / "plate_1.gcode"
+    g2.write_text(f"; sliced for {printer_id}\nG1 X2\n")
+    job = json.loads(job_json.read_text())
+    job.update(gcode=str(g2), printer_id=printer_id)
+    job_json.write_text(json.dumps(job))
+    return g2
+
+
+def test_mint_records_the_printer_and_gcode_hash(tmp_path):
+    _job_json, g, number = _launched(tmp_path, U1)
+    entry = next(e for e in print_control._load_number_registry()["launches"] if e["number"] == number)
+    assert entry["printer_id"] == U1
+    assert entry["gcode_sha256"] == print_control.hashlib.sha256(g.read_bytes()).hexdigest()
+
+
+def test_print_n_targets_its_own_gcode_on_its_own_printer(tmp_path):
+    _job_json, g, number = _launched(tmp_path, U1)
+    target = print_control.resolve_print(str(number), tmp_path)
+    assert target["gcode"] == str(g.resolve())
+    assert target["printer_id"] == U1 and target["index"] == number
+    assert target["resliced"] is False
+    assert "again from the start on " in print_control.again_question(target)
+
+
+def test_reslice_for_another_printer_never_moves_print_n_there(tmp_path):
+    """(a) The job was re-sliced for the AD5X after print N ran on the U1."""
+    job_json, _g, number = _launched(tmp_path, U1)
+    new = _reslice_for(job_json, AD5X)
+    with pytest.raises(ReprintNeedsReslice) as caught:
+        print_control.resolve_print(str(number), tmp_path)
+    exc = caught.value
+    assert exc.number == number and exc.printer_id == U1
+    assert "ran on" in exc.reason
+    assert exc.job_json == str(job_json.resolve())
+    assert str(new) not in str(exc)
+
+
+def test_replaced_artifact_is_never_substituted(tmp_path):
+    """(b) Print N's own G-code file was rewritten after it ran."""
+    _job_json, g, number = _launched(tmp_path, U1)
+    g.write_text("; other bytes\nG1 X9\n")
+    with pytest.raises(ReprintNeedsReslice, match="changed since it ran"):
+        print_control.resolve_print(str(number), tmp_path)
+
+
+def test_missing_artifact_is_never_substituted(tmp_path):
+    _job_json, g, number = _launched(tmp_path, U1)
+    g.unlink()
+    with pytest.raises(ReprintNeedsReslice, match="gone"):
+        print_control.resolve_print(str(number), tmp_path)
+
+
+def test_printer_removed_from_the_roster_offers_reslice(tmp_path, two_printers):
+    _job_json, _g, number = _launched(tmp_path, AD5X)
+    two_printers["printers"] = two_printers["printers"][:1]
+    with pytest.raises(ReprintNeedsReslice, match="no longer set up"):
+        print_control.resolve_print(str(number), tmp_path)
+
+
+def test_reprint_needs_reslice_is_still_a_next_plate_error(tmp_path):
+    job_json, _g, number = _launched(tmp_path, U1)
+    _reslice_for(job_json, AD5X)
+    with pytest.raises(NextPlateError, match=f"print #{number} cannot be repeated exactly"):
+        print_control.resolve_print(str(number), tmp_path)
+
+
+def test_old_registry_entry_without_printer_still_resolves(tmp_path):
+    """(c) An entry written before printers were recorded keeps resolving as before."""
+    job_json, g, _ = _launched(tmp_path, AD5X, mint=False)
+    registry = {"launches": [{"number": 161, "job": str(job_json.resolve()),
+                              "artifact": str(g.resolve()), "at": g.parent.joinpath("plate_1.launch.json").stat().st_mtime}]}
+    (tmp_path / "print_numbers.json").write_text(json.dumps(registry))
+    target = print_control.resolve_print("161", tmp_path)
+    assert target["gcode"] == str(g.resolve())
+    assert target["printer_id"] == AD5X  # the job's printer, as before
+    # The legacy entry is kept as written: no printer is invented for it.
+    kept = print_control._load_number_registry()["launches"]
+    assert [e.get("printer_id") for e in kept if e["number"] == 161] == [None]
