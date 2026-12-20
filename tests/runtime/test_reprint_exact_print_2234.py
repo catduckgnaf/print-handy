@@ -10,6 +10,7 @@ without a recorded printer still resolve as before.
 """
 import copy
 import json
+import os
 
 import pytest
 
@@ -42,7 +43,10 @@ def _launched(tmp_path, printer_id, *, mint=True):
     g.write_text(f"; sliced for {printer_id}\nG1 X1\n")
     job_json = run / "JOB.json"
     job_json.write_text(json.dumps({"title": "Wall Hook", "gcode": str(g), "printer_id": printer_id}))
-    (d / "plate_1.launch.json").write_text(json.dumps({"file": "wall-hook.gcode"}))
+    launch = d / "plate_1.launch.json"
+    launch.write_text(json.dumps({"file": "wall-hook.gcode"}))
+    sliced_at = launch.stat().st_mtime - 60  # sliced before it launched
+    os.utime(g, (sliced_at, sliced_at))
     number = print_control.mint_launch_number(job_json.resolve(), artifact=g.resolve()) if mint else None
     return job_json, g, number
 
@@ -179,6 +183,19 @@ def test_a_launch_rewritten_before_discovery_is_never_repeated_as_exact(tmp_path
     launched_at = g.parent.joinpath("plate_1.launch.json").stat().st_mtime
     g.write_text("; rewritten before anyone numbered it\nG1 X8\n")
     os.utime(g, (launched_at + 60, launched_at + 60))
+    [row] = [r for r in print_control.printed_jobs(tmp_path) if r["artifact"] == str(g.resolve())]
+    assert row["gcode_sha256"] == print_control.GCODE_HASH_UNAVAILABLE
+    with pytest.raises(ReprintNeedsReslice, match="fingerprinted"):
+        print_control.resolve_print(str(row["index"]), tmp_path)
+
+
+def test_a_file_written_at_the_launch_time_itself_is_not_taken_as_the_bytes_that_ran(tmp_path):
+    """Review of #2245: an mtime equal to the launch record's cannot prove the bytes predate it
+    (coarse filesystem clocks, time-preserving copies), so it is unavailable too."""
+    _job_json, g, _ = _launched(tmp_path, U1, mint=False)
+    launched_at = g.parent.joinpath("plate_1.launch.json").stat().st_mtime
+    g.write_text("; rewritten in the same clock tick as the launch\nG1 X9\n")
+    os.utime(g, (launched_at, launched_at))
     [row] = [r for r in print_control.printed_jobs(tmp_path) if r["artifact"] == str(g.resolve())]
     assert row["gcode_sha256"] == print_control.GCODE_HASH_UNAVAILABLE
     with pytest.raises(ReprintNeedsReslice, match="fingerprinted"):

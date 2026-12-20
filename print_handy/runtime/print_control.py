@@ -545,13 +545,14 @@ def _discovered_hash(group: dict[str, Any]) -> str:
     """The fingerprint of a launch nobody minted, or GCODE_HASH_UNAVAILABLE.
 
     Its bytes were not hashed when it ran. They are hashed now only when the
-    file has not been written since its launch record: then they are the bytes
-    that ran. A file written after the launch, or one that cannot be read, is
-    never repeated as exact.
+    file was last written strictly before its launch record: then they are the
+    bytes that ran. A file written after the launch, one whose time equals the
+    launch's (a coarse filesystem clock or a time-preserving copy cannot rule
+    out a later write), or one that cannot be read is never repeated as exact.
     """
     try:
         artifact = Path(group["artifact"])
-        if artifact.stat().st_mtime > float(group["launched_at"]):  # any write after launch
+        if artifact.stat().st_mtime >= float(group["launched_at"]):  # not provably before launch
             return GCODE_HASH_UNAVAILABLE
         digest = hashlib.sha256()
         with artifact.open("rb") as handle:
