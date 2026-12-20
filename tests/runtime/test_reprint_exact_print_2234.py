@@ -141,3 +141,21 @@ def test_unreadable_artifact_offers_reslice_not_a_failure(tmp_path, monkeypatch)
     monkeypatch.setattr(print_next, "_sha256", unreadable)
     with pytest.raises(ReprintNeedsReslice, match="can no longer be read"):
         print_control.resolve_print(str(number), tmp_path)
+
+
+def test_a_launch_that_could_not_be_hashed_is_never_repeated_as_exact(tmp_path):
+    """Review of #2245: a hash that failed at mint time is recorded as unavailable, and "print N"
+    then offers the re-slice even after the file is readable again with other bytes."""
+    run = tmp_path / "wall-hook--b"
+    d = run / "sliced/orca/first"
+    d.mkdir(parents=True)
+    g = d / "plate_1.gcode"
+    job_json = run / "JOB.json"
+    job_json.write_text(json.dumps({"title": "Wall Hook", "gcode": str(g), "printer_id": U1}))
+    (d / "plate_1.launch.json").write_text(json.dumps({"file": "wall-hook.gcode"}))
+    number = print_control.mint_launch_number(job_json.resolve(), artifact=g.resolve())  # not readable yet
+    entry = next(e for e in print_control._load_number_registry()["launches"] if e["number"] == number)
+    assert entry["gcode_sha256"] == print_control.GCODE_HASH_UNAVAILABLE
+    g.write_text("; other bytes than it ran\nG1 X5\n")
+    with pytest.raises(ReprintNeedsReslice, match="fingerprinted"):
+        print_control.resolve_print(str(number), tmp_path)

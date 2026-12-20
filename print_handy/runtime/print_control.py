@@ -707,6 +707,10 @@ def _job_printer_of(job_path: Path | str) -> str | None:
         return None
 
 
+# Recorded in place of a hash when the launched G-code could not be read at mint time.
+GCODE_HASH_UNAVAILABLE = "unavailable"
+
+
 def _launch_facts(job_path: Path, artifact: Any) -> dict[str, str]:
     """What one launch ran: its job's printer and its G-code's hash, when knowable.
 
@@ -718,15 +722,19 @@ def _launch_facts(job_path: Path, artifact: Any) -> dict[str, str]:
     printer_id = _job_printer_of(job_path)
     if printer_id:
         facts["printer_id"] = printer_id
+    if not artifact:
+        return facts
     try:
-        if artifact and Path(str(artifact)).is_file():
-            digest = hashlib.sha256()
-            with Path(str(artifact)).open("rb") as handle:
-                for block in iter(lambda: handle.read(1 << 20), b""):
-                    digest.update(block)
-            facts["gcode_sha256"] = digest.hexdigest()
+        digest = hashlib.sha256()
+        with Path(str(artifact)).open("rb") as handle:
+            for block in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(block)
+        facts["gcode_sha256"] = digest.hexdigest()
     except OSError as exc:
-        # No hash recorded: the exact-reprint check then rests on the file being current.
+        # A launch whose bytes could not be fingerprinted is never repeated as exact:
+        # the marker sends "print N" to the re-slice offer (an entry from before hashes
+        # were recorded has no field at all and keeps its own fallback).
+        facts["gcode_sha256"] = GCODE_HASH_UNAVAILABLE
         __import__("logging").getLogger(__name__).warning("launch G-code not hashed for %s: %s", artifact, exc)
     return facts
 
@@ -1305,6 +1313,8 @@ def _exact_print_target(row: dict[str, Any], archive: Path) -> dict[str, Any]:
                       f"prepared for {print_name.chat_safe(_printer_name(current_printer))}")
     if not launched.is_file():
         raise blocked("its G-code file is gone")
+    if row.get("gcode_sha256") == GCODE_HASH_UNAVAILABLE:
+        raise blocked("its G-code could not be fingerprinted when it ran, so it cannot be repeated as exact")
     try:
         sha = _sha256(launched)
     except OSError:
