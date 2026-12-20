@@ -562,6 +562,8 @@ class ReleaseNotice:
     # The version the printer reported, for a line whose installed
     # version Print Handy reads (INSTALLED_LINES); "" for every other line.
     installed: str = ""
+    # A rolling develop build (paxx12), sent only to a printer on a develop build.
+    develop: bool = False
 
     @property
     def key(self):
@@ -570,11 +572,18 @@ class ReleaseNotice:
     @property
     def seen_key(self):
         """The feed_seen record this notice is remembered under."""
+        if self.develop:
+            return f"{self.firmware_id}:develop"
         return f"{self.firmware_id}:prerelease" if self.track else self.firmware_id
 
     def text(self, label):
         shown = f"{self.version} ({self.track})" if self.track else self.version
-        lines = [f"**New {self.name} release for {label}:** {shown}."]
+        if self.develop:
+            lines = [f"**New {self.name} develop build for {label}:** {self.version}.",
+                     "A develop build is an untested preview from the project's develop "
+                     "branch, replaced on every change; it is not a reviewed release."]
+        else:
+            lines = [f"**New {self.name} release for {label}:** {shown}."]
         if self.installed:
             lines.append(f"This printer runs {self.installed}.")
         if self.update:
@@ -625,6 +634,37 @@ def paxx12_version(text):
     numbers = [int(part) for part in match.group(1).split(".")][:4]
     numbers += [0] * (4 - len(numbers))
     return tuple(numbers), (int(match.group(2)) if match.group(2) else None)
+
+
+_PAXX12_DEVELOP_SHA_RE = re.compile(r"-paxx12-develop-([0-9a-f]{7,40})\b", re.IGNORECASE)
+
+
+def paxx12_develop_sha(text) -> str:
+    """The commit of a paxx12 develop build (``...-develop-258e4ac``), lowercase; "" otherwise."""
+    if paxx12_version(text) is None:
+        return ""
+    match = _PAXX12_DEVELOP_SHA_RE.search(str(text or ""))
+    return match.group(1).lower() if match else ""
+
+
+def paxx12_develop_is_new(build, installed) -> bool:
+    """Whether the rolling develop build is news for the installed develop build.
+
+    Only a develop install hears about develop builds: the rolling build
+    is new when its stock version is higher, or the same with another
+    commit (the two abbreviated hashes compared on their common length).
+    A release install, or an unreadable version, never is.
+    """
+    new, have = paxx12_version(build), paxx12_version(installed)
+    if new is None or have is None or new[1] is not None or have[1] is not None:
+        return False
+    if new[0] != have[0]:
+        return new[0] > have[0]
+    a, b = paxx12_develop_sha(build), paxx12_develop_sha(installed)
+    if not a or not b:
+        return False
+    size = min(len(a), len(b))
+    return a[:size] != b[:size]
 
 
 def paxx12_is_newer(release, installed) -> bool:
@@ -723,7 +763,10 @@ def feed_notices(rows, state, *, skip_ids=(), channel="stable", installed=None):
     judged against the version the printer reports, given in
     ``installed`` by line id: a notice only for a release newer than
     that version, sent at first sight too, and none at all when the
-    version was not read or is not that firmware's.
+    version was not read or is not that firmware's. A printer on a paxx12
+    develop build is also told about the line's rolling develop build
+    (``latest_develop``) when it is on a higher stock version or another
+    commit, once per build; a release install never is.
     """
     seen = dict(state.get(FEED_SEEN) or {}) if isinstance(state.get(FEED_SEEN), dict) else {}
     installed = installed or {}
@@ -766,6 +809,22 @@ def feed_notices(rows, state, *, skip_ids=(), channel="stable", installed=None):
                                              pre.url, row.update, track,
                                              installed=current))
             seen[key] = {"version": pre.version, "published_at": pre.published_at}
+    for row in rows:
+        build = getattr(row, "latest_develop", None)
+        current = str(installed.get(row.id) or "")
+        if row.id in skip_ids or build is None or row.id not in INSTALLED_LINES \
+                or not paxx12_develop_is_new(build.version, current):
+            continue
+        # Develop builds go only to a printer running one, whatever its
+        # update_channel (it chose develop by installing it), once per
+        # build: the record is the build's version, which carries its commit.
+        key = f"{row.id}:develop"
+        before = seen.get(key)
+        if isinstance(before, dict) and before.get("version") == build.version:
+            continue
+        notices.append(ReleaseNotice(row.id, row.name, build.version, build.url,
+                                     row.update, installed=current, develop=True))
+        seen[key] = {"version": build.version, "published_at": build.published_at}
     return notices, seen
 
 

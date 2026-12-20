@@ -89,6 +89,10 @@ class Firmware:
     # [firmware] update_channel subscribes to its track. None in feeds
     # published before the field existed.
     latest_prerelease: Release | None = None
+    # The rolling develop build, for a line that publishes one (the U1's
+    # paxx12 firmware, #2234): announced only to printers running a develop
+    # build. None for every other line and in feeds without the field.
+    latest_develop: Release | None = None
     audited: str | None = None
     stale: bool = False
 
@@ -169,6 +173,7 @@ def parse(payload) -> Feed | None:
             latest=_release(raw.get("latest")),
             latest_stable=_release(raw.get("latest_stable")),
             latest_prerelease=_release(raw.get("latest_prerelease")),
+            latest_develop=_release(raw.get("latest_develop")),
             audited=_text(raw.get("audited")) or None,
             stale=bool(raw.get("stale"))))
     return Feed(generated_at=_text(payload.get("generated_at")) or None, firmware=tuple(out))

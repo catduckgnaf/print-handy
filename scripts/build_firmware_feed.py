@@ -67,6 +67,12 @@ _MODEL_RE = re.compile(r"[a-z0-9_]+\.(?:[a-z0-9_]+|\*)")
 # "rolling" and carries no version, so it is never a candidate.
 SCHEMES = ("paxx12",)
 _PAXX12_TAG_RE = re.compile(r"(?:^|[^0-9.])v?(\d+(?:\.\d+)+)-paxx12-(\d+)$", re.IGNORECASE)
+# The rolling develop build: one release tagged "rolling", overwritten on
+# every push to develop. Its title ("Rolling: v2.2.0-paxx12-develop-7a94b56")
+# and its .bin file names carry the stock version and the commit; the
+# release date is the first build's, so the files' upload time dates it.
+PAXX12_ROLLING_TAG = "rolling"
+_PAXX12_DEVELOP_RE = re.compile(r"(\d+(?:\.\d+)+)-paxx12-develop-([0-9a-f]{7,40})", re.IGNORECASE)
 # Listing depth: enough to find the newest release on every channel and
 # printer line without walking a repository's whole history.
 PAGE_SIZE = 100
@@ -305,6 +311,37 @@ def list_candidates(client, source: dict) -> list[dict]:
     return out
 
 
+def develop_build(client, source: dict) -> dict | None:
+    """The rolling develop build of a paxx12 source, or None.
+
+    Read from the release tagged ``rolling``: the stock version and commit
+    from its title, else from its .bin file names, dated by the newest file
+    upload (the release itself keeps its first build's date). Published as
+    the entry's optional ``latest_develop``; a feed without it is read as
+    before.
+    """
+    if source.get("scheme") != "paxx12" or source["feed"] != "releases":
+        return None
+    raw = client.request("GET", f"/repos/{source['repo']}/releases?per_page={PAGE_SIZE}")
+    item = next((r for r in raw or [] if isinstance(r, dict) and not r.get("draft")
+                 and r.get("tag_name") == PAXX12_ROLLING_TAG), None)
+    if item is None:
+        return None
+    assets = [a for a in item.get("assets") or [] if isinstance(a, dict)]
+    found = _PAXX12_DEVELOP_RE.search(str(item.get("name") or ""))
+    if found is None:
+        found = next((m for m in (_PAXX12_DEVELOP_RE.search(str(a.get("name") or ""))
+                                  for a in assets) if m), None)
+    if found is None:
+        return None
+    dates = [d for d in (_iso(a.get("updated_at") or a.get("created_at")) for a in assets) if d]
+    return {"version": f"{found.group(1)}-paxx12-develop-{found.group(2).lower()}",
+            "tag": PAXX12_ROLLING_TAG,
+            "published_at": max(dates) if dates else _iso(item.get("published_at")),
+            "url": item.get("html_url")
+            or f"https://github.com/{source['repo']}/releases/tag/{PAXX12_ROLLING_TAG}"}
+
+
 def _asset_candidates(client, source: dict) -> list[dict]:
     """Versions from the files attached to one release, newest first.
 
@@ -345,7 +382,8 @@ def _public_prerelease(row):
     return {**_public(row), "track": row["track"]}
 
 
-def build_entry(source: dict, candidates: list[dict], audited: str | None) -> dict:
+def build_entry(source: dict, candidates: list[dict], audited: str | None,
+                develop: dict | None = None) -> dict:
     stable = next((row for row in candidates if not row["prerelease"]), None)
     newest = candidates[0] if candidates else None
     latest = newest if source["channel"] == "prerelease" else stable
@@ -357,7 +395,7 @@ def build_entry(source: dict, candidates: list[dict], audited: str | None) -> di
     if prerelease is not None and stable is not None \
             and prerelease["key"] <= stable["key"]:
         prerelease = None
-    return {
+    entry = {
         "id": source["id"], "kind": source["kind"],
         "name": source["name"], "repo": source["repo"],
         "feed": source["feed"], "channel": source["channel"],
@@ -367,6 +405,11 @@ def build_entry(source: dict, candidates: list[dict], audited: str | None) -> di
         "latest_prerelease": _public_prerelease(prerelease),
         "audited": audited, "stale": False,
     }
+    if source.get("scheme") == "paxx12":
+        # Only lines with a develop build carry the key, so every other
+        # entry is byte-identical to before.
+        entry["latest_develop"] = develop
+    return entry
 
 
 def _content(feed: dict) -> dict:
@@ -387,7 +430,8 @@ def build_feed(sources: list[dict], audited: dict[str, str], client, *,
             candidates = list_candidates(client, source)
             if not candidates:
                 raise watch.WatchError(f"{source['repo']}: no release carries a version")
-            entries.append(build_entry(source, candidates, audited.get(source["name"])))
+            entries.append(build_entry(source, candidates, audited.get(source["name"]),
+                                       develop_build(client, source)))
             read += 1
         except watch.WatchError as exc:
             log(f"warning: {source['id']}: {exc}")
@@ -398,6 +442,8 @@ def build_feed(sources: list[dict], audited: dict[str, str], client, *,
                                 "latest": old.get("latest"),
                                 "latest_stable": old.get("latest_stable"),
                                 "latest_prerelease": old.get("latest_prerelease"),
+                                **({"latest_develop": old.get("latest_develop")}
+                                   if "latest_develop" in old else {}),
                                 "stale": True})
             else:
                 entries.append({**build_entry(source, [], audited.get(source["name"])),

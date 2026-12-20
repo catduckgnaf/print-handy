@@ -75,7 +75,12 @@ every install.
   a release with a higher stock version or a higher build number. A
   develop build carries no build number, so it is behind only a release
   on a higher stock version; a release on its own stock version may be
-  older or newer than it and is not announced. A U1 on Snapmaker's stock
+  older or newer than it and is not announced. A U1 on a develop build is
+  also told about upstream's rolling develop build (the release tagged
+  `rolling`, published in the feed as `latest_develop`) when that build
+  is on a higher stock version, or on the same one with a different
+  commit, once per build and labeled as a develop build, whatever its
+  `update_channel`. A U1 on a release build never gets a develop notice. A U1 on Snapmaker's stock
   firmware, or one that cannot be read, gets no paxx12 notice. Upstream
   flags its testing builds as GitHub prereleases with no track word, so
   they are alpha tier: only `[firmware] update_channel: alpha` hears
@@ -166,7 +171,7 @@ there, with an example.
 | Prusa Buddy (MK4S, CORE One, XL, MINI+) | prusa3d/Prusa-Firmware-Buddy | Yes, beta and RC, selected per line by release title: `v8.0.3-beta` (CORE One), `v6.5.3-RC` (incl. MK4S), `v6.4.1-RC` (XL), `v6.4.0-RC2` (incl. MINI) |
 | QIDI (Q1 Pro, X-Plus 3, X-Plus 4, X-Max 3, X-Smart 3) | QIDITECH model repositories | Never observed: no flagged prerelease and no stage-token tag in any of the five repositories |
 | Stock Flashforge (AD5X, AD5M, AD5M Pro, Creator 5, Creator 5 Pro) | Parallel-7/FlashForge-Firmware-Updates (mirror of Flashforge's update server) | Never observed: 32 releases, none flagged, tags are model/version finals |
-| Snapmaker U1 Extended Firmware (paxx12) | paxx12-snapmaker-u1/SnapmakerU1-Extended-Firmware | Yes, flagged with no track token (checked 2026-12-20): `v2.1.2-paxx12-25`, `v2.0.0-paxx12-23` (alpha tier). The rolling develop build is tagged `rolling`, carries no version and is never read |
+| Snapmaker U1 Extended Firmware (paxx12) | paxx12-snapmaker-u1/SnapmakerU1-Extended-Firmware | Yes, flagged with no track token (checked 2026-12-20): `v2.1.2-paxx12-25`, `v2.0.0-paxx12-23` (alpha tier). The rolling develop build is tagged `rolling`; it is published separately as `latest_develop` and announced only to develop installs |
 
 The weekly audit watch is not part of this: it stays stable-only, and
 a prerelease never moves an audited baseline.
@@ -231,7 +236,7 @@ which the feed reads with `tag_prefix`.
    | `models` | The printer model keys this firmware runs on, exactly as in the printer registry, or a whole vendor as `vendor.*`. Leave it empty for a component that is not tied to a model. |
    | `tag_prefix` | Only with `feed = "releases"`, for one repository that publishes every model: keep only tags starting with this (`adventurer-5x/`), and read the version right after it up to the first `-` (`adventurer-5x/3.1.8-1.1.1` is 3.1.8). |
    | `line` | Only for a repository that publishes several printer lines together: the printer names that pick this line's releases out by their title. |
-   | `scheme` | Only with `feed = "releases"` or `"tags"`, for a tag shape the generic parser cannot read. `paxx12` reads `v2.1.2-paxx12-25` as version `2.1.2-paxx12-25`, ordered by stock version, then build number. |
+   | `scheme` | Only with `feed = "releases"` or `"tags"`, for a tag shape the generic parser cannot read. `paxx12` reads `v2.1.2-paxx12-25` as version `2.1.2-paxx12-25`, ordered by stock version, then build number, and publishes the release tagged `rolling` as the entry's `latest_develop` (for example `2.2.0-paxx12-develop-7a94b56`). |
    | `update` | One sentence on how an owner installs the update, including what Print Handy does not do. It is shown with every notice. |
 
 2. **Check it locally.** This reads GitHub and writes the feed to a file

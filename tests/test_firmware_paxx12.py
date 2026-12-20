@@ -31,16 +31,23 @@ REPO = "paxx12-snapmaker-u1/SnapmakerU1-Extended-Firmware"
 DEVELOP = "2.1.2-paxx12-develop-258e4ac"
 
 
-def _release(tag, *, pre=False, when="2026-10-25T14:47:44Z", title=None):
+def _release(tag, *, pre=False, when="2026-10-25T14:47:44Z", title=None, assets=()):
     return {"tag_name": tag, "prerelease": pre, "draft": False, "published_at": when,
             "html_url": f"https://github.com/{REPO}/releases/tag/{tag}",
-            "name": tag if title is None else title}
+            "name": tag if title is None else title,
+            "assets": [{"name": name, "updated_at": at} for name, at in assets]}
+
+
+ROLLING_ASSETS = (
+    ("U1_extended-afc_2.2.0-paxx12-develop-7a94b56_upgrade.bin", "2026-12-17T14:18:17Z"),
+    ("U1_extended_2.2.0-paxx12-develop-7a94b56_upgrade.bin", "2026-12-17T14:17:55Z"),
+)
 
 
 # The shape of upstream's release list on 2026-12-20, newest first.
 UPSTREAM = [
     _release("rolling", pre=True, when="2026-09-09T16:46:25Z",
-             title="Rolling: v2.2.0-paxx12-develop-7a94b56"),
+             title="Rolling: v2.2.0-paxx12-develop-7a94b56", assets=ROLLING_ASSETS),
     _release("v2.1.2-paxx12-25", pre=True, when="2026-12-14T20:39:20Z"),
     _release("v2.0.0-paxx12-24", when="2026-10-25T14:47:44Z"),
     _release("v2.0.0-paxx12-23", pre=True, when="2026-10-19T09:16:47Z"),
@@ -96,6 +103,28 @@ def test_builder_reads_paxx12_tags_and_skips_the_rolling_build():
     assert build.parse_version("rolling", "paxx12") is None
     # Without the scheme the generic parser cannot read the tag at all.
     assert build.parse_version("v2.1.2-paxx12-25") is None
+
+
+def test_builder_records_the_rolling_develop_build_as_its_own_field():
+    [row] = _built().firmware
+    # From the release title; dated by the newest file, not the first build.
+    assert row.latest_develop.version == "2.2.0-paxx12-develop-7a94b56"
+    assert row.latest_develop.tag == "rolling"
+    assert row.latest_develop.published_at == "2026-12-17T14:18:17Z"
+    assert row.latest_develop.url == f"https://github.com/{REPO}/releases/tag/rolling"
+    # A title without the build falls back to the file names.
+    untitled = [_release("rolling", pre=True, title="Rolling", assets=ROLLING_ASSETS),
+                *UPSTREAM[1:]]
+    assert _built(untitled).firmware[0].latest_develop.version == \
+        "2.2.0-paxx12-develop-7a94b56"
+    # No rolling release: the key is published empty.
+    assert _built(UPSTREAM[1:]).firmware[0].latest_develop is None
+    # Every other line keeps exactly its old keys (test_firmware_feed pins
+    # them); an older reader ignores the new one.
+    other = build.build_feed([{**_shipped(), "id": "x", "scheme": None}], {},
+                             FakeGitHub({REPO: [_release("v1.0.0")]}), now=NOW,
+                             log=lambda _m: None)
+    assert "latest_develop" not in other["firmware"][0]
 
 
 @pytest.mark.parametrize("extra, problem", [
@@ -161,7 +190,7 @@ def test_installed_version_comes_from_printer_info():
 
 # ---------------------------------------------------------------- notices
 
-def _feed(stable="2.2.0-paxx12-26", pre=None):
+def _feed(stable="2.2.0-paxx12-26", pre=None, develop=None):
     entry = {"id": "paxx12", "kind": "firmware", "name": "Snapmaker U1 Extended Firmware (paxx12)",
              "repo": REPO, "channel": "stable", "models": ["snapmaker.u1"],
              "update": _shipped()["update"],
@@ -172,6 +201,10 @@ def _feed(stable="2.2.0-paxx12-26", pre=None):
         entry["latest_prerelease"] = {"version": pre, "published_at": "2027-01-05T00:00:00Z",
                                       "url": f"https://github.com/{REPO}/releases/tag/v{pre}",
                                       "track": "alpha"}
+    if develop:
+        entry["latest_develop"] = {"version": develop, "tag": "rolling",
+                                   "published_at": "2027-01-06T00:00:00Z",
+                                   "url": f"https://github.com/{REPO}/releases/tag/rolling"}
     return firmware_feed.parse({"schema": 1, "firmware": [entry]})
 
 
@@ -279,3 +312,70 @@ def test_u1_on_the_newest_an_older_feed_or_stock_firmware_gets_none(
     alerter, core, clock, _reads = _alerter(tmp_path, monkeypatch, _feed(), software_version)
     assert _run(alerter, clock) == [[]]
     assert core.adapter.sent == []
+
+
+# ---------------------------------------------------------------- develop builds
+
+def test_develop_install_and_a_newer_rolling_commit_get_one_develop_notice(tmp_path, monkeypatch):
+    # The stable release is on the same stock version (not news for a develop
+    # build); the rolling build is a different commit: exactly one notice.
+    feed = _feed("2.1.2-paxx12-25", develop="2.1.2-paxx12-develop-7a94b56")
+    alerter, core, clock, _reads = _alerter(tmp_path, monkeypatch, feed, DEVELOP)
+    [[notice]] = _run(alerter, clock)
+    assert notice.develop and notice.seen_key == "paxx12:develop"
+    assert notice.version == "2.1.2-paxx12-develop-7a94b56"
+    [(_chat, text, extra)] = core.adapter.sent
+    assert extra == {}
+    assert text.startswith("**New Snapmaker U1 Extended Firmware (paxx12) develop build "
+                           "for Studio U1:** 2.1.2-paxx12-develop-7a94b56.")
+    assert "untested preview" in text and f"This printer runs {DEVELOP}." in text
+
+    async def again():
+        clock[0] += 3 * 86400
+        return [await task for task in alerter.tick_feed()]
+
+    # The same build is announced once.
+    assert asyncio.run(again()) == [[]] and len(core.adapter.sent) == 1
+
+
+def test_a_higher_stock_version_develop_build_is_news_and_its_successor_too():
+    rows = _feed("2.1.2-paxx12-25", develop="2.2.0-paxx12-develop-7a94b56").for_model(
+        "snapmaker.u1")
+    [notice], seen = fa.feed_notices(rows, {}, installed={"paxx12": DEVELOP})
+    assert notice.develop and seen["paxx12:develop"]["version"] == notice.version
+    later = _feed("2.1.2-paxx12-25", develop="2.2.0-paxx12-develop-0123abc").for_model(
+        "snapmaker.u1")
+    [after], _ = fa.feed_notices(later, {fa.FEED_SEEN: seen}, installed={"paxx12": DEVELOP})
+    assert after.version == "2.2.0-paxx12-develop-0123abc"
+
+
+def test_the_installed_develop_commit_gets_no_develop_notice():
+    rows = _feed("2.1.2-paxx12-25", develop="2.1.2-paxx12-develop-258e4ac").for_model(
+        "snapmaker.u1")
+    assert fa.feed_notices(rows, {}, installed={"paxx12": DEVELOP})[0] == []
+    # An older stock version is not news either.
+    older = _feed("2.0.0-paxx12-24", develop="2.0.0-paxx12-develop-7a94b56").for_model(
+        "snapmaker.u1")
+    assert fa.feed_notices(older, {}, installed={"paxx12": DEVELOP})[0] == []
+
+
+@pytest.mark.parametrize("installed", ["2.0.0-paxx12-24", "2.1.2-paxx12-25"])
+def test_a_release_install_never_gets_a_develop_notice(installed):
+    rows = _feed("2.0.0-paxx12-24", develop="2.2.0-paxx12-develop-7a94b56").for_model(
+        "snapmaker.u1")
+    notices, seen = fa.feed_notices(rows, {}, installed={"paxx12": installed},
+                                    channel="alpha")
+    assert notices == [] and "paxx12:develop" not in seen
+
+
+@pytest.mark.parametrize("build, installed, new", [
+    ("2.2.0-paxx12-develop-7a94b56", DEVELOP, True),
+    ("2.1.2-paxx12-develop-7a94b56", DEVELOP, True),
+    ("2.1.2-paxx12-develop-258e4ac", DEVELOP, False),
+    ("2.1.2-paxx12-develop-258e4acd1f", DEVELOP, False),   # same commit, longer hash
+    ("2.0.0-paxx12-develop-7a94b56", DEVELOP, False),
+    ("2.2.0-paxx12-develop-7a94b56", "2.1.2-paxx12-25", False),
+    ("2.2.0-paxx12-26", DEVELOP, False),
+])
+def test_paxx12_develop_is_new(build, installed, new):
+    assert fa.paxx12_develop_is_new(build, installed) is new

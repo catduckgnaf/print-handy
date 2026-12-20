@@ -47,7 +47,8 @@
 #            against the release title (Prusa Buddy)
 #   scheme   optional, releases or tags only: a version scheme the generic
 #            tag parser does not read. "paxx12": v<stock>-paxx12-<build>
-#            (v2.1.2-paxx12-25), ordered by stock version, then build
+#            (v2.1.2-paxx12-25), ordered by stock version, then build;
+#            its rolling develop build is published as latest_develop
 #   update   one sentence: how an owner installs this update. Shown with
 #            every notice, so say what Print Handy does and does not do
 
@@ -85,9 +86,11 @@ update = "OpenCreator updates itself from its own updater, or from Fluidd or Mai
 # The Snapmaker U1's community Extended Firmware. Releases are tagged
 # v<Snapmaker stock version>-paxx12-<build>; upstream flags its "testing"
 # builds as GitHub prereleases and publishes the rolling develop build
-# under the tag "rolling", which carries no version and is never read.
-# Print Handy reads the installed version from the printer's
-# /printer/info and posts a notice only for a newer release. It never
+# under the tag "rolling", which is never a release candidate; the builder
+# publishes it separately as latest_develop (stock version and commit from
+# its title or file names). Print Handy reads the installed version from
+# the printer's /printer/info and posts a notice only for a newer release,
+# and a develop build only to a printer running a develop build. It never
 # installs this firmware.
 [[firmware]]
 id = "paxx12"
