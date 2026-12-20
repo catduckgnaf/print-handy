@@ -249,8 +249,6 @@ def test_octoprint_preflight_uses_its_recorded_nozzle_type_for_heating(monkeypat
     nozzle_type: brass
     bed_mm: [220, 220]
     max_print_height_mm: 250
-    max_hotend_c: 260
-    max_bed_c: 100
 """)
     config = settings.load(local=local, user=False, environ={})
     adapter = printers.get("octoprint.ender3", settings.view_for("octo", config))
