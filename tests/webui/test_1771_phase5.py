@@ -112,7 +112,7 @@ def test_status_address_table_covers_every_registered_connection(tmp_path):
     for connection, address_key in status._ADDRESS_KEYS.items():
         model_key = next(key for key, model in printers.MODELS.items()
                          if model.vendor is not None and model.vendor.connection == connection)
-        value = "printer.invalid" if address_key in {"host", "lan_host"} else "http://printer.invalid"
+        value = "printer.invalid" if address_key in {"host", "lan_host", "link_host"} else "http://printer.invalid"
         for address, expected in ((None, False), (value, True)):
             local = tmp_path / f"{connection}-{int(expected)}.yaml"
             address_line = f"    {address_key}: {address}\n" if address else ""
