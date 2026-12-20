@@ -176,6 +176,20 @@ def test_u1_status_uses_the_selected_toolhead_temperature():
     })
     assert (out["hotend_c"], out["hotend_target_c"]) == (225.0, 225.0)
 
+    missing_target = adapter.normalize_status({
+        "toolhead": {"extruder": "extruder1"},
+        "extruder": {"temperature": 28.0, "target": 0.0},
+        "extruder1": {"temperature": 225.0},
+    })
+    assert (missing_target["hotend_c"], missing_target["hotend_target_c"]) == (225.0, None)
+
+    invalid_target = adapter.normalize_status({
+        "toolhead": {"extruder": "extruder1"},
+        "extruder": {"temperature": 28.0, "target": 0.0},
+        "extruder1": {"temperature": 225.0, "target": True},
+    })
+    assert (invalid_target["hotend_c"], invalid_target["hotend_target_c"]) == (225.0, None)
+
 
 def test_spool_remain_reads_a_present_number_and_ignores_absence():
     adapter = adapter_for("snapmaker.u1")

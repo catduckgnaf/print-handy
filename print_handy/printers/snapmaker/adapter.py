@@ -190,8 +190,9 @@ class SnapmakerAdapter(KlipperAdapter):
         if isinstance(heater, dict):
             out["hotend_c"] = heater.get("temperature")
             target = heater.get("target")
-            if isinstance(target, (int, float)) and not isinstance(target, bool):
-                out["hotend_target_c"] = target
+            out["hotend_target_c"] = (
+                target if isinstance(target, (int, float)) and not isinstance(target, bool) else None
+            )
         return out
 
     def spool_remain_g(self, status, tool):
