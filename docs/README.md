@@ -8,6 +8,7 @@ Pick your problem. Print Handy runs on your hardware with no cloud of its own (y
 
 - [Docker](DOCKER.md): the recommended install, with a copy-paste quickstart from nothing to a first print.
 - [Plain-language chat walkthroughs](../README.md#talk-to-it-in-plain-words): everyday questions and the print flow; use the command reference when you want exact syntax.
+- [2.3.9 release notes (Draft / Unreleased)](RELEASE-2.3.9.md): proposed changes for the next release; 2.3.8 remains current.
 - [2.3.8 release notes](RELEASE-2.3.8.md): what changed in 2.3.8, the current release. The [2.3.7 notes](RELEASE-2.3.7.md) cover the previous release.
 - [Home Assistant OS app](HOME-ASSISTANT-OS.md): install the same image as a Home Assistant app that updates itself with each release.
 - [Standalone bot](STANDALONE.md): run without Docker. Choose [Discord](DISCORD-BOT-SETUP.md), [Telegram](TELEGRAM-BOT-SETUP.md) or [Matrix](MATRIX-BOT-SETUP.md).
