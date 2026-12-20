@@ -1,6 +1,6 @@
 # Print Handy 2.3.9 (Draft / Unreleased)
 
-Status: Draft / Unreleased. These notes describe changes merged to `main`; this is not a published release and has no release date or version tag.
+Status: Draft / Unreleased. These proposed notes cover the merged PRs listed below, but do not use them for release preparation until every listed PR is merged to `main` and the release range is rechecked; this is not a published release and has no release date or version tag.
 
 One Docker image for amd64 + arm64: `ghcr.io/catduckgnaf/print-handy:2.3.9`, also tagged `latest`.
 
