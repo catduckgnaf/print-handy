@@ -494,8 +494,10 @@ firmware:
   update_check_hours: 24
   # Firmware feed lines announced in chat (ids from docs/firmware-feed.toml).
   # Forge-X follows its feed channel: the 1.4.2 beta until it ships stable.
+  # paxx12 is the Snapmaker U1's Extended Firmware: noticed only when the
+  # printer reports an older paxx12 build than the newest release.
   # Every other firmware stays on the Web UI's Firmware page only.
-  notice_firmwares: [zmod, opencreator, forge-x]
+  notice_firmwares: [zmod, opencreator, forge-x, paxx12]
 maintenance:
   quick_hours: 25
   full_hours: 75

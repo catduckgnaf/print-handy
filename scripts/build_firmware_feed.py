@@ -49,7 +49,7 @@ SOURCES_FILE = "docs/firmware-feed.toml"
 SCHEMA = 1
 CHANNELS = ("stable", "prerelease")
 _FIELDS = {"id", "kind", "name", "repo", "feed", "channel", "models", "stock_models",
-           "line", "release", "asset", "tag_prefix", "update"}
+           "line", "release", "asset", "tag_prefix", "scheme", "update"}
 # "assets": the newest file named <asset>-<version>-... attached to one
 # release (``release``, a tag) of ``repo``. Flashforge publishes its stock
 # firmware only on its own download pages; ZMod's author mirrors those files
@@ -60,6 +60,13 @@ FEEDS = (*watch.FEEDS, "assets")
 KINDS = ("firmware", "stock", "plugin")
 _ID_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 _MODEL_RE = re.compile(r"[a-z0-9_]+\.(?:[a-z0-9_]+|\*)")
+# Version schemes the generic tag parser does not read (``scheme``).
+# "paxx12": the Snapmaker U1 Extended Firmware tags each release
+# v<stock version>-paxx12-<build> (v2.1.2-paxx12-25), with a build counter
+# that rises across stock versions; its rolling develop build is tagged
+# "rolling" and carries no version, so it is never a candidate.
+SCHEMES = ("paxx12",)
+_PAXX12_TAG_RE = re.compile(r"(?:^|[^0-9.])v?(\d+(?:\.\d+)+)-paxx12-(\d+)$", re.IGNORECASE)
 # Listing depth: enough to find the newest release on every channel and
 # printer line without walking a repository's whole history.
 PAGE_SIZE = 100
@@ -140,6 +147,13 @@ def parse_sources(text: str) -> list[dict]:
                                 'it needs feed = "releases"')
             if not (isinstance(tag_prefix, str) and re.fullmatch(r"[a-z0-9][a-z0-9_.-]*/", tag_prefix)):
                 raise FeedError(f"{where}: tag_prefix must be lowercase and end in '/'")
+        scheme = record.get("scheme")
+        if scheme is not None:
+            if scheme not in SCHEMES:
+                raise FeedError(f"{where}: scheme must be one of {SCHEMES}")
+            if record["feed"] not in ("releases", "tags") or tag_prefix is not None:
+                raise FeedError(f'{where}: scheme reads plain release or tag names; '
+                                'it needs feed = "releases" or "tags" and no tag_prefix')
         line = record.get("line", [])
         if not isinstance(line, list) or not all(isinstance(n, str) and n.strip() for n in line):
             raise FeedError(f"{where}: 'line' must be a list of printer names")
@@ -153,7 +167,7 @@ def parse_sources(text: str) -> list[dict]:
             "models": list(models), "stock_models": list(stock_models),
             "line": [n.strip() for n in line],
             "release": record.get("release"), "asset": record.get("asset"),
-            "tag_prefix": tag_prefix,
+            "tag_prefix": tag_prefix, "scheme": scheme,
             "update": " ".join(record["update"].split()),
         })
     return sources
@@ -178,14 +192,25 @@ _VERSION_RE = re.compile(
     re.IGNORECASE)
 
 
-def parse_version(tag: str):
+def parse_version(tag: str, scheme: str | None = None):
     """``(display, key)`` for a tag, or None when it carries no version.
 
     The version is read from the end of the tag, so ``Plus4_v1.7.1`` is
     ``1.7.1``. Unlike the weekly watch's parser this one reads a spelled
     stage with its own serial (``1.4.2-beta-4``, ``v1.1.0-rc.1``), and
     orders by that serial: beta-4 is below beta-10.
+
+    ``scheme="paxx12"`` reads ``v2.1.2-paxx12-25`` as ``2.1.2-paxx12-25``,
+    a final ordered by stock version, then build number.
     """
+    if scheme == "paxx12":
+        found = _PAXX12_TAG_RE.search(str(tag or "").strip())
+        if not found:
+            return None
+        numbers = [int(part) for part in found.group(1).split(".")][:4]
+        numbers += [0] * (4 - len(numbers))
+        build = int(found.group(2))
+        return f"{found.group(1)}-paxx12-{build}", (*numbers, 1, 0, 0, build)
     match = _VERSION_RE.search(str(tag or "").strip())
     if not match:
         return None
@@ -260,7 +285,7 @@ def list_candidates(client, source: dict) -> list[dict]:
             # adventurer-5x/3.1.8-1.1.1 is 3.1.8 (1.1.1 is the control board).
             parsed = parse_version(tag[len(prefix):].partition("-")[0])
         else:
-            parsed = parse_version(item["tag"])
+            parsed = parse_version(item["tag"], source.get("scheme"))
         if parsed is None:
             continue
         if line and not (watch.release_printers(item["title"]) & line):

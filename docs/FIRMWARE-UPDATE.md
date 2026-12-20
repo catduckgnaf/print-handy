@@ -327,7 +327,7 @@ the [firmware feed](FIRMWARE-FEED.md): one public file, rebuilt by GitHub
 Actions once a day, with the newest release of each firmware and the
 printer models it belongs to. For each printer on the roster whose model
 the feed covers, and whose firmware line is listed in `[firmware]
-notice_firmwares` (default `zmod`, `opencreator`, `forge-x`), Print Handy
+notice_firmwares` (default `zmod`, `opencreator`, `forge-x`, `paxx12`), Print Handy
 posts one notice in that printer's chat when a newer release appears.
 Other lines appear on the Web UI Firmware page only:
 
@@ -342,11 +342,15 @@ Other lines appear on the Web UI Firmware page only:
   was published and how that firmware is updated. It does not say the
   printer is out of date: for these firmware lines Print Handy has no
   trustworthy installed version to compare. `/print-firmware` shows what
-  the printer itself reports.
+  the printer itself reports. The Snapmaker U1's Extended Firmware
+  (`paxx12`) is the exception: Print Handy reads the version the U1
+  reports and posts a notice only for a newer release, with the
+  project's own install steps and no button (see
+  [the firmware feed](FIRMWARE-FEED.md)).
 - **Which firmware the feed follows.** Forge-X (AD5M, AD5M Pro), OpenCreator (Creator 5,
   Creator 5 Pro), Klipper and Moonraker (generic Klipper, Sovol SV06),
-  OctoPrint and Marlin, Prusa Buddy per printer line, QIDI per model, and
-  stock Flashforge per model (AD5X, AD5M, AD5M Pro, Creator 5 and
+  OctoPrint and Marlin, Prusa Buddy per printer line, QIDI per model, the
+  Snapmaker U1's Extended Firmware (paxx12), and stock Flashforge per model (AD5X, AD5M, AD5M Pro, Creator 5 and
   Creator 5 Pro, read from a GitHub mirror of Flashforge's update server).
   The list is `docs/firmware-feed.toml`. Firmware published only through
   a vendor's cloud or download page (Bambu Lab, Creality
@@ -358,7 +362,8 @@ Other lines appear on the Web UI Firmware page only:
   ZMod alert above, not a second notice for ZMod.
 - **Same switch, same interval** as the ZMod alerts (`[firmware]
   update_alerts`, `update_check_hours`). The check reads the feed and
-  nothing from the printer, and fails soft: an unreachable feed sends
+  nothing from the printer (a U1 with a `paxx12` notice line answers one
+  read of its reported version), and fails soft: an unreachable feed sends
   nothing and is read again later.
 - **In the Web UI**, the Firmware page (`/firmware`) shows the same
   releases per printer at any time, with the audited version beside each.

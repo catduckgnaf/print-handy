@@ -544,10 +544,13 @@ class ReleaseNotice:
     """A new upstream release of the firmware a printer runs, from the feed.
 
     Information only: it names the release and how that firmware is
-    updated. It carries no button and never claims the printer is out
-    of date, because for these firmware lines Print Handy has no
-    trustworthy installed version to compare (the feed says what was
-    published, not what a printer runs).
+    updated, and it carries no button. For most lines it never claims
+    the printer is out of date, because Print Handy has no trustworthy
+    installed version to compare (the feed says what was published, not
+    what a printer runs). The lines in INSTALLED_LINES are the
+    exception: their installed version is read from the printer, the
+    notice is sent only for a release newer than it, and it says which
+    version the printer runs.
     """
 
     firmware_id: str
@@ -556,6 +559,9 @@ class ReleaseNotice:
     url: str = ""
     update: str = ""
     track: str = ""          # prerelease track ("beta"), "" for a final release
+    # The version the printer reported, for a line whose installed
+    # version Print Handy reads (INSTALLED_LINES); "" for every other line.
+    installed: str = ""
 
     @property
     def key(self):
@@ -569,6 +575,8 @@ class ReleaseNotice:
     def text(self, label):
         shown = f"{self.version} ({self.track})" if self.track else self.version
         lines = [f"**New {self.name} release for {label}:** {shown}."]
+        if self.installed:
+            lines.append(f"This printer runs {self.installed}.")
         if self.update:
             lines.append(self.update)
         if self.url:
@@ -588,7 +596,111 @@ def _is_newer(release, seen) -> bool:
     return True
 
 
-def feed_notices(rows, state, *, skip_ids=(), channel="stable"):
+# ------------------------------------------------- installed-aware lines
+
+# The Snapmaker U1 community "Extended Firmware" by paxx12
+# (paxx12-snapmaker-u1/SnapmakerU1-Extended-Firmware). Releases are tagged
+# v<stock version>-paxx12-<build>: the Snapmaker stock firmware the build
+# is based on, then the project's own build counter, which rises with
+# every release across stock versions (v2.0.0-paxx12-24, then
+# v2.1.2-paxx12-25). The printer reports the same string without the "v"
+# as Moonraker's /printer/info software_version. A build off the develop
+# branch reports v<stock>-paxx12-develop-<commit> (no build number), and
+# a release build with commits on top reports git describe's
+# <tag>-<n>-g<commit>.
+_PAXX12_RE = re.compile(
+    r"^v?(\d+(?:\.\d+)+)-paxx12-(?:(\d+)|develop)(?:-[0-9A-Za-z.-]*)?$", re.IGNORECASE)
+
+
+def paxx12_version(text):
+    """``(stock version tuple, build or None)`` for a paxx12 version, else None.
+
+    ``2.1.2-paxx12-25`` is ``((2, 1, 2, 0), 25)``; a develop build
+    (``2.1.2-paxx12-develop-258e4ac``) has no build number: ``((2, 1, 2, 0),
+    None)``. Anything else, stock Snapmaker firmware included, is None.
+    """
+    match = _PAXX12_RE.match(str(text or "").strip())
+    if not match:
+        return None
+    numbers = [int(part) for part in match.group(1).split(".")][:4]
+    numbers += [0] * (4 - len(numbers))
+    return tuple(numbers), (int(match.group(2)) if match.group(2) else None)
+
+
+def paxx12_is_newer(release, installed) -> bool:
+    """Whether a published paxx12 release is newer than the installed build.
+
+    Against a release build: a higher stock version, or the same one with
+    a higher build number. Against a develop build only a higher stock
+    version counts: a develop build of 2.1.2 may be ahead of or behind
+    2.1.2-paxx12-25, so that release is not called new. An unreadable
+    version on either side is never newer.
+    """
+    new, have = paxx12_version(release), paxx12_version(installed)
+    if new is None or have is None or new[1] is None:
+        return False
+    if have[1] is None:
+        return new[0] > have[0]
+    return (new[0], new[1]) > (have[0], have[1])
+
+
+# Feed lines whose installed version is read from the printer before a
+# notice: line id -> (accepts this reported version, release is newer than
+# it). A printer whose reported version the line does not accept (a U1 on
+# stock Snapmaker firmware) gets no notice for that line.
+INSTALLED_LINES = {
+    "paxx12": (lambda version: paxx12_version(version) is not None, paxx12_is_newer),
+}
+# Where the installed version is read: Moonraker's /printer/info.
+PRINTER_INFO_PATH = "/printer/info"
+
+
+def installed_versions(transport) -> dict:
+    """``{line id: reported version}`` for every installed-aware line the printer runs.
+
+    One GET of Moonraker's /printer/info through ``transport``; the
+    ``software_version`` it reports is matched against each line in
+    INSTALLED_LINES. Raises what the transport raises; a response with
+    no version is an empty answer.
+    """
+    payload = transport("GET", PRINTER_INFO_PATH)
+    result = payload.get("result") if isinstance(payload, dict) else None
+    version = result.get("software_version") if isinstance(result, dict) else None
+    if not isinstance(version, str) or not version.strip():
+        return {}
+    version = version.strip()
+    return {line: version for line, (accepts, _newer) in INSTALLED_LINES.items()
+            if accepts(version)}
+
+
+def _release_key(version):
+    """Ordering key for a feed version: paxx12's own scheme, else version_key.
+
+    version_key reads ``2.0.0-paxx12-24`` as a lettered prerelease, so two
+    paxx12 builds of one stock version would compare equal.
+    """
+    parsed = paxx12_version(version)
+    if parsed is not None and parsed[1] is not None:
+        return (*parsed[0], 1, _FINAL_RANK, parsed[1])
+    return version_key(version)
+
+
+def _notice_due(release, before, current, newer) -> bool:
+    """Whether a feed release not yet recorded for a printer gets a notice.
+
+    The caller has already found the release newer than the one recorded
+    (``before``, None at first sight). With the printer's installed
+    version (``current``) that version decides, at first sight too: a
+    release newer than what the printer runs is news. Without one, the
+    first sight of a line is recorded silently and each later release is
+    news.
+    """
+    if current:
+        return bool(newer(release.version, current))
+    return before is not None
+
+
+def feed_notices(rows, state, *, skip_ids=(), channel="stable", installed=None):
     """``(notices, feed_seen)`` for one printer's firmware lines.
 
     ``rows`` are the feed entries covering the printer's model. The
@@ -606,19 +718,35 @@ def feed_notices(rows, state, *, skip_ids=(), channel="stable"):
     itself follows on a prerelease channel (Forge-X) are not part of
     this: their ``latest`` already is the prerelease, and they keep
     notifying exactly as before at every subscription.
+
+    A line in INSTALLED_LINES (the Snapmaker U1's paxx12 firmware) is
+    judged against the version the printer reports, given in
+    ``installed`` by line id: a notice only for a release newer than
+    that version, sent at first sight too, and none at all when the
+    version was not read or is not that firmware's.
     """
     seen = dict(state.get(FEED_SEEN) or {}) if isinstance(state.get(FEED_SEEN), dict) else {}
+    installed = installed or {}
     notices = []
     for row in rows:
         if row.id in skip_ids:
             continue
+        current, newer = "", None
+        if row.id in INSTALLED_LINES:
+            current = str(installed.get(row.id) or "")
+            accepts, newer = INSTALLED_LINES[row.id]
+            if not current or not accepts(current):
+                # Not read, or the printer does not run this firmware: no
+                # notice and nothing recorded, so a later read decides.
+                continue
         release = row.latest
         if release is not None:
             before = seen.get(row.id)
             if before is None or _is_newer(release, before):
-                if before is not None:
+                if _notice_due(release, before, current, newer):
                     notices.append(ReleaseNotice(row.id, row.name, release.version,
-                                                 release.url, row.update))
+                                                 release.url, row.update,
+                                                 installed=current))
                 seen[row.id] = {"version": release.version,
                                 "published_at": release.published_at}
         pre = getattr(row, "latest_prerelease", None)
@@ -628,14 +756,15 @@ def feed_notices(rows, state, *, skip_ids=(), channel="stable"):
         if not channel_accepts(channel, track):
             continue
         stable = row.latest_stable
-        if stable is not None and version_key(pre.version) <= version_key(stable.version):
+        if stable is not None and _release_key(pre.version) <= _release_key(stable.version):
             continue
         key = f"{row.id}:prerelease"
         before = seen.get(key)
         if before is None or _is_newer(pre, before):
-            if before is not None:
+            if _notice_due(pre, before, current, newer):
                 notices.append(ReleaseNotice(row.id, row.name, pre.version,
-                                             pre.url, row.update, track))
+                                             pre.url, row.update, track,
+                                             installed=current))
             seen[key] = {"version": pre.version, "published_at": pre.published_at}
     return notices, seen
 

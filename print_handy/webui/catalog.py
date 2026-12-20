@@ -794,8 +794,8 @@ CATALOG = (
     _field("firmware", "notice_firmwares", "Firmware release notices", "picker",
            "Which firmware lines get a chat notice when they publish a new release. "
            "Others show on the Firmware page only.",
-           choices=("zmod", "opencreator", "forge-x", "helixscreen", "klipper", "moonraker",
-                    "octoprint", "marlin", "prusa-buddy-mk4s", "prusa-buddy-coreone",
+           choices=("zmod", "opencreator", "forge-x", "paxx12", "helixscreen", "klipper",
+                    "moonraker", "octoprint", "marlin", "prusa-buddy-mk4s", "prusa-buddy-coreone",
                     "prusa-buddy-xl", "prusa-buddy-mini", "qidi-q1pro", "qidi-xplus3",
                     "qidi-xplus4", "qidi-xmax3", "qidi-xsmart3"),
            validator="settings firmware check", level="advanced"),

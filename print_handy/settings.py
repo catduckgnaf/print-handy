@@ -2091,8 +2091,10 @@ def _validate_vision(data):
 FIRMWARE_CHECK_HOURS_MAX = 168
 # Firmware lines whose new releases are announced in chat by default (catduck, 2026-11-15): the
 # firmwares Print Handy supports on Flashforge printers. Forge-X follows its feed channel, stable
-# since the 1.4.2 audit (docs/FORGEX.md). Ids are the firmware feed's (docs/firmware-feed.toml).
-FIRMWARE_NOTICE_DEFAULT = ("zmod", "opencreator", "forge-x")
+# since the 1.4.2 audit (docs/FORGEX.md). paxx12, the Snapmaker U1's community Extended
+# Firmware, is noticed only when the printer reports an older paxx12 build (#2234). Ids are the
+# firmware feed's (docs/firmware-feed.toml).
+FIRMWARE_NOTICE_DEFAULT = ("zmod", "opencreator", "forge-x", "paxx12")
 # Prerelease tracks an owner can subscribe to with [firmware] update_channel
 # (#1627), most stable first as written in a settings file. The value names
 # the least stable track wanted; firmware_alerts.TRACKS carries the same
@@ -2111,7 +2113,7 @@ def _validate_firmware(data):
     applied without that press and its confirmation. ``update_check_hours``
     is how often each printer is checked (1 to 168 hours, default 24).
     ``notice_firmwares`` lists the firmware feed lines whose new releases
-    get a chat notice (default zmod, opencreator, forge-x); every other
+    get a chat notice (default zmod, opencreator, forge-x, paxx12); every other
     line stays in the feed and on the Web UI's Firmware page only.
     ``update_channel`` (default "stable") is the least stable prerelease
     track the owner subscribes to (#1627): "rc" adds release candidates,

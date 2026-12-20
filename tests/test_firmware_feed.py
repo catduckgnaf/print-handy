@@ -478,14 +478,15 @@ def test_only_listed_firmware_lines_get_a_chat_notice(tmp_path, monkeypatch):
     _run_feed(off, clock_off)
     feed[0] = firmware_feed.Feed(None, _rows("0.0.8", "2026-11-20T00:00:00Z"))
     assert _run_feed(off, clock_off) == [[]] and core_off.adapter.sent == []
-    assert firmware_alert.notice_firmwares({}) == frozenset({"zmod", "opencreator", "forge-x"})
+    assert firmware_alert.notice_firmwares({}) == frozenset({"zmod", "opencreator", "forge-x",
+                                                                   "paxx12"})
 
 
 def test_notice_firmwares_setting_defaults_and_validates():
     from print_handy import settings as st
     data = {"firmware": {}}
     st._validate_firmware(data)
-    assert data["firmware"]["notice_firmwares"] == ["zmod", "opencreator", "forge-x"]
+    assert data["firmware"]["notice_firmwares"] == ["zmod", "opencreator", "forge-x", "paxx12"]
     data = {"firmware": {"notice_firmwares": [" ZMod ", ""]}}
     st._validate_firmware(data)
     assert data["firmware"]["notice_firmwares"] == ["zmod"]
