@@ -212,3 +212,13 @@ def test_a_rewrite_moments_after_launch_is_not_taken_as_the_bytes_that_ran(tmp_p
     os.utime(g, (launched_at + 0.5, launched_at + 0.5))
     [row] = [r for r in print_control.printed_jobs(tmp_path) if r["artifact"] == str(g.resolve())]
     assert row["gcode_sha256"] == print_control.GCODE_HASH_UNAVAILABLE
+
+
+@pytest.mark.parametrize("body", ["[]", "42", '"text"', "null"])
+def test_a_job_record_that_is_not_an_object_offers_reslice(tmp_path, body):
+    """Review of #2245: valid JSON that is not an object is an unreadable job record, never a crash."""
+    job_json, _g, number = _launched(tmp_path, U1)
+    job_json.write_text(body)
+    with pytest.raises(ReprintNeedsReslice, match="job record can no longer be read") as caught:
+        print_control.resolve_print(str(number), tmp_path)
+    assert caught.value.number == number and caught.value.printer_id == U1

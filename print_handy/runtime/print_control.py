@@ -500,9 +500,10 @@ def _printed_jobs_locked(archive: Path | None = None, numbers_path: Path | None 
 
     def title_of(job_path: Path) -> str:
         try:
-            title = json.loads(job_path.read_text(encoding="utf-8")).get("title")
+            job = json.loads(job_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            title = None
+            job = None
+        title = job.get("title") if isinstance(job, dict) else None
         return str(title or job_path.parent.name)
 
     by_number = {e["number"]: e for e in launches}
@@ -1303,8 +1304,11 @@ def _exact_print_target(row: dict[str, Any], archive: Path) -> dict[str, Any]:
     try:
         job = json.loads(job_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
+        job = None
+    if not isinstance(job, dict):
+        # Gone, unparsable, or valid JSON that is not an object: all unreadable as a job record.
         raise ReprintNeedsReslice(number, title, str(job_path), "its job record can no longer be read",
-                                  printer_id=recorded) from None
+                                  printer_id=recorded)
     title = str(job.get("title") or title or job_path.parent.name)
     current_printer = _job_printer_of(job_path)
     ran_on = recorded or current_printer
