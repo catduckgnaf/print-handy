@@ -32,6 +32,7 @@ def _job(tmp_path, *, current="new"):
     past = time.time() - 3600
     for p in (old / "plate_1.upload.json", old / "plate_1.launch.json"):
         os.utime(p, (past, past))
+    os.utime(old / "plate_1.gcode", (past - 60, past - 60))  # sliced before it launched
     return run, old, new
 
 
@@ -166,6 +167,7 @@ def _printed(tmp_path, slug, title, age_s):
     rec.write_text(json.dumps({"file": f"{slug}.gcode"}))
     t = time.time() - age_s
     os.utime(rec, (t, t))
+    os.utime(d / "plate_1.gcode", (t - 60, t - 60))  # sliced before it launched
     return d / "plate_1.gcode"
 
 
@@ -245,6 +247,7 @@ def test_each_plate_launch_of_one_job_gets_its_own_number(tmp_path):
         rec.write_text(json.dumps({"file": f"plate-{i}.gcode"}))
         t = time.time() - age
         os.utime(rec, (t, t))
+        os.utime(d / "plate_1.gcode", (t - 60, t - 60))  # sliced before it launched
         gcodes.append(d / "plate_1.gcode")
     (run / "JOB.json").write_text(json.dumps({"title": "Multi", "gcode": str(gcodes[-1])}))
     rows = print_control.printed_jobs(tmp_path)

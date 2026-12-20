@@ -95,6 +95,7 @@ def _make_archived_job(archive, slug, title, body, age_s, *, plate_num=1):
     rec.write_text(json.dumps({"file": f"{slug}.gcode"}), encoding="utf-8")
     ts = time.time() - age_s
     os.utime(rec, (ts, ts))
+    os.utime(gcode, (ts - 60, ts - 60))  # sliced before it launched
     return folder, gcode, hashlib.sha256(gcode.read_bytes()).hexdigest()
 
 

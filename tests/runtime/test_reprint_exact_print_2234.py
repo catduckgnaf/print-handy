@@ -159,3 +159,27 @@ def test_a_launch_that_could_not_be_hashed_is_never_repeated_as_exact(tmp_path):
     g.write_text("; other bytes than it ran\nG1 X5\n")
     with pytest.raises(ReprintNeedsReslice, match="fingerprinted"):
         print_control.resolve_print(str(number), tmp_path)
+
+
+def test_a_discovered_launch_is_exact_only_for_the_bytes_it_ran(tmp_path):
+    """Review of #2245: a launch nobody minted is fingerprinted at discovery only while its file
+    is unwritten since the launch; a later rewrite is then caught by that hash."""
+    _job_json, g, _ = _launched(tmp_path, U1, mint=False)
+    [row] = [r for r in print_control.printed_jobs(tmp_path) if r["artifact"] == str(g.resolve())]
+    assert row["gcode_sha256"] == print_control.hashlib.sha256(g.read_bytes()).hexdigest()
+    assert print_control.resolve_print(str(row["index"]), tmp_path)["gcode"] == str(g.resolve())
+    g.write_text("; rewritten after it ran\nG1 X7\n")
+    with pytest.raises(ReprintNeedsReslice, match="changed since it ran"):
+        print_control.resolve_print(str(row["index"]), tmp_path)
+
+
+def test_a_launch_rewritten_before_discovery_is_never_repeated_as_exact(tmp_path):
+    import os
+    _job_json, g, _ = _launched(tmp_path, U1, mint=False)
+    launched_at = g.parent.joinpath("plate_1.launch.json").stat().st_mtime
+    g.write_text("; rewritten before anyone numbered it\nG1 X8\n")
+    os.utime(g, (launched_at + 60, launched_at + 60))
+    [row] = [r for r in print_control.printed_jobs(tmp_path) if r["artifact"] == str(g.resolve())]
+    assert row["gcode_sha256"] == print_control.GCODE_HASH_UNAVAILABLE
+    with pytest.raises(ReprintNeedsReslice, match="fingerprinted"):
+        print_control.resolve_print(str(row["index"]), tmp_path)

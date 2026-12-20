@@ -484,7 +484,8 @@ def _printed_jobs_locked(archive: Path | None = None, numbers_path: Path | None 
             used_entries.add(matched["number"])
             continue
         entry = {"number": next_number, "job": str(group["job_json"]),
-                 "artifact": group["artifact"], "at": group["launched_at"]}
+                 "artifact": group["artifact"], "at": group["launched_at"],
+                 "gcode_sha256": _discovered_hash(group)}
         discovered_printer = _discovered_printer(group)
         if discovered_printer:
             entry["printer_id"] = discovered_printer
@@ -538,6 +539,27 @@ def _printed_jobs_locked(archive: Path | None = None, numbers_path: Path | None 
                      "index": entry["number"], **facts_of(entry["number"], group["artifact"])})
     rows.sort(key=lambda r: (-r["launched_at"], -r["index"]))
     return rows
+
+
+def _discovered_hash(group: dict[str, Any]) -> str:
+    """The fingerprint of a launch nobody minted, or GCODE_HASH_UNAVAILABLE.
+
+    Its bytes were not hashed when it ran. They are hashed now only when the
+    file has not been written since its launch record: then they are the bytes
+    that ran. A file written after the launch, or one that cannot be read, is
+    never repeated as exact.
+    """
+    try:
+        artifact = Path(group["artifact"])
+        if artifact.stat().st_mtime > float(group["launched_at"]) + 1.0:
+            return GCODE_HASH_UNAVAILABLE
+        digest = hashlib.sha256()
+        with artifact.open("rb") as handle:
+            for block in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(block)
+        return digest.hexdigest()
+    except (OSError, TypeError, ValueError):
+        return GCODE_HASH_UNAVAILABLE
 
 
 def _discovered_printer(group: dict[str, Any]) -> str | None:

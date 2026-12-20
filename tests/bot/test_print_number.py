@@ -36,6 +36,7 @@ def _printed(tmp_path, slug, title, age_s):
     rec.write_text(json.dumps({"file": f"{slug}.gcode"}))
     t = time.time() - age_s
     os.utime(rec, (t, t))
+    os.utime(d / "plate_1.gcode", (t - 60, t - 60))  # sliced before it launched
     return d / "plate_1.gcode"
 
 
