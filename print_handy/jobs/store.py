@@ -136,8 +136,12 @@ _JOB_LOCKS_GUARD = threading.Lock()
 
 
 @contextlib.contextmanager
-def _job_file_lock(folder):
-    """Hold the job folder's JOB.json lock (threads and processes): every write takes it."""
+def _job_file_lock(folder, required=False):
+    """Hold the job folder's JOB.json lock (threads and processes): every write takes it.
+
+    ``required`` raises OSError when the process lock cannot be taken, so a
+    read-modify-write never runs unprotected; a plain write still proceeds.
+    """
     key = str(Path(folder).resolve())
     with _JOB_LOCKS_GUARD:
         local = _JOB_LOCKS.setdefault(key, threading.RLock())
@@ -152,10 +156,12 @@ def _job_file_lock(folder):
                 fd = os.open(str(lock_dir / name), os.O_RDWR | os.O_CREAT, 0o644)
                 _fcntl.flock(fd, _fcntl.LOCK_EX)
             except OSError:
-                logger.warning("JOB.json lock unavailable in %s; writing unlocked", folder, exc_info=True)
                 if fd is not None:
                     os.close(fd)
                 fd = None
+                if required:
+                    raise
+                logger.warning("JOB.json lock unavailable in %s; writing unlocked", folder, exc_info=True)
         try:
             yield
         finally:
@@ -187,8 +193,9 @@ def update_job(folder, mutate):
     Every write_job waits for the lock, so no write can land between this
     read and this write and be discarded by it. Returns the written job, or
     None when JOB.json is missing, unreadable or not an object (nothing written).
+    Raises OSError, writing nothing, when the job's lock cannot be taken.
     """
-    with _job_file_lock(folder):
+    with _job_file_lock(folder, required=True):
         try:
             job = json.loads((Path(folder) / "JOB.json").read_text())
         except (OSError, ValueError):

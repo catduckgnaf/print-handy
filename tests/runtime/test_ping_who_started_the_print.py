@@ -244,3 +244,20 @@ def test_update_job_holds_the_lock_so_no_write_lands_between_its_read_and_write(
     final = json.loads((folder / "JOB.json").read_text())
     assert final["late"] == 1  # the waiting write landed after, not lost in between
     assert not list(folder.glob("*.lock"))  # the lock never lives in the job folder
+
+
+def test_update_job_writes_nothing_when_the_lock_cannot_be_taken(tmp_path, monkeypatch):
+    """Review of #2250: no unlocked read-modify-write; the starter stays unrecorded instead."""
+    from print_handy import settings
+    from print_handy.jobs import store
+    blocker = tmp_path / "state-is-a-file"
+    blocker.write_text("not a folder")
+    monkeypatch.setattr(settings, "state_dir", lambda: blocker)
+    folder = tmp_path / "job"
+    folder.mkdir()
+    (folder / "JOB.json").write_text(json.dumps({"title": "Shelf"}))
+    if store._fcntl is None:
+        pytest.skip("process lock is POSIX only")
+    with pytest.raises(OSError):
+        store.update_job(folder, lambda job: job.update(started_by={"platform": "discord", "user_id": "2"}))
+    assert json.loads((folder / "JOB.json").read_text()) == {"title": "Shelf"}
