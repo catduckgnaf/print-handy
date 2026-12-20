@@ -262,7 +262,7 @@ def test_missing_object_in_merged_output_is_refused(tmp_path, monkeypatch):
         out.write_text(out.read_text().replace('; printing object Part 2 id:1 copy 0\n', ''))
         return out, prov, cfg
     monkeypatch.setattr('print_handy.core.orca_adapter.slice_model', drop_one)
-    with pytest.raises(RuntimeError, match='prints 1 objects but the source has 2'):
+    with pytest.raises(RuntimeError, match='prints 1 objects but 2 were sliced'):
         jobs_slice.slice_job(job_path)
 
 
@@ -950,3 +950,31 @@ def test_assembly_too_big_for_the_bed_never_merges_through_a_hull_fallback(tmp_p
         verdict = plate_merge.plan(source, manifest, plates, slots, state, job=job)
         assert verdict['mode'] == 'split', verdict
         assert 'yaw_by_object' not in verdict
+
+
+def _labels(*names):
+    return ''.join(f'; printing object {n} id:{i} copy 0\n' for i, n in enumerate(names))
+
+
+def test_object_labels_count_fused_build_items_as_one_object():
+    # Two touching build items (a tray with a needle seated against it) are exported as one
+    # Orca object (#912); Orca then labels one object and that is the full print.
+    manifest = {'parts': [{'key': '2:1'}, {'key': '4:3'}]}
+    geometry = {'parts': [{'part_key': '2:1', 'orca_object': 'group:2'},
+                          {'part_key': '4:3', 'orca_object': 'group:2'}]}
+    jobs_slice._check_object_labels(_labels('tray.stl'), manifest, geometry)
+
+
+def test_object_labels_still_refuse_a_missing_exported_object():
+    manifest = {'parts': [{'key': '1:1'}, {'key': '2:1'}]}
+    geometry = {'parts': [{'part_key': '1:1', 'orca_object': 'mesh:1'},
+                          {'part_key': '2:1', 'orca_object': 'mesh:2'}]}
+    with pytest.raises(RuntimeError, match='prints 1 objects but 2 were sliced'):
+        jobs_slice._check_object_labels(_labels('Part 1'), manifest, geometry)
+
+
+def test_object_labels_without_export_record_fall_back_to_source_parts():
+    manifest = {'parts': [{'key': '1:1'}, {'key': '2:1'}]}
+    jobs_slice._check_object_labels(_labels('Part 1', 'Part 2'), manifest, None)
+    with pytest.raises(RuntimeError, match='prints 1 objects but 2 were sliced'):
+        jobs_slice._check_object_labels(_labels('Part 1'), manifest, {'parts': [{'part_key': '1:1'}]})
