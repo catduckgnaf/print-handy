@@ -1305,7 +1305,11 @@ def _exact_print_target(row: dict[str, Any], archive: Path) -> dict[str, Any]:
                       f"prepared for {print_name.chat_safe(_printer_name(current_printer))}")
     if not launched.is_file():
         raise blocked("its G-code file is gone")
-    sha = _sha256(launched)
+    try:
+        sha = _sha256(launched)
+    except OSError:
+        # Gone or unreadable between the check above and this read: still a re-slice, never a failure.
+        raise blocked("its G-code file can no longer be read") from None
     if row.get("gcode_sha256") and sha != row["gcode_sha256"]:
         raise blocked("its G-code file has changed since it ran")
     if launched not in _current_artifacts(job):

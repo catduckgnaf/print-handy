@@ -129,3 +129,15 @@ def test_old_registry_entry_without_printer_still_resolves(tmp_path):
     # The legacy entry is kept as written: no printer is invented for it.
     kept = print_control._load_number_registry()["launches"]
     assert [e.get("printer_id") for e in kept if e["number"] == 161] == [None]
+
+
+def test_unreadable_artifact_offers_reslice_not_a_failure(tmp_path, monkeypatch):
+    """Review of #2245: a read that fails after the file check still lands on the re-slice offer."""
+    from print_handy.runtime import print_next
+    _job_json, _g, number = _launched(tmp_path, U1)
+
+    def unreadable(path):
+        raise PermissionError(13, "Permission denied", str(path))
+    monkeypatch.setattr(print_next, "_sha256", unreadable)
+    with pytest.raises(ReprintNeedsReslice, match="can no longer be read"):
+        print_control.resolve_print(str(number), tmp_path)
