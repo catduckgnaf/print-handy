@@ -14,6 +14,7 @@ own config to pin that a declared limit is enforced for a Creality and an Anycub
 model alike.
 """
 from print_handy import printers, settings
+from print_handy.printers import job_checks
 
 CREALITY = "octoprint.ender3"   # template printer_model: Creality Ender-3
 ANYCUBIC = "octoprint.kobra"    # template printer_model: Anycubic Kobra
@@ -101,6 +102,20 @@ def test_undeclared_temperature_limits_skip_instead_of_inventing_one():
     for key in MODELS:
         a = adapter_for(key)
         assert a.gcode_problems(good_gcode(key) + "M104 S300\nM140 S120\n") == [], key
+
+
+def test_recorded_temperature_check_uses_each_octoprint_adapter_config(monkeypatch):
+    # If this shared job check loses its adapter, it can read the process printer's
+    # nozzle type (hardened steel here) instead of the OctoPrint job's brass nozzle.
+    # All 13 OctoPrint models share this adapter and must use their own printer view.
+    monkeypatch.setattr(settings, "current", lambda: {
+        "printer": {"nozzle_type": "hardened_steel"}, "nozzle_temp_offsets": {}})
+    state = {"temps_c": {"nozzle": 215, "bed": 60}}
+    text = "M104 S215\nM140 S60\n"
+    for key in printers.MODELS:
+        if key.startswith("octoprint."):
+            adapter = adapter_for(key, nozzle_type="brass")
+            assert job_checks.temperature_problems(text, state, adapter=adapter) == [], key
 
 
 def test_toolpath_outside_the_bed_or_height_is_refused_for_creality_and_anycubic():
