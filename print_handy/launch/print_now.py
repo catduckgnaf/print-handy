@@ -851,13 +851,15 @@ def mesh_line(mesh):
     return line
 
 
-def _assign_print_number(job_path, artifact=None):
+def _assign_print_number(job_path, artifact=None, gcode_sha256=None):
     """Mint this launch's own permanent print number; None on any failure.
 
     Every launch mints a NEW number from the shared /print-again registry —
     a reprint of an already-numbered job is a new print, not the old print
     number again. The job's first mint stays its legacy registry number, so
-    old numbers keep resolving to the same job.
+    old numbers keep resolving to the same job. ``gcode_sha256`` is the hash
+    of the bytes this launch uploaded, taken before the upload: recorded as the
+    print's fingerprint, it names what ran even if the file changes afterward.
     """
     if job_path is None:
         return None
@@ -867,7 +869,7 @@ def _assign_print_number(job_path, artifact=None):
         key = Path(job_path).resolve()
         if not key.is_relative_to(ARCHIVE.resolve()):
             return None  # scratch and test jobs are not prints
-        return mint_launch_number(key, at=time.time(), artifact=artifact)
+        return mint_launch_number(key, at=time.time(), artifact=artifact, gcode_sha256=gcode_sha256)
     except Exception as e:
         print(f"WARNING: print number not assigned: {e}")
         return None
@@ -2067,7 +2069,7 @@ def print_mapped_native(g, st, mesh, mapping, job, job_path, wait_s, reprint):
                 # explicit reconciliation, even if a matching readback is active.
                 _write_checkpoint(checkpoint, out)
                 if out.get('print_number') is None:
-                    try: out['print_number'] = _assign_print_number(job_path, artifact=g)
+                    try: out['print_number'] = _assign_print_number(job_path, artifact=g, gcode_sha256=sha)
                     except Exception as exc: print(f"WARNING: could not assign a print number: {exc}")
                 try:
                     out['record_path'] = str(record_start(g, remote, print_number=out.get('print_number')))
@@ -2136,7 +2138,7 @@ def _confirm_mapped_start(st, g, lease, remote, wait_s, out, checkpoint, job_pat
     # Number at submission, not at "printing": native preparation can outlast the readback
     # and the listener's completion card only reads the registry (2026-10-14: 6 unnumbered).
     try:
-        out['print_number'] = _assign_print_number(job_path, artifact=g)
+        out['print_number'] = _assign_print_number(job_path, artifact=g, gcode_sha256=out.get('gcode_sha256'))
     except Exception as exc:
         logger.warning('could not assign a print number: %s', exc)
     if delivery:
@@ -2550,7 +2552,7 @@ def _record_polled_start(spec, ctx, gcode, job_path, remote, out):
     order, with the same warnings: a failure in any of them never fails
     the print.
     """
-    try: out['print_number'] = _assign_print_number(job_path, artifact=gcode)
+    try: out['print_number'] = _assign_print_number(job_path, artifact=gcode, gcode_sha256=ctx["sha"])
     except Exception as exc: print(f'WARNING: could not assign a print number: {exc}')
     try:
         out["record_path"] = record_start(gcode, remote, print_number=out.get('print_number'))
@@ -3747,7 +3749,7 @@ def _print_now_locked(target, wait_s=25, accept_default_z_offset=False, reprint=
             raise SystemExit(_rejected_start_message(rejection)) from exc
         if out["accepted"]:
             if out.get("print_number") is None:
-                try: out["print_number"] = _assign_print_number(job_path, artifact=g)
+                try: out["print_number"] = _assign_print_number(job_path, artifact=g, gcode_sha256=sha)
                 except Exception as exc: print(f"WARNING: could not assign a print number: {exc}")
             try:
                 out["record_path"] = str(record_start(g, remote, print_number=out.get("print_number")))
@@ -3780,7 +3782,7 @@ def _print_now_locked(target, wait_s=25, accept_default_z_offset=False, reprint=
     recorder.finish("printing", phase=start_truth.PHASE_EXECUTING, moonraker_state=state)
     # Mint this launch's number BEFORE the start record, so the record (and
     # the completion record built from it) carries this print's own number.
-    try: print_no=_assign_print_number(job_path, artifact=g)
+    try: print_no=_assign_print_number(job_path, artifact=g, gcode_sha256=sha)
     except Exception as e: print_no=None; print(f"WARNING: could not assign a print number: {e}")
     record_path=None
     try: record_path=record_start(g, remote, print_number=print_no)

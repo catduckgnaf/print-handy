@@ -715,7 +715,7 @@ def _job_printer_of(job_path: Path | str) -> str | None:
 GCODE_HASH_UNAVAILABLE = "unavailable"
 
 
-def _launch_facts(job_path: Path, artifact: Any) -> dict[str, str]:
+def _launch_facts(job_path: Path, artifact: Any, gcode_sha256: str | None = None) -> dict[str, str]:
     """What one launch ran: its job's printer and its G-code's hash, when knowable.
 
     Read at mint time, when the job's printer is the printer the launch went
@@ -727,6 +727,11 @@ def _launch_facts(job_path: Path, artifact: Any) -> dict[str, str]:
     if printer_id:
         facts["printer_id"] = printer_id
     if not artifact:
+        return facts
+    if gcode_sha256:
+        # The launch's own hash of the bytes it uploaded: never re-read from a
+        # file that may have changed between the upload and this mint.
+        facts["gcode_sha256"] = str(gcode_sha256)
         return facts
     try:
         digest = hashlib.sha256()
@@ -744,8 +749,8 @@ def _launch_facts(job_path: Path, artifact: Any) -> dict[str, str]:
 
 
 def mint_launch_number(job_path: Path, at: float | None = None, artifact: Any = None,
-                       numbers_path: Path | None = None) -> int:
-    facts = _launch_facts(job_path, artifact)  # hashing stays outside the registry lock
+                       numbers_path: Path | None = None, gcode_sha256: str | None = None) -> int:
+    facts = _launch_facts(job_path, artifact, gcode_sha256)  # hashing stays outside the registry lock
     with _RegistryLock(numbers_path):
         return _mint_launch_number_locked(job_path, at, artifact, numbers_path, facts)
 

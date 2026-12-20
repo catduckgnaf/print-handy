@@ -222,3 +222,23 @@ def test_a_job_record_that_is_not_an_object_offers_reslice(tmp_path, body):
     with pytest.raises(ReprintNeedsReslice, match="job record can no longer be read") as caught:
         print_control.resolve_print(str(number), tmp_path)
     assert caught.value.number == number and caught.value.printer_id == U1
+
+
+def test_the_fingerprint_is_the_launch_hash_not_a_later_read(tmp_path):
+    """Review of #2245: the mint records the hash the launch took of the bytes it uploaded.
+    A file rewritten between the upload and the mint is never certified as what ran."""
+    run = tmp_path / "shelf--c"
+    d = run / "sliced/orca/first"
+    d.mkdir(parents=True)
+    g = d / "plate_1.gcode"
+    g.write_text("; the bytes that ran\nG1 X1\n")
+    uploaded = print_control.hashlib.sha256(g.read_bytes()).hexdigest()
+    job_json = run / "JOB.json"
+    job_json.write_text(json.dumps({"title": "Shelf", "gcode": str(g), "printer_id": U1}))
+    (d / "plate_1.launch.json").write_text(json.dumps({"file": "shelf.gcode"}))
+    g.write_text("; rewritten after the upload, before the mint\nG1 X2\n")
+    number = print_control.mint_launch_number(job_json.resolve(), artifact=g.resolve(), gcode_sha256=uploaded)
+    entry = next(e for e in print_control._load_number_registry()["launches"] if e["number"] == number)
+    assert entry["gcode_sha256"] == uploaded
+    with pytest.raises(ReprintNeedsReslice, match="changed since it ran"):
+        print_control.resolve_print(str(number), tmp_path)
