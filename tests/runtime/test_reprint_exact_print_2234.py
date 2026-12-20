@@ -121,15 +121,17 @@ def test_reprint_needs_reslice_is_still_a_next_plate_error(tmp_path):
         print_control.resolve_print(str(number), tmp_path)
 
 
-def test_old_registry_entry_without_printer_still_resolves(tmp_path):
-    """(c) An entry written before printers were recorded keeps resolving as before."""
+def test_old_registry_entry_without_a_fingerprint_offers_reslice(tmp_path):
+    """(c) An entry numbered before hashes were kept has nothing to verify its bytes against:
+    "print N" offers the re-slice on the job's printer instead of an unchecked exact repeat."""
     job_json, g, _ = _launched(tmp_path, AD5X, mint=False)
     registry = {"launches": [{"number": 161, "job": str(job_json.resolve()),
                               "artifact": str(g.resolve()), "at": g.parent.joinpath("plate_1.launch.json").stat().st_mtime}]}
     (tmp_path / "print_numbers.json").write_text(json.dumps(registry))
-    target = print_control.resolve_print("161", tmp_path)
-    assert target["gcode"] == str(g.resolve())
-    assert target["printer_id"] == AD5X  # the job's printer, as before
+    with pytest.raises(ReprintNeedsReslice, match="numbered before") as caught:
+        print_control.resolve_print("161", tmp_path)
+    assert caught.value.number == 161
+    assert caught.value.printer_id == AD5X  # the job's printer, for the re-slice defaults
     # The legacy entry is kept as written: no printer is invented for it.
     kept = print_control._load_number_registry()["launches"]
     assert [e.get("printer_id") for e in kept if e["number"] == 161] == [None]
@@ -165,16 +167,16 @@ def test_a_launch_that_could_not_be_hashed_is_never_repeated_as_exact(tmp_path):
         print_control.resolve_print(str(number), tmp_path)
 
 
-def test_a_discovered_launch_is_exact_only_for_the_bytes_it_ran(tmp_path):
-    """Review of #2245: a launch nobody minted is fingerprinted at discovery only while its file
-    is unwritten since the launch; a later rewrite is then caught by that hash."""
+def test_a_discovered_launch_is_never_repeated_as_exact(tmp_path):
+    """Review of #2245: a launch nobody minted was never hashed when it ran, and a file time
+    cannot prove its bytes are unchanged (a copy can keep an older one), so even an untouched
+    file offers the re-slice."""
     _job_json, g, _ = _launched(tmp_path, U1, mint=False)
     [row] = [r for r in print_control.printed_jobs(tmp_path) if r["artifact"] == str(g.resolve())]
-    assert row["gcode_sha256"] == print_control.hashlib.sha256(g.read_bytes()).hexdigest()
-    assert print_control.resolve_print(str(row["index"]), tmp_path)["gcode"] == str(g.resolve())
-    g.write_text("; rewritten after it ran\nG1 X7\n")
-    with pytest.raises(ReprintNeedsReslice, match="changed since it ran"):
+    assert row["gcode_sha256"] == print_control.GCODE_HASH_UNAVAILABLE
+    with pytest.raises(ReprintNeedsReslice, match="not fingerprinted") as caught:
         print_control.resolve_print(str(row["index"]), tmp_path)
+    assert caught.value.printer_id == U1
 
 
 def test_a_launch_rewritten_before_discovery_is_never_repeated_as_exact(tmp_path):

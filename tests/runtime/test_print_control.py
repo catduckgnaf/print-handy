@@ -177,6 +177,23 @@ def _isolate_numbers_and_queue(tmp_path, monkeypatch):
     monkeypatch.setenv("REPRINT_QUEUE_STATE", str(tmp_path / "reprint_queue.json"))
 
 
+def _as_minted(tmp_path):
+    """Number the archive's launches, then give each the fingerprint a minted launch records.
+
+    A launch the list only discovered has no fingerprint of the bytes that ran,
+    so "print N" offers a re-slice for it. Tests about number resolution stand
+    in for launches minted at start, which carry the hash of the G-code they sent.
+    """
+    import hashlib
+    print_control.printed_jobs(tmp_path)
+    path = tmp_path / "print_numbers.json"
+    registry = json.loads(path.read_text())
+    for entry in registry["launches"]:
+        if entry.get("artifact") and Path(entry["artifact"]).is_file():
+            entry["gcode_sha256"] = hashlib.sha256(Path(entry["artifact"]).read_bytes()).hexdigest()
+    path.write_text(json.dumps(registry))
+
+
 def _three(tmp_path):
     return (_printed(tmp_path, "funko-shelf-hc--a", "FUNKO Shelf HC", 100),
             _printed(tmp_path, "desk-stand--b", "G4 Instant Desk Stand", 200),
@@ -213,7 +230,11 @@ def test_relaunch_minted_at_start_gets_its_own_number(tmp_path):
     assert minted == 2
     rows = print_control.printed_jobs(tmp_path)
     assert [r["index"] for r in rows] == [2, 1]
-    assert print_control.resolve_print("1", tmp_path)["gcode"] == str(g.resolve())
+    # #1 was only discovered (no fingerprint of what ran): it offers a re-slice.
+    # #2 was minted at start with its G-code's hash: it repeats exactly.
+    from print_handy.runtime.print_next import ReprintNeedsReslice
+    with pytest.raises(ReprintNeedsReslice, match="not fingerprinted"):
+        print_control.resolve_print("1", tmp_path)
     assert print_control.resolve_print("2", tmp_path)["gcode"] == str(g.resolve())
     # The first print keeps number 1 as its earliest launch entry.
     registry = json.loads((tmp_path / "print_numbers.json").read_text())
@@ -231,8 +252,12 @@ def test_unminted_relaunch_seen_by_record_time_gets_its_own_number(tmp_path):
     os.utime(rec, (now, now))
     rows = print_control.printed_jobs(tmp_path)
     assert [r["index"] for r in rows] == [2, 1]
-    assert print_control.resolve_print("1", tmp_path)["gcode"] == str(g.resolve())
-    assert print_control.resolve_print("2", tmp_path)["gcode"] == str(g.resolve())
+    # Neither launch was minted, so neither has a fingerprint of the bytes that ran.
+    from print_handy.runtime.print_next import ReprintNeedsReslice
+    for n in (1, 2):
+        with pytest.raises(ReprintNeedsReslice, match="not fingerprinted") as exc:
+            print_control.resolve_print(str(n), tmp_path)
+        assert exc.value.number == n and exc.value.title == "Thing"
 
 
 def test_each_plate_launch_of_one_job_gets_its_own_number(tmp_path):
@@ -250,6 +275,7 @@ def test_each_plate_launch_of_one_job_gets_its_own_number(tmp_path):
         os.utime(d / "plate_1.gcode", (t - 60, t - 60))  # sliced before it launched
         gcodes.append(d / "plate_1.gcode")
     (run / "JOB.json").write_text(json.dumps({"title": "Multi", "gcode": str(gcodes[-1])}))
+    _as_minted(tmp_path)
     rows = print_control.printed_jobs(tmp_path)
     assert [(r["index"], r["title"]) for r in rows] == [(2, "Multi"), (1, "Multi")]
     # Print #1's own slice is no longer the job's current one: "print 1"
@@ -262,16 +288,21 @@ def test_each_plate_launch_of_one_job_gets_its_own_number(tmp_path):
 
 def test_old_numbers_from_the_per_job_registry_keep_working(tmp_path):
     """The 'print 84' pin: a registry written by the per-job numbering keeps
-    its numbers — job A's first print is still #84 and resolves to job A."""
+    its numbers — job A's first print is still #84 and still names job A."""
     a = _printed(tmp_path, "job-a--a", "Alpha", 200)
-    b = _printed(tmp_path, "job-b--b", "Beta", 100)
+    _printed(tmp_path, "job-b--b", "Beta", 100)
     registry = {"numbers": {str((tmp_path / "job-a--a" / "JOB.json").resolve()): 84,
                             str((tmp_path / "job-b--b" / "JOB.json").resolve()): 85}}
     (tmp_path / "print_numbers.json").write_text(json.dumps(registry))
     rows = print_control.printed_jobs(tmp_path)
     assert [(r["index"], r["title"]) for r in rows] == [(85, "Beta"), (84, "Alpha")]
-    assert print_control.resolve_print("84", tmp_path)["gcode"] == str(a.resolve())
-    assert print_control.resolve_print("85", tmp_path)["gcode"] == str(b.resolve())
+    # Numbered before fingerprints were kept: each still finds its own job,
+    # and offers a re-slice of it rather than an unverified exact repeat.
+    from print_handy.runtime.print_next import ReprintNeedsReslice
+    for n, title in ((84, "Alpha"), (85, "Beta")):
+        with pytest.raises(ReprintNeedsReslice, match="numbered before") as exc:
+            print_control.resolve_print(str(n), tmp_path)
+        assert exc.value.title == title
     # A later launch of Alpha takes the NEXT number after the highest old one.
     assert print_control.mint_launch_number((tmp_path / "job-a--a" / "JOB.json").resolve(),
                                             artifact=a) == 86
@@ -291,6 +322,7 @@ def test_mint_launch_number_never_reuses_and_sets_first_number(tmp_path):
 
 def test_resolve_by_number(tmp_path):
     _a, b, _c = _three(tmp_path)
+    _as_minted(tmp_path)
     t = print_control.resolve_print("2", tmp_path)
     assert t["gcode"] == str(b.resolve()) and t["title"] == "G4 Instant Desk Stand"
     assert print_control.resolve_print("#2", tmp_path)["gcode"] == t["gcode"]
@@ -418,6 +450,7 @@ def test_resolve_number_word_never_selects_a_print_number(tmp_path):
     the plain no-match refusal — no target is ever resolved from it."""
     from print_handy.runtime.print_next import NextPlateError
     _three(tmp_path)
+    _as_minted(tmp_path)
     with pytest.raises(NextPlateError) as exc:
         print_control.resolve_print("two", tmp_path)
     assert str(exc.value) == 'no printed job matches "two". Type /print-again list'

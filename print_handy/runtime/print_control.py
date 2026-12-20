@@ -485,7 +485,9 @@ def _printed_jobs_locked(archive: Path | None = None, numbers_path: Path | None 
             continue
         entry = {"number": next_number, "job": str(group["job_json"]),
                  "artifact": group["artifact"], "at": group["launched_at"],
-                 "gcode_sha256": _discovered_hash(group)}
+                 # Discovered, not minted: nobody hashed its bytes when it ran, and a file
+                 # time cannot prove they are unchanged, so it is never repeated as exact.
+                 "gcode_sha256": GCODE_HASH_UNAVAILABLE}
         discovered_printer = _discovered_printer(group)
         if discovered_printer:
             entry["printer_id"] = discovered_printer
@@ -539,28 +541,6 @@ def _printed_jobs_locked(archive: Path | None = None, numbers_path: Path | None 
                      "index": entry["number"], **facts_of(entry["number"], group["artifact"])})
     rows.sort(key=lambda r: (-r["launched_at"], -r["index"]))
     return rows
-
-
-def _discovered_hash(group: dict[str, Any]) -> str:
-    """The fingerprint of a launch nobody minted, or GCODE_HASH_UNAVAILABLE.
-
-    Its bytes were not hashed when it ran. They are hashed now only when the
-    file was last written strictly before its launch record: then they are the
-    bytes that ran. A file written after the launch, one whose time equals the
-    launch's (a coarse filesystem clock or a time-preserving copy cannot rule
-    out a later write), or one that cannot be read is never repeated as exact.
-    """
-    try:
-        artifact = Path(group["artifact"])
-        if artifact.stat().st_mtime >= float(group["launched_at"]):  # not provably before launch
-            return GCODE_HASH_UNAVAILABLE
-        digest = hashlib.sha256()
-        with artifact.open("rb") as handle:
-            for block in iter(lambda: handle.read(1 << 20), b""):
-                digest.update(block)
-        return digest.hexdigest()
-    except (OSError, TypeError, ValueError):
-        return GCODE_HASH_UNAVAILABLE
 
 
 def _discovered_printer(group: dict[str, Any]) -> str | None:
@@ -756,7 +736,7 @@ def _launch_facts(job_path: Path, artifact: Any) -> dict[str, str]:
     except OSError as exc:
         # A launch whose bytes could not be fingerprinted is never repeated as exact:
         # the marker sends "print N" to the re-slice offer (an entry from before hashes
-        # were recorded has no field at all and keeps its own fallback).
+        # were recorded has no field at all and goes to the re-slice too).
         facts["gcode_sha256"] = GCODE_HASH_UNAVAILABLE
         __import__("logging").getLogger(__name__).warning("launch G-code not hashed for %s: %s", artifact, exc)
     return facts
@@ -1307,8 +1287,11 @@ def _exact_print_target(row: dict[str, Any], archive: Path) -> dict[str, Any]:
     Nothing is ever substituted: when that exact print cannot be repeated
     (its file is gone or changed, the job was re-sliced since, or its
     printer moved or left the roster) this raises ReprintNeedsReslice with
-    the reason, and chat offers a re-slice instead. Entries numbered before
-    printers were recorded fall back to the job's current printer.
+    the reason, and chat offers a re-slice instead. Only a print whose bytes
+    were hashed when it was numbered can repeat exactly: one numbered before
+    hashes were kept, or discovered later, always goes to the re-slice.
+    Entries numbered before printers were recorded fall back to the job's
+    current printer.
     """
     from .print_next import ReprintNeedsReslice, _printer_name, _sha256
 
@@ -1336,14 +1319,16 @@ def _exact_print_target(row: dict[str, Any], archive: Path) -> dict[str, Any]:
                       f"prepared for {print_name.chat_safe(_printer_name(current_printer))}")
     if not launched.is_file():
         raise blocked("its G-code file is gone")
-    if row.get("gcode_sha256") == GCODE_HASH_UNAVAILABLE:
-        raise blocked("its G-code could not be fingerprinted when it ran, so it cannot be repeated as exact")
+    if not row.get("gcode_sha256"):
+        raise blocked("it was numbered before Print Handy kept a fingerprint of each print's G-code")
+    if row["gcode_sha256"] == GCODE_HASH_UNAVAILABLE:
+        raise blocked("its G-code was not fingerprinted when it ran, so it cannot be repeated as exact")
     try:
         sha = _sha256(launched)
     except OSError:
         # Gone or unreadable between the check above and this read: still a re-slice, never a failure.
         raise blocked("its G-code file can no longer be read") from None
-    if row.get("gcode_sha256") and sha != row["gcode_sha256"]:
+    if sha != row["gcode_sha256"]:
         raise blocked("its G-code file has changed since it ran")
     if launched not in _current_artifacts(job):
         raise blocked("the job was re-sliced after it, so its G-code is no longer the job's current slice")
