@@ -551,7 +551,7 @@ def _discovered_hash(group: dict[str, Any]) -> str:
     """
     try:
         artifact = Path(group["artifact"])
-        if artifact.stat().st_mtime > float(group["launched_at"]) + 1.0:
+        if artifact.stat().st_mtime > float(group["launched_at"]):  # any write after launch
             return GCODE_HASH_UNAVAILABLE
         digest = hashlib.sha256()
         with artifact.open("rb") as handle:

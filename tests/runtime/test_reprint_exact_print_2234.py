@@ -183,3 +183,13 @@ def test_a_launch_rewritten_before_discovery_is_never_repeated_as_exact(tmp_path
     assert row["gcode_sha256"] == print_control.GCODE_HASH_UNAVAILABLE
     with pytest.raises(ReprintNeedsReslice, match="fingerprinted"):
         print_control.resolve_print(str(row["index"]), tmp_path)
+
+
+def test_a_rewrite_moments_after_launch_is_not_taken_as_the_bytes_that_ran(tmp_path):
+    """Review of #2245: no grace window; a write even half a second after launch is unavailable."""
+    import os
+    _job_json, g, _ = _launched(tmp_path, U1, mint=False)
+    launched_at = g.parent.joinpath("plate_1.launch.json").stat().st_mtime
+    os.utime(g, (launched_at + 0.5, launched_at + 0.5))
+    [row] = [r for r in print_control.printed_jobs(tmp_path) if r["artifact"] == str(g.resolve())]
+    assert row["gcode_sha256"] == print_control.GCODE_HASH_UNAVAILABLE
