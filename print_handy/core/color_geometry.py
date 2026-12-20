@@ -959,9 +959,12 @@ def export_color_geometry(source, target, decisions, item_shifts=None, object_id
                 check_exclusions_for_hulls({part['key']: _hull([tuple(p) for p in placed[:, :2].tolist()])},
                                            exclusions)
         part_bounds.append(box)
+        # orca_object names the Orca object this part was written into: touching build items and
+        # the volumes of one item share one object, so G-code labels count these, not source parts.
         records.append({'part_key': part['key'], 'build_key': key, 'tool': tool, 'slot': slot,
                         'vertices': len(points), 'triangles': triangle_count,
-                        'bounds_mm': box})
+                        'bounds_mm': box,
+                        'orca_object': f"group:{group['root']}" if group is not None else f'mesh:{mesh_id}'})
     next_id = len(leaves) + 1
     cutter_bounds = {}
     for key, mesh, points in cut_leaves:

@@ -105,7 +105,12 @@ def _fake_orca(manifest, calls):
         calls.append({'filament_slot': filament_slot, 'scale': scale, 'rotation': rotation,
                       'item_shifts': item_shifts, 'geometry': geometry, 'source': str(source_arg)})
         out = folder / 'plate_1.gcode'
-        labels = ''.join(f'; printing object {p["name"]} id:{i} copy 0\n' for i, p in enumerate(manifest['parts']))
+        # Orca labels one object per exported object: the geometry export fuses touching items
+        # (#912) and records which object each part landed in.
+        rows = geometry.get('parts') or []
+        objects = (sorted({row['orca_object'] for row in rows}) if rows and all(row.get('orca_object') for row in rows)
+                   else [p['name'] for p in manifest['parts']])
+        labels = ''.join(f'; printing object {name} id:{i} copy 0\n' for i, name in enumerate(objects))
         slot = state['filament_slots']['1']
         out.write_text(f'; filament_colour = {slot["hex"]}\n; nozzle_diameter = 0.4\n'
                        '; estimated printing time (normal mode) = 1h 0m 0s\n'
