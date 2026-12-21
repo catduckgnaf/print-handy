@@ -116,6 +116,8 @@ def test_resolve_print_accepts_alias_but_keeps_legacy_integer(tmp_path, monkeypa
 
     archive, _, gcodes, plans = _project(tmp_path)
     monkeypatch.setattr(print_records, "PLANS_DIR", plans)
+    from tests.print_number_fixtures import fingerprint_launches
+    fingerprint_launches(archive)
     alias = print_control.resolve_print("82C", archive)
     assert alias["gcode"] == str(gcodes[2].resolve())
     assert alias["project_plate_ref"] == "82C"

@@ -139,6 +139,11 @@ Required environment: `DISCORD_BOT_TOKEN`, `PRINT_HANDY__DISCORD__CHAT_ID`,
   buttons. "print it" after a link prints that link (the intake names the model and asks first); "print the last one again" and "print again" reprint the last job that actually printed (when that job's source model is gone, the bot names it and points to `/print-again` rather than picking an older model). "print 57" (or "print #57", "reprint 57", "print 57 again") reprints
   print #57 behind the same bed-clear button as `/print-again 57`; an unknown number gets a "no such print"
   reply pointing at `/print-again list`, not the help text. A bare number on its own is not a print request.
+  A numbered reprint repeats exactly what that print ran: its own G-code, checked by hash, on the printer it
+  ran on. Beside the bed-clear button, "Re-slice · pick printer and colors" prepares the saved model again
+  through the normal intake. When the exact print can no longer be repeated (its G-code is gone or changed,
+  the job was re-sliced since, or its printer was removed), the bot says why in one line and goes straight
+  to that re-slice; it never swaps in another slice.
   Discord gives longer intake choices their own button rows. If those rows will not fit in one
   message, choose from the drop-down menu instead. The choices and confirmations are the same.
 * `/spool` walks you through spools with buttons: it asks whether you are adding a **new** spool or

@@ -42,6 +42,27 @@ class NextPlateError(ValueError):
     """The plan cannot name one exact, current artifact. Nothing was started."""
 
 
+class ReprintNeedsReslice(NextPlateError):
+    """A numbered print cannot be repeated exactly; only a re-slice can print it again.
+
+    Raised by ``print_control.resolve_print`` for "print N" when print N's own
+    G-code or printer is no longer what it was (the file is gone or changed,
+    the job was re-sliced since, or its printer left the roster). It never
+    substitutes another slice. Chat offers a re-slice of the job's saved
+    source instead; callers that do not know this subclass still see a
+    plain NextPlateError with the reason.
+    """
+
+    def __init__(self, number: int, title: str, job_json: str, reason: str,
+                 printer_id: str | None = None):
+        super().__init__(f"print #{number} cannot be repeated exactly: {reason}")
+        self.number = number
+        self.title = title
+        self.job_json = job_json
+        self.reason = reason
+        self.printer_id = printer_id
+
+
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -939,6 +960,12 @@ async def start(target: Mapping[str, Any], model_job: Path | None = None,
         argv.append("--reprint")
     if target.get("yolo"):
         argv.append("--yolo")
+    # Who asked for this start (prepared_intake.with_starter): print-now writes it
+    # onto JOB.json so the terminal post pings this print's starter. Without one,
+    # print-now records no starter and the print pings nobody.
+    starter = target.get("started_by")
+    if isinstance(starter, dict) and str(starter.get("user_id") or ""):
+        argv += ["--started-by", json.dumps(starter, sort_keys=True)]
     spawn = asyncio.create_task(asyncio.create_subprocess_exec(
         *argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
         cwd=str(settings.ROOT)))

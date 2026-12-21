@@ -6,6 +6,7 @@ import hashlib, json, os, re, subprocess, time, zipfile
 import urllib.error
 import urllib.request
 import urllib.parse
+import contextvars
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
@@ -30,14 +31,14 @@ from ..jobs.filament import (
 from ..jobs.store import (
     CONTEXT, RECORD_KEYS, _detail_tail, _job_adapter, _job_for_gcode, _job_record_for_gcode,
     _job_printer_id, _recorded_printer_id, _timing, decisions_digest, effective_color_decisions,
-    gcode_estimate_s, human_dur, remote_name, resolve_print_target, write_job,
+    gcode_estimate_s, human_dur, remote_name, resolve_print_target, update_job, write_job,
 )
 from .gates import (
     _BED_CLEAR, _YOLO, _claim_bed_clear, _gate, _native, _printer_phase, _refuse, _require_idle,
     _require_idle_before_mapped_launch, _require_launch_checkpoint_clear,
     _verify_filament_readiness, _waive, mesh_readiness, partial_job_refusal,
     require_current_artifact, require_mechanical_limits, screen_z_offset, start_print_settings,
-    validate_native_start, validate_saved_mesh_start, yolo_active,
+    start_temperature_targets, validate_native_start, validate_saved_mesh_start, yolo_active,
 )
 from ..printers.base import MultiColorUnsupported
 
@@ -519,6 +520,71 @@ def _per_tool_filament_settings(text):
     return out
 
 
+# Who started THIS launch (the chat user the Start button names, or None for a
+# start nobody in chat asked for: the server CLI, the Web UI). _KEEP_STARTER is
+# a caller that names no launch starter at all (an in-process print_now or a
+# bare record-start), which keeps the job's stamp exactly as before.
+_KEEP_STARTER = object()
+_LAUNCH_STARTER = contextvars.ContextVar("print_now_launch_starter", default=_KEEP_STARTER)
+
+
+def launch_starter(raw):
+    """The ``--started-by`` JSON as a starter stamp, else None.
+
+    The stamp has prepared_intake.stamp_started_by's shape (platform, user_id,
+    optional display_name). Anything unreadable or without a user id names
+    nobody: recording only, so a bad value never refuses the start, and a
+    mention is never invented.
+    """
+    try:
+        value = json.loads(raw) if isinstance(raw, str) and raw.strip() else None
+    except ValueError:
+        logger.warning("print-now: unreadable --started-by %r; the print records no starter", raw)
+        return None
+    if not isinstance(value, dict) or not str(value.get("user_id") or "").strip():
+        return None
+    stamp = {"platform": str(value.get("platform") or "discord"), "user_id": str(value["user_id"]).strip()}
+    display_name = str(value.get("display_name") or "").strip()
+    if display_name:
+        stamp["display_name"] = display_name
+    return stamp
+
+
+def _apply_launch_starter(job, job_json):
+    """Write this launch's starter onto JOB.json; the job dict ``job`` is updated in place.
+
+    Every terminal post and alert resolves the print's job by its file and
+    pings the job's ``started_by`` (discord_print_summary.starter_user_id), so
+    the job must name the starter of the print now running, not whoever sent
+    the link: a reprint by someone else pings them, and a start nobody in chat
+    asked for pings nobody. A launch that named no starter (_KEEP_STARTER)
+    leaves the job as it is. Never raises: recording only.
+    """
+    starter = _LAUNCH_STARTER.get()
+    if starter is _KEEP_STARTER or not isinstance(job, dict) or job_json is None:
+        return
+    if job.get("started_by") == starter or (starter is None and "started_by" not in job):
+        return
+    def stamp(fresh):
+        if starter is None:
+            fresh.pop("started_by", None)
+        else:
+            fresh["started_by"] = dict(starter)
+
+    try:
+        # Read, stamp and write under the job's lock: other writers update JOB.json
+        # during a start, and none of their writes can be lost between this read and write.
+        if update_job(Path(job_json).parent, stamp) is None:
+            return
+    except OSError:
+        logger.warning("start record: could not record this print's starter on %s", job_json, exc_info=True)
+        return
+    if starter is None:
+        job.pop("started_by", None)
+    else:
+        job["started_by"] = dict(starter)
+
+
 def _start_record_job(gcode):
     job, path = _job_record_for_gcode(gcode)
     # Convert keeps a JOB.json beside the slice, outside the workflow archive.
@@ -540,6 +606,9 @@ def record_start(gcode_path, moonraker_name=None, started_at=None, print_number=
     except OSError:
         logger.warning("start record: job lookup for the correlation id failed", exc_info=True)
         job, job_json = None, None
+    # This launch's starter lands on JOB.json before the start context is
+    # built from it, so the print record and every later ping agree.
+    _apply_launch_starter(job, job_json)
     if isinstance(job, dict):
         correlation_id = job_correlation.ensure(job)
         job_correlation.persist(job_json, correlation_id)
@@ -681,7 +750,9 @@ def _record_start_with_context(gcode_path, moonraker_name=None, started_at=None,
             ctx['planned_filament_mm'] = planned_mm
     if (job or {}).get('delivery_format'):
         ctx['delivery_format'] = job['delivery_format']
-    starter = (job or {}).get('started_by')
+    starter = _LAUNCH_STARTER.get()
+    if starter is _KEEP_STARTER:
+        starter = (job or {}).get('started_by')
     if isinstance(starter, dict) and starter.get('user_id'):
         # The intake-stamped requester rides the start context into the
         # print record, so the completion sidecar lookup can still name the
@@ -851,13 +922,15 @@ def mesh_line(mesh):
     return line
 
 
-def _assign_print_number(job_path, artifact=None):
+def _assign_print_number(job_path, artifact=None, gcode_sha256=None):
     """Mint this launch's own permanent print number; None on any failure.
 
     Every launch mints a NEW number from the shared /print-again registry —
     a reprint of an already-numbered job is a new print, not the old print
     number again. The job's first mint stays its legacy registry number, so
-    old numbers keep resolving to the same job.
+    old numbers keep resolving to the same job. ``gcode_sha256`` is the hash
+    of the bytes this launch uploaded, taken before the upload: recorded as the
+    print's fingerprint, it names what ran even if the file changes afterward.
     """
     if job_path is None:
         return None
@@ -867,7 +940,7 @@ def _assign_print_number(job_path, artifact=None):
         key = Path(job_path).resolve()
         if not key.is_relative_to(ARCHIVE.resolve()):
             return None  # scratch and test jobs are not prints
-        return mint_launch_number(key, at=time.time(), artifact=artifact)
+        return mint_launch_number(key, at=time.time(), artifact=artifact, gcode_sha256=gcode_sha256)
     except Exception as e:
         print(f"WARNING: print number not assigned: {e}")
         return None
@@ -877,12 +950,14 @@ def _maintenance_detail_line(printer_id=None):
     """The start post's maintenance line, from the printing printer's own record (#334)."""
     try:
         maintenance = _external.load("maintenance")
-        _call = _external.load("print_control")._call
+        control = _external.load("print_control")
         runs = maintenance.load(**({"printer_id": printer_id} if printer_id else {})).get("runs", [])
         hours = None
         try:
-            data = _call("status")
-            hours = data.get("print_hours") if isinstance(data, dict) else None
+            # The printing printer's own history totals. This used to ask
+            # Moonraker for a path named "status" (no slash, default printer),
+            # which never answered, so every start said "print hours unknown".
+            hours = control.print_hours(printer_id)
         except Exception: logger.warning("maintenance history unavailable", exc_info=True)
         full = next((r for r in reversed(runs) if r.get("kind") == "full"), None)
         if full is None: return "- Maintenance: history unavailable"
@@ -896,12 +971,43 @@ def _maintenance_detail_line(printer_id=None):
     except Exception: return "- Maintenance: history unavailable"
 
 
+def _temperature_targets_line(hot, bed):
+    """The start post's target temperatures, with a missing one worded, never "unknown C"."""
+    def c(v):
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            return f"{v:g} C"
+        return f"{v} C" if v not in (None, "") else None
+    hot, bed = c(hot), c(bed)
+    if hot is None and bed is None:
+        return "targets not found in the file"
+    missing = "not found in the file"
+    return f"targets nozzle {hot or missing}, bed {bed or missing}"
+
+
+def _temperature_material_line(hardware, selection):
+    """The material the targets were resolved for: the selected slot's, else the printer's recorded spool."""
+    picked = selection.get("material") if isinstance(selection, dict) else None
+    material = picked or ((hardware or {}).get("spool") or {}).get("material")
+    source = ((hardware or {}).get("temperature_resolution") or {}).get("source")
+    return (f"- Temperature material: {material or 'not recorded'}; "
+            + (f"source: {source}" if source else "source not recorded"))
+
+
 def job_details(out, *, hardware=None, selection=None, settings=None, record_path=None, z_notice=None, live=None,
-                screen_z=None, mesh=None, printer=None, nozzle_mm=None, calibration=True, printer_id=None):
-    """Compact public summary; accounting, telemetry and paths stay in structured records."""
+                screen_z=None, mesh=None, printer=None, nozzle_mm=None, calibration=True, printer_id=None,
+                gcode_text=None):
+    """Compact public summary; accounting, telemetry and paths stay in structured records.
+
+    ``gcode_text`` supplies the targets when the start macro takes no
+    temperature arguments (the U1's native start heats with M190/M109 lines).
+    """
     def u(v): return v if v not in (None, "") else "unknown"
     args = (settings or {}).get("args") or {}
     bed = args.get("BED_TEMP") or args.get("BED"); hot = args.get("EXTRUDER_TEMP") or args.get("HOTEND")
+    if gcode_text and (bed is None or hot is None):
+        file_hot, file_bed = start_temperature_targets(gcode_text)
+        hot = hot if hot is not None else file_hot
+        bed = bed if bed is not None else file_bed
     chan = (f"slot {selection.get('slot')}: {u(selection.get('color'))} {u(selection.get('material'))}"
             if isinstance(selection, dict) and selection.get("slot") is not None else None)
     grams = out.get("filament_g")
@@ -917,8 +1023,8 @@ def job_details(out, *, hardware=None, selection=None, settings=None, record_pat
         f"- Estimated time: {u(out.get('print_time'))} printing + ~5 min warmup; finish {finish}",
         f"- Filament: {f'{grams} g' if grams is not None else 'unknown'}; {u(chan)}",
         f"- Printer: {u(printer)}",
-        f"- Stock nozzle: {u(nozzle_mm)} mm; targets nozzle {u(hot)} C, bed {u(bed)} C",
-        *([f"- Temperature material: {u((hardware or {}).get('spool', {}).get('material'))}; source: {u((hardware or {}).get('temperature_resolution', {}).get('source'))}"] if hardware else []),
+        f"- Stock nozzle: {u(nozzle_mm)} mm; {_temperature_targets_line(hot, bed)}",
+        *([_temperature_material_line(hardware, selection)] if hardware else []),
         *([f"- Calibration: Z offset {z}; {mesh_line(mesh)}"] if calibration else []),
         *([(hardware or {})["opencreator_backup_lanes"]] if (hardware or {}).get("opencreator_backup_lanes") else []),
         _maintenance_detail_line(printer_id),
@@ -2067,7 +2173,7 @@ def print_mapped_native(g, st, mesh, mapping, job, job_path, wait_s, reprint):
                 # explicit reconciliation, even if a matching readback is active.
                 _write_checkpoint(checkpoint, out)
                 if out.get('print_number') is None:
-                    try: out['print_number'] = _assign_print_number(job_path, artifact=g)
+                    try: out['print_number'] = _assign_print_number(job_path, artifact=g, gcode_sha256=sha)
                     except Exception as exc: print(f"WARNING: could not assign a print number: {exc}")
                 try:
                     out['record_path'] = str(record_start(g, remote, print_number=out.get('print_number')))
@@ -2136,7 +2242,7 @@ def _confirm_mapped_start(st, g, lease, remote, wait_s, out, checkpoint, job_pat
     # Number at submission, not at "printing": native preparation can outlast the readback
     # and the listener's completion card only reads the registry (2026-10-14: 6 unnumbered).
     try:
-        out['print_number'] = _assign_print_number(job_path, artifact=g)
+        out['print_number'] = _assign_print_number(job_path, artifact=g, gcode_sha256=out.get('gcode_sha256'))
     except Exception as exc:
         logger.warning('could not assign a print number: %s', exc)
     if delivery:
@@ -2550,7 +2656,7 @@ def _record_polled_start(spec, ctx, gcode, job_path, remote, out):
     order, with the same warnings: a failure in any of them never fails
     the print.
     """
-    try: out['print_number'] = _assign_print_number(job_path, artifact=gcode)
+    try: out['print_number'] = _assign_print_number(job_path, artifact=gcode, gcode_sha256=ctx["sha"])
     except Exception as exc: print(f'WARNING: could not assign a print number: {exc}')
     try:
         out["record_path"] = record_start(gcode, remote, print_number=out.get('print_number'))
@@ -3281,14 +3387,73 @@ def _start_pending(out):
     return bool(out.get("accepted")) and str(out.get("phase") or "") in start_truth.PENDING_PHASES
 
 
+def _job_verified_artifact(job, gcode, sha):
+    """Whether ``gcode`` with hash ``sha`` is the job's own verified slice artifact.
+
+    True only when the job passed verification (``gcode_verified``), names
+    this file among its artifacts, and its ``artifact_binding`` recorded
+    exactly this hash for it. Anything else is not the job's artifact.
+    """
+    if not isinstance(job, dict) or job.get("gcode_verified") is not True:
+        return False
+    binding = job.get("artifact_binding")
+    recorded = binding.get("gcode_sha256") if isinstance(binding, dict) else None
+    if isinstance(recorded, str):
+        hashes = {recorded}
+    elif isinstance(recorded, dict):
+        hashes = {str(value) for value in recorded.values()}
+    else:
+        return False
+    try:
+        from ..jobs.store import artifact_gcodes
+        paths = {str(Path(path).expanduser().resolve()) for path in artifact_gcodes(job)}
+    except (OSError, TypeError, ValueError):
+        return False
+    return sha in hashes and str(Path(gcode).resolve()) in paths
+
+
+def _adopt_reslice(path, receipt, gcode, sha):
+    """Record a re-sliced artifact on the job's own intake receipt; True when written.
+
+    A re-slice of the intake's job (slice_job on its JOB.json) makes a new
+    verified artifact the receipt never saw. The receipt records its hash
+    and file, and a receipt the failed slice left at SLICE_FAILED becomes
+    SLICED, so the start can be settled on it. Other statuses are kept.
+    """
+    updated = dict(receipt)
+    hashes = dict(updated.get("gcode_sha256") or {})
+    hashes[str(gcode)] = sha
+    gcodes = [str(item) for item in updated.get("gcodes") or []]
+    updated.update(gcode_sha256=hashes, gcodes=[*gcodes, str(gcode)] if str(gcode) not in gcodes else gcodes,
+                   resliced_at=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
+    if updated.get("status") == "SLICE_FAILED":
+        updated.update(status="SLICED", sliced=True)
+        for stale in ("slice_error", "failure"):
+            updated.pop(stale, None)
+    try:
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(updated, indent=2) + "\n")
+        os.replace(tmp, path)
+    except OSError as exc:
+        logger.warning("intake receipt %s could not record the re-sliced %s: %s", path.name, gcode, exc)
+        return False
+    receipt.clear()
+    receipt.update(updated)
+    logger.info("intake receipt %s records the re-sliced %s (hash %s)", path.name, gcode, sha)
+    return True
+
+
 def _find_intake_receipt(job, job_path, gcode, sha):
     """(path, receipt) of the intake receipt owning this exact artifact, else (None, None).
 
     A receipt owns the artifact when the hash it recorded for this G-code
     (``gcode_sha256``) equals the artifact's hash. A candidate tied to this
     job — by its intake_id, its JOB.json or its G-code list — whose recorded
-    hash differs (or that records no hash for the artifact) is a mismatch:
-    it is logged and that receipt is left alone (#970).
+    hash differs is a mismatch: it is logged and that receipt is left alone
+    (#970). A receipt tied by intake_id or JOB.json that records no hash for
+    the artifact owns it only when the artifact is the job's own verified
+    slice with this hash (a re-slice after a failed intake slice): the
+    receipt then records it. Otherwise it is a mismatch, as above.
     """
     iid = job.get("intake_id") if isinstance(job, dict) else None
     gname = str(gcode)
@@ -3315,8 +3480,9 @@ def _find_intake_receipt(job, job_path, gcode, sha):
             if key in hashes:
                 recorded = hashes[key]
                 break
-        tied = bool((iid and receipt.get("intake_id") == iid)
-                    or (job_json and receipt.get("job_json") == job_json)
+        same_job = bool((iid and receipt.get("intake_id") == iid)
+                        or (job_json and receipt.get("job_json") == job_json))
+        tied = bool(same_job
                     or gname in (receipt.get("gcodes") or [])
                     or resolved in (receipt.get("gcodes") or []))
         if recorded is not None:
@@ -3325,6 +3491,8 @@ def _find_intake_receipt(job, job_path, gcode, sha):
             logger.warning("intake receipt hash mismatch: receipt %s recorded %s for %s, "
                            "artifact hash is %s; receipt left unchanged",
                            path.name, recorded, gname, sha)
+        elif same_job and _job_verified_artifact(job, gcode, sha) and _adopt_reslice(path, receipt, gcode, sha):
+            return path, receipt
         elif tied:
             logger.warning("intake receipt hash mismatch: receipt %s records no hash for %s, "
                            "artifact hash is %s; receipt left unchanged", path.name, gname, sha)
@@ -3422,7 +3590,7 @@ def _print_target_sha256(target):
 
 def print_now(target, wait_s=25, accept_default_z_offset=False, reprint=False, remap_slot_num=None,
               yolo=False, bed_clear=None, accept_material=(), accept_material_mismatch=False,
-              accept_material_sha256=None):
+              accept_material_sha256=None, started_by=_KEEP_STARTER):
     """Bed is confirmed clear: verify, upload, start, confirm, record. One command.
 
     The whole start holds the printer's interprocess control lock (P1-33):
@@ -3447,7 +3615,27 @@ def print_now(target, wait_s=25, accept_default_z_offset=False, reprint=False, r
     chat passes the SHA its question was asked for). It never waives the
     mechanical limits, and an accepted start re-checks the loaded material
     against the nozzle.
+
+    ``started_by`` is who asked for this start (a starter stamp, see
+    ``launch_starter``), or None when nobody in chat did. Recorded on JOB.json
+    and the print record as the print starts, it is the one person this
+    print's terminal post and alerts ping. Left out, the job's own stamp is
+    kept as it is.
     """
+    starter_token = _LAUNCH_STARTER.set(started_by)
+    try:
+        return _print_now_starter(target, wait_s=wait_s, accept_default_z_offset=accept_default_z_offset,
+                                  reprint=reprint, remap_slot_num=remap_slot_num, yolo=yolo,
+                                  bed_clear=bed_clear, accept_material=accept_material,
+                                  accept_material_mismatch=accept_material_mismatch,
+                                  accept_material_sha256=accept_material_sha256)
+    finally:
+        _LAUNCH_STARTER.reset(starter_token)
+
+
+def _print_now_starter(target, wait_s, accept_default_z_offset, reprint, remap_slot_num, yolo, bed_clear,
+                       accept_material, accept_material_mismatch, accept_material_sha256):
+    """print_now with this launch's starter set (see print_now)."""
     accept_sha = (_print_target_sha256(target)
                   if (accept_material or accept_material_mismatch) and accept_material_sha256 else None)
     with material_accept.accepting(accept_material, accept_all=accept_material_mismatch,
@@ -3497,6 +3685,8 @@ def _print_now_accepting(target, wait_s=25, accept_default_z_offset=False, repri
             job, job_path = _owning_job(g)
             if g.name == "JOB.json" and isinstance(job, dict) and job.get("gcode"):
                 g = Path(job["gcode"]).expanduser().resolve()
+            # A start no record_start ran for (still pending) names its starter too.
+            _apply_launch_starter(*_start_record_job(g))
             if g.is_file():
                 _record_intake_receipt_started(job, job_path, g, file_sha256(g), out)
         except Exception as exc:
@@ -3747,7 +3937,7 @@ def _print_now_locked(target, wait_s=25, accept_default_z_offset=False, reprint=
             raise SystemExit(_rejected_start_message(rejection)) from exc
         if out["accepted"]:
             if out.get("print_number") is None:
-                try: out["print_number"] = _assign_print_number(job_path, artifact=g)
+                try: out["print_number"] = _assign_print_number(job_path, artifact=g, gcode_sha256=sha)
                 except Exception as exc: print(f"WARNING: could not assign a print number: {exc}")
             try:
                 out["record_path"] = str(record_start(g, remote, print_number=out.get("print_number")))
@@ -3780,7 +3970,7 @@ def _print_now_locked(target, wait_s=25, accept_default_z_offset=False, reprint=
     recorder.finish("printing", phase=start_truth.PHASE_EXECUTING, moonraker_state=state)
     # Mint this launch's number BEFORE the start record, so the record (and
     # the completion record built from it) carries this print's own number.
-    try: print_no=_assign_print_number(job_path, artifact=g)
+    try: print_no=_assign_print_number(job_path, artifact=g, gcode_sha256=sha)
     except Exception as e: print_no=None; print(f"WARNING: could not assign a print number: {e}")
     record_path=None
     try: record_path=record_start(g, remote, print_number=print_no)
@@ -3808,7 +3998,7 @@ def _print_now_locked(target, wait_s=25, accept_default_z_offset=False, reprint=
                                record_path=record_path, z_notice=z_notice, live=live,
                                screen_z=screen_z, mesh=mesh, printer=st.get("printer") or (None if adapter.multi_slot else adapter.label),
                                nozzle_mm=(st.get("nozzle") or {}).get("diameter_mm"), calibration=adapter.has_native_screen,
-                               printer_id=_recorded_printer_id(job))
+                               printer_id=_recorded_printer_id(job), gcode_text=text)
     print("PRINT STARTED " + json.dumps(out))
     print(out["details"])
     clock_note = launch_state.clock_warning(launch_state.printer_clock_skew(st.get("moonraker_url")))

@@ -139,7 +139,8 @@ def test_retry_click_reuses_saved_target_and_calls_guarded_start(monkeypatch, tm
     click.message.edit = edit
     asyncio.run(on_interaction(click))
 
-    assert called == [target]
+    # The retry starts the saved target as whoever tapped Retry (#2250's starter stamp).
+    assert called == [{**target, 'started_by': {'platform': 'discord', 'user_id': '1', 'display_name': 'op'}}]
     assert click.message.content.startswith("Didn't start:")
     assert click.message.view is not None
     saved = __import__('json').loads((receipt_root / f'{receipt_id}.json').read_text())

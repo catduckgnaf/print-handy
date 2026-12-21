@@ -767,3 +767,53 @@ def test_transient_abandoned_card_retries_back_off_and_cap(monkeypatch, tmp_path
     assert print_next.peek_start_message_target(FILE, printer_id=AD5X_ID, now=now + 100.0) == (None, None, None)
     mel.retry_abandoned_cards(now=now + 100.0)
     assert len(calls) == 1 + print_next.ABANDONED_RETRY_MAX
+
+
+def _orphan_listener(monkeypatch, *, leased_ago, state="standby", reported="", claims=()):
+    listener = mel.Listener()
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(time.time() - leased_ago))
+    row = {"phase": "uncertain", "remote": FILE, "leased_at": stamp, "updated_at": stamp}
+    released = []
+    monkeypatch.setattr(mel, "claimed_start_filenames", lambda now=None: list(claims))
+    monkeypatch.setattr(mel.launch_state, "held", lambda printer: row)
+    monkeypatch.setattr(mel.print_control, "_call", lambda path: {"result": {"status": {
+        "print_stats": {"state": state, "filename": reported},
+        "extruder": {"target": 0.0}, "heater_bed": {"target": 0.0}}}})
+    monkeypatch.setattr(listener, "_release_abandoned_lease", lambda filename: released.append(filename))
+    monkeypatch.setattr(mel, "log", lambda line: None); monkeypatch.setattr(mel, "warn", lambda line: None)
+    return listener, released
+
+
+def _two_polls(listener, monkeypatch):
+    clock = [time.time()]
+    monkeypatch.setattr(mel.time, "time", lambda: clock[0])
+    asyncio.run(listener.poll_abandoned_starts())
+    clock[0] += mel.ABANDONED_START_COLD_S + 1
+    asyncio.run(listener.poll_abandoned_starts())
+
+
+def test_an_uncertain_lease_whose_claim_expired_is_released_on_a_cold_idle_printer(monkeypatch):
+    # The AD5X held a Dec 9 lease for 11 days: the claim expired and nothing watched the lease.
+    listener, released = _orphan_listener(monkeypatch, leased_ago=11 * 86400)
+    _two_polls(listener, monkeypatch)
+    assert released == [FILE]
+
+
+def test_a_young_lease_without_a_claim_is_left_alone(monkeypatch):
+    listener, released = _orphan_listener(monkeypatch, leased_ago=60)
+    _two_polls(listener, monkeypatch)
+    assert released == []
+
+
+def test_an_orphaned_lease_is_kept_while_the_printer_is_printing(monkeypatch):
+    listener, released = _orphan_listener(monkeypatch, leased_ago=11 * 86400, state="printing", reported="other.gcode")
+    _two_polls(listener, monkeypatch)
+    assert released == []
+
+
+def test_a_lease_with_a_live_claim_is_left_to_the_claim_watch(monkeypatch):
+    listener, released = _orphan_listener(monkeypatch, leased_ago=11 * 86400, claims=[FILE])
+    monkeypatch.setattr(mel, "announce_start_abandoned", lambda filename: True)
+    monkeypatch.setattr(mel, "release_start_claim", lambda filename: None)
+    asyncio.run(listener.poll_abandoned_starts())
+    assert released == []

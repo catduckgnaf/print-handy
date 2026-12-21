@@ -103,3 +103,10 @@ def test_finish_words_resolve_to_the_family_with_its_variant_temperature(materia
 def test_blends_abrasives_and_unknown_names_stay_refused(material):
     with pytest.raises(ValueError, match="Unsupported filament material"):
         printer_state.resolve_material_temperatures(material, {}, {"material_temps": {}})
+
+
+def test_silk_carries_its_ooze_overrides_and_plain_families_none():
+    silk = printer_state.material_adjustments("Silk PLA")["filament_overrides"]
+    assert silk == {"filament_retract_when_changing_layer": "1", "filament_wipe": "1", "filament_z_hop": "0.2"}
+    assert printer_state.material_adjustments("PLA")["filament_overrides"] == {}
+    assert printer_state.material_adjustments("Silk Matte PLA")["filament_overrides"] == silk

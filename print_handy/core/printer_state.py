@@ -79,7 +79,12 @@ DEFAULT_MATERIAL_TEMPS = {
 MATERIAL_VARIANT_ADJUSTMENTS = {
     "SILK PLA": {"nozzle_delta": 10, "bed_delta": 0, "outer_wall_speed_factor": 0.7,
                  "outer_wall_speed_max": 60, "slow_down_layer_time_min": 8, "max_volumetric_speed_max": 12,
-                 "note": "Silk PLA prints hotter than plain PLA and needs slower outer walls (at most 60 mm/s) for its gloss."},
+                 # Silk oozes more than plain PLA: retract at each layer change, wipe after a wall and lift
+                 # less on travel, or a comb of small features strings and gets seam blobs (2026-12-20, U1).
+                 "filament_overrides": {"filament_retract_when_changing_layer": "1", "filament_wipe": "1",
+                                        "filament_z_hop": "0.2"},
+                 "note": "Silk PLA prints hotter than plain PLA and needs slower outer walls (at most 60 mm/s) for its gloss; "
+                         "it retracts at layer changes, wipes after walls and lifts 0.2 mm on travel to limit stringing."},
     "PLA+": {"nozzle_delta": 5, "bed_delta": 0, "outer_wall_speed_factor": 1.0,
              "note": "PLA+ / PLA Pro blends print slightly hotter than plain PLA."},
     "MATTE PLA": {"nozzle_delta": 5, "bed_delta": 0, "outer_wall_speed_factor": 0.9,
@@ -96,7 +101,7 @@ MATERIAL_VARIANT_ADJUSTMENTS = {
 
 _NO_ADJUSTMENT = {"nozzle_delta": 0, "bed_delta": 0, "outer_wall_speed_factor": 1.0,
                   "outer_wall_speed_max": None, "slow_down_layer_time_min": None,
-                  "max_volumetric_speed_max": None, "note": ""}
+                  "max_volumetric_speed_max": None, "filament_overrides": {}, "note": ""}
 
 
 def _material_tokens(material):
@@ -176,6 +181,7 @@ def material_adjustments(material):
             "outer_wall_speed_max": _smallest(r.get("outer_wall_speed_max") for r in rows),
             "slow_down_layer_time_min": _largest(r.get("slow_down_layer_time_min") for r in rows),
             "max_volumetric_speed_max": _smallest(r.get("max_volumetric_speed_max") for r in rows),
+            "filament_overrides": {k: v for r in rows for k, v in (r.get("filament_overrides") or {}).items()},
             "note": " ".join(r["note"] for r in rows)}
 
 
@@ -1646,7 +1652,19 @@ def summary(st, calibration_owner="unknown", calibration_valid=None):
     spool = st.get("spool") or {}
     material = spool.get("material", "unknown")
     source = resolution.get("source", "resolved per slice")
-    temp_summary = f"{material} nozzle {st['temps_c']['nozzle']}°C, bed {st['temps_c']['bed']}°C ({source})"
+    # A per-slot printer (the U1) keeps no printer-wide temps_c: each slot's
+    # temperatures are resolved per slice. Say so instead of raising KeyError,
+    # which used to drop the whole start record.
+    temps = st.get("temps_c") or {}
+    nozzle_c, bed_c = temps.get("nozzle"), temps.get("bed")
+    if nozzle_c is None and bed_c is None:
+        temp_summary = f"{material}, temperatures resolved per slice"
+        temp_short = "temperatures per slice"
+    else:
+        nozzle_text = "unknown" if nozzle_c is None else f"{nozzle_c}°C"
+        bed_text = "unknown" if bed_c is None else f"{bed_c}°C"
+        temp_summary = f"{material} nozzle {nozzle_text}, bed {bed_text} ({source})"
+        temp_short = f"{'?' if nozzle_c is None else nozzle_c}/{'?' if bed_c is None else bed_c} C"
     # A freshly provisioned record names no spool yet (P1-7): the summary
     # says so instead of crashing on the absent spool fields.
     spool_summary = (f"Spoolman #{spool['spoolman_id']} {spool['name']} ({material})"
@@ -1672,7 +1690,7 @@ def summary(st, calibration_owner="unknown", calibration_valid=None):
             f"probe z_offset {((st.get('calibration_baseline') or {}).get('probe_z_offset', st.get('z_offset_mm')))}, "
             f"{calibration}, "
             f"{spool_summary}, "
-            f"{st['temps_c']['nozzle']}/{st['temps_c']['bed']} C")
+            f"{temp_short}")
 
 
 def fetch_spoolman_spool(spool_id, st=None):

@@ -125,6 +125,23 @@ def stamp_started_by(job, source):
         job['started_by'] = stamp
 
 
+def with_starter(target, source):
+    """A copy of a start ``target`` naming who asked for THIS start.
+
+    The terminal post pings the starter of the print it reports, not the
+    person whose link made the job: a reprint by someone else pings them,
+    and a start with no chat user behind it (``source`` None or without a
+    user id) carries no starter, so it pings nobody. print_next.start hands
+    the stamp to print-now, which writes it onto JOB.json as the print
+    starts. Any stamp the target already carried (a stored button target)
+    is dropped first, so a stale starter never rides along.
+    """
+    stamped = {key: value for key, value in dict(target).items() if key != 'started_by'}
+    if source is not None:
+        stamp_started_by(stamped, source)
+    return stamped
+
+
 def _new_stages(timing_path, offset):
     """Stage names appended to a job's TIMING.jsonl after byte ``offset``; never raises."""
     try:
@@ -1140,14 +1157,37 @@ def last_printed_job(archive=None, printer_id=None):
             continue
         if printer_id is not None and str(jobs_store._job_printer_id(job)) != str(printer_id):
             continue
-        title = str(job.get('title') or job_path.parent.name)
-        if not job.get('selected_source'):
-            raise LastPrintNotReusable(title, 'it has no saved source model to slice again')
-        f = Path(job.get('downloaded_file') or '')
-        if not (f.is_file() and f.stat().st_size > 0):
-            raise LastPrintNotReusable(title, 'its source model file is no longer on disk')
-        return job
+        return _check_reusable(job, job_path)
     return None
+
+
+def _check_reusable(job, job_path):
+    """``job`` when its saved source can be sliced again, else LastPrintNotReusable."""
+    title = str(job.get('title') or Path(job_path).parent.name)
+    if not job.get('selected_source'):
+        raise LastPrintNotReusable(title, 'it has no saved source model to slice again')
+    f = Path(job.get('downloaded_file') or '')
+    if not (f.is_file() and f.stat().st_size > 0):
+        raise LastPrintNotReusable(title, 'its source model file is no longer on disk')
+    return job
+
+
+def reusable_job(job_path):
+    """The archived JOB.json at ``job_path`` when its saved source can be sliced again.
+
+    The re-slice choice of a numbered reprint starts the normal intake on
+    this job's saved source (no download), the same way "print it again"
+    does. Raises LastPrintNotReusable naming why when it cannot: the record
+    is unreadable, it saved no source, or the source file is gone. Read only.
+    """
+    job_path = Path(job_path)
+    try:
+        job = json.loads(job_path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        raise LastPrintNotReusable(job_path.parent.name, 'its job record can no longer be read') from None
+    if not isinstance(job, dict):
+        raise LastPrintNotReusable(job_path.parent.name, 'its job record can no longer be read')
+    return _check_reusable(job, job_path)
 
 
 def reuse_job(prev):
@@ -3325,7 +3365,7 @@ async def _print_gcode_file_intake(event, adapter, root, path, timeout=None, pri
     ok, tail = await _with_stop(adapter, source, key, metadata,
                                 f'Yolo: printing {name} as sent, no checks.{note} '
                                 'Uploading to the printer. Press Stop to request cancellation.',
-                                print_next.start(target), allow_stop=True)
+                                print_next.start(with_starter(target, source)), allow_stop=True)
     await _post_yolo_waivers(adapter, source, metadata, tail, receipt, receipt_path)
     outcome = classify_start(ok, tail)
     receipt.update(status=outcome.status, uploaded=outcome.started is not False or outcome.pending,
@@ -6831,7 +6871,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 start_progress = {'stage_text': _start_step_text(jp, start_status)}
                 ok, tail = await _with_stop(adapter, source, key, metadata, start_status,
                                             _with_start_progress(adapter, source, metadata, jp,
-                                                                 _start_after_preheat(target),
+                                                                 _start_after_preheat(with_starter(target, source)),
                                                                  progress=start_progress),
                                             allow_stop=True, refusal_context=start_context,
                                             start_progress=start_progress)

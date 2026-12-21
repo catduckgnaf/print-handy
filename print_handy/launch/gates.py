@@ -210,6 +210,62 @@ def start_print_settings(text):
     return {"line": m.group(0).strip(), "args": dict(re.findall(r'(\w+)=(\S+)', m.group(1)))}
 
 
+_FIRST_TOOL = re.compile(r'^[ \t]*T(\d+)[ \t]*(?:;.*)?$', re.M)
+_BED_TARGET = {command: re.compile(rf'^[ \t]*{command}\b[^;\n]*?\bS({NUMBER})', re.M) for command in ("M190", "M140")}
+_NOZZLE_LINE = re.compile(r'^[ \t]*(M109|M104|T(\d+))\b([^;\n]*)', re.M)
+
+
+def _explicit_nozzle_target(text, index):
+    """The first nonzero M109 (else M104) target for toolhead ``index``.
+
+    A line naming T applies to that toolhead; an unqualified one applies to
+    the toolhead active at that point in the file (T0 until a tool change).
+    """
+    found = {}
+    active = 0
+    for match in _NOZZLE_LINE.finditer(text):
+        command, tool, args = match.group(1), match.group(2), match.group(3)
+        if tool is not None:
+            active = int(tool)
+            continue
+        if command in found:
+            continue
+        target = re.search(rf'\bS({NUMBER})', args)
+        named = re.search(r'\bT(\d+)', args)
+        applies_to = int(named.group(1)) if named else active
+        if target and float(target.group(1)) > 0 and applies_to == index:
+            found[command] = float(target.group(1))
+    return found.get("M109", found.get("M104"))
+
+
+def start_temperature_targets(text):
+    """(nozzle, bed) targets the file prints at, read from the file itself; None for one it does not give.
+
+    For a start macro that takes no temperature arguments (the U1's native
+    PRINT_START heats with explicit M190/M109 lines). The nozzle is the first
+    selected toolhead's slicer target (Orca writes one value per filament, so
+    toolhead 2 of four reads the second), else the first nonzero M109 (then
+    M104) target for that toolhead; the bed is the first nonzero M190, else
+    M140, target.
+    """
+    from ..printers import job_checks
+    text = text if isinstance(text, str) else ""
+    nozzles = (job_checks._config_numbers(text, "nozzle_temperature_initial_layer")
+               or job_checks._config_numbers(text, "nozzle_temperature"))
+    tool = _FIRST_TOOL.search(text)
+    index = int(tool.group(1)) if tool else 0
+    nozzle = nozzles[0] if len(nozzles) == 1 else nozzles[index] if index < len(nozzles) else None
+    if not (nozzle and nozzle > 0):
+        # No usable slicer target: an explicit heat line in the file still names one.
+        nozzle = _explicit_nozzle_target(text, index)
+    bed = None
+    for pattern in _BED_TARGET.values():
+        bed = next((float(m.group(1)) for m in pattern.finditer(text) if float(m.group(1)) > 0), None)
+        if bed is not None:
+            break
+    return (nozzle if nozzle and nozzle > 0 else None), bed
+
+
 def validate_saved_mesh_start(text, mesh):
     """Both modes must consume the reviewed mesh without new offset/calibration."""
     args = start_print_settings(text)['args']

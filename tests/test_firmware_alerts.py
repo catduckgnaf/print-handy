@@ -588,7 +588,7 @@ def test_settings_default_on_daily():
     assert data["firmware"] == {"update_alerts": True, "update_check_hours": 24,
                                 "update_channel": "stable", "hide_bundled_updates": True,
                                 "forgex_apply": False,
-                                "notice_firmwares": ["zmod", "opencreator", "forge-x"]}
+                                "notice_firmwares": ["zmod", "opencreator", "forge-x", "paxx12"]}
 
 
 @pytest.mark.parametrize("bad", [{"update_alerts": "yes"}, {"update_check_hours": 0},

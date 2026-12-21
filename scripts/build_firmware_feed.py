@@ -49,7 +49,7 @@ SOURCES_FILE = "docs/firmware-feed.toml"
 SCHEMA = 1
 CHANNELS = ("stable", "prerelease")
 _FIELDS = {"id", "kind", "name", "repo", "feed", "channel", "models", "stock_models",
-           "line", "release", "asset", "tag_prefix", "update"}
+           "line", "release", "asset", "tag_prefix", "scheme", "update"}
 # "assets": the newest file named <asset>-<version>-... attached to one
 # release (``release``, a tag) of ``repo``. Flashforge publishes its stock
 # firmware only on its own download pages; ZMod's author mirrors those files
@@ -60,6 +60,19 @@ FEEDS = (*watch.FEEDS, "assets")
 KINDS = ("firmware", "stock", "plugin")
 _ID_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 _MODEL_RE = re.compile(r"[a-z0-9_]+\.(?:[a-z0-9_]+|\*)")
+# Version schemes the generic tag parser does not read (``scheme``).
+# "paxx12": the Snapmaker U1 Extended Firmware tags each release
+# v<stock version>-paxx12-<build> (v2.1.2-paxx12-25), with a build counter
+# that rises across stock versions; its rolling develop build is tagged
+# "rolling" and carries no version, so it is never a candidate.
+SCHEMES = ("paxx12",)
+_PAXX12_TAG_RE = re.compile(r"(?:^|[^0-9.])v?(\d+(?:\.\d+)+)-paxx12-(\d+)$", re.IGNORECASE)
+# The rolling develop build: one release tagged "rolling", overwritten on
+# every push to develop. Its title ("Rolling: v2.2.0-paxx12-develop-7a94b56")
+# and its .bin file names carry the stock version and the commit; the
+# release date is the first build's, so the files' upload time dates it.
+PAXX12_ROLLING_TAG = "rolling"
+_PAXX12_DEVELOP_RE = re.compile(r"(\d+(?:\.\d+)+)-paxx12-develop-([0-9a-f]{7,40})", re.IGNORECASE)
 # Listing depth: enough to find the newest release on every channel and
 # printer line without walking a repository's whole history.
 PAGE_SIZE = 100
@@ -140,6 +153,13 @@ def parse_sources(text: str) -> list[dict]:
                                 'it needs feed = "releases"')
             if not (isinstance(tag_prefix, str) and re.fullmatch(r"[a-z0-9][a-z0-9_.-]*/", tag_prefix)):
                 raise FeedError(f"{where}: tag_prefix must be lowercase and end in '/'")
+        scheme = record.get("scheme")
+        if scheme is not None:
+            if scheme not in SCHEMES:
+                raise FeedError(f"{where}: scheme must be one of {SCHEMES}")
+            if record["feed"] not in ("releases", "tags") or tag_prefix is not None:
+                raise FeedError(f'{where}: scheme reads plain release or tag names; '
+                                'it needs feed = "releases" or "tags" and no tag_prefix')
         line = record.get("line", [])
         if not isinstance(line, list) or not all(isinstance(n, str) and n.strip() for n in line):
             raise FeedError(f"{where}: 'line' must be a list of printer names")
@@ -153,7 +173,7 @@ def parse_sources(text: str) -> list[dict]:
             "models": list(models), "stock_models": list(stock_models),
             "line": [n.strip() for n in line],
             "release": record.get("release"), "asset": record.get("asset"),
-            "tag_prefix": tag_prefix,
+            "tag_prefix": tag_prefix, "scheme": scheme,
             "update": " ".join(record["update"].split()),
         })
     return sources
@@ -178,14 +198,25 @@ _VERSION_RE = re.compile(
     re.IGNORECASE)
 
 
-def parse_version(tag: str):
+def parse_version(tag: str, scheme: str | None = None):
     """``(display, key)`` for a tag, or None when it carries no version.
 
     The version is read from the end of the tag, so ``Plus4_v1.7.1`` is
     ``1.7.1``. Unlike the weekly watch's parser this one reads a spelled
     stage with its own serial (``1.4.2-beta-4``, ``v1.1.0-rc.1``), and
     orders by that serial: beta-4 is below beta-10.
+
+    ``scheme="paxx12"`` reads ``v2.1.2-paxx12-25`` as ``2.1.2-paxx12-25``,
+    a final ordered by stock version, then build number.
     """
+    if scheme == "paxx12":
+        found = _PAXX12_TAG_RE.search(str(tag or "").strip())
+        if not found:
+            return None
+        numbers = [int(part) for part in found.group(1).split(".")][:4]
+        numbers += [0] * (4 - len(numbers))
+        build = int(found.group(2))
+        return f"{found.group(1)}-paxx12-{build}", (*numbers, 1, 0, 0, build)
     match = _VERSION_RE.search(str(tag or "").strip())
     if not match:
         return None
@@ -260,7 +291,7 @@ def list_candidates(client, source: dict) -> list[dict]:
             # adventurer-5x/3.1.8-1.1.1 is 3.1.8 (1.1.1 is the control board).
             parsed = parse_version(tag[len(prefix):].partition("-")[0])
         else:
-            parsed = parse_version(item["tag"])
+            parsed = parse_version(item["tag"], source.get("scheme"))
         if parsed is None:
             continue
         if line and not (watch.release_printers(item["title"]) & line):
@@ -278,6 +309,37 @@ def list_candidates(client, source: dict) -> list[dict]:
         })
     out.sort(key=lambda row: row["key"], reverse=True)
     return out
+
+
+def develop_build(client, source: dict) -> dict | None:
+    """The rolling develop build of a paxx12 source, or None.
+
+    Read from the release tagged ``rolling``: the stock version and commit
+    from its title, else from its .bin file names, dated by the newest file
+    upload (the release itself keeps its first build's date). Published as
+    the entry's optional ``latest_develop``; a feed without it is read as
+    before.
+    """
+    if source.get("scheme") != "paxx12" or source["feed"] != "releases":
+        return None
+    raw = client.request("GET", f"/repos/{source['repo']}/releases?per_page={PAGE_SIZE}")
+    item = next((r for r in raw or [] if isinstance(r, dict) and not r.get("draft")
+                 and r.get("tag_name") == PAXX12_ROLLING_TAG), None)
+    if item is None:
+        return None
+    assets = [a for a in item.get("assets") or [] if isinstance(a, dict)]
+    found = _PAXX12_DEVELOP_RE.search(str(item.get("name") or ""))
+    if found is None:
+        found = next((m for m in (_PAXX12_DEVELOP_RE.search(str(a.get("name") or ""))
+                                  for a in assets) if m), None)
+    if found is None:
+        return None
+    dates = [d for d in (_iso(a.get("updated_at") or a.get("created_at")) for a in assets) if d]
+    return {"version": f"{found.group(1)}-paxx12-develop-{found.group(2).lower()}",
+            "tag": PAXX12_ROLLING_TAG,
+            "published_at": max(dates) if dates else _iso(item.get("published_at")),
+            "url": item.get("html_url")
+            or f"https://github.com/{source['repo']}/releases/tag/{PAXX12_ROLLING_TAG}"}
 
 
 def _asset_candidates(client, source: dict) -> list[dict]:
@@ -320,7 +382,8 @@ def _public_prerelease(row):
     return {**_public(row), "track": row["track"]}
 
 
-def build_entry(source: dict, candidates: list[dict], audited: str | None) -> dict:
+def build_entry(source: dict, candidates: list[dict], audited: str | None,
+                develop: dict | None = None) -> dict:
     stable = next((row for row in candidates if not row["prerelease"]), None)
     newest = candidates[0] if candidates else None
     latest = newest if source["channel"] == "prerelease" else stable
@@ -332,7 +395,7 @@ def build_entry(source: dict, candidates: list[dict], audited: str | None) -> di
     if prerelease is not None and stable is not None \
             and prerelease["key"] <= stable["key"]:
         prerelease = None
-    return {
+    entry = {
         "id": source["id"], "kind": source["kind"],
         "name": source["name"], "repo": source["repo"],
         "feed": source["feed"], "channel": source["channel"],
@@ -342,6 +405,11 @@ def build_entry(source: dict, candidates: list[dict], audited: str | None) -> di
         "latest_prerelease": _public_prerelease(prerelease),
         "audited": audited, "stale": False,
     }
+    if source.get("scheme") == "paxx12":
+        # Only lines with a develop build carry the key, so every other
+        # entry is byte-identical to before.
+        entry["latest_develop"] = develop
+    return entry
 
 
 def _content(feed: dict) -> dict:
@@ -362,7 +430,8 @@ def build_feed(sources: list[dict], audited: dict[str, str], client, *,
             candidates = list_candidates(client, source)
             if not candidates:
                 raise watch.WatchError(f"{source['repo']}: no release carries a version")
-            entries.append(build_entry(source, candidates, audited.get(source["name"])))
+            entries.append(build_entry(source, candidates, audited.get(source["name"]),
+                                       develop_build(client, source)))
             read += 1
         except watch.WatchError as exc:
             log(f"warning: {source['id']}: {exc}")
@@ -373,6 +442,8 @@ def build_feed(sources: list[dict], audited: dict[str, str], client, *,
                                 "latest": old.get("latest"),
                                 "latest_stable": old.get("latest_stable"),
                                 "latest_prerelease": old.get("latest_prerelease"),
+                                **({"latest_develop": old.get("latest_develop")}
+                                   if "latest_develop" in old else {}),
                                 "stale": True})
             else:
                 entries.append({**build_entry(source, [], audited.get(source["name"])),

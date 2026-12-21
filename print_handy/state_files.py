@@ -14,6 +14,7 @@ KNOWN = (
     "gcode-bounds-cache",
     "ifs_pending_prompts.json",
     "ifs_presence_edges.json",
+    "job-locks",
     "jobs.db",
     "lane_data_watch.json",
     "last_bot_cancel.json",

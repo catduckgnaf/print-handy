@@ -253,6 +253,20 @@ def test_silk_lowers_the_max_volumetric_speed(slice_inputs, no_material_tuning):
         assert filament["filament_max_volumetric_speed"] == expected
 
 
+def test_silk_retracts_at_layer_change_wipes_and_lifts_less(slice_inputs, no_material_tuning):
+    # 2026-12-20, Snapmaker U1: a silk bead-needle comb strung between teeth and grew seam blobs with no
+    # layer-change retraction, no wipe and a 0.4 mm lift on every travel. Silk now sets Orca's per-filament
+    # overrides; plain PLA keeps the template's own retraction and travel.
+    template = json.loads((ROOT / "print_handy/templates/orca/flashforge_ad5x/filament.json").read_text())
+    keys = ("filament_retract_when_changing_layer", "filament_wipe", "filament_z_hop")
+    slice_inputs.slice("flashforge.ad5x", stale_state("Silk PLA"))
+    filament = json.loads((slice_inputs.tmp / "flashforge_ad5x" / "filament.json").read_text())
+    assert [filament[k] for k in keys] == [["1"], ["1"], ["0.2"]]
+    slice_inputs.slice("flashforge.ad5x", stale_state("PLA"))
+    filament = json.loads((slice_inputs.tmp / "flashforge_ad5x" / "filament.json").read_text())
+    assert [filament.get(k) for k in keys] == [template.get(k) for k in keys]
+
+
 def test_plain_pla_keeps_the_authored_outer_wall(slice_inputs, no_material_tuning):
     slice_inputs.slice("flashforge.ad5x", stale_state("PLA"))
     process = json.loads((slice_inputs.tmp / "flashforge_ad5x" / "process.json").read_text())

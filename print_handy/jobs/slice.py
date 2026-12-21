@@ -852,6 +852,26 @@ def _gcode_object_count(text):
     return len(set(re.findall(r'^; printing object (.+?)(?: id:\d+)?(?: copy \d+)?\s*$', text, re.M)))
 
 
+def _check_object_labels(text, manifest, geometry=None):
+    """Refuse merged G-code whose labelled objects do not match what was handed to Orca.
+
+    The geometry export fuses touching build items (and the volumes of one item) into one
+    Orca object (#912), so the expected count is the exported objects it records, not the
+    source parts. A geometry without that record (an older cache, the plain plate path)
+    falls back to one object per source part, the previous rule.
+    """
+    labelled = _gcode_object_count(text)
+    rows = (geometry or {}).get('parts') or []
+    if rows and all(row.get('orca_object') for row in rows):
+        expected = len({row['orca_object'] for row in rows})
+    else:
+        expected = len(manifest['parts'])
+    if labelled and labelled != expected:
+        raise RuntimeError(f'merged G-code prints {labelled} objects but {expected} were sliced '
+                           f'(the source has {len(manifest["parts"])} parts)')
+    return labelled
+
+
 def _orca_timing(job_path, provenance, **extra):
     """``orca_finalize_done`` (and ``python_overhead``) for a merged slice, as the single-plate path writes them.
 
@@ -1089,12 +1109,11 @@ def _slice_fitted_assembly(job, job_path, src, manifest, decisions, view, fit, p
            if placed else None)
     text = Path(out).read_text(errors='ignore')
     estimate = gcode_estimate_s(text)
-    if estimate is not None and estimate > plate_merge.MAX_MERGED_S:
+    cap_s = plate_merge.max_merged_s()
+    if estimate is not None and estimate > cap_s:
         raise plate_merge.SplitNeeded(f'merged estimate {human_dur(estimate)} exceeds the '
-                                      f'{plate_merge.MAX_MERGED_S / 3600:g} h limit')
-    labelled = _gcode_object_count(text)
-    if labelled and labelled != len(manifest['parts']):
-        raise RuntimeError(f'merged G-code prints {labelled} objects but the source has {len(manifest["parts"])}')
+                                      f'{cap_s / 3600:g} h limit')
+    labelled = _check_object_labels(text, manifest, geometry)
     _timing(job_path, 'verify_begin')
     check = verify_gcode_offline(out, st, adapter)
     _timing(job_path, 'verify_done')
@@ -1644,6 +1663,7 @@ def _slice_merged(job, job_path, src, manifest, decisions, view, verdict, st, br
             if not math.isfinite(value) or not 0 < value <= 90:
                 raise RuntimeError(f'merge plan turn must be between 0 and 90 degrees, got {value!r}')
             fit_by_object[str(oid)] = {'rotation': _yaw(value)}
+    geometry = None
     if len(slots) == 1 and not manifest.get('painted'):
         from ..core.color_geometry import export_single_color_plate
         derived = work / 'derived'; derived.mkdir(exist_ok=True)
@@ -1736,13 +1756,12 @@ def _slice_merged(job, job_path, src, manifest, decisions, view, verdict, st, br
         extra = {'geometry_report': geometry}
     text = Path(out).read_text(errors='ignore')
     estimate = gcode_estimate_s(text)
-    if estimate is not None and estimate > plate_merge.MAX_MERGED_S:
-        raise plate_merge.SplitNeeded(f'merged estimate {human_dur(estimate)} exceeds the {plate_merge.MAX_MERGED_S / 3600:g} h limit')
+    cap_s = plate_merge.max_merged_s()
+    if estimate is not None and estimate > cap_s:
+        raise plate_merge.SplitNeeded(f'merged estimate {human_dur(estimate)} exceeds the {cap_s / 3600:g} h limit')
     if placed_ids != verdict['objects_in']:
         raise RuntimeError('merged output does not account for every source object')
-    labelled = _gcode_object_count(text)
-    if labelled and labelled != len(manifest['parts']):
-        raise RuntimeError(f'merged G-code prints {labelled} objects but the source has {len(manifest["parts"])}')
+    labelled = _check_object_labels(text, manifest, geometry)
     _timing(job_path, 'verify_begin')
     check = verify_gcode_offline(out, st, _job_adapter(job))
     _timing(job_path, 'verify_done')
@@ -1862,14 +1881,13 @@ def _slice_merged_multi_tool(job, job_path, src, manifest, decisions, view, verd
     placed_ids = sorted({p['object_id'] for p in manifest['parts'] if p['key'] in placed_keys}, key=str)
     text = Path(out).read_text(errors='ignore')
     estimate = gcode_estimate_s(text)
+    cap_s = plate_merge.max_merged_s()
     if merged_hours_cap_applies(verdict.get('plates_in')) and estimate is not None \
-            and estimate > plate_merge.MAX_MERGED_S:
-        raise plate_merge.SplitNeeded(f'merged estimate {human_dur(estimate)} exceeds the {plate_merge.MAX_MERGED_S / 3600:g} h limit')
+            and estimate > cap_s:
+        raise plate_merge.SplitNeeded(f'merged estimate {human_dur(estimate)} exceeds the {cap_s / 3600:g} h limit')
     if placed_ids != verdict['objects_in']:
         raise RuntimeError('merged output does not account for every source object')
-    labelled = _gcode_object_count(text)
-    if labelled and labelled != len(manifest['parts']):
-        raise RuntimeError(f'merged G-code prints {labelled} objects but the source has {len(manifest["parts"])}')
+    labelled = _check_object_labels(text, manifest, geometry)
     _timing(job_path, 'verify_begin')
     check = verify_gcode_offline(out, st, _job_adapter(job))
     _timing(job_path, 'verify_done')

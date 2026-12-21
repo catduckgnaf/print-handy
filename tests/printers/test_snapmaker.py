@@ -164,6 +164,33 @@ def test_u1_slice_model_preparation_completes_without_a_spool_color(tmp_path):
     assert written["filament.json"]["filament_colour"] == ["#FFFFFF"]
 
 
+def test_u1_status_uses_the_selected_toolhead_temperature():
+    adapter = adapter_for("snapmaker.u1")
+    assert "toolhead" in adapter.moonraker_objects()
+    out = adapter.normalize_status({
+        "print_stats": {"state": "printing"},
+        "toolhead": {"extruder": "extruder1"},
+        "extruder": {"temperature": 28.0, "target": 0.0},
+        "extruder1": {"temperature": 225.0, "target": 225.0},
+        "heater_bed": {"temperature": 60.0, "target": 60.0},
+    })
+    assert (out["hotend_c"], out["hotend_target_c"]) == (225.0, 225.0)
+
+    missing_target = adapter.normalize_status({
+        "toolhead": {"extruder": "extruder1"},
+        "extruder": {"temperature": 28.0, "target": 0.0},
+        "extruder1": {"temperature": 225.0},
+    })
+    assert (missing_target["hotend_c"], missing_target["hotend_target_c"]) == (225.0, None)
+
+    invalid_target = adapter.normalize_status({
+        "toolhead": {"extruder": "extruder1"},
+        "extruder": {"temperature": 28.0, "target": 0.0},
+        "extruder1": {"temperature": 225.0, "target": True},
+    })
+    assert (invalid_target["hotend_c"], invalid_target["hotend_target_c"]) == (225.0, None)
+
+
 def test_spool_remain_reads_a_present_number_and_ignores_absence():
     adapter = adapter_for("snapmaker.u1")
     status = {"extruder": {"filament_spool_id": 7, "filament_remaining_g": 120.5},

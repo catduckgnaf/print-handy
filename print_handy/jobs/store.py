@@ -1,7 +1,9 @@
 """Job records: reading and writing JOB.json, the job a G-code file belongs to, the printer
 and adapter a job targets, and the digests that bind a job's decisions.
 """
+import contextlib
 import logging
+import threading
 import contextvars
 import hashlib, json, os, re, time
 from pathlib import Path
@@ -125,7 +127,52 @@ def front_end(token):
         logger.debug("front timing not closed: %s", exc)
 
 
-def write_job(folder, job):
+try:
+    import fcntl as _fcntl
+except ImportError:  # non-POSIX: in-process serialization only
+    _fcntl = None
+_JOB_LOCKS: dict[str, threading.RLock] = {}
+_JOB_LOCKS_GUARD = threading.Lock()
+
+
+@contextlib.contextmanager
+def _job_file_lock(folder, required=False):
+    """Hold the job folder's JOB.json lock (threads and processes): every write takes it.
+
+    ``required`` raises OSError when the process lock cannot be taken, so a
+    read-modify-write never runs unprotected; a plain write still proceeds.
+    """
+    key = str(Path(folder).resolve())
+    with _JOB_LOCKS_GUARD:
+        local = _JOB_LOCKS.setdefault(key, threading.RLock())
+    with local:
+        fd = None
+        if _fcntl is not None:
+            try:
+                # Kept in the state folder, not the job folder, so archives and listings never see it.
+                lock_dir = settings.state_dir() / "job-locks"
+                lock_dir.mkdir(parents=True, exist_ok=True)
+                name = hashlib.sha256(key.encode("utf-8")).hexdigest()[:32] + ".lock"
+                fd = os.open(str(lock_dir / name), os.O_RDWR | os.O_CREAT, 0o644)
+                _fcntl.flock(fd, _fcntl.LOCK_EX)
+            except OSError:
+                if fd is not None:
+                    os.close(fd)
+                fd = None
+                if required:
+                    raise
+                logger.warning("JOB.json lock unavailable in %s; writing unlocked", folder, exc_info=True)
+        try:
+            yield
+        finally:
+            if fd is not None:
+                try:
+                    _fcntl.flock(fd, _fcntl.LOCK_UN)
+                finally:
+                    os.close(fd)
+
+
+def _replace_job(folder, job):
     # Atomic replace: the background slice and the intake flow read JOB.json
     # concurrently; a plain write_text truncates first, so a reader could see
     # an empty file and fail with "Expecting value: line 1 column 1".
@@ -133,6 +180,31 @@ def write_job(folder, job):
     tmp = target.with_name(f".JOB.json.{os.getpid()}.{time.monotonic_ns()}.tmp")
     tmp.write_text(json.dumps(job, indent=2) + "\n")
     os.replace(tmp, target)
+
+
+def write_job(folder, job):
+    with _job_file_lock(folder):
+        _replace_job(folder, job)
+
+
+def update_job(folder, mutate):
+    """Read JOB.json, apply ``mutate(job)`` and write it back under the job's lock.
+
+    Every write_job waits for the lock, so no write can land between this
+    read and this write and be discarded by it. Returns the written job, or
+    None when JOB.json is missing, unreadable or not an object (nothing written).
+    Raises OSError, writing nothing, when the job's lock cannot be taken.
+    """
+    with _job_file_lock(folder, required=True):
+        try:
+            job = json.loads((Path(folder) / "JOB.json").read_text())
+        except (OSError, ValueError):
+            return None
+        if not isinstance(job, dict):
+            return None
+        mutate(job)
+        _replace_job(folder, job)
+        return job
 
 
 def _detail_tail(detail):

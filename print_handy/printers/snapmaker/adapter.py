@@ -178,9 +178,22 @@ class SnapmakerAdapter(KlipperAdapter):
         return guard.gcode_problems(text, self, state=state)
 
     def moonraker_objects(self):
-        return ["webhooks", "print_stats", "virtual_sdcard",
+        return ["webhooks", "print_stats", "virtual_sdcard", "toolhead",
                 *[self._extruder_name(tool) for tool in range(self.tool_count)],
                 "heater_bed", "exclude_object"]
+
+    def normalize_status(self, raw):
+        out = super().normalize_status(raw)
+        toolhead = raw.get("toolhead") if isinstance(raw, dict) else None
+        active = toolhead.get("extruder") if isinstance(toolhead, dict) else None
+        heater = raw.get(active) if isinstance(active, str) else None
+        if isinstance(heater, dict):
+            out["hotend_c"] = heater.get("temperature")
+            target = heater.get("target")
+            out["hotend_target_c"] = (
+                target if isinstance(target, (int, float)) and not isinstance(target, bool) else None
+            )
+        return out
 
     def spool_remain_g(self, status, tool):
         """Grams left on one toolhead, or None when the sample does not say.

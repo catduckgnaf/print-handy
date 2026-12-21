@@ -95,6 +95,7 @@ def _make_archived_job(archive, slug, title, body, age_s, *, plate_num=1):
     rec.write_text(json.dumps({"file": f"{slug}.gcode"}), encoding="utf-8")
     ts = time.time() - age_s
     os.utime(rec, (ts, ts))
+    os.utime(gcode, (ts - 60, ts - 60))  # sliced before it launched
     return folder, gcode, hashlib.sha256(gcode.read_bytes()).hexdigest()
 
 
@@ -112,6 +113,8 @@ def test_repeat_distinguishes_two_same_named_jobs_and_escapes_chat_output(cfg, t
         archive, "job-c--3", "/srv/private/vault/@everyone_Bracket_v2.3mf", "job-c", 100
     )
     assert sha_a != sha_b
+    from tests.print_number_fixtures import fingerprint_launches
+    fingerprint_launches()  # launched through Print Handy, so each repeats exactly
 
     started_targets = []
 
@@ -416,6 +419,8 @@ def test_print_again_failed_start_uses_sanitized_title_2039(cfg, tmp_path, monke
     hostile = "/srv/private/vault/@everyone_Bracket_v2.3mf"
     _job, gcode, sha = _make_archived_job(archive, "hostile--1", hostile, "hostile", 100)
     assert sha != SHA_A
+    from tests.print_number_fixtures import fingerprint_launches
+    fingerprint_launches()
 
     started_targets = []
 

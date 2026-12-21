@@ -326,9 +326,13 @@ class FirmwareAlerter:
     async def check_feed(self, printer_id, model, entry, *, owns_zmod=False):
         """One feed check for one printer: a notice per new upstream release.
 
-        Reads the published firmware feed and nothing from the printer.
-        A release is recorded as seen only once its notice was delivered,
-        so a chat that is down gets the notice at the next check.
+        Reads the published firmware feed. It reads the printer only for
+        a line whose installed version decides the notice
+        (firmware_alerts.INSTALLED_LINES: the Snapmaker U1's paxx12
+        firmware), with one GET of Moonraker's /printer/info; every other
+        line reads nothing from the printer. A release is recorded as
+        seen only once its notice was delivered, so a chat that is down
+        gets the notice at the next check.
         """
         state_dir = self._state_dir(printer_id)
         now = self.clock()
@@ -341,10 +345,11 @@ class FirmwareAlerter:
             state = fa.load(state_dir, self.surface)
             wanted = notice_firmwares(self.core.cfg)
             rows = [row for row in feed.for_model(model) if row.id.lower() in wanted]
+            installed = await self._installed_versions(printer_id, entry, rows)
             notices, seen = fa.feed_notices(
                 rows, state,
                 skip_ids=(fa.COMPONENT,) if owns_zmod else (),
-                channel=update_channel(self.core.cfg))
+                channel=update_channel(self.core.cfg), installed=installed)
             label = self._feed_label(printer_id, entry)
             delivered = []
             for notice in notices:
@@ -368,6 +373,25 @@ class FirmwareAlerter:
             return []
         finally:
             self._feed_checking.discard(printer_id)
+
+    async def _installed_versions(self, printer_id, entry, rows):
+        """The installed versions an installed-aware feed line needs, or {}.
+
+        Only when one of ``rows`` is such a line and the printer is on
+        Moonraker. A printer that cannot be read is no notice for that
+        line this time (feed_notices skips it), never a guess.
+        """
+        if not any(row.id in fa.INSTALLED_LINES for row in rows):
+            return {}
+        if getattr(entry, "connection", None) != "moonraker":
+            return {}
+        try:
+            return await asyncio.to_thread(fa.installed_versions,
+                                           self.transport_for(printer_id))
+        except Exception as exc:
+            logger.info("firmware release notice for %s: installed version not read "
+                        "(no notice for that firmware this time): %r", printer_id, exc)
+            return {}
 
     def _feed_store(self, printer_id, state_dir, next_at, seen=None):
         """Write the feed check time (and what was seen) over the state on disk now."""

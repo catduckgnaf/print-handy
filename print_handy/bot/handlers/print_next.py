@@ -63,8 +63,11 @@ async def _start_with_offers(adapter, source, metadata, print_next, target, live
     (ok, detail, plain): plain is True when detail is already chat wording.
     """
     from print_handy.core import material_accept
+    from print_handy.core.prepared_intake import with_starter
     timeout = globals().get('_config').question_timeout_s() if globals().get('_config') else 1800
-    target = dict(target)
+    # The chat user who asked for this start is its starter: the terminal post
+    # pings them, not whoever sent the job's link (a reprint by someone else).
+    target = with_starter(target, source)
     ok, detail = await print_next.start(target)
     for _round in range(3):
         if ok:

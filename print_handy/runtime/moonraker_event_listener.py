@@ -419,7 +419,7 @@ def capture_stop(filename, trigger):
         return ""
 
 
-def post_cancel_report(filename, reason=None, *, operator_cancel=False, identity=None):
+def post_cancel_report(filename, reason=None, *, operator_cancel=False, identity=None, paused_first=False):
     """Full Klipper report on a cancel nobody asked for; title plus roast for the bot's own.
 
     ``operator_cancel`` is True only for a Moonraker "cancelled" transition (not a
@@ -427,6 +427,8 @@ def post_cancel_report(filename, reason=None, *, operator_cancel=False, identity
     marker fresh, the operator asked for it and the short post is enough (#1373).
     ``identity`` keys the roast to this print, as the error post's is (#2038):
     keyed by file name alone, a cancelled reprint repeated the last cancel's line.
+    ``paused_first`` is True when the job was paused when the cancel came: a
+    fault that paused it is named as the pause, never as what stopped it.
     """
     roast_key = f"cancelled:{identity or filename}"
     if reason is None:
@@ -448,7 +450,8 @@ def post_cancel_report(filename, reason=None, *, operator_cancel=False, identity
     try:
         from . import klipper_report
         try:
-            report_text = klipper_report.report(filename, reason)
+            report_text = (klipper_report.report(filename, reason, paused_first=True) if paused_first
+                           else klipper_report.report(filename, reason))
         except TypeError:
             report_text = klipper_report.report(filename)
         text = (report_text if report_text.startswith("**Stopped by a printer error.")
@@ -3198,6 +3201,9 @@ def release_start_claim(filename):
 
 
 ABANDONED_START_COLD_S = start_claims.ABANDONED_START_COLD_S
+# A held lease with no start claim is watched only once it is older than any claim could be:
+# younger, its claim may simply not be written yet.
+ORPHANED_LEASE_MIN_AGE_S = max(float(START_CLAIM_TTL_S), 600.0)
 ABANDONED_START_MESSAGE = ("The printer stopped preparing this job without printing. "
                            "Check the IFS slot / HelixScreen.")
 AbandonedStartWatch = start_claims.AbandonedStartWatch
@@ -4043,9 +4049,7 @@ def _maintenance_history_totals():
     raw seconds read as thousands of hours and retrigger reminders
     immediately after every maintenance run.
     """
-    payload = print_control._call('/server/history/totals')
-    result = payload.get('result') or {}
-    return float(result.get('total_time') or result.get('print_time') or 0.0) / 3600.0
+    return print_control.print_hours()
 
 
 async def maintenance_reminder_tick(listener):
@@ -4194,6 +4198,7 @@ class Listener:
         self.clock_watch = printer_clock.PrinterClockWatch(
             lambda: printer_clock.read_clock_skew(_config.moonraker_url(), api_key=announcer.API_KEY))
         self.abandoned_watch = AbandonedStartWatch()  # #836: claimed starts that never print
+        self.orphan_lease_watch = AbandonedStartWatch()  # held leases whose claim expired
         self.last_clock_check = 0.0
         self.clock_sync_retry_at = 0.0
         self.last_clock_sync = 0.0
@@ -4395,6 +4400,56 @@ class Listener:
                 await asyncio.to_thread(release_start_claim, filename)
                 self.abandoned_watch.retire(filename)
                 await asyncio.to_thread(self._release_abandoned_lease, filename)
+        await self._poll_orphaned_lease(claims)
+
+    async def _poll_orphaned_lease(self, claims):
+        """Release a held start whose claim is gone, once the printer shows it never ran.
+
+        The watch above follows start claims, which expire after START_CLAIM_TTL_S. A lease
+        left ``uncertain`` past that (a confirmation lost while the printer sat idle) had
+        nothing watching it, and every later start on the printer was refused until someone
+        settled it by hand on the server: 11 days on the AD5X before 2.3.9. The same
+        cold-standby evidence releases it here, only once the lease is older than
+        ORPHANED_LEASE_MIN_AGE_S, never a ``leased`` or live ``submitting`` row
+        (release_abandoned refuses those). Fail-soft like the polls beside it.
+        """
+        from .. import listeners as _listeners
+        try:
+            row = await asyncio.to_thread(launch_state.held, _listeners.instance_printer_id())
+        except Exception as exc:
+            warn(f"orphaned launch lease read failed: {exc!r}")
+            return
+        remote = (row or {}).get("remote")
+        if not remote or any(launch_state.same_remote(claim, remote) for claim in claims):
+            self.orphan_lease_watch.retain([])
+            return
+        try:
+            leased = datetime.strptime(row.get("updated_at") or row["leased_at"], "%Y-%m-%dT%H:%M:%S%z").timestamp()
+        except (TypeError, ValueError, KeyError):
+            return
+        if time.time() - leased < ORPHANED_LEASE_MIN_AGE_S:
+            return
+        key = f"lease:{remote}"
+        try:
+            reply = await asyncio.to_thread(
+                print_control._call, "/printer/objects/query?print_stats&extruder&heater_bed")
+            status = (reply.get("result") or {}).get("status") or {}
+        except Exception as exc:
+            warn(f"orphaned launch lease poll failed file={remote!r}: {exc!r}")
+            return
+        stats = status.get("print_stats") or {}
+        reported = stats.get("filename") or ""
+        if reported and launch_state.same_remote(reported, remote):
+            return  # the printer is on this file: settle_observed/reached_printer own that answer
+
+        def target(name):
+            value = (status.get(name) or {}).get("target")
+            return float(value) if isinstance(value, (int, float)) else None
+        self.orphan_lease_watch.retain([key])
+        if self.orphan_lease_watch.observe(key, stats.get("state"), target("extruder"), target("heater_bed"),
+                                           claimed_at=leased):
+            self.orphan_lease_watch.retire(key)
+            await asyncio.to_thread(self._release_abandoned_lease, remote)
 
     def _release_abandoned_lease(self, filename):
         """The printer gave up on this start: free the printer for the next one (#848 review)."""
@@ -5458,7 +5513,7 @@ class Listener:
         elif old == "printing" and new_state == "paused":
             await self._apply_pause_transition(old, new_state)
         elif old in ("printing", "paused") and (new_state in TERMINAL or gone):
-            await self._apply_terminal_notice(new_state, gone, identity)
+            await self._apply_terminal_notice(new_state, gone, identity, old)
         ended = new_state in ("complete", "cancelled", "error", "standby") and old in ("printing", "paused")
         # #1648: read before the bookkeeping closes the session and the
         # announcer runs (its plan partial clears the plan's clips).
@@ -5876,7 +5931,7 @@ class Listener:
                 await self._post_pause_alert_or_fallback(
                     paused_message(self.filename), "paused:other")
 
-    async def _apply_terminal_notice(self, new_state, gone, identity):
+    async def _apply_terminal_notice(self, new_state, gone, identity, old=None):
         """Transition side effect: a terminal transition's cancel or error notice."""
         self.last_pause_was_runout = False
         # Ended into standby gets the cancelled notice: the print stopped
@@ -5907,7 +5962,8 @@ class Listener:
                 reason = None
             task = asyncio.create_task(asyncio.to_thread(
                 post_cancel_report, self.filename, reason,
-                operator_cancel=(new_state == "cancelled" and not gone), identity=identity))
+                operator_cancel=(new_state == "cancelled" and not gone), identity=identity,
+                **({"paused_first": True} if old == "paused" else {})))
             self.background_tasks.add(task)
             task.add_done_callback(self.background_tasks.discard)
             from . import klipper_report
