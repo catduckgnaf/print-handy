@@ -41,13 +41,13 @@ When slicing stops because the record has no nozzle diameter, Discord and the We
 
 ## See what is missing
 
-Readiness shows six levels apart, so a slots-only record is never mistaken for a printer that can slice: registered, connection, hardware record, slice ready, live start ready, confirmed execution. Slice ready lists the mandatory facts (nozzle diameter, nozzle type, bed size, print height, plus the hardware-record connection fields required by that adapter, including Moonraker URL and Klipper axis limits where applicable), where each came from, and for each one that is missing the exact repair command that supplies it. Live start ready and confirmed execution are shown as not checked: this view never contacts a printer and never claims a print. Connection says only whether an address is configured. Nothing here writes.
+Readiness shows six levels apart, so a slots-only record is never mistaken for a printer that can slice: registered, connection, hardware record, slice ready, live start ready, confirmed execution. Slice ready lists the mandatory facts (nozzle diameter, nozzle type, bed size, print height, plus the hardware-record connection fields required by that adapter, including Moonraker URL and Klipper axis limits where applicable), where each came from, and for each one that is missing the exact repair command that supplies it. Live start ready and confirmed execution are shown as not checked: this view never contacts a printer and never claims a print. The one thing live start ready does report is a start that was sent and never confirmed, read from this install's own launch record: while the printer listener can still settle it, the level says it is waiting; once it has outlived `listener.start_claim_ttl_s` (at least 10 minutes), the level needs attention, names the file and when it was sent, and gives the two `model_job reconcile-launch --printer PRINTER_ID` commands (`--started` or `--not-started`) that settle it after you have checked the printer. Until it is settled, every new start on that printer is refused. Connection says only whether an address is configured. Nothing here writes.
 
 | Where | How |
 | --- | --- |
 | Terminal | `python3 -m print_handy.core.printer_state readiness [--printer PRINTER_ID]` (exit 0 when every printer shown can slice, 2 otherwise) |
 | Discord and other chat | `/print-handy readiness [printer id]` |
-| Web UI | The Printers page: a Readiness block on each printer card, open while the printer cannot slice |
+| Web UI | The Printers page: a Readiness block on each printer card, open while the printer cannot slice or a held start is blocking new prints |
 | Setup | The setup wizard, chat setup and chat add-printer end by naming this check and the nozzle repair |
 
 All four print the same commands. Each is a preview; add `--apply` to write it.

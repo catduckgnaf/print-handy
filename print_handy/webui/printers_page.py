@@ -167,7 +167,8 @@ def render_readiness(rep):
     """One printer's readiness levels and the command for each missing fact (#2117).
 
     Read-only text: the commands are shown to copy, never run from the page. Every value is
-    escaped. A printer that cannot slice yet opens the block so the missing fact is not hidden.
+    escaped. A printer that cannot slice yet, or that a stale held start is blocking, opens the
+    block so the problem is not hidden.
     """
     esc = _esc
     marks = {"ok": ("badge ok", "Ready"), "missing": ("badge warn", "Needs attention"),
@@ -193,8 +194,13 @@ def render_readiness(rep):
         body += f'<p class="muted">Calibration: {esc(hardware_repair.calibration_text(calibration))}</p>'
     body += ('<p class="muted">Read-only. Each command is a preview; add <code>--apply</code> to write it, '
              'then reload this page. Slot assignments are always kept.</p>')
+    # A stale held start refuses every new print on this printer (#2234): say so on the
+    # closed line and open the block, so a printer that can slice does not hide it.
+    held = bool((rep.get("held_start") or {}).get("stale"))
     summary = "Readiness: can slice" if rep["slice_ready"] else "Readiness: cannot slice yet"
-    return shell.render_disclosure(summary, body, open=not rep["slice_ready"],
+    if held:
+        summary += ", and a held start is blocking new prints"
+    return shell.render_disclosure(summary, body, open=held or not rep["slice_ready"],
                                    attrs=f' id="readiness-{esc(rep["printer_id"])}"')
 
 

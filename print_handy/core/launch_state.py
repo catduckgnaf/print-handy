@@ -404,6 +404,42 @@ def held(printer):
     return dict(row) if row is not None and row["phase"] != "leased" else None
 
 
+def peek(printer, data=None):
+    """The printer's lease row of any phase, read without taking the write lock, or None.
+
+    For read-only views (the readiness report): opens the database read-only, so it never
+    creates one, never creates a table and never waits behind a launch's transaction for
+    long. A missing database, a database with no lease table yet, or one that cannot be
+    opened read-only all answer None; the caller reports "not checked", not an error.
+    """
+    override = os.environ.get("PRINT_HANDY_LAUNCH_DB")
+    printer = printer or settings.default_printer_id(data)
+    path = Path(override) if override else settings.printer_state_dir(printer, data) / "jobs.db"
+    if not path.is_file():
+        return None
+    try:
+        con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+    except sqlite3.Error:
+        return None
+    try:
+        con.row_factory = sqlite3.Row
+        row = con.execute("SELECT * FROM leases WHERE printer=?", (printer,)).fetchone()
+    except sqlite3.Error:
+        return None
+    finally:
+        con.close()
+    return dict(row) if row is not None else None
+
+
+def lease_age_s(row, now=None):
+    """Seconds since the lease row was last written, or None when its stamp cannot be read."""
+    try:
+        stamp = datetime.strptime(row.get("updated_at") or row["leased_at"], "%Y-%m-%dT%H:%M:%S%z").timestamp()
+    except (TypeError, ValueError, KeyError):
+        return None
+    return (time.time() if now is None else now) - stamp
+
+
 # An ``uncertain`` row is never released by guessing, so an old one says nothing about a start
 # happening right now; only a recent one counts as a start in flight.
 IN_FLIGHT_UNCERTAIN_S = LEASED_TTL_S
