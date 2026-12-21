@@ -2,7 +2,7 @@
 
 # Version 2.3.9
 
-**Release Date:** pending publication.
+**Release Date:** 2026-12-21 (tag `2.3.9` on `a2cb21678c71`; image published to GHCR the same day).
 **Range:** 2.3.8..main at the release freeze (191 squash-merged PRs plus non-squash #1984; pre-release checklist #2234).
 **Live checks performed for this release:** none by this version-bump PR. The first live prints on the release range (2026-12-20, maintainer's install) failed and produced the fixes in #2241 to #2250; the read-only and hot-patch checks made there are recorded in those PRs.
 **Not verified live:** owed printer, Discord, Printables, and real-install timing checks remain tracked/deferred on #2234; hardware follow-up remains on #1082. No hardware validation is claimed, and no live print from the tagged image is claimed.

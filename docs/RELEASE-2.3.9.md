@@ -1,6 +1,6 @@
-# Print Handy 2.3.9 (Draft / Unreleased)
+# Print Handy 2.3.9 (2026-12-21)
 
-Status: Draft / Unreleased. These notes describe changes merged to `main`; this is not a published release and has no release date or version tag.
+Status: Released. Published on 2026-12-21 as tag `2.3.9`.
 
 One Docker image for amd64 + arm64: `ghcr.io/catduckgnaf/print-handy:2.3.9`, also tagged `latest`.
 
@@ -66,7 +66,7 @@ Print Handy 2.3.9 adds per-printer hardware settings and nozzle-aware slice chec
 
 ### Faster intake
 
-Large and painted models reach their first question and Ready card sooner through earlier speculative color slices, parallel previews, reused geometry, native 3MF reads, support and coverage scans, cached Spoolman reads, parallel downloads, and overlapped multi-plate slicing. No live-install timing claim is made in this draft.
+Large and painted models reach their first question and Ready card sooner through earlier speculative color slices, parallel previews, reused geometry, native 3MF reads, support and coverage scans, cached Spoolman reads, parallel downloads, and overlapped multi-plate slicing. No live-install timing claim is made in these notes.
 
 ## Fixes
 

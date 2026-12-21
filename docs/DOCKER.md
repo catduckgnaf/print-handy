@@ -355,12 +355,12 @@ As of 2.2.2 the shipped Docker default model is `klipper.generic` (it was `flash
 
 ## Pinning the image
 
-`:latest`, `:develop` and `:nightly` are moving tags. A pull of any of them can replace a working container with a different build, including one that was never released. A release tag such as `:2.3.8` is safer, but it is immutable only until someone republishes it. The thing that does not move is the multi-arch index digest.
+`:latest`, `:develop` and `:nightly` are moving tags. A pull of any of them can replace a working container with a different build, including one that was never released. A release tag such as `:2.3.9` is safer, but it is immutable only until someone republishes it. The thing that does not move is the multi-arch index digest.
 
-The current release is 2.3.8. Its index digest, read anonymously from GHCR on 2026-12-08, is the same digest `:latest` pointed at that day:
+The current release is 2.3.9. Its index digest, read anonymously from GHCR on 2026-12-21, is the same digest `:latest` pointed at that day:
 
 ```text
-ghcr.io/catduckgnaf/print-handy@sha256:a3fd764d8dc5711f0b3fa10e0a232ef321f84f242600cf011e1292a1f3a53981
+ghcr.io/catduckgnaf/print-handy@sha256:13849e8f1fc1210710b33410834694ee32d8b58ae2d880d8f484acf5ec2d6e87
 ```
 
 That digest is the amd64 and arm64 index, not one architecture's image. The Unraid templates (in-repo and Community Applications) never pin it: their `Repository` is `:latest`, so Unraid offers each release as a normal container update. Pin on your own install only if you want to hold a version. Compose has no default image: set `PRINT_HANDY_IMAGE` in `.env` to the same digest.
@@ -368,7 +368,7 @@ That digest is the amd64 and arm64 index, not one architecture's image. The Unra
 Confirm a tag still points where you think before you pin it:
 
 ```bash
-docker buildx imagetools inspect ghcr.io/catduckgnaf/print-handy:2.3.8
+docker buildx imagetools inspect ghcr.io/catduckgnaf/print-handy:2.3.9
 ```
 
 The `Digest:` line of the index is the value to pin. The per-architecture lines under `Manifests:` are not.
@@ -381,7 +381,7 @@ This is an optional, per-install edit for holding a version. The templates stay 
 2. Change only the `Repository` element, from the moving tag to the digest:
 
 ```xml
-<Repository>ghcr.io/catduckgnaf/print-handy@sha256:a3fd764d8dc5711f0b3fa10e0a232ef321f84f242600cf011e1292a1f3a53981</Repository>
+<Repository>ghcr.io/catduckgnaf/print-handy@sha256:13849e8f1fc1210710b33410834694ee32d8b58ae2d880d8f484acf5ec2d6e87</Repository>
 ```
 
 3. Leave every path, port, variable and `ExtraParams` value as it is. In particular do not drop a volume: every appdata path and any extra mounts (account tokens, timelapse archive) stay.
@@ -405,13 +405,19 @@ explicitly, change `/data/hermes` in those values to `/data/state`.
 
 ### Rollback
 
-Rollback is the previous digest with the same data paths. Nothing in Print Handy downgrades the Spoolman database, so roll back only to an image that can read the data the current one wrote. The previous release, 2.3.7, is:
+Rollback is the previous digest with the same data paths. Nothing in Print Handy downgrades the Spoolman database, so roll back only to an image that can read the data the current one wrote. The previous release, 2.3.8, is:
+
+```text
+ghcr.io/catduckgnaf/print-handy@sha256:a3fd764d8dc5711f0b3fa10e0a232ef321f84f242600cf011e1292a1f3a53981
+```
+
+The [2.3.9 notes](RELEASE-2.3.9.md) list no migration step. 2.3.9 does write things 2.3.8 never wrote: per-printer hardware settings, and the printer and G-code hash recorded with each print number. A downgrade from 2.3.9 to 2.3.8 was not run when this section was updated, so keep the backup you made before upgrading. The release before that, 2.3.7, is:
 
 ```text
 ghcr.io/catduckgnaf/print-handy@sha256:e12a607064f200cb4f40c0c8a63f7cfcdb26f7864d1cc7f54569cffdb76051c9
 ```
 
-The [2.3.8 notes](RELEASE-2.3.8.md) list no data format change and no migration step. A downgrade from 2.3.8 to 2.3.7 was not run when this section was updated, so keep the backup you made before upgrading. The release before that, 2.3.6, is:
+The [2.3.8 notes](RELEASE-2.3.8.md) list no data format change and no migration step; a downgrade from 2.3.8 to 2.3.7 was not run either. The release before that, 2.3.6, is:
 
 ```text
 ghcr.io/catduckgnaf/print-handy@sha256:a3fae80d72e0ca15e2c235b444491f21c78247b27bdb868c4ccc292657111b35
