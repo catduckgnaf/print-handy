@@ -8,13 +8,17 @@ folding them into one "ready":
 2. connection: an address is configured (reachability is not probed here)
 3. hardware record: absent, unreadable, interrupted, incomplete or complete
 4. slice ready: every mandatory slice fact is recorded
-5. live start ready: not checked here (the launch gates decide at start)
+5. live start ready: not checked here (the launch gates decide at start), except for one
+   thing this install already knows: a start that was sent and never confirmed, which
+   holds the printer and refuses every later start until it is settled (#2234)
 6. confirmed execution: not checked here (no print is claimed from this view)
 
 Levels 5 and 6 are listed as unknown on purpose: this view never touches a printer and never
-claims what it did not observe. Each missing fact carries the one command that supplies it
-(a preview; add ``--apply`` to write). Nothing here writes, so setup, Discord and the Web UI can
-call it freely and share the same words.
+claims what it did not observe. A held start is the exception, read from this install's own
+launch database: it is reported as waiting while the listener can still settle it, and as
+needing attention once it has outlived the start claim that the listener watches. Each missing
+fact carries the one command that supplies it (a preview; add ``--apply`` to write). Nothing
+here writes, so setup, Discord and the Web UI can call it freely and share the same words.
 
 Operator command::
 
@@ -117,6 +121,75 @@ def _text(value):
     return str(value or "").strip()
 
 
+_RECONCILE = "python3 -m print_handy.core.model_job reconcile-launch"
+# A held start is watched through its start claim, which the listener forgets after
+# listener.start_claim_ttl_s. The listener's own orphaned-lease release waits at least this
+# long as well (moonraker_event_listener.ORPHANED_LEASE_MIN_AGE_S), so the two agree on "stale".
+_HELD_START_FLOOR_S = 600.0
+_NOT_CHECKED = "not checked here; the start gates decide when a print is launched"
+
+
+def _claim_window_s(view, data):
+    from .. import settings
+    for source in (view, data):
+        try:
+            return max(float(source["listener"]["start_claim_ttl_s"]), _HELD_START_FLOOR_S)
+        except (KeyError, TypeError, ValueError):
+            continue
+    try:
+        return max(float(settings.current()["listener"]["start_claim_ttl_s"]), _HELD_START_FLOOR_S)
+    except (KeyError, TypeError, ValueError):
+        return 1800.0
+
+
+def _age_text(seconds):
+    seconds = max(0, int(seconds))
+    if seconds >= 2 * 86400:
+        return f"{seconds // 86400} days"
+    if seconds >= 2 * 3600:
+        return f"{seconds // 3600} hours"
+    return f"{max(1, seconds // 60)} min"
+
+
+def held_start(printer_id, *, view=None, data=None, now=None):
+    """A sent-but-unconfirmed start that holds this printer, or None. Read-only.
+
+    ``{"file", "phase", "since", "age_s", "stale"}``. ``stale`` is True once the row has
+    outlived the listener's start claim (or its age cannot be read): nothing may be watching
+    it any more, and every later start is refused until it is settled. A ``leased`` row is a
+    launch still deciding (nothing was sent) and is not reported. Never raises.
+    """
+    from . import launch_state
+    try:
+        row = launch_state.peek(printer_id, data)
+    except Exception as exc:  # a view must not fail on an unreadable launch database
+        logger.debug("readiness could not read the launch state of %s (%s: %s)",
+                     printer_id, type(exc).__name__, exc)
+        return None
+    if not row or row.get("phase") not in ("submitting", "uncertain"):
+        return None
+    age = launch_state.lease_age_s(row, now)
+    return {"file": _text(row.get("remote")) or "an unnamed file", "phase": row["phase"],
+            "since": _text(row.get("updated_at") or row.get("leased_at")) or "an unknown time",
+            "age_s": age, "stale": age is None or age >= _claim_window_s(view, data)}
+
+
+def _live_start_level(printer_id, held):
+    if not held:
+        return _level("live_start", "Live start ready", UNKNOWN, _NOT_CHECKED)
+    since = held["since"] if held["age_s"] is None else f"{held['since']}, {_age_text(held['age_s'])} ago"
+    settle = f"{_RECONCILE} --printer {shlex.quote(str(printer_id))}"
+    if held["stale"]:
+        return _level(
+            "live_start", "Live start ready", MISSING,
+            f"a start of {held['file']} was sent and never confirmed ({since}); it holds this "
+            "printer, so every new start is refused until it is settled",
+            f"check the printer, then run `{settle} --started` or `{settle} --not-started`")
+    return _level("live_start", "Live start ready", UNKNOWN,
+                  f"a start of {held['file']} is waiting for the printer to confirm it ({since}); "
+                  "it settles on its own when the printer shows that file or gives up on it")
+
+
 def report(printer_id, *, data=None):
     """The readiness of one printer. Never raises and never writes."""
     from .. import printers, settings
@@ -125,7 +198,7 @@ def report(printer_id, *, data=None):
         entry = settings.by_id(pid, data)
     except settings.SettingsError:  # an unknown id is a level, not a traceback
         return {"printer_id": pid, "name": pid, "model": None, "state": "unregistered",
-                "slice_ready": False, "facts": [], "calibration": None,
+                "slice_ready": False, "held_start": None, "facts": [], "calibration": None,
                 "calibration_requirements": [], "next": [],
                 "levels": [_level("registered", "Registered", MISSING,
                                   f"no printer with id {pid!r} is in the roster",
@@ -213,14 +286,13 @@ def report(printer_id, *, data=None):
                   if _address(entry, view) else
                   _level("connection", "Connection", MISSING, "no address is configured",
                          "set it on the Printers page or in the roster"))
+    held = held_start(pid, view=view, data=data)
     levels = [_level("registered", "Registered", OK, f"in the roster as {model_key}"),
-              connection, hardware, slicing,
-              _level("live_start", "Live start ready", UNKNOWN,
-                     "not checked here; the start gates decide when a print is launched"),
+              connection, hardware, slicing, _live_start_level(pid, held),
               _level("execution", "Confirmed execution", UNKNOWN,
                      "not checked here; this view claims no print")]
     return {"printer_id": pid, "name": name, "model": model_key, "state": state,
-            "slice_ready": slice_ready, "levels": levels, "facts": facts,
+            "slice_ready": slice_ready, "held_start": held, "levels": levels, "facts": facts,
             "calibration": base["calibration"],
             "calibration_requirements": base["calibration_requirements"], "next": nexts}
 
@@ -311,4 +383,5 @@ def main(argv=None):
 
 
 __all__ = ["report", "for_roster", "format_text", "text", "reply", "recovery_command", "main",
+           "held_start",
            "setup_next_steps", "after_add_text", "OK", "MISSING", "UNKNOWN"]

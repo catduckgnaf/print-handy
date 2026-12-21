@@ -15,7 +15,13 @@ SHELL_REMEDY = re.compile(r"reconcile-launch|--not-started")
 # The launch CLI itself may name its own commands; it moved to jobs/cli.py (#1323).
 ALLOWED = {"print_handy/core/launch_state.py", "print_handy/core/model_job.py", "print_handy/jobs/cli.py",
            # Operator-only distribution settlement CLI (#2114); never imported by chat code.
-           "print_handy/runtime/distribution_settle.py"}
+           "print_handy/runtime/distribution_settle.py",
+           # The readiness view is the operator's own check (`/print-handy readiness`, the Printers
+           # page, `printer_state readiness`) and already lists a shell repair command for every
+           # missing fact. A start held past its claim has no chat-side remedy, so this view names
+           # the command that settles it (#2234 release hold). Refusals posted to a chat user who
+           # asked for a print still go through prepared_intake._refusal_text and name none.
+           "print_handy/core/readiness_levels.py"}
 
 HELD = ("REFUSED: an earlier start on this printer is uncertain (job /data/archive/bag/JOB.json, "
         "file Bag-Clip_plate_1.gcode.3mf, since 2026-10-30T19:21:32-0400). Check the printer, then run "
