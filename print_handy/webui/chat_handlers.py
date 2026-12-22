@@ -46,6 +46,12 @@ def chat_page(handler, notice=None, error=None):
     data = handler.server.settings_data
     query = parse_qs(urlparse(handler.path).query)
     design_view = (query.get("view") or [""])[0] == "design"
+    thread = (query.get("thread") or [""])[0]
+    if design_view and thread:
+        answered, missing = design_handlers_module.open_design(handler, thread)
+        if answered:
+            return
+        error = error or missing
     if not handler._web_chat_enabled():
         # Off is a page, not an error. The design view still says why and
         # keeps the catalog: turning chat off must not hide designs already made.
