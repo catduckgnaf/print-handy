@@ -27,9 +27,9 @@ between the plate check and the mesh. The rules here are the strictest ones that
   check and the bed mesh are all present before the first move across the bed (a ``G0``-``G3`` with
   an X or Y word) and before the first change to a different head.
 
-Both read the file the way Klipper does (``startup._spaced``) and stop at the first move across the
-bed, so a large print costs only its start: this is a second reading of those few lines, not of the
-file (``startup`` reads a whole file once, and its check view leaves the moves out).
+Both read the file the way Klipper does (``startup._spaced``). They stop at the first move across
+the bed when homing is settled. If a tool selection could still violate homing, they read on
+until that question is settled or the executable commands end.
 """
 from __future__ import annotations
 
@@ -54,13 +54,13 @@ class Step(NamedTuple):
 
 
 class StartOrder(NamedTuple):
-    """The first occurrence of each step, read up to the first move across the bed; None when absent."""
+    """The first occurrence of each step within the startup scan; None when not found."""
     xy_home: Step | None           # the G28 after which X and Y are both homed
     z_home: Step | None            # the first G28 that homes Z
     plate_check: Step | None       # DETECT_BED_PLATE
     bed_mesh: Step | None          # BED_MESH_CALIBRATE
     first_move: Step | None        # the first G0-G3 with an X, Y or Z word
-    first_bed_move: Step | None    # the first G0-G3 with an X or Y word (the read stops here)
+    first_bed_move: Step | None    # the first G0-G3 with an X or Y word
     first_tool: Step | None        # the first T<n>
     first_head_change: Step | None  # the first T<n> naming a different head than first_tool
 
@@ -102,9 +102,8 @@ def read(text):
             axes = _axes(line)
             if axes and found["first_move"] is None:
                 found["first_move"] = step
-            if axes & {"X", "Y"}:
+            if axes & {"X", "Y"} and found["first_bed_move"] is None:
                 found["first_bed_move"] = step
-                break
         elif startup._TOOL.fullmatch(line):
             tool = int(line[1:])
             if head is None:
@@ -117,6 +116,12 @@ def read(text):
                 found["plate_check"] = step
             elif name == _BED_MESH and found["bed_mesh"] is None:
                 found["bed_mesh"] = step
+        # A recorded first tool or XY home settles the XY check. Likewise, a
+        # first head change or Z home settles the Z check for head changes.
+        if (found["first_bed_move"] is not None
+                and (found["first_tool"] is not None or found["xy_home"] is not None)
+                and (found["first_head_change"] is not None or found["z_home"] is not None)):
+            break
     return StartOrder(**found)
 
 
@@ -127,7 +132,10 @@ def _before(step, other):
 
 def homing_problems(text, name):
     """Why a U1 would stop this file for moving a head it has not homed; [] when the order is safe."""
-    order = read(text)
+    return _homing_problems(read(text), name)
+
+
+def _homing_problems(order, name):
     problems = []
     if order.first_move is not None and not _before(order.z_home, order.first_move):
         problems.append(
@@ -154,7 +162,7 @@ def preparation_problems(text, name):
     whichever comes first.
     """
     order = read(text)
-    problems = homing_problems(text, name)
+    problems = _homing_problems(order, name)
     begins = [step for step in (order.first_bed_move, order.first_head_change) if step is not None]
     begin = min(begins, key=lambda step: step.position) if begins else None
     where = "the end of the start" if begin is None else f"{begin.line!r}, where the print begins"
