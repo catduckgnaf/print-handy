@@ -82,6 +82,7 @@ def test_a_move_before_z_is_homed_is_refused(body, refused):
     "T2\nG28 X Y\nM109 T2 S220\nG28 Z\nG1 X10 Y10 E1\n",       # the head is selected, then X and Y home
     "G28 X\nT2\nG28 Y\nM109 T2 S220\nG28 Z\nG1 X10 Y10 E1\n",  # only X is homed when the head is selected
     "G28 Z\nT2\nG28 X Y\nM109 T2 S220\nG1 X10 Y10 E1\n",       # Z homed, X and Y not
+    "G28 Z\nG1 X10 Y10 E1\nT2\nG28 X Y\nM109 T2 S220\n",       # first tool after the first XY move
 ])
 def test_a_toolchange_before_x_and_y_are_homed_is_refused(body):
     problems = homing_refusals(u1_file(body))
