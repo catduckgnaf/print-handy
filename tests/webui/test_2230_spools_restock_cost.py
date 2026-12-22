@@ -101,6 +101,20 @@ def test_1766_grams_are_whole_everywhere_but_the_advanced_edit(spools_page):
     assert "12 g left" in card and 'required value="12"' in card
 
 
+@pytest.mark.parametrize("stored,shown", [
+    (1234.56789, " (exactly 1234.56789 g)"),      # more than six significant digits
+    (0.000123456789, " (exactly 0.000123456789 g)"),
+    (865.722, " (exactly 865.722 g)"),
+    (866, ""), (866.0, ""), (None, ""), (True, ""), (float("nan"), ""),
+])
+def test_1766_the_exact_weight_label_reads_back_as_the_stored_number(stored, shown):
+    from print_handy.webui import spools
+    label = spools._exact_grams({"remaining_weight": stored})
+    assert label == shown
+    if shown:
+        assert float(label.split()[1]) == stored
+
+
 def test_1766_the_advanced_edit_shows_and_takes_the_exact_weight(spools_page):
     advanced = html.unescape(_advanced_edit(spools_page))
     assert "866 g left (exactly 865.722 g)" in advanced

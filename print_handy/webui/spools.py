@@ -836,7 +836,9 @@ def _exact_grams(spool):
     if (isinstance(grams, bool) or not isinstance(grams, (int, float))
             or not math.isfinite(grams) or float(grams).is_integer()):
         return ""
-    return f" (exactly {grams:.6g} g)"
+    # repr() is the shortest text that reads back as the stored number; a fixed precision would
+    # round a longer weight and still call it exact.
+    return f" (exactly {float(grams)!r} g)"
 
 
 def _remaining_bar(spool):
