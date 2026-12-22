@@ -248,7 +248,7 @@ def test_1757_the_copy_text_and_the_csv_carry_what_the_cards_show(restock):
     assert copied == ff.copy_text(payload)
     lines = copied.splitlines()
     assert len(lines) == len(payload["rows"]) + 1
-    for row, line in zip(payload["rows"], lines):
+    for row, line in zip(payload["rows"], lines, strict=True):
         words = ff.row_words(row)
         card = html.unescape(_card(page, words["name"]))
         assert line.startswith(f"{words['name']}: ")
@@ -262,7 +262,7 @@ def test_1757_the_copy_text_and_the_csv_carry_what_the_cards_show(restock):
     cells = list(csv.reader(io.StringIO(table)))
     assert [row[:2] for row in cells[1:-1]] == [[row["material"], row["color"]]
                                                 for row in payload["rows"]]
-    for row, line in zip(payload["rows"], cells[1:-1]):
+    for row, line in zip(payload["rows"], cells[1:-1], strict=True):
         card = html.unescape(_card(page, f"{row['material']} {row['color']}"))
         suggest, price, source, line_total, link = line[3], line[4], line[5], line[6], line[7]
         assert suggest == str(row["suggest_g"]) and f"{suggest} g." in card
