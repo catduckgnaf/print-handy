@@ -1254,8 +1254,13 @@ def _publish_cost_estimate_in_background(st, job, remote):
 
     Pricing reads Spoolman and the write waits on Moonraker for up to its
     timeout; neither may hold up the send. The job is copied so the launch
-    can keep changing its own dict. Returns the started thread.
+    can keep changing its own dict. Returns the started thread, or None when
+    ``[cost] printer_screen_cost`` is off for this job's printer (the default,
+    #2230): then no thread starts and nothing is written to the printer.
     """
+    from ..core import cost_publish
+    if not cost_publish.enabled(settings.current()):
+        return None
     import contextvars
     import threading
     from datetime import datetime, timezone
@@ -1273,10 +1278,16 @@ def _publish_cost_estimate_in_background(st, job, remote):
 
 
 def _publish_cost_estimate(st, job, remote, sent_at=None):
-    """Best effort publish of a send-time estimate; never blocks a print."""
+    """Best effort publish of a send-time estimate; never blocks a print.
+
+    Nothing is priced, read or written while ``[cost] printer_screen_cost``
+    is off for this job's printer (#2230).
+    """
     try:
         from ..core import cost as _cost
         from ..core import cost_publish, spoolman_client
+        if not cost_publish.enabled(settings.current()):
+            return None
 
         def _spool(spool_id):
             try:

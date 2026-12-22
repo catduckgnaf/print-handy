@@ -237,6 +237,11 @@ cost:
   # Add an Estimated cost line to the chat Ready card (off by default).
   # /print-cost, the Web UI calculator and stored cost are unaffected.
   ready_card_estimate: false
+  # Publish the filament and power cost to the printer's own screen
+  # (HelixScreen reads it from Moonraker's database): an estimate at the
+  # send and the recorded cost at completion. Off by default; nothing
+  # about cost is written to the printer until this is true.
+  printer_screen_cost: false
 # Per-printer cost profiles (#1625), file only: a table keyed by roster
 # id or printer name. Each entry may set technology (fdm or resin),
 # purchase_price, upfront_cost, salvage_value, lifetime_hours,

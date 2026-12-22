@@ -886,10 +886,17 @@ def _charge_missed_multislot(history_job, filename):
 
 
 def _publish_frozen_cost(filename, data, metadata):
-    """Publish from the completion snapshot without another metadata request."""
+    """Publish from the completion snapshot without another metadata request.
+
+    Opt-in (#2230): nothing is written to the printer unless this
+    printer's ``[cost] printer_screen_cost`` is on. The cost is still
+    frozen on the print record either way.
+    """
     try:
         import threading
         from ..core import cost_publish
+        if not cost_publish.enabled(_config.cfg()):
+            return
         cost = (data or {}).get("cost")
         if not cost:
             return

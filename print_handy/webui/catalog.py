@@ -175,6 +175,7 @@ GROUP_OF = {
     "cost.resin_ipa_per_print": "cost",
     "cost.resin_ppe_per_print": "cost",
     "cost.ready_card_estimate": "cost",
+    "cost.printer_screen_cost": "cost",
     "notify.mqtt_enabled": "home_assistant",
     "notify.mqtt_host": "home_assistant",
     "notify.mqtt_port": "home_assistant",
@@ -710,6 +711,13 @@ CATALOG = (
            "is sliced, and to the convert result. Off by default, including every other "
            "message and screen. The /print-cost command, the Web UI calculator "
            "and the stored cost are not affected.",
+           validator="settings cost check", level="advanced"),
+    _field("cost", "printer_screen_cost", "Show cost on the printer's screen", "toggle",
+           "Turn this on to send the filament and power cost of each print to the "
+           "printer's own screen: an estimate when the print is sent and the recorded "
+           "cost when it finishes. It needs a printer reached through Moonraker with "
+           "HelixScreen. Off by default: nothing about cost is written to the printer. "
+           "A cost sent earlier stays on the printer for that file until it is sliced again.",
            validator="settings cost check", level="advanced"),
     # Event notifications (#622): print events out of chat, over MQTT
     # and/or ntfy. Neither channel's credential is a field: the MQTT

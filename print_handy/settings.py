@@ -2555,6 +2555,9 @@ def validate(data, *, _explicit=None):
     ready_estimate = cost_cfg.get("ready_card_estimate", False)
     if not isinstance(ready_estimate, bool):
         raise SettingsError(f"[cost] ready_card_estimate must be true or false, got {ready_estimate!r}")
+    screen_cost = cost_cfg.get("printer_screen_cost", False)
+    if not isinstance(screen_cost, bool):
+        raise SettingsError(f"[cost] printer_screen_cost must be true or false, got {screen_cost!r}")
     for key in ("failure_rate_fdm", "failure_rate_resin", "default_margin"):
         value = cost_cfg.get(key)
         if value is not None and (isinstance(value, bool)

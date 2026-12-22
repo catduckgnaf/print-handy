@@ -1,4 +1,8 @@
-"""Publish Print Handy's shared print-cost record to Moonraker (#1643)."""
+"""Publish Print Handy's shared print-cost record to Moonraker (#1643).
+
+Opt-in since #2230: callers check :func:`enabled` first, and write nothing
+to the printer while ``[cost] printer_screen_cost`` is off (the default).
+"""
 from __future__ import annotations
 
 import logging
@@ -14,6 +18,17 @@ logger = logging.getLogger(__name__)
 NAMESPACE = "helix-screen"
 DATABASE_PATH = "/server/database/item"
 SOURCE = "print-handy"
+
+
+def enabled(data: Any) -> bool:
+    """True only when ``[cost] printer_screen_cost`` is on in these settings (#2230).
+
+    Off by default: with it off Print Handy writes no cost to the printer,
+    at the send or at completion. Pass the settings of the printer the job
+    runs on (``settings.current()`` inside its scope).
+    """
+    cost = data.get("cost") if isinstance(data, dict) else None
+    return isinstance(cost, dict) and cost.get("printer_screen_cost") is True
 
 
 def _finite(value: Any) -> float | None:

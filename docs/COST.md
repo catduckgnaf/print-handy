@@ -190,6 +190,15 @@ Print Handy publishes the filament plus electricity portion of its cost to
 This excludes labor, wear and other pricing lines. HelixScreen computes its
 own cost when a matching shared value is unavailable.
 
+Publishing is off by default. Set `cost.printer_screen_cost` to `true`
+(Settings, Cost, "Show cost on the printer's screen") to turn it on. While
+it is off Print Handy writes no cost to the printer, at the send or at
+completion; the cost is still frozen on the print record. Releases up to
+2.3.9 always published, so after an upgrade the shared value stops until
+the setting is turned on. Turning it off does not delete a record that was
+already published: it stays in Moonraker's database for that file revision
+until the file is sliced again.
+
 - Namespace: `helix-screen` in Moonraker's database.
 - Key: `print_cost.<encoded filename>`. Encode the G-code path relative to
   Moonraker's `gcodes` root, including dots and slashes. For example,
