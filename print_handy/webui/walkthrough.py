@@ -107,7 +107,7 @@ def login_change_requested(data, form):
 STEP_LEADS = {
     "printer": "The printer Print Handy prepares prints for, how it reaches the "
                "printer on the network, and where Spoolman tracks its filament. "
-               "Everything here can be changed again later in Configuration.",
+               "Everything here can be changed again later in Settings.",
     "chat": "Where Print Handy talks. Drop a model link in the chat and the bot "
             "answers there, asks which design, slices it, and prints only after a "
             "confirmation. Only the chosen platform's fields are shown.",
@@ -395,7 +395,7 @@ def _login_html(data, environ, submitted_username="", *, loopback=False):
              "machine can reach it" if loopback else
              "anyone on your network can use it")
     if not data["webui"].get("require_auth", True):
-        status = ("Login is turned off by <code>[webui] require_auth = false</code>: "
+        status = ("Login is turned off by the Web UI login setting: "
                   f"{reach}. Saving a password here turns that setting back on, "
                   "so the password is required from then on.")
     elif mode == access_module.PASSWORD and current.username:
@@ -427,8 +427,8 @@ def _login_html(data, environ, submitted_username="", *, loopback=False):
             f'name="{pages.SETUP_OPEN_FIELD}" value="yes"> '
             f'<label for="f-{pages.SETUP_OPEN_FIELD}">Remove the login: I trust everyone '
             'on my network.</label></p>')
-    parts.append('<p class="muted">To skip logins for good on a home network, set '
-                 '<code>[webui] require_auth = false</code> in Configuration.</p>')
+    parts.append('<p class="muted">To skip logins for good on a home network, '
+                 'turn off <a href="/config?section=webui">Web UI login</a> in Settings.</p>')
     return "".join(parts)
 
 
@@ -460,8 +460,8 @@ def _apply_login(data, form, environ=None):
             config_api.write_changes({"webui.require_auth": True}, environ=environ)
         except config_api.WebUIConfigError as exc:
             raise access_module.AccessError(
-                "The password was not saved: login is turned off by "
-                "[webui] require_auth = false, and the Web UI could not turn it "
+                "The password was not saved: login is turned off by the "
+                "Web UI login setting, and the Web UI could not turn it "
                 f"back on ({exc}). Turn that setting on where it is set, then "
                 "save the password again.") from None
     access_module.save_password(data, password, confirm, username=username)

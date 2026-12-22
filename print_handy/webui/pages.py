@@ -571,7 +571,14 @@ def render_config_page(field_values, *, data, form_token, errors=None,
         'var show=!needle||row.textContent.toLowerCase().indexOf(needle)>=0;'
         'row.hidden=!show;});'
         'document.querySelectorAll("details.advanced-settings").forEach(function(d){'
-        'if(needle){d.open=true;}});});})();</script>')
+        'if(needle){d.open=true;}});'
+        # A search covers every section, basic and advanced: each section
+        # with a match shows while there is a needle, and clearing it goes
+        # back to the one selected section.
+        'var current=document.querySelector(".config-form input[name=\\"_section\\"]");'
+        'document.querySelectorAll(".config-group[data-section]").forEach(function(g){'
+        'g.hidden=needle?!g.querySelector("[data-level]:not([hidden])")'
+        ':!!current&&g.dataset.section!==current.value;});});})();</script>')
     return _page("settings", "".join(parts), theme=theme, path="/config")
 
 
@@ -680,8 +687,8 @@ def render_result_page(changed, *, warnings=None, theme=shell.DEFAULT_THEME):
             "restart will fail until it is removed.</li>"
             for name in warnings)
         body += (f'<ul class="error">{lines}</ul>')
-    return _page("configuration saved", body +
-                 '<p><a href="/config">Back to configuration</a></p>',
+    return _page("settings saved", body +
+                 '<p><a href="/config">Back to settings</a></p>',
                  theme=theme, path="/config")
 
 

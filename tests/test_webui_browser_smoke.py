@@ -524,6 +524,21 @@ class WebUIBrowserSmokeTests(unittest.TestCase):
             '.config-tabs a[data-section="camera"]').get_attribute("aria-current"), "page")
         self.assertEqual(self.page.locator("#field-search").count(), 1)
 
+    def test_settings_search_reaches_other_sections_and_advanced_fields(self):
+        self.login()
+        self.page.goto(self.base + "/config?section=printers")
+        row = self.page.locator("#row-webui\\.controls_enabled")
+        self.assertFalse(row.is_visible())
+        search = self.page.locator("#field-search")
+        search.fill("Web UI printer controls")
+        # An advanced field of a section that was not the selected one.
+        self.assertTrue(row.is_visible())
+        self.assertTrue(self.page.locator("#group-webui").is_visible())
+        self.assertFalse(self.page.locator("#group-printers").is_visible())
+        search.fill("")
+        self.assertTrue(self.page.locator("#group-printers").is_visible())
+        self.assertFalse(self.page.locator("#group-webui").is_visible())
+
     def test_restart_setup_follows_the_selected_settings_tab(self):
         self.login()
         self.page.goto(self.base + "/config?section=printers")

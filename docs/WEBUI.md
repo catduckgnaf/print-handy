@@ -318,7 +318,7 @@ The published Community Applications template is separate from the in-repo templ
 
 1. Start Print Handy (in Docker, `docker compose up` is the whole step).
 2. Open the Web UI's address. It serves right away and offers the [first-run walkthrough](#first-run-walkthrough). No password choice stands in front of setup.
-3. Use the status page to review service health; use Configuration to edit supported settings.
+3. Use the status page to review service health; use Settings to edit supported settings.
 
 The status and configuration pages do not start prints. Web chat can start a print through the bot's questions and final confirmation, as described in [Chat page](#chat-page). Printer control endpoints are a separate opt-in described below.
 
@@ -512,6 +512,12 @@ Every field shows its effective value and a provenance badge:
 5. Choose **Save changes** only from that preview. It sends the confirmation form to `POST /config`; a direct save without the preview confirmation is refused.
 6. The write is validated again, then landed atomically. When an existing settings file is replaced, the previous file is kept beside it as `<settings-file>.bak-YYYYMMDD-HHMMSS` (with a numeric suffix if that name is already used).
 7. The result page lists the exact `section.key` pairs that changed, or says that the file already held the submitted values.
+
+With JavaScript on, the page saves each field as it changes (`POST /config/field`) through the same checks and the same write. Each save that replaces the file keeps one backup, and only the newest five backups of a settings file are kept.
+
+A few fields open access or let a browser or a chat command act on the printer: **Web UI printer controls**, **Web UI login**, **Anyone in the channel can approve** and **Forge-X: install updates from chat**. Each shows its consequence under the control. The preview lists it again under **Before you save**, and the one-field save asks you to confirm it before anything is written.
+
+**Search settings** filters every section at once, basic and advanced: while there is text in the box, each section with a match is shown and its advanced fields are opened. Clearing the box returns to the selected section.
 
 One validation rule deserves naming: the settings loader refuses certain keys outright: a credential-shaped key written into the file (credentials belong in the environment, never in settings), any extra key in the closed `[notify]` table, and the retired `[printer] family` key. If your settings file already carries such a key from a hand edit or an older release, a Web UI save is no longer blocked by it: the save validates and lands as usual, the offending key is left in the file exactly as it was, and its name is reported on the save-result page (one line per key, saying the next restart will fail until it is removed) and in the Web UI process's unknown-settings note, so you can remove it by hand. The rewrite and its timestamped backup also keep the settings file's existing permissions, so a tolerated key in a file readable only by its owner stays that way. The key is still in the file, so the settings will still refuse to load at the next startup until you remove it: a fresh startup or `doctor` process that reloads the file hits the loader's refusal, not a warning. A save that tries to add such a key, or change the value of one already there, is still refused outright: the tolerance covers only what was already in the file before the save.
 

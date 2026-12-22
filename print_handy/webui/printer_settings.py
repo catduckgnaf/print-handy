@@ -45,35 +45,6 @@ _show = pages._show
 _NAME_MODEL = ("printer.name", "printer.model")
 _SLICING = ("printer.build_plate", "printer.slicer", "delivery.methods", "printer.zmod_delivery_format")
 
-# The entry keys that carry a printer's connection, by vendor
-# connection kind: (entry key, label, help). One connection, one
-# address field (plus the Bambu serial its validator pairs with the
-# host), mirroring catalog.PRINTER_URL_BY_CONNECTION for entries.
-ENTRY_CONNECTION_FIELDS = {
-    "moonraker": (("moonraker_url", "Moonraker URL",
-                   "The address Print Handy uses to talk to this printer's "
-                   "Moonraker, for example http://printer.local:7125."),),
-    "octoprint": (("octoprint_url", "OctoPrint URL",
-                   "The address Print Handy uses to talk to this printer's "
-                   "OctoPrint, for example http://octopi.local."),),
-    "bambulab_lan": (("lan_host", "Bambu Lab LAN host",
-                      "Bambu Lab LAN hostname or IP. Not a full URL. Empty "
-                      "means no LAN connection."),
-                     ("lan_serial", "Printer serial",
-                      "Bambu Lab printer serial number. The LAN connection "
-                      "needs the host and the serial together. The LAN access "
-                      "code itself stays in the environment, never here.")),
-    "prusalink": (("link_host", "PrusaLink host",
-                   "PrusaLink hostname or IP. Not a full URL. Empty means no "
-                   "LAN connection."),),
-    "flashforge_stock": (("host", "Flashforge stock host",
-                          "Stock Flashforge LAN hostname or IP. Not a full "
-                          "URL. Empty means offline."),),
-    "elegoo_sdcp": (("host", "Elegoo SDCP host",
-                     "Elegoo SDCP hostname or IP. Not a full URL. Empty "
-                     "means no LAN connection."),),
-}
-
 # Entry connection key -> the catalog field id carrying the same
 # address on the default view (the credential-binding slot id, where
 # the service has one). "host" is vendor-shaped; it is resolved per
@@ -86,37 +57,49 @@ _ENTRY_TO_CATALOG = {
     "link_host": "prusa.link_host",
 }
 
-_ENTRY_LABELS = {
-    "name": ("Printer name",
-             "The display name for this printer, used in chat, on the "
-             "status page and in messages."),
-    "model": ("Printer model",
-              "The printer model. Changing it changes the model's "
-              "defaults, its connection kind and its slicer and "
-              "delivery choices, so check the connection fields after "
-              "a change."),
-    "build_plate": ("Build plate",
-                    "The plate on this printer. Empty means unknown: nothing warns "
-                    "and the slicer's default plate stands. Set, the slicer uses "
-                    "that plate's bed type and temperature. Glacier uses a bed target "
-                    "within its PLA and PETG ranges."),
-    "nozzle_type": ("Nozzle material",
-                    "The nozzle material fitted on this printer, limited to what "
-                    "this model supports. Empty uses the hardware record or model default."),
-    "nozzle_diameter_mm": ("Nozzle diameter (mm)",
-                           "The nozzle diameter fitted on this printer, limited to "
-                           "sizes this model supports."),
-    "tool_count": ("Toolhead count",
-                   "Number of independent toolheads on this multi-tool printer."),
-    "max_print_height_mm": ("Max print height (mm)",
-                            "Usable print height in millimeters. Non-generic models "
-                            "cannot exceed the model's maximum."),
-    "chat_id": ("Chat channel",
-                "The channel or room this printer answers in, on the "
-                "platform the bot runs (Discord channel ID, Telegram "
-                "chat ID, or Matrix room ID). Empty means the "
-                "platform's shared channel."),
+
+def _catalog_text(field_id):
+    """(label, help) of one catalog field: the only source of field text here."""
+    field = field_by_id(field_id)
+    return field.label, field.help
+
+
+def _connection_fields(connection, *keys):
+    """((entry key, label, help), ...) for one connection kind, text from the catalog."""
+    return tuple(
+        (key, *_catalog_text(PRINTER_URL_BY_CONNECTION[connection] if key == "host"
+                             else _ENTRY_TO_CATALOG[key]))
+        for key in keys)
+
+
+# The entry keys that carry a printer's connection, by vendor
+# connection kind: (entry key, label, help). One connection, one
+# address field (plus the Bambu serial its validator pairs with the
+# host), mirroring catalog.PRINTER_URL_BY_CONNECTION for entries. The
+# label and help are the catalog field's own, so the two editors cannot
+# drift apart.
+ENTRY_CONNECTION_FIELDS = {
+    "moonraker": _connection_fields("moonraker", "moonraker_url"),
+    "octoprint": _connection_fields("octoprint", "octoprint_url"),
+    "bambulab_lan": _connection_fields("bambulab_lan", "lan_host", "lan_serial"),
+    "prusalink": _connection_fields("prusalink", "link_host"),
+    "flashforge_stock": _connection_fields("flashforge_stock", "host"),
+    "elegoo_sdcp": _connection_fields("elegoo_sdcp", "host"),
 }
+
+# Entry keys whose label and help are the catalog field of the same name.
+_ENTRY_CATALOG_TEXT = ("name", "model", "build_plate", "nozzle_type", "nozzle_diameter_mm",
+                       "tool_count", "max_print_height_mm")
+
+_ENTRY_LABELS = {key: _catalog_text(f"printer.{key}") for key in _ENTRY_CATALOG_TEXT}
+# A printer's own channel has no catalog field: the catalog holds one
+# channel per platform, and this key is the per-printer override of it.
+_ENTRY_LABELS["chat_id"] = (
+    "Chat channel",
+    "The channel or room this printer answers in, on the "
+    "platform the bot runs (Discord channel ID, Telegram "
+    "chat ID, or Matrix room ID). Empty means the "
+    "platform's shared channel.")
 
 _SOURCE_LABELS = pages.PROVENANCE_LABELS
 
@@ -390,8 +373,8 @@ def build_model(data, printer_id, *, environ=None):
                                         writable_shape=writable_shape)
     slicing = []
     delivery_row = _catalog_row(all_values["delivery.methods"], view)
-    delivery_row.note = "Delivery methods are install-wide ([delivery] stays " \
-                        "shared by every printer); edited here for convenience."
+    delivery_row.note = "Delivery methods are shared by every printer; " \
+                        "edited here for convenience."
     slicing.append(delivery_row)
     if is_default:
         slicing.append(_catalog_row(all_values["printer.slicer"], view))

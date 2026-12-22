@@ -202,7 +202,8 @@ def config_field_save(handler, form):
     validate the change through the real settings loader, then write only
     that key to the settings file layer. A change that needs the operator's
     say-so first (a stored service key moving to a new host, the Secure
-    cookie over plain HTTP) is answered 409 with the question; the page asks
+    cookie over plain HTTP, a field the catalog marks dangerous) is
+    answered 409 with the question; the page asks
     it and posts again with ``_confirmed=yes``. Always answers JSON:
     ``{"ok": true, "changed": bool, "saved": [...], "warnings": [...]}`` or
     ``{"ok": false, "error": "..."}``.
@@ -236,6 +237,10 @@ def config_field_save(handler, form):
     questions = handler._preview_warnings(changes) + [
         f"This moves the {move.service} address from {move.old_host} to {move.new_host}. "
         f"Your stored {move.service} key will be sent to {move.new_host}." for move in rebinds]
+    # A dangerous field is never saved unseen: the whole-form save lists its
+    # consequence on the review page, and this one-field save asks the same.
+    questions += [f"{field.label}: {field.danger}" for field in changes
+                  if getattr(field, "danger", "")]
     confirmed = (form.get(CONFIRMED_FIELD) or [""])[0] == "yes"
     if questions and not confirmed:
         handler._json(409, {"ok": False, "confirm": " ".join(questions) + " Save anyway?"})

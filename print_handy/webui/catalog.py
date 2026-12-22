@@ -318,12 +318,12 @@ CATALOG = (
     # Printer (guided setup: name and model, plus the vendor-offered slicer/delivery sets).
     _field("printer", "name", "Printer name", "text",
            "The display name for this printer, used in chat, on the status page and in "
-           "messages. An install with a declared [[printers]] roster keeps the name in "
-           "the roster entry instead — the walkthrough's Printer step edits it there, "
-           "and a save here is refused with the reason rather than mixing the two shapes.",
+           "messages.",
            validator="settings printer name type check", level="basic"),
     _field("printer", "model", "Printer model", "picker",
-           "The printer model key; sets every model default for that printer.",
+           "The printer model. Changing it changes the model's defaults, its connection "
+           "kind and its slicer and delivery choices, so check the connection fields "
+           "after a change.",
            choices_source=SOURCE_PRINTER_REGISTRY, validator="guided model / settings model check", level="basic"),
     _field("printer", "slicer", "Slicer", "picker",
            "Slicer for this printer; only the ones its vendor profile offers.",
@@ -441,7 +441,8 @@ CATALOG = (
     _field("printer", "build_plate", "Build plate", "picker",
            "The plate on this printer. Empty means unknown: nothing warns and the slicer's default "
            "plate stands. Set, the slicer uses that plate's bed type and temperature, and the "
-           "preparation message warns when a material can damage it (PETG on smooth PEI).",
+           "preparation message warns when a material can damage it (PETG on smooth PEI). "
+           "Glacier uses a bed target within its PLA and PETG ranges.",
            choices=("", "smooth_pei", "textured_pei", "smooth_pc", "cool_plate", "cryogrip_glacier"),
            validator="settings build plate check", level="advanced"),
     _field("printer", "nozzle_type", "Nozzle material", "picker",
@@ -534,7 +535,8 @@ CATALOG = (
            "When on, every user allowed to use the bot in the print channel can approve prints, "
            "and the approval users above are no longer required for that. Off by default; "
            "leave it off to restrict approval to the approval users above.",
-           validator="settings approval check", level="advanced"),
+           validator="settings approval check", level="advanced",
+           danger="Turning this on lets every allowed user in the print channel approve a print start."),
     _field("discord", "timezone", "Timezone", "picker",
            "IANA timezone name used for display and the daily reset.",
            choices_source=SOURCE_TIMEZONES, level="basic"),
@@ -584,12 +586,11 @@ CATALOG = (
     _field("services", "moonraker_url", "Moonraker URL", "url",
            "The address Print Handy uses to talk to a Moonraker printer. That can be "
            "Moonraker on the printer, or Klipper on another computer. Example: "
-           "http://printer.local:7125. Leave empty when this model does not use Moonraker.",
+           "http://printer.local:7125.",
            validator="guided service URL / settings services check", level="basic"),
     _field("services", "octoprint_url", "OctoPrint URL", "url",
            "The address Print Handy uses to talk to OctoPrint, including an OctoPi "
-           "that is not running on the printer. Example: http://octopi.local. "
-           "Leave empty when this model does not use OctoPrint.",
+           "that is not running on the printer. Example: http://octopi.local.",
            validator="settings services check", level="basic"),
     _field("bambu", "lan_host", "Bambu Lab LAN host", "host",
            "Bambu Lab LAN hostname or IP. Not a full URL. Empty means no LAN connection.",
@@ -790,7 +791,8 @@ CATALOG = (
            "Off by default. On lets /print-firmware update forge-x install a Forge-X "
            "update within your version line, after a confirmation, only while the printer "
            "is idle, verified by re-reading. Not yet verified on a real Forge-X printer.",
-           validator="settings firmware check", level="advanced"),
+           validator="settings firmware check", level="advanced",
+           danger="Turning this on lets a chat command install a firmware update on the printer."),
     _field("firmware", "notice_firmwares", "Firmware release notices", "picker",
            "Which firmware lines get a chat notice when they publish a new release. "
            "Others show on the Firmware page only.",
@@ -1141,7 +1143,8 @@ CATALOG = (
            "is set. Off: the access token is neither required nor checked, even "
            "on a LAN bind — anyone who can reach the port gets the Web UI. Only "
            "for a network you trust.",
-           validator="settings webui check", level="advanced"),
+           validator="settings webui check", level="advanced",
+           danger="Turning this off lets anyone who can reach the Web UI use it without logging in."),
     _field("webui", "controls_enabled", "Web UI printer controls", "toggle",
            "On: the Web UI printer control routes (pause, resume, cancel, target "
            "temperature and the rest) send commands. Off: they answer 403 and "
