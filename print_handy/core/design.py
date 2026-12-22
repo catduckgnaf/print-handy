@@ -1030,10 +1030,11 @@ def design_parts(source) -> list:
 # header comments so the design file itself stays the one source.
 _ASSEMBLY_LINE = re.compile(r"^[ \t]*//[ \t]*assembly[ \t]+(\d+)[ \t]*:[ \t]*(.*?)[ \t]*$",
                             re.I | re.M)
-# A comment that opens with "assembly" and sets role, translate or rotate is meant as a
-# declaration whether or not it is well formed; prose that only mentions an assembly is not.
+# A comment that opens with "assembly" and names role, translate or rotate is meant as a
+# declaration whether or not it is well formed (a missing "=", a spelled-out part number);
+# a comment that opens with "assembly" and names none of them is prose.
 _ASSEMBLY_ATTEMPT = re.compile(
-    r"^[ \t]*//[ \t]*assembly\b[^\r\n]*\b(?:role|translate|rotate)[ \t]*=[^\r\n]*$", re.I | re.M)
+    r"^[ \t]*//[ \t]*assembly\b[^\r\n]*\b(?:role|translate|rotate)\b[^\r\n]*$", re.I | re.M)
 _RACK_LINE = re.compile(r"^[ \t]*//[ \t]*rack[ \t]+units[ \t]*:[ \t]*(.*?)[ \t]*$", re.I | re.M)
 _ASSEMBLY_KEYS = {"translate": "translate_mm", "rotate": "rotate_deg"}
 MAX_RACK_UNITS = 60

@@ -441,6 +441,9 @@ def test_a_blocked_design_waits_for_the_change_that_fixes_it(design_env):
     ("// Assembly 2 translate=[0, 0, 0]", "is not a readable assembly line"),
     ("// Assembly: role=structural", "is not a readable assembly line"),
     ("// assembly #2: rotate=[0, 0, 90]", "is not a readable assembly line"),
+    ("// Assembly one: translate [0, 0, 10]", "is not a readable assembly line"),
+    ("// Assembly 2 - role structural", "is not a readable assembly line"),
+    ("// Assembly 2; rotate: [0, 0, 90]", "is not a readable assembly line"),
 ])
 def test_a_malformed_assembly_declaration_goes_back_to_the_model(tmp_path, line, needle):
     good = multi([BASE, ARM])
