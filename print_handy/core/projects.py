@@ -313,16 +313,30 @@ def from_design(intake_id: str, sources: list[dict], design: dict,
 
     The same manifest :func:`from_files` builds for uploads and links, so a
     design's parts get the same components, plates and next-plate flow. The
-    design adds only where they came from: its session and turn, and each
-    component's declared part name. Provenance, never an approval.
+    design adds only where they came from: its session and turn, each
+    component's declared part name, and the role and assembly placement the
+    design declared for it, if any. Provenance, never an approval.
     """
     if not isinstance(design, dict) or not design.get("session_id"):
         raise ValueError("a design project needs the design session it came from")
-    project = from_files(intake_id, DESIGN_SOURCE_KIND, sources,
+    rows = {str(row.get("file")): row for row in design.get("parts") or []
+            if isinstance(row, dict) and row.get("file")}
+
+    def with_declarations(source):
+        # The design's declared role and placement for this file (#1082
+        # Part 2, section F) become the component's, through the same
+        # validation an upload's declaration gets. A source row that
+        # already declares one keeps its own.
+        name = str(source.get("name") or Path(str(source.get("downloaded_file") or "")).name)
+        declared = {key: rows[name][key] for key in ("role", "assembly_transform")
+                    if name in rows and rows[name].get(key) is not None
+                    and source.get(key) is None}
+        return dict(source, **declared) if declared else source
+
+    project = from_files(intake_id, DESIGN_SOURCE_KIND,
+                         [with_declarations(source) for source in sources],
                          title=title or design.get("title"))
-    declared = {str(row.get("file")): str(row.get("part"))
-                for row in design.get("parts") or []
-                if isinstance(row, dict) and row.get("file") and row.get("part")}
+    declared = {name: str(row.get("part")) for name, row in rows.items() if row.get("part")}
     for component in project["components"]:
         if component["name"] in declared:
             component["design_part"] = declared[component["name"]]

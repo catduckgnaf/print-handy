@@ -305,7 +305,7 @@ def newest_session_for_owner(root, owner_key):
     return best
 
 
-def mark_waiting(root, session_id):
+def mark_waiting(root, session_id, *, handed_off=False):
     """Put a rendered session whose question was lost back to waiting.
 
     The What next question lives in memory, so a restart closes it and
@@ -314,9 +314,15 @@ def mark_waiting(root, session_id):
     what pressing Change it leaves behind, so the next message is the
     change (or a typed "slice it" / "never mind"). Only an ``active``
     session with a finished turn is touched. Returns the session.
+
+    ``handed_off=True`` also takes back a session marked handed off whose
+    handoff was then refused (a multi-part design that failed its assembly
+    review): nothing reached intake, so it waits for the change that fixes
+    it instead of being finished.
     """
     session = load_session(root, session_id)
-    if session and session.get("status") == "active" and int(session.get("turns") or 0) > 0:
+    statuses = ("active", "handed_off") if handed_off else ("active",)
+    if session and session.get("status") in statuses and int(session.get("turns") or 0) > 0:
         session["status"] = "awaiting_revision"
         _save(Path(root), session)
     return session
@@ -841,7 +847,14 @@ _SYSTEM_PROMPT = (
     "'part = 0; // 0 = all parts side by side, N = part N alone', and build part N inside "
     "'if (part == 0 || part == N) { ... }'. Each part rests on Z=0 in its own print "
     "orientation; with part = 0 lay them side by side without touching. Each part is "
-    "rendered, checked and printed on its own.\n"
+    "rendered, checked and printed on its own. When you know how the parts go together, "
+    "declare it so the assembly can be checked: one header line per part, "
+    "'// Assembly N: role=structural; translate=[x, y, z]; rotate=[rx, ry, rz]', where "
+    "translate (mm) and rotate (degrees about X, then Y, then Z) move part N from its "
+    "print orientation to its place in the assembly, and role is structural, coupon (a "
+    "test piece), reference (shown for fit, never printed) or rack_ear. Placed parts may "
+    "touch but must not overlap. For a rack mount add '// Rack units: <U>'. Leave out "
+    "what you do not know; never guess a placement.\n"
     "- You may NOT use import, include, use or surface statements: the file may not read "
     "other files.\n"
     "- Given current OpenSCAD and a change: return the complete updated file, change only "
@@ -1010,6 +1023,88 @@ def design_parts(source) -> list:
     return names if len(names) >= 2 else []
 
 
+# What a multi-part design may declare about its assembly (#1082 Part 2,
+# section F): each part's role and its placement in the assembled project,
+# and the rack size of a rack mount. They are the same declarations a
+# project_v1 component carries (core.projects validates both), read from
+# header comments so the design file itself stays the one source.
+_ASSEMBLY_LINE = re.compile(r"^[ \t]*//[ \t]*assembly[ \t]+(\d+)[ \t]*:[ \t]*(.*?)[ \t]*$",
+                            re.I | re.M)
+_RACK_LINE = re.compile(r"^[ \t]*//[ \t]*rack[ \t]+units[ \t]*:[ \t]*(.*?)[ \t]*$", re.I | re.M)
+_ASSEMBLY_KEYS = {"translate": "translate_mm", "rotate": "rotate_deg"}
+MAX_RACK_UNITS = 60
+
+
+def _assembly_vector(text, where):
+    values = [v for v in re.split(r"[\s,]+", text.strip().strip("[]()").strip()) if v]
+    try:
+        numbers = [float(v) for v in values]
+    except ValueError:
+        numbers = []
+    if len(numbers) != 3:
+        raise ValueError(f"{where} needs three numbers like [0, 0, 10]; got '{text.strip()}'")
+    return numbers
+
+
+def design_assembly(source, names) -> dict:
+    """What a multi-part design declares about its assembly, validated.
+
+    Returns ``{"rack_units": int | None, "parts": {index: declaration}}``
+    where a declaration holds ``role`` and/or ``assembly_transform`` exactly
+    as a project_v1 component does; a part with no ``// Assembly N:`` line
+    has no entry and stays undeclared. Raises ValueError in words the model
+    can act on. A single-part design (no names) declares nothing.
+    """
+    from . import projects
+    out = {"rack_units": None, "parts": {}}
+    if not names:
+        return out
+    text = str(source or "")
+    for index_text, body in _ASSEMBLY_LINE.findall(text):
+        index = int(index_text)
+        where = f"the '// Assembly {index}:' line"
+        if not 1 <= index <= len(names):
+            raise ValueError(f"{where} names part {index}, but the Parts line declares "
+                             f"parts 1 to {len(names)}")
+        if index in out["parts"]:
+            raise ValueError(f"part {index} has two '// Assembly {index}:' lines; "
+                             "declare each part once")
+        declaration, transform = {}, {}
+        for field in (f.strip() for f in body.split(";")):
+            if not field:
+                continue
+            key, sep, value = field.partition("=")
+            key = key.strip().casefold()
+            if not sep or key not in ("role", *_ASSEMBLY_KEYS):
+                raise ValueError(f"{where} may only set role=, translate= and rotate=, "
+                                 f"separated by ';'; got '{field}'")
+            if key == "role":
+                try:
+                    declaration["role"] = projects.validate_component_role(
+                        value.strip().casefold())
+                except ValueError:
+                    raise ValueError(
+                        f"{where} has role '{value.strip()}'; a role is one of "
+                        f"{', '.join(projects.COMPONENT_ROLES)}") from None
+            else:
+                transform[_ASSEMBLY_KEYS[key]] = _assembly_vector(value, f"{where} {key}")
+        if transform:
+            declaration["assembly_transform"] = projects.validate_assembly_transform(transform)
+        if not declaration:
+            raise ValueError(f"{where} declares nothing; set role=, translate= or rotate=, "
+                             "or remove the line")
+        out["parts"][index] = declaration
+    racks = _RACK_LINE.findall(text)
+    if racks:
+        match = re.fullmatch(r"(\d{1,3})[ \t]*U?", racks[0].strip(), re.I)
+        if len(racks) > 1 or not match or not 1 <= int(match[1]) <= MAX_RACK_UNITS:
+            raise ValueError("the '// Rack units:' line must appear once and give a whole "
+                             f"number of rack units from 1 to {MAX_RACK_UNITS}, like "
+                             "'// Rack units: 2'")
+        out["rack_units"] = int(match[1])
+    return out
+
+
 def _parts_problem(source, names) -> str:
     """Why a declared multi-part file cannot be rendered part by part, or ''."""
     if len(names) > MAX_DESIGN_PARTS:
@@ -1020,6 +1115,10 @@ def _parts_problem(source, names) -> str:
     if PART_SELECTOR not in scad_params(source):
         return ("the file declares Parts but has no top-level selector "
                 f"'{PART_SELECTOR} = 0;' choosing which part to render")
+    try:
+        design_assembly(source, names)
+    except ValueError as exc:
+        return str(exc)
     return ""
 
 
@@ -1962,12 +2061,108 @@ def multipart_handoff(root, session):
         paths.append(target)
         rows.append({"file": target.name, "part": part["name"], "index": part["index"]})
     scad = session.get("scad")
-    notes = design_notes((folder / scad).read_text(encoding="utf-8")
-                         if scad and (folder / scad).is_file() else "")
+    source_text = ((folder / scad).read_text(encoding="utf-8")
+                   if scad and (folder / scad).is_file() else "")
+    notes = design_notes(source_text)
     record = {"session_id": session["id"], "turn": session["turns"],
               "title": str(notes.get("part") or session.get("description") or "AI design")[:120],
               "parts": rows}
+    # What the design declares about its assembly rides on the record, so
+    # the project manifest intake builds carries the same roles and
+    # placements the assembly review judged. Undeclared stays absent.
+    try:
+        declared = design_assembly(source_text, [part["name"] for part in parts])
+    except ValueError as exc:
+        raise DesignError(f"the design's assembly declarations are not valid: {exc}") from None
+    for row in rows:
+        row.update(declared["parts"].get(row["index"]) or {})
+    if declared["rack_units"]:
+        record["rack_units"] = declared["rack_units"]
     return paths, record
+
+
+# A passing assembly review is a statement about measured geometry and
+# nothing else. These words go out with every review, pass or fail, so a
+# clean result is never read as a strength, heat, slicer or print claim.
+ASSEMBLY_REVIEW_LIMITS = ("This is a geometry check only: it does not show the parts are "
+                          "strong enough, safe under heat, clear in the slicer or sure to "
+                          "print.")
+
+
+def review_multipart_handoff(paths, record, *, cfg) -> dict:
+    """The assembly review a multi-part design must pass before intake sees it.
+
+    ``paths`` and ``record`` are :func:`multipart_handoff`'s: the final
+    exported part files and the design record. They are judged by
+    ``assembly_check.review`` against the build volume of the printer
+    ``cfg`` describes and the project_v1 manifest those files will become
+    (``projects.from_design``, so the roles and placements reviewed are the
+    ones the stored project declares). At least two structural printable
+    parts are required: that is a rule for a generated multi-part design,
+    and this function is reached by nothing else.
+
+    Returns a dict:
+
+    * ``blocked``: True when any finding is a ``fail``; the caller hands
+      nothing over.
+    * ``failures`` / ``warnings``: the finding messages, part named.
+    * ``lines``: the review in chat words: every failure and warning, what
+      was not checked, and the limits sentence.
+    * ``paths`` / ``record``: what may be handed to intake. Parts declared
+      (or named) reference geometry are reviewed but never handed over.
+    * ``findings``, ``project``, ``bed_mm``: the evidence, for the record.
+
+    It never raises for a bad part file: a missing or unreadable STL is a
+    failing finding.
+    """
+    from . import assembly_check, projects
+    paths = [Path(p) for p in paths]
+    volume = build_volume(cfg)
+    extra = []
+    if volume is None:
+        bed = (float("inf"),) * 3
+        extra.append(assembly_check.Finding(
+            "warn", "bed_fit_unchecked",
+            "the printer's bed size is not configured, so bed fit was not checked"))
+    else:
+        bed = (volume[0], volume[1], volume[2] if volume[2] else float("inf"))
+        if not volume[2]:
+            extra.append(assembly_check.Finding(
+                "warn", "build_height_unchecked",
+                "the printer's build height is not configured, so part height was not "
+                "checked"))
+    project = projects.from_design(
+        f"design-{record['session_id']}-turn-{record.get('turn')}",
+        [{"name": p.name, "downloaded_file": str(p)} for p in paths], record)
+    findings = assembly_check.review(paths, bed_mm=bed, rack_units=record.get("rack_units"),
+                                     project=project)
+    if volume is None:
+        findings = [f for f in findings if f.code not in ("bed_fit", "bed_margin_unproven")]
+    order = {"fail": 0, "warn": 1, "info": 2}
+    findings = sorted([*findings, *extra], key=lambda f: order[f.level])
+    reference = {f.part for f in findings if f.code == "reference_not_printable"}
+
+    def told(level):
+        return [(f"{f.part}: " if f.part else "") + f.message
+                for f in findings if f.level == level]
+
+    failures, warnings = told("fail"), told("warn")
+    size = ("an unknown bed" if volume is None else
+            " x ".join(_format_number(v) for v in volume if v) + " mm"
+            + ("" if volume[2] else " bed (height unknown)"))
+    lines = [f"Assembly review of the {len(paths)} exported parts against {size}:"]
+    lines += assembly_check.summary_text(findings).splitlines()
+    if reference:
+        lines.append("Reference geometry, reviewed but not handed over for printing: "
+                     + ", ".join(sorted(reference)) + ".")
+    lines.append(ASSEMBLY_REVIEW_LIMITS)
+    kept = [p for p in paths if p.name not in reference]
+    kept_record = dict(record, parts=[row for row in record.get("parts") or []
+                                      if row.get("file") not in reference])
+    return {"blocked": bool(failures), "failures": failures, "warnings": warnings,
+            "lines": lines, "paths": kept, "record": kept_record,
+            "findings": [f.as_dict() for f in findings], "project": project,
+            "bed_mm": list(bed)}
 
 
 def change_hint(session) -> str:

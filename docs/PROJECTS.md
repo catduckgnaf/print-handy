@@ -110,6 +110,15 @@ records the design session and turn it came from. That record is
 provenance only; it approves nothing. A one-piece design is handed over
 as a single file, exactly as before.
 
+Before the parts reach intake they pass the design's assembly review (see
+[The assembly review before intake](DESIGN.md#the-assembly-review-before-intake)):
+a failing finding stops the handoff, and reference geometry is never
+handed over. A component the design declared a role or an assembly
+placement for carries it as `role` and `assembly_transform`. The review,
+and its rule of at least two structural parts, applies only to generated
+multi-part designs: files you drop, links and ZIP projects are not
+reviewed and are not held to that count.
+
 ## Project identity in JSON
 
 For multiple selected source files, `JOB.json` now records a `project`

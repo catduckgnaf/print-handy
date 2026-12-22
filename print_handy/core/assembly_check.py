@@ -10,7 +10,9 @@ about load capacity, creep, heat or print success.
 What is checked (each finding carries the measured evidence):
 
 * **Per part** — readable, non-empty, watertight, manifold, consistent
-  winding, one shell, positive volume; measured extents.
+  winding, one shell, positive volume; measured extents. A file that is
+  missing or is not an STL fails as ``unreadable_stl`` and the other
+  parts are still measured.
 * **Bed fit** — the part's footprint on the actual bed in either flat
   orientation (90° about Z allowed), the height against the build height,
   and the edge margin. A margin under ``min_margin_mm`` is a warning, not
@@ -769,8 +771,23 @@ def review(stl_paths: Iterable[Path | str], *, bed_mm: Iterable[float], rack_uni
         match = [p for p in paths if str(p) == str(key) or p.name == str(key)]
         for p in match:
             declared[str(p)] = declaration
-    parts = [describe_part(p, declaration=declared.get(str(p))) for p in paths]
+    parts: list[PartReport] = []
     findings: list[Finding] = []
+    unreadable: list[str] = []
+    for p in paths:
+        # A bad declaration is the caller's error and raises, as before. A
+        # file that is missing or is not an STL is a finding about that
+        # part, so the rest of the project is still measured.
+        _validate_declaration(declared.get(str(p)), p.name)
+        try:
+            parts.append(describe_part(p, declaration=declared.get(str(p))))
+        except Exception as exc:
+            unreadable.append(p.name)
+            findings.append(Finding(
+                "fail", "unreadable_stl",
+                "the exported STL is missing or could not be read as a mesh, so nothing "
+                "about this part was checked", p.name,
+                {"exists": p.is_file(), "error": type(exc).__name__}))
     for part in parts:
         findings += check_part(part)
         if part.role != "reference":
@@ -801,7 +818,10 @@ def review(stl_paths: Iterable[Path | str], *, bed_mm: Iterable[float], rack_uni
     for group in pairs.values():
         if len(group) == 2:
             findings += check_mirrored_pair(*group)
-    findings += check_project_shape(parts, min_structural)
+    if not unreadable:
+        # A part that could not be read has no role to count: its own
+        # failure already blocks, and a count without it would be a guess.
+        findings += check_project_shape(parts, min_structural)
     placed = [p for p in parts if p.transform is not None]
     unplaced = [p for p in parts if p.transform is None]
     for part in placed:

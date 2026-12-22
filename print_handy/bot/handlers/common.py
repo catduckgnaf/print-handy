@@ -395,6 +395,16 @@ def _design_transport(cfg):
     return None, ''
 
 
+def _design_printer_cfg(pid):
+    """The settings view of the printer a design is going to: the routed
+    printer's own bed and build height, or the default printer's."""
+    cfg = _config.cfg()
+    if not pid:
+        return cfg
+    from print_handy import settings
+    return settings.view_for(pid, cfg)
+
+
 async def _design_handoff(event, gateway, adapter, session, stl_path):
     """Hand a finished design STL to prepared intake, exactly like a dropped file.
 
@@ -406,6 +416,13 @@ async def _design_handoff(event, gateway, adapter, session, stl_path):
     project_v1 project through the same builder and continue plate by plate
     through the same next-plate flow. Slice it is not an approval: intake
     still asks before anything starts, and each later plate asks again.
+
+    Before intake sees a multi-part design, its exported part files pass the
+    assembly review (#1082 Part 2, section F) against the bed of the printer
+    they are going to. A failing finding stops the handoff and the design
+    waits for a change; warnings and what was not checked are posted either
+    way. Reference geometry is reviewed but never handed over. Dropped
+    files, links and one-piece designs do not come through here.
     """
     import copy as _copy
     import uuid as _uuid
@@ -422,12 +439,7 @@ async def _design_handoff(event, gateway, adapter, session, stl_path):
                            content=f'The design could not be handed to intake: {exc} '
                                    'Nothing was sliced or started.')
         return {'action': 'skip', 'reason': 'design intake handoff failed'}
-    if part_paths:
-        await adapter.send(chat_id=source.chat_id, metadata=metadata,
-                           content=f'Handing the {len(part_paths)} parts of the design to the normal '
-                                   'intake as one project — it asks the usual questions before '
-                                   'anything is sliced, and each plate is started separately.')
-    else:
+    if not part_paths:
         await adapter.send(chat_id=source.chat_id, metadata=metadata,
                            content='Handing the design to the normal intake — it asks the usual '
                                    'questions before anything is sliced.')
@@ -462,6 +474,39 @@ async def _design_handoff(event, gateway, adapter, session, stl_path):
             return {'action': 'skip', 'reason': 'shared channel: no printer chosen for design intake'}
         pid = _routed_form(chosen)
         handed.metadata['live_session_key'] = _live_key_for(source, gateway, chosen)
+    if part_paths:
+        # The review runs once the printer is known, so the bed it judges
+        # against is the one these parts will be printed on.
+        try:
+            review = await asyncio.to_thread(
+                _design.review_multipart_handoff, part_paths, record,
+                cfg=_design_printer_cfg(pid))
+        except Exception:
+            logger.exception('design assembly review failed')
+            _design.mark_waiting(_design_root(_config.cfg()), session['id'], handed_off=True)
+            await adapter.send(chat_id=source.chat_id, metadata=metadata,
+                               content='The assembly review of the design could not be run, so '
+                                       'it was not handed to intake. Nothing was sliced or '
+                                       'started. Say a change, "slice it" to try again, or '
+                                       '"cancel".')
+            return {'action': 'skip', 'reason': 'design assembly review could not run'}
+        if review['blocked']:
+            _design.mark_waiting(_design_root(_config.cfg()), session['id'], handed_off=True)
+            await adapter.send(
+                chat_id=source.chat_id, metadata=metadata,
+                content='\n'.join([*review['lines'],
+                                   'The design was not handed to intake. Nothing was sliced or '
+                                   'started. Say a change that fixes it, or "cancel".']))
+            return {'action': 'skip', 'reason': 'design assembly review failed'}
+        part_paths, record = review['paths'], review['record']
+        handed.media_urls = [str(p) for p in part_paths]
+        handed.metadata['design_handoff'] = record
+        await adapter.send(
+            chat_id=source.chat_id, metadata=metadata,
+            content='\n'.join([*review['lines'],
+                               f'Handing the {len(part_paths)} parts of the design to the normal '
+                               'intake as one project — it asks the usual questions before '
+                               'anything is sliced, and each plate is started separately.']))
     try:
         return await prepare_link(handed, adapter, printer_state.load(**_pkw(pid)), root,
                                   **_pkw(pid))

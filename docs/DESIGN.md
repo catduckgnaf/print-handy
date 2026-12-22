@@ -157,6 +157,62 @@ own confirmation. Slice it is never an approval: nothing slices or prints
 without intake's usual questions, and no plate inherits another plate's
 approval. A one-piece design is handed over exactly as before.
 
+### Declaring the assembly
+
+A multi-part design may also say how its parts go together, in header
+comments beside the Parts line:
+
+```
+// Parts: center tray, left ear, right ear, mac mini
+// Assembly 1: role=structural; translate=[0, 0, 10]
+// Assembly 2: role=rack_ear; translate=[-120, 0, 0]; rotate=[0, 0, 90]
+// Assembly 3: role=rack_ear; translate=[120, 0, 0]; rotate=[0, 0, 90]
+// Assembly 4: role=reference
+// Rack units: 2
+```
+
+`// Assembly N:` declares part N (numbered as on the Parts line). `role` is
+`structural`, `coupon` (a test piece), `reference` (shown for fit, never
+printed) or `rack_ear`. `translate` (mm) and `rotate` (degrees about X, then
+Y, then Z) move the part from its print orientation to its place in the
+assembly. Every field is optional, and so is every line: a part with no line
+is undeclared. `// Rack units:` gives the rack size a rack ear is checked
+against. A line that cannot be read (an unknown role, a vector that is not
+three numbers, a part number the Parts line does not have, the same part
+twice) goes back to the model for a repair, like a Parts line without its
+selector. The declarations are stored on the project: each `project_v1`
+component carries its `role` and `assembly_transform`.
+
+### The assembly review before intake
+
+**Slice it** on a multi-part design runs the
+[multi-part engineering checks](#multi-part-engineering-checks) on the part
+files it is about to hand over, against the bed and build height of the
+printer they are going to (in a shared channel, the printer you pick), with
+the declarations above. The result is posted in the chat:
+
+- **Any failure stops the handoff.** Nothing reaches intake, nothing is
+  sliced or started, and the design waits for a change that fixes it. A
+  part that does not fit the bed, an open or missing part file, a rack ear
+  over its panel clearance, a left/right pair that does not match, placed
+  parts that overlap, or fewer than two structural printed parts each stop
+  it. Test coupons and reference geometry do not count as structural parts.
+- **Warnings and what was not checked are listed, not hidden.** A bed
+  margin under 5 mm, a rack ear declared with no rack size, a placement
+  declared for only some parts, and a build height the printer's settings
+  do not give are warnings. Parts with no declared placement are named as
+  not checked for collisions.
+- **Reference geometry is reviewed but never handed over**, so it cannot
+  be sliced.
+- **It is a geometry check only.** The reply says so every time: a clean
+  review does not show the parts are strong enough, safe under heat, clear
+  in the slicer or sure to print. Intake's own fit, slicing and start
+  questions follow, unchanged.
+
+The two-structural-part rule belongs to generated multi-part designs. Files
+you drop or link, ZIP projects and one-piece designs do not go through this
+review and are not held to it.
+
 ## Honest limits
 
 - Each turn is a real model call plus a real render: expect seconds to a
@@ -320,4 +376,19 @@ sessions even while `[design]` is switched off.
 
 Against the reference design (the fixture in `tests/corpus/design/mac_mini_rack_issue_998/`), it fails both 88.5 mm ears on panel clearance and warns on the 214 mm tray's 3 mm bed margin.
 
-Not checked (and said so in every summary): fastener fit, load and heat, and slicer toolpaths. The design engine does not call these checks yet; the manifest declarations above are the surface a multi-part design session declares on, and `review(..., project=manifest)` is the call it makes. The multi-part design handoff ([Designs with several parts](#designs-with-several-parts)) records each part as a manifest component but does not yet declare a role or an assembly placement, so a review of it would fall back to file-name inference.
+A part file that is missing or is not a readable STL fails as its own finding, and the other parts are still measured.
+
+Not checked (and said so in every summary): fastener fit, load and heat, and slicer toolpaths.
+
+**Who calls it.** The multi-part design handoff does ([The assembly review before intake](#the-assembly-review-before-intake)): `design.review_multipart_handoff` builds the `project_v1` manifest the exported part files will become and calls `review(paths, bed_mm=..., rack_units=..., project=manifest)` on them. It is the only production caller. Uploads, links and one-piece designs are not reviewed.
+
+**Limits of the review as called.**
+
+- Roles and placements are whatever the design declared. An undeclared part's role is inferred from its exported file name (the part's name), labeled `inferred`; an undeclared placement means that part is not checked for collisions. The review does not work out how parts should go together, and a wrong declared placement is judged as declared.
+- Bed fit compares each part's bounding box with the configured `bed_mm` and `max_print_height_mm` of the target printer, flat, in either 90-degree orientation. It knows nothing of skirts, brims, purge towers, supports, bed exclusion zones or several parts sharing a plate; that is the slicer's and intake's job.
+- The collision test is exact for closed meshes but has a 0.01 mm contact resolution: an overlap no deeper than that is reported as unchecked, not as clearance. Clearance between parts that do not touch is not measured.
+- Mirrored pairs are found by `left` and `right` in the part names and compared by extents and volume only.
+- The rack check is a height against EIA-310 panel clearance. Mounting-hole positions, flange width and rail depth are not checked.
+- It runs when Slice it is pressed, not on every design turn, so a design can be shown and revised before its assembly is reviewed.
+- The collision test is plain Python with no time limit of its own; very dense meshes whose placed bounds overlap take longer to review.
+- Nothing here is evidence of strength, creep or heat behavior, fastener fit, slicer clearance or print success.
