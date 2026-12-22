@@ -436,6 +436,11 @@ def test_a_blocked_design_waits_for_the_change_that_fixes_it(design_env):
     ("// Assembly 2: role=coupon\n// Assembly 2: role=reference", "has two '// Assembly 2:' "
                                                                   "lines"),
     ("// Rack units: lots", "must appear once and give a whole number of rack units"),
+    # A declaration the strict form does not match is refused, never skipped.
+    ("// Assembly one: translate=[0, 0, 0]", "is not a readable assembly line"),
+    ("// Assembly 2 translate=[0, 0, 0]", "is not a readable assembly line"),
+    ("// Assembly: role=structural", "is not a readable assembly line"),
+    ("// assembly #2: rotate=[0, 0, 90]", "is not a readable assembly line"),
 ])
 def test_a_malformed_assembly_declaration_goes_back_to_the_model(tmp_path, line, needle):
     good = multi([BASE, ARM])
@@ -469,6 +474,14 @@ def test_the_prompt_says_how_to_declare_the_assembly(tmp_path):
     system = calls[0][0]["content"]
     assert "// Assembly N: role=structural; translate=[x, y, z]; rotate=[rx, ry, rz]" in system
     assert "// Rack units: <U>" in system and "never guess a placement" in system
+
+
+def test_a_comment_that_only_mentions_an_assembly_is_not_a_declaration():
+    source = ("// Assembly notes: the arm slides onto the base\n"
+              "// Assembly of two parts, glued\n"
+              "// Assembly 1: role=structural; translate=[0, 0, 0]\n")
+    declared = design.design_assembly(source, ["base", "arm"])
+    assert list(declared["parts"]) == [1]
 
 
 def test_assembly_lines_in_a_one_piece_design_declare_nothing():

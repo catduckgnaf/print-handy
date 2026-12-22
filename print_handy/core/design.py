@@ -1030,6 +1030,10 @@ def design_parts(source) -> list:
 # header comments so the design file itself stays the one source.
 _ASSEMBLY_LINE = re.compile(r"^[ \t]*//[ \t]*assembly[ \t]+(\d+)[ \t]*:[ \t]*(.*?)[ \t]*$",
                             re.I | re.M)
+# A comment that opens with "assembly" and sets role, translate or rotate is meant as a
+# declaration whether or not it is well formed; prose that only mentions an assembly is not.
+_ASSEMBLY_ATTEMPT = re.compile(
+    r"^[ \t]*//[ \t]*assembly\b[^\r\n]*\b(?:role|translate|rotate)[ \t]*=[^\r\n]*$", re.I | re.M)
 _RACK_LINE = re.compile(r"^[ \t]*//[ \t]*rack[ \t]+units[ \t]*:[ \t]*(.*?)[ \t]*$", re.I | re.M)
 _ASSEMBLY_KEYS = {"translate": "translate_mm", "rotate": "rotate_deg"}
 MAX_RACK_UNITS = 60
@@ -1060,6 +1064,14 @@ def design_assembly(source, names) -> dict:
     if not names:
         return out
     text = str(source or "")
+    # A line that sets a placement or role but is not '// Assembly N: ...' would be
+    # skipped below and its part reviewed as if nothing had been declared, so it
+    # goes back to the model instead.
+    for line in _ASSEMBLY_ATTEMPT.findall(text):
+        if not _ASSEMBLY_LINE.fullmatch(line):
+            raise ValueError(f"'{line.strip()}' is not a readable assembly line; write it as "
+                             "'// Assembly N: role=structural; translate=[x, y, z]; "
+                             "rotate=[rx, ry, rz]' with N the part's number on the Parts line")
     for index_text, body in _ASSEMBLY_LINE.findall(text):
         index = int(index_text)
         where = f"the '// Assembly {index}:' line"
