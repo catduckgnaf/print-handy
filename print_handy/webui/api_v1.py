@@ -107,46 +107,65 @@ def _envelope(body):
     return {"ok": True, "data": body}
 
 
+def _read_status(handler):
+    return 200, handler.server.api_snapshot_func()
+
+
+def _read_printers(handler):
+    return 200, handler.server.roster_func()
+
+
+def _read_readyz(handler):
+    return 200, handler.server.readiness_func() or {}
+
+
+def _read_data(handler):
+    from . import data as data_module
+    from .data_handlers import selection_params
+
+    year, error = handler._year_param()
+    if error:
+        return error[0], error[1]
+    user, printer = selection_params(handler)
+    return data_module.data_view(handler.server.settings_data, year=year,
+                                 user=user, printer=printer)
+
+
+def _read_chat_state(handler):
+    from . import chat as chat_module
+
+    service = None
+    if handler._web_chat_enabled():
+        service = handler._chat_view(issue=False)
+    return 200, chat_module.chat_state(service)
+
+
+# Every v1 read, in index order: the name after /api/v1/ and the function
+# that returns (status, body). A 200 body is wrapped in the envelope; any
+# other status is sent as the error body it is. The index and the 404 text
+# are built from this table, and tests/webui/test_api_v1.py requires a
+# pinned shape for each name in it, so a read added here without one fails.
+READS = {
+    "status": _read_status,
+    "printers": _read_printers,
+    "data": _read_data,
+    "readyz": _read_readyz,
+    "chat/state": _read_chat_state,
+}
+
+
 def api_v1_get(handler, rest):
     """GET /api/v1/* other than the event stream."""
-    from . import chat as chat_module
-    from . import data as data_module
-
     tail = (rest or "").strip("/")
-    data = handler.server.settings_data
     if tail in ("", "index"):
-        handler._json(200, _envelope({
-            "routes": ["status", "printers", "data", "readyz", "chat/state"],
-        }))
+        handler._json(200, _envelope({"routes": list(READS)}))
         return
-    if tail == "status":
-        handler._json(200, _envelope(handler.server.api_snapshot_func()))
+    read = READS.get(tail)
+    if read is None:
+        names = list(READS)
+        handler._json(404, {"ok": False,
+                            "reason": "no /api/v1 read for that path. "
+                                      f"Try {', '.join(names[:-1])} or {names[-1]}."})
         return
-    if tail == "printers":
-        handler._json(200, _envelope(handler.server.roster_func()))
-        return
-    if tail == "readyz":
-        handler._json(200, _envelope(handler.server.readiness_func() or {}))
-        return
-    if tail == "data":
-        year, error = handler._year_param()
-        if error:
-            handler._json(error[0], error[1])
-            return
-        from .data_handlers import selection_params
-        user, printer = selection_params(handler)
-        code, payload = data_module.data_view(data, year=year, user=user, printer=printer)
-        if code != 200:
-            handler._json(code, payload)
-            return
-        handler._json(200, _envelope(payload))
-        return
-    if tail == "chat/state":
-        service = None
-        if handler._web_chat_enabled():
-            service = handler._chat_view(issue=False)
-        handler._json(200, _envelope(chat_module.chat_state(service)))
-        return
-    handler._json(404, {"ok": False,
-                        "reason": "no /api/v1 read for that path. "
-                                  "Try status, printers, data, readyz or chat/state."})
+    code, payload = read(handler)
+    handler._json(code, _envelope(payload) if code == 200 else payload)
