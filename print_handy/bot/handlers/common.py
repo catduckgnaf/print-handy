@@ -2612,7 +2612,7 @@ def alert_button_handlers(bot, adapter):
         """Retry this exact refused plate through print_next.start and all of its guards."""
         import discord
         from print_handy.runtime import print_alert_buttons as pab, print_next
-        from print_handy.core import prepared_intake as intake
+        from print_handy.core import intake_retry, prepared_intake as intake
         from ...intake import questions as intake_questions
         receipt_path = _state_dir() / 'model-link-intakes' / f'{receipt_id}.json'
 
@@ -2627,12 +2627,8 @@ def alert_button_handlers(bot, adapter):
 
             The same claim the chat Retry on Telegram, Matrix and the Web UI makes (#2209),
             bound here to the message the button was drawn on."""
-            from print_handy.core import intake_retry
             return intake_retry.claim(receipt_path, receipt_id,
                                       prompt_message_id=str(getattr(interaction.message, 'id', '') or ''))
-
-        def save_receipt():
-            receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
 
         # Acknowledge before the receipt read/claim (#1584): both used to
         # run on the loop ahead of the first response.
@@ -2656,10 +2652,8 @@ def alert_button_handlers(bot, adapter):
             logger.exception('pre-upload retry failed')
             detail = f'UNCERTAIN: the start ended with an unexpected error: {exc}. The plate may already have uploaded or started.'
             ok = False
-        receipt.update(status='STARTED' if ok else 'START_REFUSED', started=bool(ok),
-                       uploaded=bool(ok), start_refusal_detail='' if ok else str(detail))
-        await asyncio.to_thread(save_receipt)
-        if ok:
+        outcome = await asyncio.to_thread(intake_retry.record_outcome, receipt_path, receipt, ok, detail)
+        if outcome == 'started':
             logger.info('retry start accepted plan=%s part=%s', target.get('plan_id'), target.get('part_id'))
             # The retried start is this plate's start post: the same card a first-time start
             # posts, recorded for the listener's warmup edit. "Print accepted by the printer."
@@ -2672,7 +2666,11 @@ def alert_button_handlers(bot, adapter):
             return
         raw = intake_questions._raw_preupload_refusal(detail)
         logger.warning('print retry refused detail=%s', intake.logs.redact(raw or detail))
-        if intake._safe_preupload_refusal(detail):
+        if outcome == 'refused':
+            if receipt.get('uploaded') is True:
+                await interaction.message.edit(content=intake._no_retry_button(intake._launch_refusal_text(detail)),
+                                               view=None)
+                return
             if _material_pending(detail):
                 # Material warnings: Print as sliced beside Retry, never a hard block (#1336).
                 view, text = await _material_view(target, detail, 'Did not start.', view=retry_view())
@@ -2680,12 +2678,7 @@ def alert_button_handlers(bot, adapter):
                 return
             await interaction.message.edit(content=intake._launch_refusal_text(detail), view=retry_view())
         else:
-            receipt.update(status='START_UNCERTAIN', uploaded=None, started=None,
-                           start_refusal_detail=str(detail))
-            await asyncio.to_thread(save_receipt)
-            await interaction.message.edit(content=(
-                'The printer did not confirm the start result. Check its screen before taking action. '
-                'Do not retry until the printer state is known.'), view=None)
+            await interaction.message.edit(content=intake_retry.UNCERTAIN_TEXT, view=None)
 
     async def handle_exclude(interaction, action, aid):
         """One object: ask, then send. The last object uses the stop confirm. Nothing is sent on the ask."""

@@ -14,11 +14,12 @@ disk first, so a second press cannot run beside the first. The start itself is
 ``print_next.start`` with every guard a first start runs.
 """
 import asyncio
+import fcntl
 import json
 import logging
 from pathlib import Path
 
-from . import _external
+from . import _external, printer_state
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +40,7 @@ class RetryUnavailable(ValueError):
 
 
 def _write(receipt_path, receipt):
-    Path(receipt_path).write_text(json.dumps(receipt, indent=2) + '\n')
+    printer_state.atomic_write_json(receipt_path, receipt)
 
 
 def retryable(receipt, receipt_id=None):
@@ -61,18 +62,21 @@ def claim(receipt_path, receipt_id, prompt_message_id=None):
     (Discord's button); a chat question is bound by its own clarify id instead.
     Raises RetryUnavailable when the receipt is not a confirmed pre-upload refusal.
     """
-    receipt = json.loads(Path(receipt_path).read_text())
-    if receipt.get('status') == 'RETRYING':
-        return receipt, None
-    if not retryable(receipt, receipt_id):
-        raise RetryUnavailable('this is not a confirmed pre-upload refusal')
-    if prompt_message_id is not None and str(receipt.get('start_prompt_message_id') or '') != str(prompt_message_id):
-        raise RetryUnavailable('this Retry button no longer matches the saved prompt')
-    # Single use: claimed on disk before the start, so a second press cannot
-    # run beside this one and rewrite its receipt.
-    receipt['status'] = 'RETRYING'
-    _write(receipt_path, receipt)
-    return receipt, receipt['retry_target']
+    path = Path(receipt_path)
+    # The bot and Web UI can be separate processes sharing the receipts.
+    # Lock a stable sidecar, not the receipt inode which is atomically replaced.
+    with path.with_suffix('.retry.lock').open('a') as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        receipt = json.loads(path.read_text())
+        if receipt.get('status') == 'RETRYING':
+            return receipt, None
+        if not retryable(receipt, receipt_id):
+            raise RetryUnavailable('this is not a confirmed pre-upload refusal')
+        if prompt_message_id is not None and str(receipt.get('start_prompt_message_id') or '') != str(prompt_message_id):
+            raise RetryUnavailable('this Retry button no longer matches the saved prompt')
+        receipt['status'] = 'RETRYING'
+        _write(path, receipt)
+        return receipt, receipt['retry_target']
 
 
 def chat_refusal_text(text):
@@ -94,7 +98,7 @@ async def _start(target):
                        'The plate may already have uploaded or started.')
 
 
-def _record(receipt_path, receipt, ok, detail):
+def record_outcome(receipt_path, receipt, ok, detail):
     """Save a retry's outcome on its receipt. Returns 'started', 'refused' or 'uncertain'. Blocking."""
     from .prepared_intake import _printer_rejected, _raw_preupload_refusal, _safe_preupload_refusal, classify_start
     if ok:
@@ -183,7 +187,7 @@ async def offer(adapter, source, key, metadata, receipt_path, wait_s=None, *, li
                 attempt['accept_material'] = sorted({w['key'] for w in warnings})
             await post(CHECKING_TEXT)
             ok, detail = await _start(attempt)
-            outcome = await asyncio.to_thread(_record, receipt_path, receipt, ok, detail)
+            outcome = await asyncio.to_thread(record_outcome, receipt_path, receipt, ok, detail)
             if outcome == 'started':
                 logger.info('chat retry start accepted plan=%s part=%s', target.get('plan_id'), target.get('part_id'))
                 try:
