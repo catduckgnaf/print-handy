@@ -444,6 +444,9 @@ def test_a_blocked_design_waits_for_the_change_that_fixes_it(design_env):
     ("// Assembly one: translate [0, 0, 10]", "is not a readable assembly line"),
     ("// Assembly 2 - role structural", "is not a readable assembly line"),
     ("// Assembly 2; rotate: [0, 0, 90]", "is not a readable assembly line"),
+    ("// Rack units 2", "must appear once and give a whole number of rack units"),
+    ("// Rack size: 2U", "must appear once and give a whole number of rack units"),
+    ("// rack-unit = 2", "must appear once and give a whole number of rack units"),
 ])
 def test_a_malformed_assembly_declaration_goes_back_to_the_model(tmp_path, line, needle):
     good = multi([BASE, ARM])
@@ -485,6 +488,8 @@ def test_a_comment_that_only_mentions_an_assembly_is_not_a_declaration():
               "// Assembly 1: role=structural; translate=[0, 0, 0]\n")
     declared = design.design_assembly(source, ["base", "arm"])
     assert list(declared["parts"]) == [1]
+    racked = design.design_assembly("// Rack ears bolt to a 2U panel\n// Rack units: 2U\n", ["base", "arm"])
+    assert racked["rack_units"] == 2
 
 
 def test_assembly_lines_in_a_one_piece_design_declare_nothing():

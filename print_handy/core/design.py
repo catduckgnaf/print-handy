@@ -1036,6 +1036,9 @@ _ASSEMBLY_LINE = re.compile(r"^[ \t]*//[ \t]*assembly[ \t]+(\d+)[ \t]*:[ \t]*(.*
 _ASSEMBLY_ATTEMPT = re.compile(
     r"^[ \t]*//[ \t]*assembly\b[^\r\n]*\b(?:role|translate|rotate)\b[^\r\n]*$", re.I | re.M)
 _RACK_LINE = re.compile(r"^[ \t]*//[ \t]*rack[ \t]+units[ \t]*:[ \t]*(.*?)[ \t]*$", re.I | re.M)
+# A comment that opens with "rack units" (or rack size / rack height) is meant as the rack
+# declaration whether or not it is well formed.
+_RACK_ATTEMPT = re.compile(r"^[ \t]*//[ \t]*rack[ \t_-]*(?:units?|size|height)\b[^\r\n]*$", re.I | re.M)
 _ASSEMBLY_KEYS = {"translate": "translate_mm", "rotate": "rotate_deg"}
 MAX_RACK_UNITS = 60
 
@@ -1108,9 +1111,12 @@ def design_assembly(source, names) -> dict:
                              "or remove the line")
         out["parts"][index] = declaration
     racks = _RACK_LINE.findall(text)
-    if racks:
-        match = re.fullmatch(r"(\d{1,3})[ \t]*U?", racks[0].strip(), re.I)
-        if len(racks) > 1 or not match or not 1 <= int(match[1]) <= MAX_RACK_UNITS:
+    # A rack line the strict form does not match (no colon, "Rack size: 2U") would read as
+    # no rack size at all, and rack ears would go on without the panel clearance check.
+    malformed_rack = len(_RACK_ATTEMPT.findall(text)) > len(racks)
+    if racks or malformed_rack:
+        match = re.fullmatch(r"(\d{1,3})[ \t]*U?", racks[0].strip(), re.I) if racks else None
+        if malformed_rack or len(racks) > 1 or not match or not 1 <= int(match[1]) <= MAX_RACK_UNITS:
             raise ValueError("the '// Rack units:' line must appear once and give a whole "
                              f"number of rack units from 1 to {MAX_RACK_UNITS}, like "
                              "'// Rack units: 2'")
