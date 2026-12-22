@@ -297,6 +297,10 @@ require_confirmation`) and the project's `bot/configuration.py` /
 
 - **Buttons**: prompts are inline keyboards. Answering edits the message
   to remove the keyboard and record the choice.
+- **Retry after a refused start**: when the printer refuses a start
+  before anything was uploaded, a Retry button follows the refusal. It
+  checks the printer again and starts that same sliced file; it can be
+  used once, and it needs the approval user when one is configured.
 - **Alert buttons**: on Moonraker (Klipper and ZMod) printers, pause and
   stop alerts carry their Resume / Cancel buttons on Telegram too, as an inline keyboard with the same actions
   as Discord; a press re-reads the printer first, exactly like a Discord

@@ -2047,11 +2047,25 @@ def _no_retry_button(text):
     """Refusal guidance for a post that carries no Retry button.
 
     The refusal texts end in "then press Retry.", which is only true where the
-    Discord Retry button is drawn. Telegram, Matrix and the Web UI never get
-    one, and Discord loses it when the prompt cannot be edited, so those posts
-    say how to retry instead of naming a button that is not there (2026-12-17).
+    Discord Retry button is drawn. Discord loses it when the prompt cannot be
+    edited, and Telegram, Matrix and the Web UI get a Retry question instead
+    (intake_retry.offer) only for a refusal that can be retried, so every
+    other post says how to retry instead of naming a button that is not there.
     """
     return str(text or '').replace('then press Retry.', 'then send the model link or file again to retry.')
+
+
+def _chat_retry_offered(source, receipt, tail):
+    """True when a refused start gets a Retry question in chat (#2191, #2209).
+
+    Discord draws its own Retry button on the start prompt (REFUSAL_EDITOR), so
+    only the platforms whose start prompt is not a Discord message ask: Telegram,
+    Matrix and the Web UI. Only a confirmed pre-upload refusal of a known G-code
+    qualifies, the same rule the Retry claim checks (intake_retry.claim).
+    """
+    from . import intake_retry, running_jobs
+    return (running_jobs.platform_name(source).casefold() != 'discord'
+            and _safe_preupload_refusal(tail) and intake_retry.retryable(receipt))
 
 
 def _launch_refusal_text(tail):
@@ -7016,6 +7030,8 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                                 or getattr(adapter, 'name', None) or 'discord')
             if platform_name.casefold() != 'discord':
                 remote = None
+        from . import intake_retry
+        chat_retry = False
         if unknown:
             message = start_unknown_message(tail)
         elif ok or pending:
@@ -7037,9 +7053,14 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                                                      printer_id=printer_id)
             elif start_context.get('prompt_handled'):
                 return {'action': 'skip', 'reason': 'start refused; prompt shows the reason and Retry'}
-            # Posted below without a button, the force-restart answer included:
-            # no platform draws Retry on this post.
-            message = _no_retry_button(message)
+            chat_retry = _chat_retry_offered(source, receipt, tail)
+            if chat_retry:
+                # Telegram, Matrix and the Web UI: the Retry question follows this post (#2209).
+                message = intake_retry.chat_refusal_text(message)
+            else:
+                # Posted without a button or a Retry question (the force-restart
+                # answer included): say how to retry by resending.
+                message = _no_retry_button(message)
         sent = await _deliver_start_result(adapter, source, metadata, message,
                                            start_progress.get('message_id'),
                                            stop_message=start_progress.get('stop_message'))
@@ -7052,6 +7073,18 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                     printer_id=printer_id)
             except OSError:
                 logger.debug("Best-effort recovery from OSError", exc_info=True)
+        if chat_retry:
+            # A preheat this intake still holds is turned off now, as it was when a
+            # refused intake ended here; the retry's own start heats the bed.
+            await _settle_preheat(_PREHEAT.get(), 'the start was refused')
+            # The retry reads Spoolman fresh, as Discord's Retry button does: whatever
+            # was fixed since the refusal must not be hidden by this intake's cached reads.
+            spoolman_client.exit_read_scope(spool_scope_handle, cleanup=True)
+            spool_scope_handle = None
+            await intake_retry.offer(adapter, source, key, metadata, receipt_path, timeout,
+                                     live_key=_LIVE_KEY.get(), job=exact_job, plate=exact_plate,
+                                     started_suffix=later)
+            return {'action': 'skip', 'reason': 'start refused; Retry offered in chat'}
         return {'action': 'skip', 'reason': 'sliced and start handled by button flow'}
     except (IntakeCancelled, Stopped) as exc:
         logger.warning('intake stopped by operator: %s', type(exc).__name__)

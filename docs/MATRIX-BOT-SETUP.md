@@ -136,6 +136,11 @@ Matrix prompt.
   choice. The listener's other Discord button posts (plate picker,
   insertion and spool questions) are sent as plain text that names
   the typed command or reply doing the same job.
+- **Retry after a refused start**: when the printer refuses a start
+  before anything was uploaded, the bot asks Retry as one of these
+  numbered questions under the refusal (`1` for Retry). It checks the
+  printer again and starts that same sliced file; it can be used once,
+  and it needs the approval user when one is configured.
 - **Alert reactions**: on Moonraker (Klipper and ZMod) printers, pause
   and stop alerts carry their actions as reactions instead, the Matrix equivalent of the Discord buttons.
   The alert names one reaction per action (▶️ Resume print, ⏹️ Cancel

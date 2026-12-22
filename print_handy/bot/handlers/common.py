@@ -2623,24 +2623,13 @@ def alert_button_handlers(bot, adapter):
             return view
 
         def claim_receipt():
-            """Read, validate and single-use-claim the receipt; runs off the loop (#1584)."""
-            receipt = json.loads(receipt_path.read_text())
-            if receipt.get('status') == 'RETRYING':
-                return receipt, None
-            target = receipt.get('retry_target')
-            if (receipt.get('intake_id') != receipt_id or receipt.get('status') != 'START_REFUSED'
-                    or receipt.get('uploaded') is True or receipt.get('started') is True
-                    or not intake._safe_preupload_refusal(receipt.get('start_refusal_detail'))
-                    or not isinstance(target, dict) or not target.get('gcode')
-                    or not target.get('gcode_sha256')):
-                raise ValueError('this is not a confirmed pre-upload refusal')
-            if str(receipt.get('start_prompt_message_id') or '') != str(getattr(interaction.message, 'id', '') or ''):
-                raise ValueError('this Retry button no longer matches the saved prompt')
-            # Single use: claimed on disk before the start, so a second
-            # click cannot run beside this one and rewrite its receipt.
-            receipt['status'] = 'RETRYING'
-            receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
-            return receipt, target
+            """Read, validate and single-use-claim the receipt; runs off the loop (#1584).
+
+            The same claim the chat Retry on Telegram, Matrix and the Web UI makes (#2209),
+            bound here to the message the button was drawn on."""
+            from print_handy.core import intake_retry
+            return intake_retry.claim(receipt_path, receipt_id,
+                                      prompt_message_id=str(getattr(interaction.message, 'id', '') or ''))
 
         def save_receipt():
             receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
