@@ -12,10 +12,10 @@ case "$arch" in
     amd64|arm64) ;;
     *) echo "go2rtc prebuilt supports amd64 and arm64 only (got '${arch}')" >&2; exit 2 ;;
 esac
-version=1.10.0
-revision=e220416
-sha256_amd64=4446615151954aa0dd107f69f93cbc643058d891c685c02ac93c385c67c5b922
-sha256_arm64=60cf1bd3fa7fe6fbcbcba94fc61fc628a7576b14e4b485609b68160c86900b58
+version=1.11.0
+revision=085d6ab
+sha256_amd64=1929e3f41bbb9dae76e0180a25271f019c66e291aef316e225fd044fbb51686c
+sha256_arm64=876cb62cd9140e8bb21db02b4539d44aed5b565bc24996cb94f8b9e87ea035f0
 asset_amd64=go2rtc_linux_amd64
 asset_arm64=go2rtc_linux_arm64
 case "$arch" in
