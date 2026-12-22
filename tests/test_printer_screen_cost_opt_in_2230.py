@@ -93,7 +93,7 @@ def test_the_setting_is_off_by_default_and_must_be_a_boolean(tmp_path):
     assert cost_publish.enabled({"cost": {"printer_screen_cost": True}}) is True
     config = tmp_path / "bad.yaml"
     config.write_text("cost:\n  printer_screen_cost: sometimes\n")
-    with pytest.raises(settings.SettingsError, match="printer_screen_cost must be true or false"):
+    with pytest.raises(settings.SettingsError, match=r"\[cost\] printer_screen_cost"):
         settings.load(local=config, user=False, environ={})
     on = settings.load(user=False, environ={"PRINT_HANDY__COST__PRINTER_SCREEN_COST": "true"})
     assert on["cost"]["printer_screen_cost"] is True
