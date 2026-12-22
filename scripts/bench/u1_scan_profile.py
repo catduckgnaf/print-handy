@@ -20,7 +20,8 @@ STATE = {"nozzle": {"diameter_mm": 0.4, "type": "brass"},
 
 
 def generate(path, size):
-    header = b"PRINT_START\nG90\nM190 S55\nT0\nM109 S220\nM83\n"
+    # Homed as a U1 start homes (X and Y before the head, Z before the first move), or the guard refuses it.
+    header = b"PRINT_START\nG90\nM190 S55\nG28 X Y\nT0\nM109 S220\nG28 Z\nM83\n"
     layer = (b"; CHANGE_LAYER\nG1 X100.125 Y100.875 Z0.2 E0.02\n"
              b"G1 X101.125 Y100.875 E0.02\nG1 X101.125 Y101.875 E0.02\n"
              b"G1 X100.125 Y101.875 E0.02\nG1 X100.125 Y100.875 E0.02\n")
