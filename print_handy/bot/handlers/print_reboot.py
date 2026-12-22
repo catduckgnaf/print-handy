@@ -78,7 +78,7 @@ async def print_reboot_dispatch(event, gateway, **kwargs):
             from print_handy.runtime import print_alert_buttons as pab
             reason = await asyncio.to_thread(pab.shutdown_message, **pkw)
             answer = await _confirm(adapter, source, metadata, 'print-reboot',
-                                    "The printer is in an emergency stop. " + pab.explain(reason)
+                                    "The printer is in an emergency stop. " + pab.explain(reason, **pkw)
                                     + "\nClear it with one firmware restart? No motion or heat. This ends the "
                                     "stopped job for good. Only do this after the bed and nozzle are clear.",
                                     [pc.REBOOT_LABEL, pc.CANCEL_REBOOT_LABEL], (globals().get('_config').safety_confirm_timeout_s() if globals().get('_config') else 600),
@@ -97,8 +97,10 @@ async def print_reboot_dispatch(event, gateway, **kwargs):
             message = (f"Refused: printer job state is {st.get('state')!r}, controller state is "
                        f"{st.get('klippy')!r}. Check the printer screen before any restart. Nothing sent.")
         else:
+            # A routed channel restarts its own printer: name that one, not the default (#2230).
+            target = pc.display_name(pid) if pid else 'the AD5X'
             answer = await _confirm(adapter, source, metadata, 'print-reboot',
-                                    "Force restart the AD5X? This clears a stuck screen or heaters, and it wipes "
+                                    f"Force restart {target}? This clears a stuck screen or heaters, and it wipes "
                                     "any Resume the printer screen is offering. Takes about two minutes.",
                                     [pc.REBOOT_LABEL, pc.CANCEL_REBOOT_LABEL], (globals().get('_config').safety_confirm_timeout_s() if globals().get('_config') else 600),
                                     live_key=live_key)

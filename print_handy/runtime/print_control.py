@@ -89,6 +89,24 @@ def _base_for(printer_id: str | None) -> str:
     return str(settings.view_for(printer_id)["services"]["moonraker_url"])
 
 
+def native_detail(printer_id: str | None = None) -> dict[str, Any]:
+    """One printer's native-screen status, read as that printer (#2230).
+
+    The native read resolves its adapter, credentials file and status port
+    through printers.current() and settings.current(), which name the default
+    printer outside a scope. A routed restart therefore asked the routed
+    printer's host with the default printer's native code and credentials,
+    and a routed native printer behind a default one without a native screen
+    could never be read at all. Inside the routed printer's scope both reads
+    are its own; a printer with no native screen raises, as it does when it
+    is the only printer. No id is the default printer, unchanged.
+    """
+    from print_handy.core import printer_state
+    from ..jobs.filament import read_stock_detail
+    with settings.printer_scope(printer_id):
+        return read_stock_detail(printer_state.load(printer_id))
+
+
 def firmware_name(printer_id: str | None = None) -> str:
     """Configured firmware name for short user-facing status messages."""
     return _adapter_for(printer_id).firmware_name
@@ -1943,9 +1961,7 @@ def force_reboot(
         return moonraker()
 
     def default_native():
-        from print_handy.core import printer_state
-        from ..jobs.filament import read_stock_detail
-        return read_stock_detail(printer_state.load(printer_id))
+        return native_detail(printer_id)
 
     mr_read = moonraker_reader or default_mr
     nat_read = native_reader or default_native

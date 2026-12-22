@@ -643,7 +643,7 @@ The old `Hermes slot <n> <material>` and `Hermes toolhead <n> <material>` filame
 * **The heater ceiling.** `ceiling()` and `refusal()` ask `core.heater_ceiling` with the printer's adapter, settings view and hardware record, so the Web UI temperature routes and the CLI purge refuse the same values.
 * **Cancel, then verify the heaters.** `cancel()` re-reads the state, sends one cancel for the confirmed file, reads the state back, then reads the heater targets back and names any heater still set. Nothing is sent to turn a heater off.
 * **Pause and resume** with the same discipline, and `send_pause()` for the camera alert, which runs its own readback.
-* **Emergency stop and recovery.** `emergency_stop()` is the panic ladder (emergency stop, firmware restart, ready wait, REBOOT fallback); `clear_shutdown()` and `force_reboot()` are the confirmed recovery paths.
+* **Emergency stop and recovery.** `emergency_stop()` is the panic ladder (emergency stop, firmware restart, ready wait, REBOOT fallback); `clear_shutdown()` and `force_reboot()` are the confirmed recovery paths. `purge()` is the guarded toolhead purge on this printer.
 * **The Web UI one-command shape.** `send(command, sender=...)` is the door every Web UI control command crosses; the Web UI keeps its immediate HTTP answers.
 
 A recorded family alert goes to that family's own adapter control, a Bambu LAN printer to its LAN client and Moonraker to Moonraker; the decision is made once, in the service. The transport drivers (`runtime/print_stop.py`, `runtime/print_control.py`, `runtime/family_control.py`, `runtime/panic.py` and the Web UI `default_send`) are unchanged and only the service calls them, so a gate added to a driver applies to every surface.
@@ -651,6 +651,38 @@ A recorded family alert goes to that family's own adapter control, a Bambu LAN p
 The entry points are listed in `printer_control.ENTRY_POINTS`: the chat commands (`/print-stop`, `/print-pause`, `/print-resume`, `/print-reboot`, the exclude and spool-question stops, the force-restart offers), the alert buttons (Discord, Telegram and Matrix presses all reach `print_alert_buttons.handle_click`), the Web UI control routes and the CLI (`python -m print_handy.runtime.panic`). `tests/test_printer_control_entry_points.py` checks that each entry point calls the service and scans the package and the handler plugin for any stop, pause, resume, reboot, emergency-stop or family-control command sent around it. A new control surface is added to `ENTRY_POINTS` and calls the service.
 
 Starting a print is not part of this service (#1318). `bin/moonrakerctl` stays a raw Moonraker tool for the shell and is not a Print Handy control surface.
+
+### Routed printers: which settings a control reads
+
+A control entry point is handed a roster printer id (a routed channel, a printer picker, an alert's recorded printer or a Web UI route) and must read that printer's adapter and settings, never the default printer's. `printers.current()`, `settings.current()` and the runtime `_config` helpers name the default printer outside a `settings.printer_scope`. The start runs inside that scope (#2198). The control paths pass the id down instead, and resolve the adapter and Moonraker address from `settings.view_for(printer_id)`; no id means the default printer on purpose.
+
+The entry points were audited for default-printer reads on 2026-12-22 (#2230). Four reads were wrong and are fixed, each with a test in `tests/runtime/test_routed_control_scope_2230.py` on a roster of one AD5X and one U1:
+
+| Entry point | Read that named the default printer | Now |
+| --- | --- | --- |
+| Force restart (`/print-reboot`, the restart offer after a refused start, `print_control.force_reboot`) | The native idle check after `REBOOT` went through `printers.current().native` and the default printer's credentials file and status port | `print_control.native_detail(printer_id)` reads inside that printer's scope |
+| Panic ladder (`ph-force-restart <id>`, `panic.force_restart`) | The same native idle check in the `REBOOT` fallback step | The same helper |
+| Guarded purge (`printer_control.for_printer(id).purge`, `panic.purge`) | The service dropped the id: the default printer's Moonraker, control lock and nozzle ceiling | `panic.purge(printer_id=...)` uses that printer's Moonraker, lock and ceiling; an unknown id is refused |
+| Restart prompts (`/print-reboot`) | The stop reason named the default printer's firmware, and the question said "the AD5X" for any printer | `print_alert_buttons.explain(text, printer_id)`; a routed question names its own printer |
+
+The remaining reads are correct as they are:
+
+| Entry point | Read | Why it is correct |
+| --- | --- | --- |
+| Stop, pause, resume, status (`print_stop`, `print_control.resume`, `print_control.status`) | `printers.current()` in `_lan_adapter`, `_adapter_for`, `family_control.adapter_for`; the module `BASE` address | Reached only when no id is given, which is the default printer. With an id the adapter and address come from `view_for(id)` |
+| Alert buttons (`print_alert_buttons.handle_click`, `recover_from_stop`, `clear_shutdown`) | `printers.current()` for an OpenCreator alert with no id | `_alert_printer` turns the alert's recorded printer into the id, refuses an unnamed alert on a roster of several printers, and every call below carries the id |
+| Web UI control routes (`webui/controls.py`) | None | Each route resolves the entry and `view_for(id, data)` itself and hands the adapter and view to the service |
+| Nozzle change (`/nozzle change`, `runtime/nozzle_change.py`) | `settings.current()` in `core/nozzle.py` for `[nozzle_temp_offsets]` and the "stock" type | The walk passes the id to every heat, cooldown, mesh and record call. The offsets table is install-wide by design, and the guided walk never records "stock" |
+| Cold pull (`/print-coldpull`, maintenance) | `COLD_PULL_PROFILES` from the default printer's `[cold_pull]` at import | No printer model sets its own cold-pull temperatures, so the table is the same for every printer; the lock, state read and macro go to the id. A printer without the head switch sensor is refused before anything is sent |
+| Bed separation (`/print-bed-down`) | `_config.cfg()` for `[maintenance] bed_separate_mm` | An install-wide setting; connection, kinematics, state and motion use the id |
+| Macros, calibration, firmware (`/print-macros`, `/print-calibration`, `/print-firmware`) | `printers.current()` | Only in the branch with no id; a routed printer gets `view_for(id)` and `spool_sync.moonraker_for(id)` |
+| Exclude object (`/print-exclude`) | None | Live read, cancel and exclude all carry the id |
+| Start again and next plate (`/print-again`, `/print-next`) | `printers.current()` in `print_next.live_idle_check` | The branch with no id. A routed target checks its own adapter, record and Moonraker, and the start then runs in the printer's scope (#2198) |
+| Purge plan at slice time (`core/purge.py`) | `settings.current()` for `[purge]` and `[zmod]`; `printers.current()` for the default printer | `[purge]` and `[zmod]` are install-wide sections. The printer is resolved from the hardware record's id or Moonraker address, and a non-default printer gets its own adapter |
+| Per-printer listener processes (`screen_cancel_reboot`, stop reports) | `printers.current()`, module `BASE` | A listener process serves one printer and installs that printer's view as its settings at startup (`settings.set_override`) |
+| `ph-purge`, `ph-load-slot`, `panic status` | The default printer | These command-line tools take no printer id and are not routed; they act on the default printer, as documented |
+
+Not changed here: the restart flow still sends the ZMod `REBOOT` macro and waits for a native-screen idle reading on any Moonraker printer, so on a printer without a native screen (a U1) it reports that idle could not be confirmed, exactly as it does when that printer is the only one configured.
 
 ## Links
 

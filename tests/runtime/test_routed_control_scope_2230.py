@@ -238,7 +238,7 @@ def test_the_routed_restart_question_names_the_routed_printer(ad5x_default, monk
 def test_the_routed_emergency_stop_question_names_the_routed_printers_firmware(ad5x_default, monkeypatch):
     u1 = printers.get("snapmaker.u1", settings.view_for(U1)).firmware_name
     question = _restart_question(monkeypatch, U1, {"state": "error", "klippy": "shutdown"})
-    assert f"{u1} didn't say why" in question
+    assert f"emergency stop. {u1} didn't say why" in question
 
 
 def test_the_default_printers_restart_question_is_unchanged(ad5x_default, monkeypatch):

@@ -129,10 +129,7 @@ def force_restart(
         return moonraker()
 
     def default_native():
-        from print_handy import settings
-        from print_handy.core import printer_state
-        from ..jobs.filament import read_stock_detail
-        return read_stock_detail(printer_state.load(printer_id or settings.default_printer_id()))
+        return pc.native_detail(printer_id)
 
     mr_read = moonraker_reader or default_mr
     nat_read = native_reader or default_native
@@ -178,12 +175,17 @@ def purge(
     gcode_sender=None,
     adapter=None,
     state=None,
+    printer_id: str | None = None,
 ) -> dict[str, Any]:
     """Guarded purge of filament already loaded at the toolhead.
 
+    ``printer_id`` names the roster printer it acts on; None is the default
+    printer, the only one this purge reached before (#2230). A routed purge
+    reads, heats and extrudes on that printer's Moonraker, holds that
+    printer's control lock and is held to that printer's nozzle ceiling.
     Refuses unless print_stats.state is in {standby, complete, cancelled, error}
     and klippy is ready, and filament is detected at the head switch sensor.
-    Holds pc._CONTROL_LOCK.
+    Holds the printer's control lock (pc._CONTROL_LOCK for the default printer).
     Clamps mm to <= 150 and raises temp to at least 180 C. A temp above the
     printer's nozzle ceiling (core.heater_ceiling: the fitted nozzle type and the
     model's max_hotend_c) is refused before anything is sent, never clamped (#1147).
@@ -195,19 +197,31 @@ def purge(
             "error": f"Refused: --slot is unsupported in purge. Purge operates only on filament already loaded at the head. To load slot {slot} while idle, use ph-load-slot {slot}.",
         }
 
+    try:
+        printer_id = _known_printer(printer_id)
+    except ValueError as exc:
+        return {"ok": False, "error": f"Refused: {exc}. Nothing sent."}
+
     clamped_mm = max(1, min(150, int(mm)))
     clamped_temp = max(180, int(temp))
-    problem = _nozzle_ceiling_refusal(clamped_temp, adapter, state)
+    problem = _nozzle_ceiling_refusal(clamped_temp, adapter, state, printer_id)
     if problem:
         return {"ok": False, "error": f"Refused: {problem}. Nothing sent."}
 
-    if not pc._CONTROL_LOCK.acquire(blocking=False):
+    lock = pc._lock_for(printer_id) if printer_id else pc._CONTROL_LOCK
+    if not lock.acquire(blocking=False):
         return {
             "ok": False,
             "error": "Refused: another printer control action is in flight. Nothing sent.",
         }
 
-    call = caller or pc._call
+    if caller is not None:
+        call = caller
+    elif printer_id:
+        def call(path, **kw):
+            return pc._send(path, printer_id=printer_id, **kw)
+    else:
+        call = pc._call
 
     try:
         if reader:
@@ -285,17 +299,21 @@ def purge(
             "message": f"Purged {clamped_mm} mm at {clamped_temp}°C; heater target is 0.",
         }
     finally:
-        pc._CONTROL_LOCK.release()
+        lock.release()
 
 
-def _nozzle_ceiling_refusal(temp, adapter=None, state=None):
-    """Why ``temp`` is above the configured printer's nozzle ceiling, or None."""
+def _nozzle_ceiling_refusal(temp, adapter=None, state=None, printer_id=None):
+    """Why ``temp`` is above the printer's nozzle ceiling, or None.
+
+    The printer is the roster entry ``printer_id`` names (its own adapter,
+    settings view and hardware record), else the configured printer.
+    """
     from print_handy import printer_control
-    if adapter is None:
+    if adapter is None and not printer_id:
         from print_handy import printers
         adapter = printers.current()
-    control = printer_control.for_printer(adapter=adapter)
-    # No state given: the configured printer's hardware record (None when unreadable).
+    control = printer_control.for_printer(printer_id, adapter=adapter)
+    # No state given: this printer's hardware record (None when unreadable).
     return control.refusal("nozzle", temp, state=control.hardware_record() if state is None else state)
 
 

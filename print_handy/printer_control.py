@@ -298,8 +298,8 @@ class PrinterControl:
         return _driver("print_control").server_restart(**_kw(self.printer_id))
 
     def purge(self, **kw) -> dict[str, Any]:
-        """The guarded toolhead purge (panic.purge), held to this printer's nozzle ceiling."""
-        return _driver("panic").purge(**kw)
+        """The guarded toolhead purge (panic.purge) on this printer, held to its nozzle ceiling."""
+        return _driver("panic").purge(**_kw(self.printer_id), **kw)
 
     # ------------------------------------------------- Web UI one-shot shape
 

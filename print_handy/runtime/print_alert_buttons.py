@@ -139,10 +139,14 @@ def shutdown_message(printer_id: str | None = None) -> str:
         return ""
 
 
-def explain(state_message: str) -> str:
-    """Plain English cause. Unknown text is passed through, never guessed at."""
-    from .. import printers
-    firmware = printers.current().firmware_name
+def explain(state_message: str, printer_id: str | None = None) -> str:
+    """Plain English cause. Unknown text is passed through, never guessed at.
+
+    The firmware named is the roster printer's (``printer_id``), so a routed
+    printer's stop is not attributed to the default printer's firmware (#2230).
+    """
+    from . import print_control as pc
+    firmware = pc.firmware_name(printer_id)
     text = (state_message or "").strip()
     if not text:
         return f"{firmware} didn't say why. Check the printer screen."
