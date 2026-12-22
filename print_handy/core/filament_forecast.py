@@ -353,12 +353,8 @@ def restock(rows, *, now, days_on_hand=DAYS_ON_HAND_DEFAULT, workspace=None, ord
         link = next((purchase_link(spool) for spool in row.get("_spools") or []
                      if purchase_link(spool)), None)
         line_total = None
-        if price is None:
-            partial = True
-        elif suggest:
+        if price is not None and suggest:
             line_total = round(price * (suggest / 1000.0), 2)
-            total += line_total
-            priced_rows += 1
         active = order_active(order, now) if order else False
         pinned = bool(order and order.get("pinned") and not (order or {}).get("cleared"))
         low = bool(row.get("low")) and not active
@@ -382,8 +378,16 @@ def restock(rows, *, now, days_on_hand=DAYS_ON_HAND_DEFAULT, workspace=None, ord
         }
         show = (low or active or pinned or (suggest or 0) > 0
                 or row.get("unknown_spools") or daily is None)
-        if show:
-            out.append(item)
+        if not show:
+            continue
+        # Only a row on the list can leave a gap in the total: a material
+        # that needs no restock is not a missing price.
+        if price is None:
+            partial = True
+        elif line_total is not None:
+            total += line_total
+            priced_rows += 1
+        out.append(item)
     for key, order in sorted(by_order.items()):
         if not order.get("pinned") or order.get("cleared"):
             continue
@@ -408,20 +412,54 @@ def restock(rows, *, now, days_on_hand=DAYS_ON_HAND_DEFAULT, workspace=None, ord
     }
 
 
+def row_words(row):
+    """The words one restock row shows.
+
+    The Data page card and the copy text are both built from these, so
+    the page, the copied list and the CSV values cannot drift apart.
+    """
+    quantity = ("quantity unknown" if row.get("suggest_g") is None
+                else f"{row['suggest_g']} g")
+    if row.get("price_per_kg") is None:
+        price = "price unknown, so it is left out of the total"
+    else:
+        price = f"{row['price_per_kg']} per kg ({row.get('price_source') or 'source not recorded'})"
+    line_total = row.get("line_total")
+    flags = []
+    if row.get("ordered"):
+        flags.append(f"ordered, expected {row['expected']}" if row.get("expected")
+                     else "ordered")
+    if row.get("pinned"):
+        flags.append("pinned")
+    if row.get("low"):
+        flags.append("running low")
+    return {
+        "name": f"{row.get('material')} {row.get('color')}",
+        "quantity": quantity,
+        "reason": row.get("suggest_reason") or "",
+        "price": price,
+        "cost": "" if line_total is None else f"about {line_total:.2f} for this quantity",
+        "flags": ", ".join(flags),
+        "link": row.get("purchase_url") or "",
+    }
+
+
+def total_words(restock_payload):
+    """The total line: the sum of the priced rows and whether it is partial."""
+    total = restock_payload.get("total")
+    label = restock_payload.get("total_label") or "partial"
+    return "Total " + ("price unknown" if total is None else f"{total:.2f}") + f" ({label})"
+
+
 def copy_text(restock_payload):
     """The same words the page shows, as plain text."""
     lines = []
     for row in restock_payload.get("rows") or []:
-        qty = "quantity unknown" if row.get("suggest_g") is None else f"{row['suggest_g']} g"
-        price = "price unknown" if row.get("price_per_kg") is None else f"{row['price_per_kg']} per kg"
-        lines.append(
-            f"{row['material']} {row['color']}: {qty} ({row.get('suggest_reason') or ''}); "
-            f"{price} ({row.get('price_source') or 'price unknown'})"
-            + (f"; {row['purchase_url']}" if row.get("purchase_url") else ""))
-    total = restock_payload.get("total")
-    label = restock_payload.get("total_label") or "partial"
-    lines.append("Total: " + ("price unknown" if total is None else f"{total:.2f}")
-                 + f" ({label})")
+        words = row_words(row)
+        parts = [f"{words['name']}: {words['quantity']} ({words['reason']})", words["price"],
+                 words["cost"], words["flags"], words["link"]]
+        lines.append("; ".join(part for part in parts if part))
+    lines.append(total_words(restock_payload))
     return "\n".join(lines)
 
 

@@ -18,7 +18,8 @@ import html
 from datetime import datetime, timezone
 from urllib.parse import urlencode
 
-from ..core import print_stats
+from ..core import filament_forecast, print_stats
+from . import shell
 
 UNKNOWN = print_stats.UNKNOWN
 
@@ -553,19 +554,10 @@ def running_low(payload, *, form_token=""):
     else:
         bits.append('<div class="restock-cards">')
         for row in items:
-            qty = "quantity unknown" if row.get("suggest_g") is None else f"{row['suggest_g']} g"
-            price = ("price unknown" if row.get("price_per_kg") is None
-                     else f"{row['price_per_kg']} per kg")
-            link = (f' <a href="{_esc(row["purchase_url"])}">Purchase link</a>'
-                    if row.get("purchase_url") else "")
-            flags = []
-            if row.get("ordered"):
-                flags.append(f"ordered, expected {row['expected']}" if row.get("expected")
-                             else "ordered")
-            if row.get("pinned"):
-                flags.append("pinned")
-            if row.get("low"):
-                flags.append("running low")
+            words = filament_forecast.row_words(row)
+            link = (f' <a href="{_esc(words["link"])}">Purchase link</a>'
+                    if words["link"] else "")
+            cost = f' {_esc(words["cost"])}.' if words["cost"] else ""
             form = ""
             if form_token:
                 form = (
@@ -580,16 +572,24 @@ def running_low(payload, *, form_token=""):
                     '<button type="submit" name="action" value="pin">Pin</button></form>')
             bits.append(
                 '<article class="card restock-card">'
-                f'<h3>{_esc(row.get("material"))} {_esc(row.get("color"))}</h3>'
-                f'<p>{_esc(qty)}. {_esc(row.get("suggest_reason") or "")}</p>'
-                f'<p>{_esc(price)} ({_esc(row.get("price_source") or "price unknown")}).{link}</p>'
-                + (f'<p class="muted">{_esc(", ".join(flags))}</p>' if flags else "")
+                f'<h3>{_esc(words["name"])}</h3>'
+                f'<p>{_esc(words["quantity"])}. {_esc(words["reason"])}</p>'
+                f'<p>{_esc(words["price"])}.{cost}{link}</p>'
+                + (f'<p class="muted">{_esc(words["flags"])}</p>' if words["flags"] else "")
                 + form + "</article>")
         bits.append("</div>")
-    total = restock.get("total")
-    label = restock.get("total_label") or "partial"
-    shown = "price unknown" if total is None else f"{total:.2f}"
-    bits.append(f'<p>Total {shown} ({_esc(label)}). {_esc(restock.get("currency_note") or "")}</p>')
+    bits.append(f'<p>{_esc(filament_forecast.total_words(restock))}. '
+                f'{_esc(restock.get("currency_note") or "")}</p>')
+    if items:
+        # The same rows as plain text, to paste into an order or a note (#1757).
+        text = filament_forecast.copy_text(restock)
+        rows = min(12, text.count("\n") + 2)
+        bits.append(shell.render_disclosure(
+            "Copy as text",
+            f'<textarea class="control" readonly rows="{rows}" '
+            f'aria-label="Restock list as plain text">{_esc(text)}</textarea>'
+            '<p class="help">Select the text and copy it. It lists the same rows as '
+            'the cards above and the CSV.</p>'))
     # The CSV carries the page's Started by and Printer filter, so it lists the same rows.
     filters = {key: value for key, value in (payload.get("filters") or {}).items()
                if key in ("user", "printer") and value}

@@ -63,6 +63,7 @@ from __future__ import annotations
 import html
 import json
 import logging
+import math
 from urllib.parse import quote
 
 from .. import settings
@@ -826,6 +827,18 @@ def _picker_label(spool):
     return base
 
 
+def _exact_grams(spool):
+    """' (exactly 865.722 g)' when the stored weight is not a whole number, else ''.
+
+    Only the Advanced edit shows it (#1766); cards and pickers round.
+    """
+    grams = spool.get("remaining_weight")
+    if (isinstance(grams, bool) or not isinstance(grams, (int, float))
+            or not math.isfinite(grams) or float(grams).is_integer()):
+        return ""
+    return f" (exactly {grams:.6g} g)"
+
+
 def _remaining_bar(spool):
     """The remaining-filament bar for one spool card, or "" when the
     percent is not recorded (the amount text already says so)."""
@@ -946,9 +959,14 @@ def render_spools_error(printer_id, code, reason, *, theme=shell.DEFAULT_THEME):
 
 
 def _weight_form(form_token, pid, spool):
-    """One-step remaining-weight correction for one spool (#1374)."""
+    """One-step remaining-weight correction for one spool (#1374).
+
+    The box starts on the whole grams the card shows (#1766). The exact
+    stored weight is only in the Advanced edit.
+    """
     grams = spool.get("remaining_weight")
-    value = f' value="{grams:g}"' if isinstance(grams, (int, float)) else ""
+    whole = isinstance(grams, (int, float)) and not isinstance(grams, bool) and math.isfinite(grams)
+    value = f' value="{round(grams)}"' if whole else ""
     return _form(form_token, pid, "edit",
                  f'<input type="hidden" name="spool_id" value="{_esc(spool["id"])}">'
                  f'<label>Grams left <input name="remaining_weight" type="number" step="any" '
@@ -1193,8 +1211,13 @@ def render_spools_page(view, *, form_token, notice=None, error=None, proposed=No
                        "and the Add new values box ticked.</p>"))
     parts.append("<h2>Edit a spool's Spoolman record</h2>")
     if all_options:
-        parts.append(_form(form_token, pid, "edit",
-                           f'<label>Spool <select name="spool_id">{_options(all_options)}</select></label> '
+        # The one place a weight is shown and typed to the decimal (#1766).
+        exact_options = [
+            (spool["id"], _picker_label(spool) + _exact_grams(spool)
+             + (" (archived)" if spool["archived"] else ""))
+            for spool in view["spools"] if show_archived or not spool["archived"]]
+        parts.append(shell.render_disclosure("Advanced edit", _form(form_token, pid, "edit",
+                           f'<label>Spool <select name="spool_id">{_options(exact_options)}</select></label> '
                            f'<label>Color name {_known_select("name", color_values, blank="(unchanged)", other_label="Other color…")}</label> '
                            f'<label>Material {_material_select("material", required=False, blank="(unchanged)")}</label> '
                            '<label>Color code (hex) <input name="color_hex"></label> '
@@ -1202,13 +1225,15 @@ def render_spools_page(view, *, form_token, notice=None, error=None, proposed=No
                            '<label>Other color <input name="name_new"></label> '
                            '<label>Other brand <input name="brand_new"></label> '
                            '<label>Add new values <input name="confirm_new" type="checkbox" value="true"></label> '
-                           '<label>Remaining weight (g) <input name="remaining_weight" type="number" step="any" min="0"></label> '
+                           '<label>Exact remaining weight (g) <input name="remaining_weight" type="number" step="any" min="0"></label> '
                            '<label>Archived <input name="archived" type="checkbox" value="true"></label> '
                            '<label>Unarchive <input name="unarchive" type="checkbox" value="true"></label> '
                            '<button type="submit">Save changes</button>'
                            "<p>Blank fields are left unchanged. Name, material, color and "
                            "brand live on the filament record, so every spool of that "
-                           "filament type shows the change.</p>"))
+                           "filament type shows the change. The spool picker shows each "
+                           "stored weight to the decimal where it is not a whole number, "
+                           "and the weight box takes decimals.</p>")))
     else:
         parts.append("<p>There are no spools to edit.</p>")
     parts.append("<h2>Sync</h2>")
