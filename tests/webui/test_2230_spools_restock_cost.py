@@ -248,7 +248,7 @@ def test_1757_the_copy_text_and_the_csv_carry_what_the_cards_show(restock):
     assert copied == ff.copy_text(payload)
     lines = copied.splitlines()
     assert len(lines) == len(payload["rows"]) + 1
-    for row, line in zip(payload["rows"], lines, strict=True):
+    for row, line in zip(payload["rows"], lines[:-1], strict=True):
         words = ff.row_words(row)
         card = html.unescape(_card(page, words["name"]))
         assert line.startswith(f"{words['name']}: ")
