@@ -12,7 +12,7 @@ import html
 import logging
 import re
 import secrets
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 log = logging.getLogger(__name__)
 from ..core import site_accounts
@@ -287,6 +287,42 @@ def designs_choice_post(handler, form, route=DESIGN_HOME):
     handler._redirect(route)
 
 
+def _continue_as(handler, session):
+    """:func:`designs.continue_state` for this browser, or ``current`` when
+    the session is the design thread the browser has open."""
+    if not handler._web_chat_enabled():
+        return "elsewhere"
+    browser = handler._chat_view(issue=False).scope
+    continue_as = designs_module.continue_state(session, browser)
+    if continue_as == "continue" and designs_module.owner_for_scope(
+            handler._design_view(issue=False).scope) == session.get("owner_key"):
+        return "current"
+    return continue_as
+
+
+def open_design(handler, session_id):
+    """GET /chat?view=design&thread=<id>: the link of one catalog row (#1768).
+
+    Returns ``(answered, note)``. The design this browser has open is the
+    design view itself, so the caller renders it (``(False, None)``). Any
+    other kept design answers with a redirect to its own page, which
+    shows its conversation and files and has the Continue form, or says
+    where it carries on. A GET never changes which thread is open: that
+    stays the session+csrf POST /designs/<id>/continue. A design no
+    longer kept is the design view with a note (``(False, note)``).
+    """
+    data = handler.server.settings_data
+    detail = (designs_module.load_detail(data, session_id)
+              if session_id and "/" not in session_id else None)
+    if detail is None:
+        return False, "That design is no longer kept here."
+    session = detail[0]
+    if _continue_as(handler, session) == "current":
+        return False, None
+    handler._redirect("/designs/" + quote(str(session.get("id") or session_id), safe=""))
+    return True, None
+
+
 def _detail_page(handler, session_id):
     data = handler.server.settings_data
     detail = designs_module.load_detail(data, session_id)
@@ -294,13 +330,7 @@ def _detail_page(handler, session_id):
         handler._json(404, {"ok": False, "reason": "no such design session"})
         return
     session, scad_text, has_stl, has_preview, has_base = detail
-    continue_as = "elsewhere"
-    if handler._web_chat_enabled():
-        browser = handler._chat_view(issue=False).scope
-        continue_as = designs_module.continue_state(session, browser)
-        if continue_as == "continue" and designs_module.owner_for_scope(
-                handler._design_view(issue=False).scope) == session.get("owner_key"):
-            continue_as = "current"
+    continue_as = _continue_as(handler, session)
     handler._send(200, designs_module.render_design_detail(
         session, scad_text, has_stl=has_stl, has_preview=has_preview,
         has_base=has_base, theme=handler._theme(),

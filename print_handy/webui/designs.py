@@ -60,6 +60,7 @@ from __future__ import annotations
 import html
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 from ..core import design
 from . import chat as chat_module
@@ -641,7 +642,8 @@ def render_designs_page(rows, *, theme=shell.DEFAULT_THEME, nav=None, workshop=N
                    f'alt="Preview of {_esc(row["name"])}" width="160">'
                    if row["has_preview"] else "(no preview)")
         table_rows.append((
-            (f'<a href="/chat?view=design">{_esc(row["name"])}</a>',
+            (f'<a href="/chat?view=design&amp;thread={_esc(quote(str(row["id"]), safe=""))}">'
+             f'{_esc(row["name"])}</a>',
              'class="wrap-anywhere"'),
             _esc(row["kind"]),
             _esc(row["state"]),

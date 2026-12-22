@@ -237,17 +237,23 @@ def render_status_html(snap, form_token="", *, theme=shell.DEFAULT_THEME,
     if not pills:
         pills.append('<span class="badge ok">all checks ok</span>')
     address = snap.get("printer_address") or {}
-    fix = ""
-    if not snap["ok"]:
-        headline = "Attention needed"
-        fix = '<p><a href="#status-advanced">See what needs attention</a></p>'
-    elif address.get("configured") is False:
-        headline = "No printer address"
+    address_fix = ""
+    if address.get("configured") is False:
         href = esc(address.get("fix") or "/printers#add")
-        fix = (f'<p><a href="{href}">Add the printer address</a> '
-               "so Print Handy can reach this printer.</p>")
+        address_fix = (f'<p><a href="{href}">Add the printer address</a> '
+                       "so Print Handy can reach this printer.</p>")
+    if not snap["ok"]:
+        # A printer with no address is not ok either: its listener cannot
+        # start without one. The link that fixes it comes first, so this
+        # headline does not send the operator to the Advanced fold alone.
+        headline = "Attention needed"
+        fix = address_fix + '<p><a href="#status-advanced">See what needs attention</a></p>'
+    elif address_fix:
+        headline = "No printer address"
+        fix = address_fix
     else:
         headline = "All good"
+        fix = ""
     overall = ('<section class="card"><div class="overall-head">'
                f"<h2>{headline}</h2><span>{' '.join(pills)}</span></div>"
                f'<p class="muted">{esc(snap["printer"]["name"])} · '
