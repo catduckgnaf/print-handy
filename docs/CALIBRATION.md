@@ -176,9 +176,13 @@ value the bot can responsibly set in either mode:
 
 - **Native screen:** the screen owns its offset (`zProbeOffset`). It is
   adjusted **only during printing**, on the screen, and the screen saves
-  it and loads it at every print start. Adjusting through the web
-  interface while the screen is in use is not advisable (the screen
-  overwrites it), `Z_OFFSET_APPLY_ENDSTOP` must not be used, and
+  it and loads it at every print start. An adjustment made through the
+  web interface reaches the screen's store only on ZMod 1.7.8 or newer
+  (AD5M, AD5M Pro, AD5X), during a print, with `LOAD_ZOFFSET=1`, the
+  screen's "Local network only" mode on and ZMod's temporary automatic
+  offset correction at zero; in every other case, and on older ZMod, it
+  applies to that print only and the screen loads its own value next
+  time. `Z_OFFSET_APPLY_ENDSTOP` must not be used, and
   `[probe] z_offset` must not be edited. Print Handy reports the
   screen's value (and the screenless store's, as a separate value with
   the difference) and gives the screen steps. Creator 5 / 5 Pro are the
