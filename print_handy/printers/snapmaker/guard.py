@@ -3,14 +3,15 @@
 A file in another start style is only checked for markers that belong to other
 ecosystems and temperatures above the published limits; the guard does not claim
 the remaining file is a valid U1 start. A file that uses the U1's native start
-(bare PRINT_START or SM_PRINT_* lines) also gets the checks in ``startup``.
+(bare PRINT_START or SM_PRINT_* lines) also gets the checks in ``startup`` and the homing
+order check in ``start_order``.
 """
 from __future__ import annotations
 
 import re
 
 from .. import job_checks
-from . import startup
+from . import start_order, startup
 
 FOREIGN_MARKERS = ("START_PRINT", "CHANGE_ZCOLOR", "LOAD_ZOFFSET", "BED_MESH_CALIBRATE",
                    "BED_MESH_PROFILE", "SAVE_VARIABLE", "project_file")
@@ -76,6 +77,9 @@ def gcode_problems(text, adapter, state=None):
             problems.append(f"{command} target {max(over):g} C exceeds the {name} limit of {limit} C")
     # The native U1 start/end (PRINT_START, SM_PRINT_*, PRINT_END), only for a file that uses it.
     problems += startup.native_problems(text, adapter, state)[0]
+    # PRINT_START homes nothing on a U1, so a native file must home before it moves or changes heads.
+    if native:
+        problems += start_order.homing_problems(text, name)
     # The loaded material, installed nozzle and heater targets (job_checks, shared with the other guards).
     problems += job_checks.recorded_job_problems(text, adapter, state, reuse_temperature_scan=True)
     return problems

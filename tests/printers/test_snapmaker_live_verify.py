@@ -29,7 +29,8 @@ def u1_file(*, bed=60, heat=220, profile=220, plate=60, nozzles="0.4,0.4,0.4,0.4
     """A U1 file shaped like Orca's output from Print Handy's U1 template (adapter.machine_start_gcode)."""
     if start is None:
         start = (f"PRINT_START\nM140 S{bed}\n" + (f"M190 S{bed}\n" if bed_wait else "")
-                 + f"T0\nM104 S{heat}\n" + (f"M109 S{heat}\n" if heat_wait else "") + "G90\nM83\nG92 E0\n")
+                 + f"G28 X Y\nT0\nM104 S{heat}\n" + (f"M109 S{heat}\n" if heat_wait else "")
+                 + "G28 Z\nG90\nM83\nG92 E0\n")
     change = ""
     if second_head is not None:
         # The template's change_filament_gcode: wait for the next head before and after selecting it.

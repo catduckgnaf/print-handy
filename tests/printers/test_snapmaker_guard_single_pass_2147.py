@@ -22,7 +22,7 @@ def _large_native_file(moves=50_000):
     body = "".join(f"G1 X{10 + i % 200}.5 Y{10 + i % 150}.25 E0.0{i % 9 + 1}\n;WIDTH:0.42\n"
                    for i in range(moves // 2))
     return ("; HEADER_BLOCK_START\n; HEADER_BLOCK_END\n; EXECUTABLE_BLOCK_START\nM73 P0 R12\nM106 S0\n"
-            "PRINT_START\nM140 S60\nM190 S60\nT1\nM104 S220\nM109 S220\nG90\nM83\nG92 E0\n"
+            "PRINT_START\nM140 S60\nM190 S60\nG28 X Y\nT1\nM104 S220\nM109 S220\nG28 Z\nG90\nM83\nG92 E0\n"
             f"{body}PRINT_END\nM73 P100 R0\n; EXECUTABLE_BLOCK_END\n{CONFIG}")
 
 

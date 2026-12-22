@@ -17,6 +17,7 @@ from print_handy.core import model_job, orca_adapter, source_colors, split_fit
 from print_handy.gcode.verify import _gcode_tools
 from print_handy.jobs import filament as jobs_filament
 from print_handy.jobs import slice as jobs_slice
+from print_handy.printers.snapmaker import start_order
 from tests.pipeline import test_plate_merge
 from tests.pipeline.test_generic_runtime import use_model
 
@@ -59,8 +60,8 @@ def slicer_work():
         yield Path(path)
 
 
-def test_approved_seven_part_u1_split_slices_and_verifies_with_real_orca(slicer_work, monkeypatch):
-    tmp_path = slicer_work
+def _slice_approved_split(tmp_path, monkeypatch):
+    """Slice the approved seven-part U1 split with real Orca: (G-code paths, saved job, adapter)."""
     source = tmp_path / "synthetic-coffee-clip.3mf"
     test_plate_merge._source(source, {str(i): (100, 100, 12) for i in range(1, 8)},
                             [[str(i) for i in range(1, 8)]],
@@ -99,7 +100,11 @@ def test_approved_seven_part_u1_split_slices_and_verifies_with_real_orca(slicer_
 
     with _show_slicer_logs_on_failure(monkeypatch):
         outputs = jobs_slice.slice_job(job_path)
-    saved = json.loads(job_path.read_text())
+    return outputs, json.loads(job_path.read_text()), adapter
+
+
+def test_approved_seven_part_u1_split_slices_and_verifies_with_real_orca(slicer_work, monkeypatch):
+    outputs, saved, adapter = _slice_approved_split(slicer_work, monkeypatch)
     assert len(outputs) == 2 and all(Path(path).is_file() for path in outputs)
     assert len(saved["derived_plates"]) == 2
     assert saved["gcode_verified"] is True
@@ -107,3 +112,24 @@ def test_approved_seven_part_u1_split_slices_and_verifies_with_real_orca(slicer_
     assert all(row["offline_check"].get("offline") is True for row in saved["derived_plates"])
     assert all(_gcode_tools(Path(path).read_text(errors="replace")) == {2} for path in outputs)
     assert adapter.multi_tool is True
+
+
+def test_real_orca_u1_slice_homes_checks_the_plate_and_meshes_before_the_print_begins(slicer_work, monkeypatch):
+    """#2230 section 2: the order is read from Orca's own output, not from the start constant.
+
+    The same check runs offline on fixture G-code in tests/printers/test_u1_start_order_2230.py.
+    """
+    outputs, _saved, adapter = _slice_approved_split(slicer_work, monkeypatch)
+    assert len(outputs) == 2
+    for path in outputs:
+        text = Path(path).read_text(errors="replace")
+        order = start_order.read(text)
+        # Not a vacuous pass: the file has each step, a selected head and a move across the bed.
+        for name in ("xy_home", "z_home", "plate_check", "bed_mesh", "first_move", "first_bed_move", "first_tool"):
+            assert getattr(order, name) is not None, f"{Path(path).name}: no {name} in the real slice"
+        assert start_order.preparation_problems(text, adapter.label) == [], Path(path).name
+        assert (order.xy_home.position < order.first_tool.position < order.z_home.position
+                < order.plate_check.position < order.bed_mesh.position < order.first_bed_move.position), order
+        assert order.z_home.position < order.first_move.position, order
+        assert order.first_tool.line == "T2"
+        assert not any("has homed" in problem for problem in adapter.gcode_problems(text)), Path(path).name
