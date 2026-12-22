@@ -34,8 +34,8 @@ COMPOSE = yaml.safe_load(COMPOSE_TEXT)
 UNRAID_TEXT = (ROOT / "docker/unraid/print-handy.xml").read_text()
 PREBUILT = ROOT / "docker" / "go2rtc-prebuilt.sh"
 
-AMD64_SHA = "4446615151954aa0dd107f69f93cbc643058d891c685c02ac93c385c67c5b922"
-ARM64_SHA = "60cf1bd3fa7fe6fbcbcba94fc61fc628a7576b14e4b485609b68160c86900b58"
+AMD64_SHA = "1929e3f41bbb9dae76e0180a25271f019c66e291aef316e225fd044fbb51686c"
+ARM64_SHA = "876cb62cd9140e8bb21db02b4539d44aed5b565bc24996cb94f8b9e87ea035f0"
 
 
 class Go2rtcPrebuiltTests(unittest.TestCase):
@@ -43,7 +43,7 @@ class Go2rtcPrebuiltTests(unittest.TestCase):
 
     def test_pin_table_parses_to_the_official_assets_and_digests(self):
         helper = PREBUILT.read_text()
-        self.assertIn("version=1.10.0", helper)
+        self.assertIn("version=1.11.0", helper)
         self.assertIn(f"sha256_amd64={AMD64_SHA}", helper)
         self.assertIn(f"sha256_arm64={ARM64_SHA}", helper)
         self.assertIn("asset_amd64=go2rtc_linux_amd64", helper)
