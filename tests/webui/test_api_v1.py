@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from print_handy import settings
-from print_handy.webui import api_v1, status
+from print_handy.webui import api_v1, routes, status
 from print_handy.webui import server as webui_server
 
 TOKEN = "test-v1-access-token-31337"
@@ -85,6 +85,12 @@ DATA_SCHEMA = {
     "skipped_records": list, "skipped_event_lines": list,
 }
 CHAT_STATE_SCHEMA = {"seq": int, "pending": bool}
+# The pinned shape of every v1 read. A read registered in api_v1.READS with
+# no entry here fails test_every_registered_v1_read_has_a_pinned_shape.
+SCHEMAS = {
+    "status": STATUS_SCHEMA, "printers": PRINTERS_SCHEMA, "data": DATA_SCHEMA,
+    "readyz": READYZ_SCHEMA, "chat/state": CHAT_STATE_SCHEMA,
+}
 
 
 def _settings(tmp_path):
@@ -218,6 +224,48 @@ def test_the_index_lists_every_v1_read_and_each_one_answers(api):
         assert data == {"routes": V1_ROUTES}
     for name in V1_ROUTES:
         _get_v1(call, name)
+
+
+def test_every_registered_v1_read_has_a_pinned_shape(api):
+    """The read table is the only way to a v1 body, and each name in it is
+    indexed, pinned in SCHEMAS and checked against that shape over HTTP. A
+    read added without a shape, or a shape left behind by a removed read,
+    fails here."""
+    _srv, call = api
+    assert list(api_v1.READS) == V1_ROUTES
+    assert sorted(api_v1.READS) == sorted(SCHEMAS)
+    index, _body = _get_v1(call, "")
+    assert index == {"routes": list(api_v1.READS)}
+    for name in api_v1.READS:
+        data, _body = _get_v1(call, name)
+        _assert_shape(data, SCHEMAS[name], name)
+
+
+def test_the_route_table_reaches_v1_only_through_the_read_table_and_the_stream():
+    # A v1 row declared straight in the route table would skip the read
+    # table, and with it the shape check above.
+    rows = {(route.method, route.pattern, route.handler, route.policy)
+            for route in routes.ROUTES if "/api/v1" in route.pattern}
+    assert rows == {("GET", "/api/v1/events", "_api_v1_events", routes.SESSION),
+                    ("GET", "/api/v1/*", "_api_v1_get", routes.SESSION)}
+
+
+def test_a_read_added_to_the_table_is_served_indexed_and_named_in_the_404(api, monkeypatch):
+    _srv, call = api
+    monkeypatch.setitem(api_v1.READS, "extra", lambda _handler: (200, {"n": 1}))
+    index, _body = _get_v1(call, "")
+    assert index == {"routes": [*V1_ROUTES, "extra"]}
+    data, _body = _get_v1(call, "extra")
+    assert data == {"n": 1}
+    code, _content_type, body, _response = call("GET", "/api/v1/nope")
+    assert code == 404
+    assert json.loads(body)["reason"].endswith(
+        "Try status, printers, data, readyz, chat/state or extra.")
+    # A read that refuses answers with its own error body, not the envelope.
+    monkeypatch.setitem(api_v1.READS, "extra",
+                        lambda _handler: (400, {"ok": False, "reason": "no"}))
+    code, _content_type, body, _response = call("GET", "/api/v1/extra")
+    assert code == 400 and json.loads(body) == {"ok": False, "reason": "no"}
 
 
 def test_each_v1_read_keeps_its_top_level_keys_and_types(api):
