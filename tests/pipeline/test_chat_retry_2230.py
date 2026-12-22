@@ -8,6 +8,8 @@ through each platform's own press entry point.
 """
 import asyncio
 import json
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+from threading import Event
 from types import SimpleNamespace as S
 
 import pytest
@@ -225,3 +227,43 @@ def test_a_retry_claim_is_single_use(tmp_path):
     with pytest.raises(intake_retry.RetryUnavailable, match='no longer matches'):
         intake_retry.claim(path, rid, prompt_message_id='78')
     assert intake_retry.claim(path, rid, prompt_message_id='77')[1]['gcode_sha256'] == 'f' * 64
+
+
+def test_discord_and_chat_cannot_claim_the_same_refusal_concurrently(tmp_path, monkeypatch):
+    rid = 'ab' * 32
+    target = {'gcode': 'plate_1.gcode', 'gcode_sha256': 'f' * 64}
+    path = tmp_path / f'{rid}.json'
+    path.write_text(json.dumps({'intake_id': rid, 'status': 'START_REFUSED',
+                                'start_refusal_detail': OFFLINE, 'start_prompt_message_id': '77',
+                                'retry_target': target}))
+    writing, competing, release = Event(), Event(), Event()
+    write = intake_retry._write
+
+    def pause_first_write(receipt_path, receipt):
+        if not writing.is_set():
+            writing.set()
+            assert release.wait(10), 'first claim did not get released'
+        write(receipt_path, receipt)
+
+    def chat_claim():
+        competing.set()
+        return intake_retry.claim(path, rid)
+
+    monkeypatch.setattr(intake_retry, '_write', pause_first_write)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        discord = pool.submit(intake_retry.claim, path, rid, '77')
+        try:
+            assert writing.wait(5), 'Discord did not reach its claim write'
+            chat = pool.submit(chat_claim)
+            assert competing.wait(5), 'chat claim did not start'
+            # Without isolation, chat reads the same refusal and completes before Discord writes.
+            try:
+                chat.result(timeout=1)
+            except FutureTimeout:
+                pass
+        finally:
+            release.set()
+        assert discord.result(timeout=5)[1] == target
+        observed, second_target = chat.result(timeout=5)
+    assert second_target is None
+    assert observed['status'] == 'RETRYING'
