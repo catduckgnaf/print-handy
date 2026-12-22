@@ -43,6 +43,8 @@ _MOVE = re.compile(r"G[0-3]\b")
 _HOME = re.compile(r"G28\b")
 # An axis word of a classic command: the letter alone or with its number. Z_OFFSET is not one.
 _AXIS_WORD = re.compile(r"[XYZ][-+.\d]*")
+# Arc center/radius offsets are motion too, even without X/Y/Z endpoint words.
+_ARC_OFFSET_WORD = re.compile(r"[IJKR][-+.\d]+")
 _PLATE_CHECK = "DETECT_BED_PLATE"
 _BED_MESH = "BED_MESH_CALIBRATE"
 
@@ -100,9 +102,11 @@ def read(text):
                 found["z_home"] = step
         elif _MOVE.match(line):
             axes = _axes(line)
-            if axes and found["first_move"] is None:
+            arc_offsets = (line.split()[0] in {"G2", "G3"}
+                           and any(_ARC_OFFSET_WORD.fullmatch(word) for word in line.split()[1:]))
+            if (axes or arc_offsets) and found["first_move"] is None:
                 found["first_move"] = step
-            if axes & {"X", "Y"} and found["first_bed_move"] is None:
+            if (axes & {"X", "Y"} or arc_offsets) and found["first_bed_move"] is None:
                 found["first_bed_move"] = step
         elif startup._TOOL.fullmatch(line):
             tool = int(line[1:])

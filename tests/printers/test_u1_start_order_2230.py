@@ -67,6 +67,8 @@ def test_the_2026_12_17_start_with_no_homing_is_refused_for_its_toolchange_and_i
     ("G28 X Y\nT2\nM109 T2 S220\nG1 X10 Y10 E1\n", "'G1 X10 Y10 E1' moves the toolhead"),
     # An arc is a move too.
     ("G28 X Y\nT2\nM109 T2 S220\nG2 X10 Y10 I1 J1 E1\nG28 Z\n", "'G2 X10 Y10 I1 J1 E1' moves the toolhead"),
+    # Offset-only arcs move even without an X/Y/Z endpoint word.
+    ("G28 X Y\nT2\nM109 T2 S220\nG2 I1 J1\nG28 Z\n", "'G2 I1 J1' moves the toolhead"),
     # A Z_OFFSET word on a G28 of X and Y is not a Z home.
     ("G28 X Y Z_OFFSET=-0.07\nT2\nM109 T2 S220\nG1 X10 Y10 E1\n", "'G1 X10 Y10 E1' moves the toolhead"),
     # Klipper's reading: compact and lower-case commands are the same commands.
