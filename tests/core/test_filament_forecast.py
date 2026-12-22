@@ -173,3 +173,29 @@ def test_csv_never_hands_a_spreadsheet_a_formula():
     row = list(csv.reader(io.StringIO(ff.csv_text(payload))))[1]
     assert row[0].startswith("'=HYPERLINK")
     assert row[1] == "'+1" and row[5] == "'@sum"
+
+
+def test_a_material_that_needs_no_restock_does_not_make_the_total_partial():
+    """#2230: only a row on the list can leave a gap in the total."""
+    plenty = _spool(5000, material="PETG", color="White", price=None)
+    plenty["price"] = None
+    plenty["filament"]["price"] = None
+    records = [_record(1, 900), _record(1, 30, material="PETG", color="White")]
+    rows = ff.forecast(records, [_spool(100, price=20), plenty], now=NOW)
+    stock = ff.restock(rows, now=NOW, days_on_hand=30, workspace=WorkspaceCost())
+    # PETG White has no price, but 5 kg covers the target, so it is not listed.
+    assert [(row["material"], row["color"]) for row in stock["rows"]] == [("PLA", "Black")]
+    assert stock["total"] == 16.0
+    assert stock["total_label"] == "complete"
+
+
+def test_copy_text_says_the_line_cost_the_flags_and_the_same_total_as_the_page():
+    rows = ff.forecast([_record(1, 900)], [_spool(100, price=20)], now=NOW, low_days=14)
+    stock = ff.restock(rows, now=NOW, days_on_hand=30, workspace=WorkspaceCost(), orders=[{
+        "material": "PLA", "color": "Black", "pinned": True}])
+    assert ff.copy_text(stock).splitlines() == [
+        "PLA Black: 800.0 g (cover 30 days, minus 100 g on hand); "
+        "20.0 per kg (spool price (Spoolman spool 1)); about 16.00 for this quantity; "
+        "pinned, running low",
+        "Total 16.00 (complete)",
+    ]
