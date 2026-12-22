@@ -86,6 +86,8 @@ def test_completion_publishes_snapshot_with_real_finish_time(monkeypatch):
             self.target()
 
     calls = []
+    monkeypatch.setattr(announcements._config, "cfg",
+                        lambda: {"cost": {"printer_screen_cost": True}})
     monkeypatch.setattr(threading, "Thread", ImmediateThread)
     monkeypatch.setattr(cost_publish, "_read", lambda *_args: None)
     monkeypatch.setattr(cost_publish, "_post", lambda _base, payload: calls.append(payload))

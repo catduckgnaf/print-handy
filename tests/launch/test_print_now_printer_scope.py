@@ -89,6 +89,8 @@ def test_the_cost_estimate_thread_reads_the_scoped_printer(monkeypatch):
     from print_handy.launch import print_now
 
     seen = {}
+    # The printer-screen cost is opt-in (#2230); the thread only starts when it is on.
+    monkeypatch.setitem(settings.current().setdefault("cost", {}), "printer_screen_cost", True)
     monkeypatch.setattr(print_now, "_publish_cost_estimate",
                         lambda *a, **k: seen.setdefault("model", printers.current().key))
     with settings.printer_scope(U1):
