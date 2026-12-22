@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generated_at": "2026-12-21T19:13:44Z",
+ "generated_at": "2026-12-22T16:59:02Z",
  "source": "https://github.com/catduckgnaf/print-handy",
  "firmware": [
   {
@@ -100,24 +100,18 @@
    "stock_models": [],
    "update": "Install it at the printer with the project's own steps (https://snapmakeru1-extended-firmware.pages.dev/install): copy the release's .bin file to a FAT32 USB drive, then on the touchscreen open Settings, About, Firmware Version, Local Update; never during a print. Print Handy reports these releases and never installs them.",
    "latest": {
-    "version": "2.0.0-paxx12-24",
-    "tag": "v2.0.0-paxx12-24",
-    "published_at": "2026-10-25T14:47:44Z",
-    "url": "https://github.com/paxx12-snapmaker-u1/SnapmakerU1-Extended-Firmware/releases/tag/v2.0.0-paxx12-24"
-   },
-   "latest_stable": {
-    "version": "2.0.0-paxx12-24",
-    "tag": "v2.0.0-paxx12-24",
-    "published_at": "2026-10-25T14:47:44Z",
-    "url": "https://github.com/paxx12-snapmaker-u1/SnapmakerU1-Extended-Firmware/releases/tag/v2.0.0-paxx12-24"
-   },
-   "latest_prerelease": {
     "version": "2.1.2-paxx12-25",
     "tag": "v2.1.2-paxx12-25",
     "published_at": "2026-12-14T20:39:20Z",
-    "url": "https://github.com/paxx12-snapmaker-u1/SnapmakerU1-Extended-Firmware/releases/tag/v2.1.2-paxx12-25",
-    "track": "alpha"
+    "url": "https://github.com/paxx12-snapmaker-u1/SnapmakerU1-Extended-Firmware/releases/tag/v2.1.2-paxx12-25"
    },
+   "latest_stable": {
+    "version": "2.1.2-paxx12-25",
+    "tag": "v2.1.2-paxx12-25",
+    "published_at": "2026-12-14T20:39:20Z",
+    "url": "https://github.com/paxx12-snapmaker-u1/SnapmakerU1-Extended-Firmware/releases/tag/v2.1.2-paxx12-25"
+   },
+   "latest_prerelease": null,
    "audited": null,
    "stale": false,
    "latest_develop": {
@@ -140,22 +134,22 @@
    "stock_models": [],
    "update": "On a printer whose Moonraker lists a helixscreen component, run /print-firmware update helixscreen; otherwise use HelixScreen's own installer.",
    "latest": {
-    "version": "1.1.4",
-    "tag": "v1.1.4",
-    "published_at": "2026-12-16T01:04:05Z",
-    "url": "https://github.com/prestonbrown/helixscreen/releases/tag/v1.1.4"
+    "version": "1.1.5",
+    "tag": "v1.1.5",
+    "published_at": "2026-12-22T13:04:25Z",
+    "url": "https://github.com/prestonbrown/helixscreen/releases/tag/v1.1.5"
    },
    "latest_stable": {
-    "version": "1.1.4",
-    "tag": "v1.1.4",
-    "published_at": "2026-12-16T01:04:05Z",
-    "url": "https://github.com/prestonbrown/helixscreen/releases/tag/v1.1.4"
+    "version": "1.1.5",
+    "tag": "v1.1.5",
+    "published_at": "2026-12-22T13:04:25Z",
+    "url": "https://github.com/prestonbrown/helixscreen/releases/tag/v1.1.5"
    },
    "latest_prerelease": {
-    "version": "1.2.0-beta.1",
-    "tag": "v1.2.0-beta.1",
-    "published_at": "2026-12-19T05:19:05Z",
-    "url": "https://github.com/prestonbrown/helixscreen/releases/tag/v1.2.0-beta.1",
+    "version": "1.2.0-beta.2",
+    "tag": "v1.2.0-beta.2",
+    "published_at": "2026-12-22T03:36:51Z",
+    "url": "https://github.com/prestonbrown/helixscreen/releases/tag/v1.2.0-beta.2",
     "track": "beta"
    },
    "audited": null,
