@@ -320,11 +320,22 @@ def test_other_requester_is_never_offered(env, slicer):  # noqa: F811
 
 
 def test_unstamped_earlier_job_is_never_offered(env, slicer):  # noqa: F811
-    break_all(reused_once(env), lambda job: job.pop('started_by', None))
+    break_all(reused_once(env), lambda job: (job.pop('started_by', None), job.pop('requested_by', None)))
     adapter, _, receipt = intake(env, FRESH_PICKS, 'm3')
     assert reuse_question(adapter) is None
     assert color_questions(adapter) and len(slicer) == 2
     assert receipt['status'] == 'STARTED'
+
+
+def test_a_print_started_by_an_approver_is_still_offered_to_its_requester(env, slicer):  # noqa: F811
+    """#2230: started_by names who pressed Start; the offer follows who sent the model."""
+    break_all(reused_once(env), lambda job: job.update(started_by={'platform': 'discord', 'user_id': 'approver'}))
+    assert reuse_question(cancel_at_first_question(env, state(), 'm3')) is not None
+
+
+def test_a_job_from_before_requested_by_is_still_offered_to_its_starter(env, slicer):  # noqa: F811
+    break_all(reused_once(env), lambda job: job.pop('requested_by'))
+    assert reuse_question(cancel_at_first_question(env, state(), 'm3')) is not None
 
 
 # Fix 3: a job that was sliced but never approved and started is not a

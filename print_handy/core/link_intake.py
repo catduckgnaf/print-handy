@@ -309,14 +309,15 @@ def _parse_typed(parser, answer):
 
 
 async def ask(adapter, source, session_key, question, choices, timeout=None, allow_other=False, parser=None,
-              live_key=None, approval=False, *, timing_stage=None):
+              live_key=None, approval=False, *, timing_stage=None, presser=None):
     """Ask a button question. With ``parser``, a typed reply in the same chat is also accepted;
     ``live_key`` registers under the live chat session so a busy gateway routes the text here
     instead of queueing it as a new agent turn. ``approval`` marks a print
     approval (P1-93): the prompt is registered wherever the gateway keeps it,
     but the mark always lands in this package's own registry, whose
     ``is_approval`` the standalone adapters consult before resolving — so
-    only the approval user can answer it when one is configured."""
+    only the approval user can answer it when one is configured. ``presser``
+    (a prompts.Presser) learns who pressed the button that answered."""
     from . import prompts as _prompt_marks
     from .prompts import gateway as _prompts
     cm = _prompts()
@@ -353,6 +354,8 @@ async def ask(adapter, source, session_key, question, choices, timeout=None, all
             if timing_stage is not None:
                 _timing_store.front_mark(timing_stage)
             answer = await _prompt_marks.await_answer(cid, timeout, registry=cm)
+            if presser is not None:
+                presser.note(cid)
             if cancel_added and answer == CANCEL_LABEL:
                 raise PromptCancelled('cancelled')
             if answer in choices:

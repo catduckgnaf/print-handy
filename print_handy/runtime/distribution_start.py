@@ -296,7 +296,9 @@ def _target(plan: Mapping[str, Any], part: Mapping[str, Any], artifact: Mapping[
             "copy": done + 1, "quantity": part.get("quantity") or 1,
             "reprint": done > 0 or print_next.retry_reprint_needed(plan, part, job_path, job, sha),
             "job_json": str(artifact["job_json"]), "gcode": str(artifact["gcode"]),
-            "gcode_sha256": sha}
+            "gcode_sha256": sha,
+            # The printer the plate was prepared for, whose bed the operator confirmed.
+            "printer_id": str(artifact["printer_id"])}
 
 
 def _settle(plan_id: str, plate_id: str, sha: str, state: str, detail: str) -> dict[str, Any]:

@@ -12,11 +12,42 @@ import asyncio
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 CANCELLED = "__cancelled__"
 
 _lock = threading.Lock()
 _prompts: dict[str, "_Prompt"] = {}
+
+# Who pressed the button that answered a prompt, until its asker reads it (Presser.note).
+# Most askers never read it, so only the newest entries are kept.
+_ANSWERERS_KEPT = 256
+_answerers: dict[str, tuple[str, str | None]] = {}
+
+
+class Presser:
+    """Who pressed the button that approved a start, when that is not the person who asked.
+
+    A print approval may be given by someone other than the job's requester. The question
+    helpers return only the choice, so the asker passes one of these along and names the
+    start's starter from it (#2230). Recording only: who may press is decided by the
+    platform adapter before an answer reaches this registry.
+    """
+
+    def __init__(self):
+        self._user = None
+
+    def note(self, clarify_id):
+        """Remember who answered ``clarify_id`` (nobody, when the platform named no user)."""
+        with _lock:
+            self._user = _answerers.pop(str(clarify_id), None)
+
+    def source(self, asked):
+        """``asked`` itself, or a stand-in source naming the other user who pressed."""
+        if self._user is None or self._user[0] == str(getattr(asked, "user_id", "") or ""):
+            return asked
+        return SimpleNamespace(platform=getattr(asked, "platform", None), user_id=self._user[0],
+                               display_name=self._user[1])
 
 
 class _Prompt:
@@ -107,8 +138,11 @@ def reserve_gateway_clarify(clarify_id, answer):
         return True
 
 
-def resolve_gateway_clarify(clarify_id, answer):
+def resolve_gateway_clarify(clarify_id, answer, *, user_id=None, display_name=None):
     """Answer an open prompt. True for the first answer, False when it is unknown or already answered.
+
+    ``user_id`` and ``display_name`` are who pressed, for a button anyone allowed may press
+    (see Presser). A typed answer names nobody: it only reaches its own author's questions.
 
     A prompt with a reserved answer (P2-166) resolves only with that
     answer — the reserver committing its reservation; any other answer
@@ -119,6 +153,10 @@ def resolve_gateway_clarify(clarify_id, answer):
             return False
         if prompt.reserved is not None and answer != prompt.reserved:
             return False
+        if user_id:
+            _answerers[str(clarify_id)] = (str(user_id), str(display_name or "").strip() or None)
+            while len(_answerers) > _ANSWERERS_KEPT:
+                del _answerers[next(iter(_answerers))]
         prompt.answer = answer
         prompt.event.set()
         _approval_marks.pop(str(clarify_id), None)

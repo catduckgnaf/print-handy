@@ -447,7 +447,7 @@ class BasePlatformAdapter:
         await self.close_prompt(cid, answered_note(text))
         return True
 
-    async def answer_choice(self, clarify_id, index, *, user_id=None, user=None):
+    async def answer_choice(self, clarify_id, index, *, user_id=None, user=None, display_name=None):
         """Resolve prompt ``clarify_id`` with choice ``index``. Returns the label, else None.
 
         The platform-neutral half of a button press: allow check, label
@@ -480,7 +480,8 @@ class BasePlatformAdapter:
         labels = row["choices"] if row else (self.registry.choices(clarify_id) or [])
         if not 0 <= index < len(labels):
             return None
-        if not self.registry.resolve_gateway_clarify(clarify_id, labels[index]):
+        if not self.registry.resolve_gateway_clarify(clarify_id, labels[index], user_id=user_id,
+                                                     display_name=display_name):
             return None
         return labels[index]
 

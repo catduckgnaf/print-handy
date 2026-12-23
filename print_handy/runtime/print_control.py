@@ -1403,7 +1403,8 @@ def _target_from_record(record: Path, archive: Path) -> dict[str, Any]:
     title = job.get("title") or job_path.parent.name
     return {"plan_id": "print-again", "part_id": job_path.parent.name[:60], "label": title, "where": "",
             "title": title, "copy": int(time.time()), "quantity": 1, "reprint": True, "resliced": resliced,
-            "job_json": str(job_path), "gcode": str(gcode), "gcode_sha256": _sha256(gcode)}
+            "job_json": str(job_path), "gcode": str(gcode), "gcode_sha256": _sha256(gcode),
+            "printer_id": _job_printer_of(job_path)}
 
 
 REPRINT_RUNS = _config.state_file("REPRINT_RUNS_STATE", "reprint_runs.json")
@@ -1819,7 +1820,7 @@ def next_copy_target(path: Path | None = None, archive: Path | None = None,
                 "title": entry["title"], "copy": _queued_claim_copy(q, idx + 1), "copy_number": idx + 1,
                 "quantity": int(q["total"]), "copies": int(q["total"]),
                 "reprint": True, "resliced": False, "job_json": str(job_path),
-                "gcode": str(gcode), "gcode_sha256": expected,
+                "gcode": str(gcode), "gcode_sha256": expected, "printer_id": _job_printer_of(job_path),
                 "project_sequence": True, "project_id": q.get("project_id"),
                 "project_number": q.get("project_number"),
                 "project_run_id": q.get("project_run_id"),
@@ -1837,7 +1838,7 @@ def next_copy_target(path: Path | None = None, archive: Path | None = None,
             "title": q["title"], "copy": _queued_claim_copy(q, n), "copy_number": n, "quantity": int(q["total"]),
             "copies": int(q["total"]),
             "reprint": True, "resliced": False, "job_json": str(job_path), "gcode": str(gcode),
-            "gcode_sha256": expected}
+            "gcode_sha256": expected, "printer_id": _job_printer_of(job_path)}
 
 
 def mark_copy_started(path: Path | None = None, printer_id: str | None = None) -> None:

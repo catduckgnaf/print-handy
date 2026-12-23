@@ -557,12 +557,11 @@ def test_expired_slice_confirmation_discards_the_background_slice(env):
 
 def test_failed_intake_discards_the_background_slice(env, monkeypatch):
     """P2-23: a generic intake failure after the background slice ran (here:
-    the start machinery raises after slicing) discards the slice too, exactly
-    as the operator-cancelled path already did."""
-    async def broken_start(target):
-        raise RuntimeError('synthetic start failure')
-
-    monkeypatch.setattr(print_next, 'start', broken_start)
+    the sliced file has no job record) discards the slice too, exactly as the
+    operator-cancelled path already did. A start that raises is not such a
+    failure: the printer may have the file (#2230,
+    test_start_job_states_2230.py)."""
+    monkeypatch.setattr(external('discord_print_summary'), 'find_job', lambda gcode: (None, None))
     adapter, result, receipt = run_flow(env, [2, 0, 0])
     assert result == {'action': 'skip', 'reason': 'source-first intake failed closed'}
     assert receipt['status'] == 'FAILED'

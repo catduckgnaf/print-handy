@@ -106,7 +106,8 @@ def test_each_approved_plate_starts_on_its_own_printer_and_approvals_stay_isolat
         # print-now ran once more, for this plate's prepared G-code with its own bed-clear SHA.
         argv = printer.sent()[-1]
         assert len(printer.sent()) == n
-        assert argv == ["print-now", art["gcode"], "--bed-clear-sha256", art["gcode_sha256"]]
+        assert argv == ["print-now", art["gcode"], "--bed-clear-sha256", art["gcode_sha256"],
+                        "--bed-clear-printer", expected[plate]]
         # The idle check read the plate's own printer, the one its prepared job names.
         assert printer.checked[-1] == expected[plate]
         assert json.loads(Path(art["job_json"]).read_text())["printer_id"] == expected[plate]

@@ -664,6 +664,7 @@ def test_copies_queue_pins_hash_and_claim_for_repeated_confirmations(tmp_path):
                                path=queue)
     first = print_control.next_copy_target(queue, run.parent)
     assert first["gcode_sha256"] == expected
+    assert first["printer_id"] == print_control._job_printer_of(job)  # the bed this copy is asked for (#2230)
     assert print_control.next_copy_target(queue, run.parent)["copy"] == first["copy"]
     gcode.write_bytes(b"G1 X999\n")
     with pytest.raises(NextPlateError, match="changed since it was queued"):

@@ -12,10 +12,11 @@ printer, in two child processes:
    slot (``jobs/inbox_slice.py``), with ``bed_c`` as this job's bed target
    for the first and later layers. The saved material defaults, Spoolman
    and the hardware record are unchanged.
-2. ``model_job print-now <gcode> --bed-clear-sha256 <sha>`` starts exactly
-   the G-code step 1 wrote, through every launch gate print-now has. The
-   caller's ``bed_clear_confirmed`` is bound to that SHA-256. ``--yolo`` is
-   never passed.
+2. ``model_job print-now <gcode> --bed-clear-sha256 <sha>
+   --bed-clear-printer <id>`` starts exactly the G-code step 1 wrote,
+   through every launch gate print-now has. The caller's
+   ``bed_clear_confirmed`` is bound to that SHA-256 and this printer.
+   ``--yolo`` is never passed.
 
 ``GET /api/printers/<id>/print/<job>`` reads the job: ``queued``,
 ``slicing``, ``starting``, ``started``, ``refused`` (nothing started) or
@@ -283,7 +284,7 @@ def _work(job, path, run):
             return
         _set(job, state="starting", detail="starting", gcode_sha256=result["gcode_sha256"])
         argv = [sys.executable, "-m", MODEL_JOB_MODULE, "print-now", str(result["gcode"]),
-                "--bed-clear-sha256", str(result["gcode_sha256"])]
+                "--bed-clear-sha256", str(result["gcode_sha256"]), "--bed-clear-printer", job["printer_id"]]
         code, text = run(argv, START_TIMEOUT_S)
         state = _start_state(code, text)
         if code is None:

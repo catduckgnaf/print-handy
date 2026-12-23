@@ -18,13 +18,14 @@ from ...runtime import _config
 logger = logging.getLogger(__name__)
 
 
-async def _offer_spool_change(adapter, source, metadata, print_next, target, detail, live_key=None):
+async def _offer_spool_change(adapter, source, metadata, print_next, target, detail, live_key=None, presser=None):
     """A slot's spool was swapped after slicing (ran out, changed color). Ask once; on yes, start with it.
 
     Only the slice-time spool id is waived; material family and live slot checks still run.
     """
     import uuid
-    from print_handy.core.prompts import gateway as _prompts
+    from print_handy.core.prompts import Presser, gateway as _prompts
+    presser = presser or Presser()
     cm = _prompts()
     question = _spool_change_text(target, detail)
     choices = [USE_LOADED_SPOOL, print_next.CANCEL_LABEL]
@@ -43,15 +44,17 @@ async def _offer_spool_change(adapter, source, metadata, print_next, target, det
         if not getattr(sent, 'success', False):
             return False, detail
         answer = await _prompt_marks.await_answer(cid, (globals().get('_config').question_timeout_s() if globals().get('_config') else 1800), registry=cm)
+        presser.note(cid)
     finally:
         cm.resolve_gateway_clarify(cid, cm.CANCELLED)
         _prompt_marks.forget_approval(cid)
     if answer != USE_LOADED_SPOOL:
         return False, 'Cancelled. Nothing uploaded or started.'
-    return await print_next.start({**target, 'accept_spool_change': True})
+    from print_handy.core.prepared_intake import with_starter
+    return await print_next.start(with_starter({**target, 'accept_spool_change': True}, presser.source(source)))
 
 
-async def _start_with_offers(adapter, source, metadata, print_next, target, live_key=None):
+async def _start_with_offers(adapter, source, metadata, print_next, target, live_key=None, presser=None):
     """One chat start that asks instead of hard-blocking on material warnings or a swapped spool (#1336).
 
     A refusal that names only acceptable material warnings (sliced vs loaded
@@ -61,14 +64,16 @@ async def _start_with_offers(adapter, source, metadata, print_next, target, live
     sliced restarts with that answer bound to this exact G-code. A slot spool
     swapped since slicing asks Use the loaded spool, as before. Returns
     (ok, detail, plain): plain is True when detail is already chat wording.
+    ``presser`` is who pressed Start; a later answer here replaces it.
     """
     from print_handy.core import material_accept
     from print_handy.core.prepared_intake import with_starter
+    from print_handy.core.prompts import Presser
+    presser = presser or Presser()
     timeout = globals().get('_config').question_timeout_s() if globals().get('_config') else 1800
-    # The chat user who asked for this start is its starter: the terminal post
-    # pings them, not whoever sent the job's link (a reprint by someone else).
-    target = with_starter(target, source)
-    ok, detail = await print_next.start(target)
+    # The chat user who pressed Start is this start's starter: the terminal post
+    # pings them, not whoever typed the command or sent the job's link.
+    ok, detail = await print_next.start(with_starter(target, presser.source(source)))
     for _round in range(3):
         if ok:
             break
@@ -76,18 +81,18 @@ async def _start_with_offers(adapter, source, metadata, print_next, target, live
         if warnings:
             choices = material_accept.choices(warnings)
             answer = await _confirm(adapter, source, metadata, 'print-material', material_accept.question(warnings),
-                                    choices, timeout, live_key=live_key, approval=True)
+                                    choices, timeout, live_key=live_key, approval=True, presser=presser)
             if answer != material_accept.print_label(warnings):
                 return False, (material_accept.reslice_message(warnings) if answer == choices[0]
                                else 'Cancelled. Nothing uploaded or started.'), True
             # A new dict per start: an earlier start's target is never changed after the fact.
             target = {**target, 'accept_material': sorted(set(target.get('accept_material') or ())
                                                           | {w['key'] for w in warnings})}
-            ok, detail = await print_next.start(target)
+            ok, detail = await print_next.start(with_starter(target, presser.source(source)))
             continue
         if SPOOL_CHANGED in str(detail) and not target.get('accept_spool_change'):
             ok, detail = await _offer_spool_change(adapter, source, metadata, print_next, target, detail,
-                                                    live_key=live_key)
+                                                    live_key=live_key, presser=presser)
             if detail == 'Cancelled. Nothing uploaded or started.':
                 return False, detail, True
             target = {**target, 'accept_spool_change': True}
@@ -266,6 +271,8 @@ async def print_next_dispatch(event, gateway, **kwargs):
             if not getattr(sent, 'success', False):
                 raise RuntimeError('button delivery failed')
             answer = await _prompt_marks.await_answer(cid, (globals().get('_config').question_timeout_s() if globals().get('_config') else 1800), registry=cm)
+            presser = _prompt_marks.Presser()
+            presser.note(cid)
         finally:
             cm.resolve_gateway_clarify(cid, cm.CANCELLED)
             _prompt_marks.forget_approval(cid)
@@ -275,7 +282,7 @@ async def print_next_dispatch(event, gateway, **kwargs):
             await adapter.send(chat_id=source.chat_id, metadata=metadata,
                                content=f"Preparing to start {target['label']}. {target.get('estimate_text', 'Estimated print time unknown')}.")
             ok, detail, plain = await _start_with_offers(adapter, source, metadata, print_next, target,
-                                                         live_key=live_key)
+                                                         live_key=live_key, presser=presser)
             if plain:
                 await adapter.send(chat_id=source.chat_id, content=detail, metadata=metadata)
                 return {'action': 'skip', 'reason': 'deterministic next plate handled'}

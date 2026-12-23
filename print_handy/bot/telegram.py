@@ -316,13 +316,13 @@ class StandaloneAdapter(BasePlatformAdapter):
         if asked_chat and press_chat and press_chat != asked_chat:
             await answer("Not allowed. Nothing changed.")
             return True
-        label = await self.answer_choice(cid, index, user_id=user_id)
+        name = str(sender.get("first_name") or "").strip() or str(sender.get("username") or "").strip()
+        label = await self.answer_choice(cid, index, user_id=user_id, display_name=name)
         if label is None:
             await answer("That question already closed. Nothing changed.")
             return True
         await answer("")
-        who = str(sender.get("first_name") or sender.get("username") or "Someone")
-        await self.close_prompt(cid, f"{who} chose {label}")
+        await self.close_prompt(cid, f"{name or 'Someone'} chose {label}")
         return True
 
     async def _handle_alert_callback(self, query, data):

@@ -3601,7 +3601,7 @@ def _print_target_sha256(target):
 
 def print_now(target, wait_s=25, accept_default_z_offset=False, reprint=False, remap_slot_num=None,
               yolo=False, bed_clear=None, accept_material=(), accept_material_mismatch=False,
-              accept_material_sha256=None, started_by=_KEEP_STARTER):
+              accept_material_sha256=None, started_by=_KEEP_STARTER, bed_clear_printer=None):
     """Bed is confirmed clear: verify, upload, start, confirm, record. One command.
 
     The whole start holds the printer's interprocess control lock (P1-33):
@@ -3617,7 +3617,9 @@ def print_now(target, wait_s=25, accept_default_z_offset=False, reprint=False, r
     ``bed_clear`` is the operator's bed-clear confirmation, required by every
     transport before anything is uploaded (#1147): True for an explicit
     confirmation of this run, or the SHA-256 of the exact G-code confirmed.
-    Without it the start refuses, yolo included.
+    Without it the start refuses, yolo included. ``bed_clear_printer`` is the
+    roster printer whose bed was confirmed: a target that would launch on any
+    other printer refuses, yolo included.
 
     ``accept_material`` (warning keys) or ``accept_material_mismatch`` (every
     material warning of this run) is the operator's Print as sliced answer to
@@ -3639,13 +3641,14 @@ def print_now(target, wait_s=25, accept_default_z_offset=False, reprint=False, r
                                   reprint=reprint, remap_slot_num=remap_slot_num, yolo=yolo,
                                   bed_clear=bed_clear, accept_material=accept_material,
                                   accept_material_mismatch=accept_material_mismatch,
-                                  accept_material_sha256=accept_material_sha256)
+                                  accept_material_sha256=accept_material_sha256,
+                                  bed_clear_printer=bed_clear_printer)
     finally:
         _LAUNCH_STARTER.reset(starter_token)
 
 
 def _print_now_starter(target, wait_s, accept_default_z_offset, reprint, remap_slot_num, yolo, bed_clear,
-                       accept_material, accept_material_mismatch, accept_material_sha256):
+                       accept_material, accept_material_mismatch, accept_material_sha256, bed_clear_printer):
     """print_now with this launch's starter set (see print_now)."""
     accept_sha = (_print_target_sha256(target)
                   if (accept_material or accept_material_mismatch) and accept_material_sha256 else None)
@@ -3653,11 +3656,26 @@ def _print_now_starter(target, wait_s, accept_default_z_offset, reprint, remap_s
                                    gcode_sha256=accept_sha, expected_sha256=accept_material_sha256):
         return _print_now_accepting(target, wait_s=wait_s, accept_default_z_offset=accept_default_z_offset,
                                     reprint=reprint, remap_slot_num=remap_slot_num, yolo=yolo,
-                                    bed_clear=bed_clear)
+                                    bed_clear=bed_clear, bed_clear_printer=bed_clear_printer)
+
+
+def _require_confirmed_printer(launch, confirmed):
+    """Refuse unless this launch goes to the printer whose bed the operator confirmed (#2230).
+
+    The G-code hash binds a confirmation to the file, not to a bed: a job moved to
+    another printer keeps its G-code. Yolo does not waive it, like the bed-clear
+    confirmation itself.
+    """
+    if confirmed is None:
+        return
+    going_to = str(_job_printer_id(launch.job))
+    if not isinstance(confirmed, str) or confirmed != going_to:
+        raise SystemExit(f"REFUSED: the bed was confirmed clear on printer {confirmed!r}, but this print would "
+                         f"start on {going_to!r}. Nothing uploaded or started. Ask for the start again.")
 
 
 def _print_now_accepting(target, wait_s=25, accept_default_z_offset=False, reprint=False, remap_slot_num=None,
-                         yolo=False, bed_clear=None):
+                         yolo=False, bed_clear=None, bed_clear_printer=None):
     """print_now inside the run's material acceptance (if any)."""
     # Resolve the target once (#1587): the lock is keyed from this same
     # resolution the launch body uses, and an unreadable owning job
@@ -3666,6 +3684,7 @@ def _print_now_accepting(target, wait_s=25, accept_default_z_offset=False, repri
         launch = _resolve_launch_target(target)
     except LaunchTargetError as exc:
         raise SystemExit(f"REFUSED: {exc}. Nothing uploaded or started.") from exc
+    _require_confirmed_printer(launch, bed_clear_printer)
     lock = _print_now_control_lock(launch)
     if not lock.acquire(blocking=False):
         raise SystemExit("REFUSED: another printer control action (purge, slot load or nozzle change) "

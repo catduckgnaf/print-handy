@@ -279,7 +279,10 @@ def resolve_next(plan: Mapping[str, Any], archive: Path | None = None, part_id: 
             "where": where, "title": job.get("title") or job_path.parent.name,
             "copy": done + 1, "quantity": part["quantity"],
             "reprint": done > 0 or retry_reprint_needed(plan, part, job_path, job, sha),
-            "job_json": str(job_path), "gcode": str(gcode), "gcode_sha256": sha}
+            "job_json": str(job_path), "gcode": str(gcode), "gcode_sha256": sha,
+            # The printer this approval is asked for (#2230 P19): start() refuses when the job has
+            # since moved to another printer, whose bed nobody confirmed.
+            "printer_id": job_printer_id(job)}
 
 
 def describe_plate(part: Mapping[str, Any]) -> dict[str, Any]:
@@ -773,6 +776,74 @@ def _target_printer_id(target: Mapping[str, Any]) -> str | None:
     return str(pid) if pid else None
 
 
+def job_printer_id(job: Any) -> str | None:
+    """The roster printer a job record belongs to right now: its own printer_id, else the default
+    printer, or None when the roster names no default (print-now refuses that start itself)."""
+    from ..jobs import store
+
+    try:
+        printer_id = store._job_printer_id(job if isinstance(job, dict) else None)
+    except settings.SettingsError:
+        return None
+    return str(printer_id) if printer_id else None
+
+
+def approved_printer_refusal(target: Mapping[str, Any]) -> str | None:
+    """Why an approval no longer covers its printer, or None when it still does (#2230 P19).
+
+    A target that names a ``printer_id`` was approved for that printer: the confirmation
+    question named its bed. The start itself runs on whatever printer JOB.json names when
+    print-now reads it, so a job moved to another printer after the question was asked
+    would start on a bed nobody confirmed. print-now checks the same binding again on the
+    job it launches (``--bed-clear-printer``), so a move after this read is refused too.
+    A target without a printer_id (saved before this binding existed) is not bound.
+    """
+    if target.get("printer_id") is None:
+        return None
+    approved = target["printer_id"]
+    if not isinstance(approved, str) or not approved.strip():
+        return ("REFUSED: this start's approval names its printer in a form that cannot be read. "
+                "Nothing uploaded or started. Ask for the start again.")
+    if not target.get("job_json"):
+        return None  # a loose G-code has no job to read here; print-now checks where it goes
+    try:
+        job = json.loads(Path(str(target["job_json"])).read_text(encoding="utf-8"))
+        current = job_printer_id(job) if isinstance(job, dict) else None
+    except (OSError, ValueError):
+        current = None
+    if current is None:
+        return (f"REFUSED: this start was approved for {_printer_name(approved)}, but its job record can no "
+                "longer be read, so the printer cannot be confirmed. Nothing uploaded or started. "
+                "Ask for the start again.")
+    if current != approved:
+        return (f"REFUSED: this start was approved for {_printer_name(approved)}, but the job now belongs to "
+                f"{_printer_name(current)}. Nothing uploaded or started. Ask for the start again, "
+                "so the bed that is confirmed clear is the one that prints.")
+    return None
+
+
+APPROVAL_KEYS = ("gcode_sha256", "printer_id", "copy")
+
+
+def approval_binding(target: Mapping[str, Any]) -> dict[str, Any]:
+    """What a saved Start button approves: this exact G-code, on this printer, as this copy."""
+    return {key: target[key] for key in APPROVAL_KEYS}
+
+
+def resolve_approved(approval: Mapping[str, Any]) -> dict[str, Any]:
+    """The plate a saved Start button was shown for, or NextPlateError when it is no longer that plate.
+
+    The button may be pressed long after it was drawn. A plate sliced again, moved to
+    another printer or already on its next copy needs a new confirmation; so does a
+    button saved without its binding.
+    """
+    target = resolve_next(load_plan(approval["plan_id"]), part_id=approval["part_id"])
+    if approval_binding(target) != {key: approval.get(key) for key in APPROVAL_KEYS}:
+        raise NextPlateError(f"{target['label']} is not the exact file, printer and copy this button was shown "
+                             f"for; use `/print-next {approval['plan_id']} {approval['part_id']}` to confirm it again")
+    return target
+
+
 def live_idle_check(printer_id: str | None = None) -> None:
     """Fresh read-only printer state query. Raises unless the printer is provably idle.
 
@@ -923,6 +994,9 @@ async def start(target: Mapping[str, Any], model_job: Path | None = None,
                 timeout: float = START_TIMEOUT_S, idle_check: Callable[[], None] | None = None,
                 claims_dir: Path | None = None) -> tuple[bool, str]:
     """Run print-now once for the exact artifact. Never retried, never replayed."""
+    moved = approved_printer_refusal(target)
+    if moved:
+        return False, moved
     gcode = Path(target["gcode"])
     # The hash reads the whole file: off the event loop.
     if not gcode.is_file() or await asyncio.to_thread(_sha256, gcode) != target["gcode_sha256"]:
@@ -950,6 +1024,8 @@ async def start(target: Mapping[str, Any], model_job: Path | None = None,
     # The operator's bed-clear confirmation for exactly this artifact (#1147): print-now refuses
     # without it, and the SHA binds it to the G-code verified just above.
     argv = [*runner, "print-now", str(gcode), "--bed-clear-sha256", str(target["gcode_sha256"])]
+    if target.get("printer_id") is not None:
+        argv += ["--bed-clear-printer", str(target["printer_id"])]
     if target.get("accept_spool_change"):
         argv.append("--accept-spool-change")
     if target.get("accept_material"):

@@ -37,6 +37,7 @@ from ..intake.fit_flow import (
 FILAMENT_SLOTS = settings.current()['printer']['filament_slots']
 print_summary = _external.lazy('discord_print_summary')
 print_next = _external.lazy('print_next')
+from .prompts import Presser  # noqa: E402
 from .link_intake import ask, model_link, has_duration_question, requested_authored_plate  # noqa: E402
 from .quantity_selection import quantity_options, parse_quantity  # noqa: E402
 from .threemf_canonical import intake_working_copy  # noqa: E402
@@ -140,6 +141,20 @@ def with_starter(target, source):
     if source is not None:
         stamp_started_by(stamped, source)
     return stamped
+
+
+async def start_or_uncertain(target):
+    """``print_next.start`` for an approved target. An exception is never "not started".
+
+    print-now may already have uploaded or started the plate when it raises, so the
+    outcome is uncertain: the job is recorded as possibly submitted, never as failed.
+    """
+    try:
+        return await print_next.start(target)
+    except Exception as exc:
+        logger.exception('print start ended with an unexpected error')
+        return False, (f'UNCERTAIN: the start ended with an unexpected error: {exc}. '
+                       'The plate may already have uploaded or started.')
 
 
 def _new_stages(timing_path, offset):
@@ -1244,12 +1259,13 @@ START_OVER_LABEL = 'Start over'
 
 
 def _same_requester(earlier, requester):
-    """True when both jobs name the same starter (platform and user id) (#1648 item 7).
+    """True when both jobs name the same requester (platform and user id) (#1648 item 7).
 
-    A job with no recorded starter, or a new intake with none, can never be
-    shown to be the same requester, so it does not qualify.
+    A job with no recorded requester, or a new intake with none, can never be
+    shown to be the same requester, so it does not qualify. A job from before
+    ``requested_by`` was recorded names its requester as its starter.
     """
-    starter = earlier.get('started_by') if isinstance(earlier, dict) else None
+    starter = (earlier.get('requested_by') or earlier.get('started_by')) if isinstance(earlier, dict) else None
     if not isinstance(starter, dict) or not isinstance(requester, dict):
         return False
     return (bool(starter.get('user_id')) and starter.get('user_id') == requester.get('user_id')
@@ -1955,6 +1971,13 @@ def classify_start(ok, tail):
                       unknown, pending)
 
 
+def _uploaded(outcome, tail):
+    """Whether the printer has the file after a start: None (unknown) while the start is unconfirmed."""
+    if outcome.unknown:
+        return None
+    return bool(outcome.started) or _printer_rejected(_raw_preupload_refusal(tail))
+
+
 async def _post_yolo_waivers(adapter, source, metadata, tail, receipt=None, receipt_path=None):
     """Name every check a yolo start overrode, in one message (nothing skipped silently)."""
     from . import model_job as mj
@@ -2003,6 +2026,9 @@ def _refusal_text(tail):
         return ("Didn't start: before starting I turn my bed preheat back over to the print, and the printer "
                 f"did not read back idle with a cold bed target ({seen.group(1) if seen else 'unreadable'}). "
                 "Nothing was uploaded or started. If nothing else is using the printer, press Retry.")
+    if raw.startswith(('REFUSED: this start was approved for', 'REFUSED: the bed was confirmed clear on printer')):
+        return ("Didn't start: this job no longer belongs to the printer whose bed you confirmed clear. "
+                'Nothing was uploaded or started. Send the model link or file again to choose the printer.')
     slot = re.match(r'REFUSED: (printer slot \d+ .+?) \(T\d+\)\.', raw)
     if slot:
         return (f"Didn't start: {slot.group(1)}. Fix the slot on the printer or the spool in Spoolman, "
@@ -2149,7 +2175,7 @@ async def _pick_plate(adapter, source, key, parts, timeout=None):
 
 
 async def _delivery_menu(adapter, source, key, metadata, timeout, question, enabled, receipt, receipt_path,
-                         jp, gcodes):
+                         jp, gcodes, presser):
     """Post-slice choices from the vendor profile. 0 means Start was pressed; anything else means stop here.
 
     Start (only when the vendor can print) is the same per-job bed-clear button as before and is the only
@@ -2178,7 +2204,7 @@ async def _delivery_menu(adapter, source, key, metadata, timeout, question, enab
         choices = (([print_next.START_LABEL] if can_print else []) + [delivery.LABELS[m] for m in buttons]
                    + [delivery.DONE_LABEL])
         picked = await _ask(adapter, source, key, question + ('\n' + note if note else ''), choices, timeout,
-                            approval=True)
+                            approval=True, presser=presser)
         label = choices[picked]
         if label == print_next.START_LABEL:
             return 0
@@ -3035,7 +3061,7 @@ async def _start_after_preheat(target):
                 return False, ("REFUSED: the bed preheat hand-off could not confirm an idle printer with a "
                                f"cold bed target ({seen}). Nothing uploaded or started.")
             break
-    return await print_next.start(target)
+    return await start_or_uncertain(target)
 
 
 async def _offer_preheat(adapter, source, key, metadata, printer_id, job, state, holder):
@@ -3333,11 +3359,12 @@ async def _print_gcode_file_intake(event, adapter, root, path, timeout=None, pri
                                    + yolo.refusal(platform) + ' Or send the .stl or .3mf model to '
                                    'have it sliced for this printer. Nothing was started.')
         return {'action': 'skip', 'reason': 'sliced G-code from a non-approver'}
+    presser = Presser()
     if not explicit_yolo:
         pick = await _ask(adapter, source, key,
                           f'{name} is already-sliced G-code, so it would print exactly as sent: no '
                           'slicing for this printer and no checks (yolo). Is the bed clear?',
-                          [YOLO_GCODE_LABEL, print_next.CANCEL_LABEL], timeout, approval=True)
+                          [YOLO_GCODE_LABEL, print_next.CANCEL_LABEL], timeout, approval=True, presser=presser)
         if pick != 0:
             await adapter.send(chat_id=source.chat_id, metadata=metadata,
                                content='Cancelled. Nothing uploaded or started. Send the .stl or .3mf '
@@ -3366,7 +3393,9 @@ async def _print_gcode_file_intake(event, adapter, root, path, timeout=None, pri
     iid = jobs_store.intake_id_from_message(source, getattr(event, 'message_id', None) or gsha)
     receipt_path = root / (iid + '.json')
     target = {'plan_id': f'yolo-{iid[:16]}', 'part_id': 'file', 'copy': 1, 'quantity': 1,
-              'gcode': str(gcode), 'gcode_sha256': gsha, 'reprint': True, 'yolo': True}
+              'gcode': str(gcode), 'gcode_sha256': gsha, 'reprint': True, 'yolo': True,
+              # A loose G-code has no job record: print-now sends it to the default printer.
+              'printer_id': print_next.job_printer_id(None)}
     receipt = {'intake_id': iid, 'url': f'upload:{name}', 'status': 'START_REQUESTED', 'sliced': False,
                'uploaded': False, 'started': False, 'chat_id': source.chat_id,
                'thread_id': source.thread_id, 'owner': getattr(source, 'user_id', None),
@@ -3379,11 +3408,11 @@ async def _print_gcode_file_intake(event, adapter, root, path, timeout=None, pri
     ok, tail = await _with_stop(adapter, source, key, metadata,
                                 f'Yolo: printing {name} as sent, no checks.{note} '
                                 'Uploading to the printer. Press Stop to request cancellation.',
-                                print_next.start(with_starter(target, source)), allow_stop=True)
+                                start_or_uncertain(with_starter(target, presser.source(source))),
+                                allow_stop=True)
     await _post_yolo_waivers(adapter, source, metadata, tail, receipt, receipt_path)
     outcome = classify_start(ok, tail)
-    receipt.update(status=outcome.status, uploaded=outcome.started is not False or outcome.pending,
-                   started=outcome.started)
+    receipt.update(status=outcome.status, uploaded=_uploaded(outcome, tail), started=outcome.started)
     receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
     # #2082: a start still preparing has not printed yet. On Discord its post waits for the
     # printer and the listener edits it to "Print started" when the printer prints it. No
@@ -3477,6 +3506,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
     except FileExistsError:
         return {'action': 'skip', 'reason': 'duplicate model-link event'}
     key = 'model-link:' + iid
+    presser = Presser()  # who pressed the newest start approval: this start's starter
     event_metadata = getattr(event, 'metadata', None) or {}
     if prefetch is None and isinstance(getattr(event, 'metadata', None), dict):
         prefetch = event.metadata.pop('_link_prefetch', None)
@@ -3680,6 +3710,11 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
         jobs_store.front_bind(folder / 'JOB.json')  # buffered front stages land in TIMING.jsonl (#1476)
         job.update(url=url, intake_id=iid, hardware=state, selected_source=chosen)
         stamp_started_by(job, source)
+        # started_by becomes whoever presses Start; "Print it like last time" is still offered to
+        # the person who sent the model, so the requester is kept on its own.
+        job.pop('requested_by', None)
+        if job.get('started_by'):
+            job['requested_by'] = dict(job['started_by'])
         fetch = copy_upload if (reuse or job['site'] == 'upload') else (
             lambda j, chosen, dest: jobs_sources.download_for_site(j, chosen, dest))
         from .intake_resources import check_source
@@ -3738,6 +3773,9 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
         actual_sha = await asyncio.to_thread(gcode_artifact.file_sha256, path)
         cache_root = runtime_config.cache_dir()
         jobs_store.stamp_job_printer(job, printer_id)
+        # Every question from here is about this printer, so it is the one a start approval covers
+        # (#2230 P19): the start refuses if the job names another by then.
+        approved_printer = print_next.job_printer_id(job)
         # The bed fit probes read the job's own printer's bed exclusions, not the default's (#1195).
         fit_state = _fit_state(state, job)
         from . import orca_adapter, support_clearance
@@ -5163,7 +5201,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 + ('\n' + scale_note if scale_note else '') + caveat
                 + ('\n' + BED_CLEAR_NOTE if can_print else ''),
                 first_labels, timeout,
-                on_shown=early.release.set, approval=True, timing_stage='ready_question_posted')
+                on_shown=early.release.set, approval=True, timing_stage='ready_question_posted', presser=presser)
             # Answered: a print button confirms the bed itself, so the preheat offer retires.
             await _close_box_offer(adapter)
 
@@ -6788,7 +6826,8 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
         target = {'stage': 'start', 'plan_id': plan_id, 'part_id': parts[picked_plate]['id'] if split else 'plate1',
                   'selected_plates': approved_plates, 'copy': 1,
                   'gcode': str(first), 'gcode_sha256': gcode_artifact.file_sha256(first), 'reprint': False,
-                  'job_json': str(jp)}
+                  'job_json': str(jp),
+                  'printer_id': approved_printer}
         accepted = _preaccepted_shortage(choice, shown_shortages, jp)
         if accepted:
             target['accept_material'] = accepted
@@ -6815,12 +6854,12 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
             menu_enabled = delivery.slice_only_methods()
             if delivery.only_printer(menu_enabled):
                 go = await _ask(adapter, source, key, question, [print_next.START_LABEL, print_next.CANCEL_LABEL], timeout,
-                                approval=True)
+                                approval=True, presser=presser)
             else:
                 if not can_print:
                     question = breakdown + '\nSliced and validated. What should I do with the files?'
                 go = await _delivery_menu(adapter, source, key, metadata, timeout, question, menu_enabled,
-                                          receipt, receipt_path, jp, gcodes)
+                                          receipt, receipt_path, jp, gcodes, presser)
             if go != 0:
                 receipt['status'] = 'SLICED_NOT_STARTED'
                 receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
@@ -6885,7 +6924,8 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 start_progress = {'stage_text': _start_step_text(jp, start_status)}
                 ok, tail = await _with_stop(adapter, source, key, metadata, start_status,
                                             _with_start_progress(adapter, source, metadata, jp,
-                                                                 _start_after_preheat(with_starter(target, source)),
+                                                                 _start_after_preheat(
+                                                                     with_starter(target, presser.source(source))),
                                                                  progress=start_progress),
                                             allow_stop=True, refusal_context=start_context,
                                             start_progress=start_progress)
@@ -6899,7 +6939,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                     # shortage alone has nothing to reslice: Print anyway or Cancel.
                     material_choices = material_accept.choices(material_warnings)
                     pick = await _ask(adapter, source, key, material_accept.question(material_warnings),
-                                      material_choices, timeout, approval=True)
+                                      material_choices, timeout, approval=True, presser=presser)
                     receipt['material_warnings'] = {'warnings': material_warnings, 'choice': pick}
                     chosen = (material_choices[pick] if isinstance(pick, int) and not isinstance(pick, bool)
                               and 0 <= pick < len(material_choices) else None)
@@ -6922,7 +6962,8 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                     pick = await _ask(adapter, source, key,
                                       'A slot holds another spool than when this was sliced (the same material '
                                       'family is still required). Print with the spool that is loaded now?',
-                                      [USE_LOADED_SPOOL_LABEL, print_next.CANCEL_LABEL], timeout, approval=True)
+                                      [USE_LOADED_SPOOL_LABEL, print_next.CANCEL_LABEL], timeout, approval=True,
+                                      presser=presser)
                     receipt['spool_change'] = {'choice': pick}
                     if pick != 0:
                         receipt['status'] = 'SLICED_NOT_STARTED'
@@ -6942,7 +6983,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                     # label can be blank or stale, so the operator decides.
                     pick = await _ask(adapter, source, key, label_confirm_question(label_confirms),
                                       [PRINT_ANYWAY_LABEL, print_next.CANCEL_LABEL], timeout,
-                                      approval=True)
+                                      approval=True, presser=presser)
                     receipt['label_mismatch'] = {'slots': label_confirms, 'choice': pick}
                     if pick == 0:
                         accept_label_mismatch(jp, target, label_confirms)
@@ -6958,7 +6999,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 # once for every mismatched slot; a later round only asks about what is new.
                 pick = await _ask(adapter, source, key, color_confirm_question(confirms),
                                   [PRINT_ANYWAY_LABEL, SET_SCREEN_LABEL, print_next.CANCEL_LABEL], timeout,
-                                  approval=True)
+                                  approval=True, presser=presser)
                 receipt['color_mismatch'] = {'slots': confirms, 'choice': pick}
                 if pick == 0:
                     accept_color_mismatch(jp, target, confirms)
@@ -7004,12 +7045,12 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
         jobs_store._timing(jp, 'intake_start_returned', ok=bool(ok))
         started_as = classify_start(ok, tail)
         unknown, pending = started_as.unknown, started_as.pending
-        receipt.update(status=started_as.status, started=started_as.started, start_outcome=started_as.outcome)
+        receipt.update(status=started_as.status, started=started_as.started, start_outcome=started_as.outcome,
+                       uploaded=_uploaded(started_as, tail))
         if not ok and not pending:
             raw = _raw_preupload_refusal(tail)
             logger.warning('print start refused detail=%s', logs.redact(raw or str(tail)))
             receipt.update(start_refusal_detail=str(tail), failure=_start_report(tail).as_dict(),
-                           uploaded=(True if _printer_rejected(raw) else False) if raw else None,
                            start_prompt_message_id=start_context.get('start_prompt_message_id', ''))
         if unknown and 'failure' not in receipt:
             # A start the printer never confirmed (a failed or unconfirmed upload included) is

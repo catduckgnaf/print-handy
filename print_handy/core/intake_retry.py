@@ -84,20 +84,6 @@ def chat_refusal_text(text):
     return str(text or '').replace(_PRESS_RETRY, _CHOOSE_RETRY)
 
 
-async def _start(target):
-    """``print_next.start`` for a claimed target. An exception is never a refusal.
-
-    print-now may already have uploaded or started the plate when it raises, so the
-    outcome is uncertain and no Retry is offered on it.
-    """
-    try:
-        return await _external.load('print_next').start(target)
-    except Exception as exc:
-        logger.exception('pre-upload retry failed')
-        return False, (f'UNCERTAIN: the start ended with an unexpected error: {exc}. '
-                       'The plate may already have uploaded or started.')
-
-
 def record_outcome(receipt_path, receipt, ok, detail):
     """Save a retry's outcome on its receipt. Returns 'started', 'refused' or 'uncertain'. Blocking."""
     from .prepared_intake import _printer_rejected, _raw_preupload_refusal, _safe_preupload_refusal, classify_start
@@ -150,7 +136,8 @@ async def offer(adapter, source, key, metadata, receipt_path, wait_s=None, *, li
     """
     from . import material_accept
     from .link_intake import ask
-    from .prepared_intake import _launch_refusal_text, _no_retry_button, with_starter
+    from .prepared_intake import _launch_refusal_text, _no_retry_button, start_or_uncertain, with_starter
+    from .prompts import Presser
 
     async def post(text):
         try:
@@ -164,9 +151,10 @@ async def offer(adapter, source, key, metadata, receipt_path, wait_s=None, *, li
         receipt_id = Path(receipt_path).stem
         while outcome == 'refused':
             choices = [RETRY_LABEL] + ([material_accept.print_label(warnings)] if warnings else [])
+            presser = Presser()
             try:
                 pick = await ask(adapter, source, key, RETRY_QUESTION, choices, wait_s,
-                                 live_key=live_key, approval=True)
+                                 live_key=live_key, approval=True, presser=presser)
             except Exception as exc:
                 # Cancel, an expired question or an undeliverable one: nothing was started.
                 logger.info('chat retry not taken: %s', type(exc).__name__)
@@ -181,12 +169,12 @@ async def offer(adapter, source, key, metadata, receipt_path, wait_s=None, *, li
             if target is None:
                 await post(ALREADY_RUNNING_TEXT)
                 return 'unavailable'
-            attempt = with_starter(target, source)
+            attempt = with_starter(target, presser.source(source))
             if pick == 1 and warnings:
                 # This attempt only, these warnings only; start() re-checks everything else.
                 attempt['accept_material'] = sorted({w['key'] for w in warnings})
             await post(CHECKING_TEXT)
-            ok, detail = await _start(attempt)
+            ok, detail = await start_or_uncertain(attempt)
             outcome = await asyncio.to_thread(record_outcome, receipt_path, receipt, ok, detail)
             if outcome == 'started':
                 logger.info('chat retry start accepted plan=%s part=%s', target.get('plan_id'), target.get('part_id'))

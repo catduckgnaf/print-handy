@@ -173,7 +173,7 @@ class StartTests(unittest.TestCase):
                          [str(upload.inbox_dir(data) / "benchy.stl"), "--printer-id", PRINTER,
                           "--slot", "3", "--bed-c", "40"])
         self.assertEqual(start_argv[start_argv.index("print-now") + 1:],
-                         ["/x/benchy.gcode", "--bed-clear-sha256", SHA])
+                         ["/x/benchy.gcode", "--bed-clear-sha256", SHA, "--bed-clear-printer", PRINTER])
         self.assertNotIn("--yolo", start_argv)
         self.assertEqual(status_code, 200)
         self.assertEqual(job["state"], "started")
@@ -408,7 +408,7 @@ class EndToEndRouteTests(unittest.TestCase):
                 time.sleep(0.02)
         self.assertEqual(job["state"], "started")
         self.assertIn("--bed-c", run.argv[0])
-        self.assertEqual(run.argv[1][-2:], ["--bed-clear-sha256", SHA])
+        self.assertEqual(run.argv[1][-4:], ["--bed-clear-sha256", SHA, "--bed-clear-printer", PRINTER])
 
 
 if __name__ == "__main__":

@@ -107,7 +107,8 @@ def test_start_runs_print_now_once_with_exact_path(tmp_path):
                                               claims_dir=tmp_path / 'claims'))
     assert ok and 'START REQUEST ACCEPTED' in detail
     # #1147: the operator's bed-clear confirmation rides along, bound to the exact G-code.
-    assert log.read_text().splitlines() == [f"print-now {rows[1]['gcode']} --bed-clear-sha256 {target['gcode_sha256']}"]
+    assert log.read_text().splitlines() == [f"print-now {rows[1]['gcode']} --bed-clear-sha256 {target['gcode_sha256']} "
+                                            f"--bed-clear-printer {target['printer_id']}"]
 
 
 def _fake_job(tmp_path, body):

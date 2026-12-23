@@ -1341,7 +1341,7 @@ def _control_gate(event, gateway):
 
 
 async def _confirm(adapter, source, metadata, prefix, question, choices, timeout, live_key=None,
-                   approval=False):
+                   approval=False, presser=None):
     import uuid
     from print_handy.core import prompts as _prompt_marks
     from print_handy.core.prompts import gateway as _prompts
@@ -1366,7 +1366,10 @@ async def _confirm(adapter, source, metadata, prefix, question, choices, timeout
                                           clarify_id=cid, session_key=session_key, metadata=metadata)
         if not getattr(sent, 'success', False):
             raise RuntimeError('button delivery failed')
-        return await _prompt_marks.await_answer(cid, timeout, registry=cm)
+        answer = await _prompt_marks.await_answer(cid, timeout, registry=cm)
+        if presser is not None:
+            presser.note(cid)
+        return answer
     finally:
         cm.resolve_gateway_clarify(cid, cm.CANCELLED)
         _prompt_marks.forget_approval(cid)
@@ -2520,7 +2523,8 @@ def alert_button_handlers(bot, adapter):
         if not await _store(pab.take, aid):  # a parallel pick got there first
             await interaction.edit_original_response(content=stale, view=None)
             return
-        confirm_aid = await _store(pab.record, 'plate-confirm', '', plan_id=alert['plan_id'], part_id=part_id)
+        confirm_aid = await _store(pab.record, 'plate-confirm', '', plan_id=alert['plan_id'], part_id=part_id,
+                                   **print_next.approval_binding(target))
         view = _question_view()
         view.add_item(discord.ui.Button(label=pab.CONFIRM_LABEL, style=discord.ButtonStyle.success,
                                         custom_id=f'{pab.PLATE_PREFIX}:go:{confirm_aid}'))
@@ -2549,9 +2553,8 @@ def alert_button_handlers(bot, adapter):
         if not alert:
             return
         try:
-            # Off the loop: resolve_next hashes the whole G-code file.
-            target = await _action(
-                lambda: print_next.resolve_next(print_next.load_plan(alert['plan_id']), part_id=alert['part_id']))
+            # Off the loop: this hashes the whole G-code file.
+            target = await _action(lambda: print_next.resolve_approved(alert))
         except Exception as exc:
             await interaction.edit_original_response(content=f'Cannot start that plate: {exc}. Nothing started.', view=None)
             return
@@ -2572,7 +2575,8 @@ def alert_button_handlers(bot, adapter):
                                        + intake_plain_start_failure(detail))
             if not ok and not accept_spool_change and SPOOL_CHANGED in str(detail):
                 spool_aid = await _store(pab.record, 'plate-spool', '',
-                                                    plan_id=alert['plan_id'], part_id=alert['part_id'])
+                                                    plan_id=alert['plan_id'], part_id=alert['part_id'],
+                                                    **print_next.approval_binding(target))
                 view = _question_view()
                 view.add_item(discord.ui.Button(label=USE_LOADED_SPOOL, style=discord.ButtonStyle.success,
                                                 custom_id=f'{pab.PLATE_PREFIX}:spool:{spool_aid}'))
@@ -2644,9 +2648,8 @@ def alert_button_handlers(bot, adapter):
         if not alert:
             return
         try:
-            # Off the loop: resolve_next hashes the whole G-code file.
-            target = await _action(
-                lambda: print_next.resolve_next(print_next.load_plan(alert['plan_id']), part_id=alert['part_id']))
+            # Off the loop: this hashes the whole G-code file.
+            target = await _action(lambda: print_next.resolve_approved(alert))
         except Exception as exc:
             await interaction.edit_original_response(content=f'Cannot start that plate: {exc}. Nothing started.', view=None)
             return

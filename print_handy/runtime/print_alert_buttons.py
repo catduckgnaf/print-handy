@@ -561,7 +561,9 @@ def post_plate_confirm(token: str, channel_id: str, content: str, plan_id: str, 
         return False
     from . import print_next
     from .next_plate_offer import confirm_components
-    aid = record("plate-confirm", "", plan_id=plan_id, part_id=str(part_id))
+    # What the button approves is fixed now, not when it is pressed.
+    target = print_next.resolve_next(print_next.load_plan(plan_id), part_id=str(part_id))
+    aid = record("plate-confirm", "", plan_id=plan_id, part_id=str(part_id), **print_next.approval_binding(target))
     body = json.dumps({
         "content": content[:1990],
         "components": confirm_components(aid, confirm_label=print_next.START_LABEL,

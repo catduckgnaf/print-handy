@@ -227,9 +227,11 @@ async def print_again_dispatch(event, gateway, **kwargs):
             offer_job, _why = await asyncio.to_thread(_reslice_source, target['job_json'])
         choices = ([pc.AGAIN_LABEL, pc.AGAIN_RESLICE_LABEL, pc.AGAIN_CANCEL_LABEL] if offer_job is not None
                    else [pc.AGAIN_LABEL, pc.AGAIN_CANCEL_LABEL])
+        from print_handy.core.prompts import Presser
+        presser = Presser()
         answer = await _confirm(adapter, source, metadata, 'print-again', question,
                                 choices, (globals().get('_config').question_timeout_s() if globals().get('_config') else 1800),
-                                live_key=live_key, approval=True)
+                                live_key=live_key, approval=True, presser=presser)
         if answer == pc.AGAIN_RESLICE_LABEL and offer_job is not None:
             raise _Reslice(offer_job)
         if answer != pc.AGAIN_LABEL:
@@ -258,7 +260,7 @@ async def print_again_dispatch(event, gateway, **kwargs):
             # start's own and is not reused.
             await asyncio.to_thread(pc.arm_reprint_run, target)
             ok, detail, plain = await _start_with_offers(adapter, source, metadata, print_next, target,
-                                                         live_key=live_key)
+                                                         live_key=live_key, presser=presser)
             if not ok:
                 await asyncio.to_thread(pc.disarm_reprint_run, target)
             if plain:

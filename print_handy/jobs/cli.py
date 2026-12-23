@@ -167,6 +167,7 @@ def _main():
     pn.add_argument("--accept-material-sha256",default=None,help="the SHA-256 of the G-code the material acceptance was given for; any other G-code asks again")
     pn.add_argument("--yolo",action="store_true",help="the operator vouches for the file: report failed checks instead of refusing, no single-use approval record (the bed-clear confirmation, mechanics, axis limits and heater maximums are never waived)")
     pn.add_argument("--bed-clear-sha256",default=None,help="the operator confirmed the bed is clear for the G-code with this SHA-256 (what the chat's Start button passes)")
+    pn.add_argument("--bed-clear-printer",default=None,metavar="ID",help="the roster printer whose bed the operator confirmed (what the chat's Start button passes); a job that belongs to another printer is refused")
     pn.add_argument("--started-by",default=None,metavar="JSON",help="the chat user who asked for this start, as the chat's Start button passes it; without it the print records no starter and its posts ping nobody")
     pn.add_argument("--remap-slot", "--slot", dest="remap_slot", type=int, default=None, help="remap the file's one used tool to another physical IFS slot (1-4) without physical spool changes; a file using several tools is refused (use remap-slot --tool)")
     for x in (pn,f,s):
@@ -398,6 +399,7 @@ def _main():
     # names no one: never the job's earlier requester (the server CLI start).
     pn_kw["started_by"]=launch_starter(getattr(a,"started_by",None))
     if a.cmd=="print-now":
+        if a.bed_clear_printer is not None: pn_kw["bed_clear_printer"]=a.bed_clear_printer
         if getattr(a,"accept_material_mismatch",False): pn_kw["accept_material_mismatch"]=True
         if getattr(a,"accept_material",None): pn_kw["accept_material"]=tuple(a.accept_material)
         if getattr(a,"accept_material_sha256",None): pn_kw["accept_material_sha256"]=a.accept_material_sha256

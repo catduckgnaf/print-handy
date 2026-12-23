@@ -528,7 +528,8 @@ class StandaloneAdapter(BasePlatformAdapter):
             await interaction.response.defer()
         except Exception:
             logger.warning("could not acknowledge prompt click", exc_info=True)
-        if not self.registry.resolve_gateway_clarify(cid, answer):
+        if not self.registry.resolve_gateway_clarify(cid, answer, user_id=str(getattr(user, "id", "") or ""),
+                                                     display_name=getattr(user, "display_name", None)):
             # Lost a race: another press answered, or the question timed out, between the
             # open check and now. The same stale report applies; nothing was resolved.
             try:
