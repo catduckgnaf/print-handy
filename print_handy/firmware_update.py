@@ -754,19 +754,43 @@ def fetch_mcu_version(transport):
         return None
 
 
-def mcu_currency(host_version, mcu_version) -> str:
-    """"match", "mismatch" or "unknown" for Klipper 13 host <-> MCU currency.
+# The ZMod printers whose MCU firmware ``UPDATE_MCU`` changes. On the
+# Creator 5 pair ZMod's KLIPPER_C5 swaps the host Klipper alone: the MCU
+# keeps the vendor's firmware by design ("No MCU firmware change is
+# required", ZMod 1.7.8 C5PRO.md) and ``UPDATE_MCU`` refuses to run, so
+# differing versions there are normal and are never judged.
+ZMOD_MCU_MODELS = frozenset({"flashforge.ad5x", "flashforge.ad5m", "flashforge.ad5m_pro"})
 
-    ZMod's Klipper 13 installs need ``UPDATE_MCU`` to keep the MCU in
-    step with the host. Currency is only judged for a Klipper 13 host
-    (0.13.x) and only when both versions parse to a release triple:
-    differing triples are a mismatch, anything else unreadable is
-    "unknown". Other host versions are not judged here.
+# The first Klipper ZMod ships itself. Older hosts (11 on the AD5M pair,
+# 12 on the AD5X) are Flashforge's own, whose MCU ZMod does not manage.
+ZMOD_FIRST_KLIPPER = (0, 13)
+
+
+def mcu_currency(host_version, mcu_version) -> str:
+    """"match", "mismatch" or "unknown" for ZMod's Klipper host <-> MCU currency.
+
+    ZMod's own Klipper (13 up to 1.7.6, 14 since 1.7.7) needs
+    ``UPDATE_MCU`` to keep the MCU in step with the host. Currency is
+    judged for any host from ZMOD_FIRST_KLIPPER on, so a later ZMod
+    Klipper is covered too, and only when both versions parse to a
+    release triple: differing triples are a mismatch, anything else is
+    "unknown". The caller decides which printers this applies to
+    (ZMOD_MCU_MODELS).
     """
     host, mcu = version_parts(host_version), version_parts(mcu_version)
-    if len(host) < 3 or host[:2] != (0, 13) or len(mcu) < 3:
+    if len(host) < 3 or host[:2] < ZMOD_FIRST_KLIPPER or len(mcu) < 3:
         return "unknown"
     return "match" if host[:3] == mcu[:3] else "mismatch"
+
+
+def update_mcu_command(host_version) -> str:
+    """The explicit ``UPDATE_MCU`` form for the ZMod that ships this host.
+
+    ZMod up to 1.7.6 ships Klipper 13 and documents only ``FORCE=13``.
+    ``FORCE=new`` arrived with Klipper 14 in ZMod 1.7.7.
+    """
+    klipper_13 = version_parts(host_version)[:2] == (0, 13)
+    return f"UPDATE_MCU FORCE={'13' if klipper_13 else 'new'}"
 
 
 # --------------------------------------------------------------------- report
@@ -890,12 +914,12 @@ def report_text(status, entry, *, pairing="unknown", os_version=None,
                      f"({'.'.join(str(p) for p in version_parts(os_version)[:2])}.x).")
     if mcu_state == "mismatch" and mcu_versions is not None:
         host, mcu = mcu_versions
+        klipper = f"Klipper {version_parts(host)[1]}"
         lines.append(f"\n**MCU out of step:** Klipper on the host is {host} but the MCU "
-                     f"firmware is {mcu}. On ZMod's Klipper 13, run "
-                     "`UPDATE_MCU FORCE=13` at the printer (or your install's MCU "
-                     "update step) to bring the MCU in step before printing. A bare "
-                     "`UPDATE_MCU` switches the MCU to the other firmware, which on "
-                     "a Klipper 13 install is the native one.")
+                     f"firmware is {mcu}. On ZMod's {klipper}, run "
+                     f"`{update_mcu_command(host)}` at the printer to bring the MCU in "
+                     "step before printing. A bare `UPDATE_MCU` switches the MCU to the "
+                     f"other firmware, which on a {klipper} install is the native one.")
     if entry is not None and entry.firmware_family == "zmod":
         lines.append("\nNot covered by this check: the ZMod base itself and the stock "
                      "Flashforge firmware underneath it update by hand — "
@@ -940,7 +964,8 @@ def firmware_report_with_status(transport, entry, *, refresh=False, cfg=None):
         if zmod is not None and zmod.source != "system_info":
             pairing = pairing_state(os_version, zmod.current)
     klipper = status.component("klipper")
-    if klipper is not None and klipper.current:
+    if (entry is not None and entry.key in ZMOD_MCU_MODELS
+            and klipper is not None and klipper.current):
         mcu_version = fetch_mcu_version(transport)
         mcu_state = mcu_currency(klipper.current, mcu_version)
         if mcu_state == "mismatch":
@@ -1828,11 +1853,15 @@ guide is the checklist, in the order ZMod's setup guide gives
    (OS 1.9.x with ZMod 1.9.x). ZMod's docs say mismatched versions cause
    instability. `/print-firmware` checks this pairing for you and names a
    mismatch.
-6. If you use Klipper 13 and `/print-firmware` reports the MCU out of step
-   after a `klipper` update, run `UPDATE_MCU FORCE=13` at the printer.
+6. AD5X, AD5M and AD5M Pro on ZMod's own Klipper (14 since ZMod 1.7.7, 13
+   before it): if `/print-firmware` reports the MCU out of step after a
+   `klipper` update, run `UPDATE_MCU FORCE=new` at the printer. On ZMod
+   1.7.6 or older, run `UPDATE_MCU FORCE=13`.
    Not a bare `UPDATE_MCU` here: without `FORCE` it switches the MCU to
-   the other firmware, which on a Klipper 13 install is the native one.
+   the other firmware, which on these installs is the native one.
    This is a check after the components, not a step every update needs.
+   Creator 5 and Creator 5 Pro have no such step: ZMod does not change
+   their MCU firmware.
 
 """ + GUIDE_VERIFY_LINE
 
@@ -1847,8 +1876,9 @@ the update can strand the install:
 
 1. Disable every active plugin except `recommend`, `timelapse` and
    `notify`: `DISABLE_PLUGIN name=<plugin>` for each of the others.
-2. On Klipper 13, run `UPDATE_MCU` *before* updating the stock firmware,
-   so the MCU and Klipper are not left on mismatched versions.
+2. On an AD5X, AD5M or AD5M Pro running ZMod's own Klipper (14 since ZMod
+   1.7.7, 13 before it), run `UPDATE_MCU` *before* updating the stock
+   firmware, so the MCU and Klipper are not left on mismatched versions.
 3. Update the stock firmware itself, one of two ways:
    - From the native screen: with the printer online, open the device
      info screen and choose Firmware Update (or accept the update prompt
