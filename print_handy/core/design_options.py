@@ -576,8 +576,8 @@ def _check_zones(parts, zones, folder):
 
     A zone is clear only when every part that belongs in the assembly has a
     declared place and the solid test found each one out of the zone.
-    Reference geometry in the way out of an opening is a note: it may be
-    fitted after the opening is used.
+    Reference geometry in a zone or in the way out of an opening is a note: it
+    may be fitted after the opening is used.
     """
     from . import assembly_check
     from .geometry_layout import write_binary_stl
@@ -585,7 +585,6 @@ def _check_zones(parts, zones, folder):
     assembled = [p for p in parts if p["role"] != "coupon"]
     for number, zone in enumerate(zones, 1):
         way = zone.get("open")
-        judged = assembled if way else _structural(parts)
         found = len(out)
         (x0, y0, z0), (x1, y1, z1) = _way_out(zone, assembled) if way else (zone["lo"], zone["hi"])
         v = [(x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0),
@@ -598,7 +597,7 @@ def _check_zones(parts, zones, folder):
             declaration={"role": "reference", "assembly_transform": {"translate_mm": [0, 0, 0]}})
         where = (f"the way into '{zone['name']}' from {way.upper()}" if way
                  else f"the keep-clear zone '{zone['name']}'")
-        for part in judged:
+        for part in assembled:
             if part["report"].transform is None:
                 continue
             for finding in assembly_check.check_assembly_collision(part["report"], box):
@@ -608,7 +607,7 @@ def _check_zones(parts, zones, folder):
                     out.append(("fail", f"{part['name']} blocks {where}"))
                 elif finding.level == "warn":
                     out.append(("warn", f"{part['name']} touches {where} too closely to tell"))
-        if len(out) == found and all(p["report"].transform is not None for p in judged):
+        if len(out) == found and all(p["report"].transform is not None for p in assembled):
             clear.append(zone["name"] + (f" (open to {way.upper()})" if way else ""))
     return out, clear
 

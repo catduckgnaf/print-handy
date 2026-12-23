@@ -204,6 +204,16 @@ def test_an_opening_is_never_called_clear_past_what_was_measured(design_env):  #
     assert "the reference part cover is in the way into 'nut recess' from +Z" in run.text
     assert "Shown clear" not in run.text
     shutil.rmtree(run.folder)
+    # The same goes for a reference part inside a zone with no side to reach it from.
+    inside = multi([("body", (40, 40, 10)), ("clip", (9, 9, 3)), ("nut", (9, 9, 3))],
+                   assembly=[(1, "translate=[0, 0, 0]"), (2, "translate=[-60, 0, 0]"),
+                             (3, "role=reference; translate=[15.5, 15.5, 6]")])
+    run = slice_it(declare(inside, "// Keep clear nut recess: [15.2, 15.2, 5.2] to [24.8, 24.8, 9.9]"),
+                   before_slice=exports(design_env, part1=RECESS))
+    assert run.handed is not None
+    assert "the reference part nut is in the keep-clear zone 'nut recess'" in run.text
+    assert "Shown clear" not in run.text
+    shutil.rmtree(run.folder)
     # An opening nobody declared stays unchecked.
     run = slice_it(opening("// Requires: airflow", [0, 0, 10]),
                    before_slice=exports(design_env, part1=RECESS))

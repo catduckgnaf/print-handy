@@ -205,7 +205,10 @@ Option 1 is the safe design. `Keep clear` is a box in the assembled position
 that no structural part may enter: a port, a vent, a strap slot, the way in
 for a screw. With `; open=+z` at the end (or `-z`, `+x`, `-x`, `+y`, `-y`) the
 straight way out of the box on that side must be free too, so a part covering
-a nut recess, a screw head or an air intake is found. `Requires` names what a shape cannot show. `Print N` gives a
+a nut recess, a screw head or an air intake is found. The box has to fit
+inside the opening, so for a round or hex recess it is the square that fits in
+it. A reference part in the box is named, and the box is then not shown as
+clear. `Requires` names what a shape cannot show. `Print N` gives a
 part's color, material, supports (`none`, `slicer` or `designed`), brim width
 and the parts to print before it. All of it is optional, and a line that
 cannot be read goes back to the model.
