@@ -198,7 +198,8 @@ class FakeDiscord:
     instead of waiting out its timeout. Stop-only progress buttons are never pressed. ``auto=False``
     presses nothing. A batch message's select menus (#1473) are answered by the same rules, matched
     against each menu's placeholder question; an unmatched menu is recorded in ``unanswered`` and left
-    unanswered, since a select has no Cancel.
+    unanswered, since a select has no Cancel. ``controls`` are rules of the same shape for buttons that are
+    not prompts (Retry on a refused start), each pressed at most once, for a post that shows it.
     """
 
     def __init__(self, clicks=(), *, chat_id=100000000000000001, operator_id=200000000000000002,
@@ -207,7 +208,7 @@ class FakeDiscord:
         self.operator = FakeUser(operator_id, "Mrs catduck")
         self.client = FakeClient(self, self.bot_user)
         self.channel = self.add_channel(chat_id)
-        self.clicks = list(clicks)
+        self.clicks = clicks if isinstance(clicks, list) else list(clicks)  # a journey may change its answers
         self.events = events if events is not None else []
         self.auto = auto
         self.messages = []
@@ -215,6 +216,7 @@ class FakeDiscord:
         self.sent = []        # plain message texts
         self.errors = []
         self.unanswered = []
+        self.controls = []
         self.pending = set()
         self.threads = []     # FakeChannels opened with create_thread (#1472)
         self._card_answered = set()  # (message id, button ids) already auto-pressed on a card
@@ -243,8 +245,22 @@ class FakeDiscord:
             return "\n".join(part for part in parts if part)
         return ""
 
+    def _press_control(self, message):
+        text = self.display_text(message)
+        for rule in self.controls:
+            hit = next((cid for label, cid in message.buttons() if not str(cid).startswith("pbq:")
+                        and str(rule["button"]).casefold() in label.casefold()), None)
+            if hit and str(rule["question"]).casefold() in text.casefold():
+                self.controls.remove(rule)
+                self.events.append(("prompt", text))
+                self.questions.append({"question": text, "choices": [label for label, _ in message.buttons()],
+                                       "picked": next(label for label, cid in message.buttons() if cid == hit)})
+                self.press_soon(message, hit)
+                return
+
     def on_send(self, message):
         self.messages.append(message)
+        self._press_control(message)
         buttons = self.prompt_buttons(message)
         if not buttons:
             selects = message.selects()
@@ -289,6 +305,7 @@ class FakeDiscord:
         card is what it shows now, not what it showed when posted."""
         if message.id in self._sent_index:
             self.sent[self._sent_index[message.id]] = self.display_text(message)
+        self._press_control(message)
         buttons = self.prompt_buttons(message)
         key = (message.id, tuple(cid for _label, cid in buttons))
         if not buttons:

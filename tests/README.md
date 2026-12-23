@@ -189,6 +189,11 @@ Journey matrix: the rows in `test_journey_matrix.py` are the combinations the in
 it. Combinations that are not offered (for example a split for a single oversized part, or a color-mode prompt for a
 one-part model) are listed in `UNSUPPORTED` with the reason instead of being invented.
 
+U1 entry-point journeys (#2230): `tests/corpus/test_u1_entry_journeys_2230.py` posts models through Discord and Web UI
+chat to a two-printer roster (`u1_roster.py`), picks the Snapmaker U1 and runs the real start, `print-now` included.
+Only the chat client, Spoolman, the model site and the printers' Moonraker transport are simulated. The model journeys
+run with the stub slicer in the offline job and with the pinned Orca in the slicer job.
+
 Fit-check time: `harness.FIT_CHECK_STEPS` names the offloaded bed fit probes. `time_corpus` sums their duration into
 `fit_check_s`. This measures the fit probes inside the fake Discord flow on a CI runner, not a user's wall clock.
 
