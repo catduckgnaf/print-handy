@@ -470,7 +470,7 @@ function save(confirmed){
   .then(function(j){
     form.inert=false;
     if(j.confirm){
-      if(window.confirm(j.confirm.join('\n\n')+'\n\nSave anyway?'))save(j.confirm);
+      if(window.confirm(j.confirm.join('\\n\\n')+'\\n\\nSave anyway?'))save(j.confirm);
       else refresh('Nothing was saved.','');
       return;
     }
