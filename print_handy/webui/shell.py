@@ -309,7 +309,25 @@ form.printer-add:has(option[data-connection="bambulab_lan"]:checked) .bambu-only
 .dash-top { display: flex; flex-wrap: wrap; gap: 1rem; }
 .chat-composer { position: sticky; bottom: 0; z-index: 2; background: var(--color-bg); padding-top: 0.5rem; }
 nav.config-tabs { flex-wrap: nowrap; overflow-x: auto; }
-.config-save { position: sticky; bottom: 0; z-index: 3; background: var(--color-bg); padding: 0.75rem 0; }
+/* Settings sections: one picker row on a narrow screen, a list beside the
+   form from 64rem up. Exactly one of the two is shown. */
+.config-side .config-tabs { display: none; }
+.section-picker { display: flex; align-items: center; gap: 0.5rem; margin: 0 0 0.75rem; }
+.section-picker label { margin: 0; }
+.section-picker select { flex: 1; min-width: 0; }
+.config-main { min-width: 0; }
+.staged-bar {
+  position: sticky; bottom: 0; z-index: 3;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 0.75rem;
+  background: var(--color-surface-raised); border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-card); padding: 0.75rem 1rem;
+}
+.staged-bar[hidden], .staged-actions[hidden] { display: none; }
+.staged-count { margin: 0; font-weight: 500; }
+.staged-count[data-kind="error"] { color: var(--color-bad); }
+.staged-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.staged-review { flex-basis: 100%; max-height: 40vh; overflow-y: auto; margin: 0; padding-left: 1.25rem; overflow-wrap: anywhere; }
+.staged-review p { margin: 0.25rem 0; }
 .restock-cards { display: grid; gap: 0.75rem; }
 .dash-cam { flex: 2 1 20rem; min-width: 0; }
 .dash-cam img { width: 100%; display: block; border-radius: var(--radius-card); }
@@ -522,6 +540,8 @@ img { max-width: 100%; }
   .two-col { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: start; }
   .dash-top { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr); align-items: start; }
   .config-layout { display: grid; grid-template-columns: 14rem minmax(0, 1fr); align-items: start; gap: 1.5rem; }
+  .config-side .section-picker { display: none; }
+  .config-side nav.config-tabs { display: flex; flex-direction: column; overflow-x: visible; }
   .restock-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 /* Pasta Wrapped: the Wrapped page is a scrolling story of

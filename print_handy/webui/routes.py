@@ -251,6 +251,12 @@ ROUTES = (
     _post("/notifications/dismiss", SESSION_CSRF, "_notifications_dismiss_post", back="/"),
     _post("/config/preview", SESSION_CSRF, "_config_preview", back="/config"),
     _post("/config", SESSION_CSRF, "_config_save", back="/config"),
+    # The one save of the Settings page, the printer editor and the setup
+    # walkthrough's settings steps; ``_surface`` names the page. The claim
+    # lock is the walkthrough's own rule, which it carries here too.
+    _post("/config/save", SESSION_CSRF, "_settings_save", back="/config",
+          claim_lock=True),
+    # Kept for older clients: the one-field save and the printer form.
     _post("/config/field", SESSION_CSRF, "_config_field_save", back="/config"),
     _post("/printer-settings", SESSION_CSRF, "_printer_settings_save",
           back="/printer-settings"),

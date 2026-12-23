@@ -23,7 +23,8 @@ The YAML file remains the only source of truth. The Web UI does not keep a secon
 | `GET /` | The status page |
 | `GET /config` | The picker configuration page |
 | `GET /printer-settings` | The Printer settings tab: one printer's own settings (name, connection, chat channel, delivery), with a `?printer=<id>` picker on multi-printer installs |
-| `POST /printer-settings` | Save the Printer settings tab's form through the same validated write as `/config` |
+| `POST /config/save` | The one save of the Settings page, the Printer settings tab and the setup walkthrough's settings steps |
+| `POST /printer-settings` | The Printer settings save at its older address; it behaves the same as `POST /config/save` for that tab |
 | `GET /api/status` | The same status snapshot as JSON |
 | `GET /api/printers` | The configured printers as JSON, read from configuration only: each printer's id, name, model, vendor, connection, `default`, `controls_enabled` and `temperature_limits_c`, plus `instance_id`, `version` and the global `controls_enabled`. It runs no doctor check and contacts no printer or service, so it is cheap to poll. Same access token as `/api/status` |
 | `GET /api/printers/<id>/status` | One roster printer's live status as JSON: its identity plus the adapter's normalized status (`state`, `filename`, `progress`, temperatures, and any target/ETA/layer fields that printer's adapter reports), plus a `hardware` object with the nozzle and bed facts the dashboard panels show (fitted nozzle size and type, date fitted, Z offset and whether it is verified, the nozzle material's temperature offset and ceiling, calibration still due, bed mesh staleness, and the per-material nozzle and bed defaults). An unknown id is a 404; a printer that cannot be reached answers with `state: "unavailable"` instead of an error |
@@ -505,17 +506,27 @@ Every field shows its effective value and a provenance badge:
 
 ### Save flow
 
-1. Change one or more fields and choose **Preview changes**. This sends `POST /config/preview`; it writes nothing.
+Edits are staged in the page and nothing is written until you save. A bar at the bottom counts them ("3 unsaved changes") and offers:
+
+- **Review**: lists each changed setting with its old and new value, and the consequence of a dangerous one.
+- **Discard**: puts every edited field back.
+- **Save**: sends all of them together to `POST /config/save`. They are checked by the real settings loader and written as one change with one backup, or, if any value is refused, nothing is written and the reason shows beside its field.
+
+Leaving the page with unsaved changes makes the browser ask first. The Printer settings tab has the same bar, and the setup walkthrough's **Continue** saves through the same endpoint. Only the newest five backups of a settings file are kept. On a wide screen the sections are a list beside the form; on a narrow one they are a single **Section** picker.
+
+Without JavaScript the page keeps a reviewed two-step save:
+
+1. Change one or more fields and choose **Review and save changes**. This sends `POST /config/preview`; it writes nothing.
 2. Conversion errors (for example a non-number in a numeric field) return the form with the error beside that field.
 3. If the values convert, the change set is validated through the real settings loader on a throwaway copy of the settings file. A refusal returns the form with the loader's message beside the field that fails on its own, or as a general error when the failure belongs to the combination. The real file stays byte-identical and no backup is made.
 4. A valid preview shows the exact setting, current value and new value for every change. If nothing differs, the form says so instead of showing an empty preview.
-5. Choose **Save changes** only from that preview. It sends the confirmation form to `POST /config`; a direct save without the preview confirmation is refused.
+5. Choose **Save changes** only from that preview. It sends the confirmation form to `POST /config/save`; a direct save without the preview confirmation is refused.
 6. The write is validated again, then landed atomically. When an existing settings file is replaced, the previous file is kept beside it as `<settings-file>.bak-YYYYMMDD-HHMMSS` (with a numeric suffix if that name is already used).
 7. The result page lists the exact `section.key` pairs that changed, or says that the file already held the submitted values.
 
-With JavaScript on, the page saves each field as it changes (`POST /config/field`) through the same checks and the same write. Each save that replaces the file keeps one backup, and only the newest five backups of a settings file are kept.
+Two older addresses still work for existing clients: `POST /config` (the confirmed form) and `POST /config/field` (one field at a time).
 
-A few fields open access or let a browser or a chat command act on the printer: **Web UI printer controls**, **Web UI login**, **Anyone in the channel can approve** and **Forge-X: install updates from chat**. Each shows its consequence under the control. The preview lists it again under **Before you save**, and the one-field save asks you to confirm it before anything is written.
+A few fields open access or let a browser or a chat command act on the printer: **Web UI printer controls**, **Web UI login**, **Anyone in the channel can approve** and **Forge-X: install updates from chat**. Each shows its consequence under the control. The review lists it again, and a save that changes one asks you to confirm it before anything is written.
 
 **Search settings** filters every section at once, basic and advanced: while there is text in the box, each section with a match is shown and its advanced fields are opened. Clearing the box returns to the selected section.
 

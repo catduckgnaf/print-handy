@@ -58,6 +58,7 @@ Print Handy 2.3.9 adds per-printer hardware settings and nozzle-aware slice chec
 
 ### Web UI, chat, and spool handling
 
+- Settings no longer saves each field as you change it. Edits wait in the page, and a bar shows how many there are, with **Review**, **Discard**, and **Save**. One save writes them all or, if a value is refused, none. The printer settings page has the same bar. On a phone the sections are one picker; on a wide screen they are a list beside the form. (#2230)
 - Status, Data, Print cost, Printers, Firmware, and Spools pages drop leftover noise. Data includes filtered restock lists with prices, expected date, and CSV; read-only `/api/v1` routes and an event stream are available. (#2025, #2053)
 - Multi-printer web chat asks which printer before accepting a model link and starts nothing if none is selected.
 - Phone layouts use single-row tabs, stacked table cards, and shared controls. Notifications open a page; spool weights show whole grams; chat opens at the newest message. (#2005, #2014, #2015, #2017, #1999, #2000, #2050)

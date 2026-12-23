@@ -69,9 +69,25 @@ def printer_settings_save(handler, form):
     except settings.SettingsError:
         handler._json(404, {"ok": False, "reason": "no such printer"})
         return
+    environ = handler.server.webui_environ
     outcome = printer_settings_module.save(
-        data, printer_id, form, environ=handler.server.webui_environ,
+        data, printer_id, form, environ=environ,
         confirmed=tuple(form.get(pages.REBIND_FIELD) or ()))
+    if wants_json(handler):
+        if outcome[0] == "form" and not outcome[3] and outcome[4]:
+            questions = [_rebind_question(move) for move in outcome[4]]
+            if _unanswered(form, questions):
+                handler._json(409, {"ok": False, "confirm": questions})
+                return
+            outcome = printer_settings_module.save(
+                data, printer_id, form, environ=environ,
+                confirmed=tuple(move.setting for move in outcome[4]))
+        if outcome[0] == "result":
+            _json_saved(handler, outcome[1], outcome[2])
+        else:
+            errors = dict(outcome[3])
+            _json_refused(handler, errors, errors.pop("_general", None))
+        return
     if outcome[0] == "result":
         _kind, changed, warnings = outcome
         handler._send(200, printer_settings_module.render_result(
@@ -147,6 +163,116 @@ def preview_warnings(handler, changes):
                 "HTTPS reverse proxy.")
     return warnings
 
+def wants_json(handler):
+    """Whether the caller is a page script that reads the save's answer."""
+    return "application/json" in (handler.headers.get("Accept") or "")
+
+
+def _rebind_question(move):
+    return (f"This moves the {move.service} address from {move.old_host} to {move.new_host}. "
+            f"Your stored {move.service} key will be sent to {move.new_host}.")
+
+
+def _save_questions(handler, changes, rebinds):
+    """What the operator must agree to before ``changes`` are written: the
+    Secure cookie over plain HTTP, a stored key moving to a new host, and
+    every field the catalog marks dangerous."""
+    return (handler._preview_warnings(changes)
+            + [_rebind_question(move) for move in rebinds]
+            + [f"{field.label}: {field.danger}" for field in changes if field.danger])
+
+
+def _unanswered(form, questions):
+    """The questions this POST does not carry a yes for. A yes repeats the
+    question, so it never covers something the operator was not shown."""
+    agreed = set(form.get(pages.CONFIRMED_FIELD) or ())
+    return [question for question in questions if question not in agreed]
+
+
+def _tolerated_notes(warnings):
+    return [f"{name} is kept in the file but the next restart will refuse it; "
+            "remove it from the settings file." for name in (warnings or ())]
+
+
+def _json_saved(handler, saved, warnings):
+    handler._json(200, {"ok": True, "changed": bool(saved), "saved": list(saved),
+                        "warnings": _tolerated_notes(warnings)})
+
+
+def _json_refused(handler, errors, general=None):
+    handler._json(400, {"ok": False, "errors": errors, "error": general or ""})
+
+
+def settings_save(handler, form):
+    """POST /config/save: the one save endpoint.
+
+    ``_surface`` names the page the form belongs to: ``settings``,
+    ``printer`` (the printer editor) or ``walkthrough`` (a setup step's
+    Continue). Each surface parses its own fields; all of them validate
+    through the settings loader and land as one write with one backup. A
+    script that sends ``Accept: application/json`` gets
+    ``{"ok": true, "changed": bool, "saved": [...], "warnings": [...]}``,
+    a refusal ``{"ok": false, "errors": {field: message}, "error": "..."}``
+    or, with 409, the questions to put to the operator as ``confirm``.
+    A plain form gets the page it always got.
+    """
+    surface = (form.get(pages.SURFACE_FIELD) or [""])[0]
+    if surface == pages.SURFACE_WALKTHROUGH:
+        handler._walkthrough_post(form)
+    elif surface == pages.SURFACE_PRINTER:
+        handler._printer_settings_save(form)
+    elif surface != pages.SURFACE_SETTINGS:
+        message = "The save does not say which page it is for. Nothing was saved."
+        if wants_json(handler):
+            _json_refused(handler, {}, message)
+        else:
+            handler._html_refusal(400, message, "/config")
+    elif wants_json(handler):
+        _staged_save(handler, form)
+    else:
+        config_save(handler, form)
+
+
+def _staged_save(handler, form):
+    """The Settings page's staged edits: exactly the fields ``_fields``
+    names, saved together or not at all."""
+    named = {part for part in (form.get(pages.FIELDS_FIELD) or [""])[0].split(",") if part}
+    field_values = handler._field_values()
+    known = {fv.field.id: fv for fv in field_values}
+    posted = {name for name in form if not name.startswith("_")}
+    if not named or posted - named:
+        _json_refused(handler, {}, "The save does not name the settings it changes.")
+        return
+    errors = {name: "That setting does not exist here." for name in named if name not in known}
+    errors.update({name: "This setting comes from another layer, so it cannot be changed here."
+                   for name in named if name in known and known[name].overridden})
+    if errors:
+        _json_refused(handler, errors)
+        return
+    changes, _submitted, errors = pages.parse_form(form, field_values, only=named)
+    if errors:
+        _json_refused(handler, errors)
+        return
+    environ = handler.server.webui_environ
+    errors, general = pages.validate_change_set(changes, environ=environ)
+    if errors or general:
+        _json_refused(handler, errors, general)
+        return
+    by_id = {field.id: value for field, value in changes.items()}
+    rebinds = config_api.pending_rebinds(by_id, environ=environ)
+    questions = _save_questions(handler, changes, rebinds)
+    if _unanswered(form, questions):
+        handler._json(409, {"ok": False, "confirm": questions})
+        return
+    try:
+        changed, warnings = config_api.write_changes_reporting(
+            by_id, environ=environ, rebind=[move.setting for move in rebinds])
+    except config_api.WebUIConfigError as exc:
+        _json_refused(handler, *pages.attribute_error(str(exc), changes, environ=environ))
+        return
+    _json_saved(handler, [f"{section}.{key}" for section, key in changed], warnings)
+
+
 def config_save(handler, form):
     field_values = handler._field_values()
     if (form.get(pages.CONFIRM_FIELD) or [""])[0] != "yes":
@@ -189,13 +315,13 @@ def config_save(handler, form):
         theme=handler._theme()), "text/html; charset=utf-8")
 
 FIELD_ID_FIELD = "_field"
-CONFIRMED_FIELD = "_confirmed"
 
 
 def config_field_save(handler, form):
-    """POST /config/field: save one setting as soon as it changes (autosave).
+    """POST /config/field: save one setting on its own.
 
-    The Settings page posts one field at a time, form-encoded, with the
+    The Settings page used this before edits were staged; it stays for
+    clients that still post one field at a time, form-encoded, with the
     page's CSRF token: ``_field`` names it and the field's own inputs carry
     its value, exactly as the whole form would. It goes through the same
     path as the preview and confirm steps: parse against the catalog,
@@ -234,14 +360,8 @@ def config_field_save(handler, form):
         return
     by_id = {field.id: value for field, value in changes.items()}
     rebinds = config_api.pending_rebinds(by_id, environ=environ)
-    questions = handler._preview_warnings(changes) + [
-        f"This moves the {move.service} address from {move.old_host} to {move.new_host}. "
-        f"Your stored {move.service} key will be sent to {move.new_host}." for move in rebinds]
-    # A dangerous field is never saved unseen: the whole-form save lists its
-    # consequence on the review page, and this one-field save asks the same.
-    questions += [f"{field.label}: {field.danger}" for field in changes
-                  if getattr(field, "danger", "")]
-    confirmed = (form.get(CONFIRMED_FIELD) or [""])[0] == "yes"
+    questions = _save_questions(handler, changes, rebinds)
+    confirmed = (form.get(pages.CONFIRMED_FIELD) or [""])[0] == "yes"
     if questions and not confirmed:
         handler._json(409, {"ok": False, "confirm": " ".join(questions) + " Save anyway?"})
         return
@@ -255,9 +375,7 @@ def config_field_save(handler, form):
         return
     handler._json(200, {"ok": True, "changed": bool(changed),
                         "saved": [f"{section}.{key}" for section, key in changed],
-                        "warnings": [f"{name} is kept in the file but the next restart will "
-                                     "refuse it; remove it from the settings file."
-                                     for name in (warnings or ())]})
+                        "warnings": _tolerated_notes(warnings)})
 
 
 def debug_post(handler, form):

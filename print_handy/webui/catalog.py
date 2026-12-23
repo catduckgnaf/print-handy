@@ -1243,6 +1243,22 @@ CATALOG = (
 _FIELDS = {field.id: field for field in CATALOG}
 
 
+# (label, help) of what only the printer editor shows: keys of one printer's
+# own entry that are not a [section] key, so they have no Field above. They
+# live here so the catalog stays the only source of printer labels and help.
+PRINTER_ENTRY_TEXT = {
+    "chat_id": ("Chat channel",
+                "The channel or room this printer answers in, on the platform the bot runs "
+                "(Discord channel ID, Telegram chat ID, or Matrix room ID). Empty means the "
+                "platform's shared channel."),
+    "plate_temps": ("Plate temperatures (°C)",
+                    "Optional per-material bed temperatures for this printer's plate, overriding "
+                    "the built-in plate table. Leave blank to keep the default."),
+    "bed_mm_x": ("Bed width X (mm)", ""),
+    "bed_mm_y": ("Bed depth Y (mm)", ""),
+}
+
+
 def field_by_id(field_id):
     """The catalog field for ``"section.key"`` (or a ``(section, key)`` pair), else None.
 

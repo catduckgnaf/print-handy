@@ -552,12 +552,13 @@ class WebUIBrowserSmokeTests(unittest.TestCase):
         self.assertFalse(restart.is_visible())
 
     def _is_expected_refusal(self, url):
-        return self._expected_settings_refusal and url == self.base + "/config/field"
+        return self._expected_settings_refusal and url == self.base + "/config/save"
 
     def _record_console_error(self, message):
         if message.type == "error":
             text = message.text
-            if "status of 400" in text and self._is_expected_refusal(message.location.get("url")):
+            if ("status of 400" in text or "status of 409" in text) \
+                    and self._is_expected_refusal(message.location.get("url")):
                 return
             self.console_errors.append(text)
 
@@ -569,40 +570,136 @@ class WebUIBrowserSmokeTests(unittest.TestCase):
             self.ambient_globals.append((path, prop, how, caller))
 
     def _record_response_error(self, response):
-        expected = (self._is_expected_refusal(response.url) and response.status == 400
+        expected = (self._is_expected_refusal(response.url) and response.status in (400, 409)
                     and response.request.method == "POST")
         if response.status >= 400 and not expected:
             self.console_errors.append(f"HTTP {response.status}: {response.url}")
 
-    def test_settings_autosave_writes_a_change_and_shows_a_refusal_in_place(self):
+    def _open_fold_of(self, name):
+        # Advanced fields sit in the closed "Show advanced settings" fold.
+        self.page.locator(f'details.advanced-settings:has([name="{name}"]) > summary').click()
+
+    def test_settings_edits_are_staged_and_saved_together(self):
         self.login()
+        local = self.tmp / "local.yaml"
+        before = local.read_text()
         self.page.goto(self.base + "/config?section=spools")
-        # prompt_brand defaults on (#1718), so the change to autosave is
-        # switching it off.
+        bar, count = self.page.locator("div.staged-bar"), self.page.locator(".staged-count")
+        self.assertFalse(bar.is_visible())
+        # prompt_brand defaults on (#1718), so the change is switching it off.
         self.page.locator('input[name="spool.prompt_brand"]').uncheck()
-        status = self.page.locator("#row-spool\\.prompt_brand .save-state")
-        status.filter(has_text="Saved").wait_for()
-        self.assertTrue(self.page.locator(".restart-needed").is_visible())
-        self.assertIn("prompt_brand: false", (self.tmp / "local.yaml").read_text())
+        count.filter(has_text="1 unsaved change").wait_for()
 
         self.page.locator('.config-tabs a[data-section="camera"]').click()
+        self._open_fold_of("visual_watch.sensitivity")
         sensitivity = self.page.locator('input[name="visual_watch.sensitivity"]')
-        # Sensitivity is an advanced field: it sits in the closed
-        # "Show advanced settings" disclosure until that is opened.
-        self.page.locator('details.advanced-settings:has(input[name="visual_watch.sensitivity"])'
-                          ' > summary').click()
+        sensitivity.fill("99")
+        count.filter(has_text="2 unsaved changes").wait_for()
+        self.assertEqual(local.read_text(), before, "a staged edit must not be written")
+
+        self.page.locator('.config-tabs a[data-section="spools"]').click()
         self._expected_settings_refusal = True
         try:
-            with self.page.expect_response(lambda response: self._is_expected_refusal(response.url)
-                                           and response.request.method == "POST") as result:
-                sensitivity.fill("99")
-                sensitivity.press("Tab")
+            with self.page.expect_response(lambda r: self._is_expected_refusal(r.url)) as result:
+                bar.get_by_role("button", name="Save").click()
             self.assertEqual(result.value.status, 400)
-            refusal = self.page.locator("#row-visual_watch\\.sensitivity .save-state")
-            refusal.filter(has_text="at most 5").wait_for()
+            # The refusal lands on its row, and that row's section is opened.
+            self.page.locator("#row-visual_watch\\.sensitivity .save-state").filter(
+                has_text="at most 5").wait_for()
         finally:
             self._expected_settings_refusal = False
-        self.assertNotIn("sensitivity: 99", (self.tmp / "local.yaml").read_text())
+        self.assertTrue(sensitivity.is_visible())
+        self.assertEqual(local.read_text(), before, "one refused value must hold back the whole save")
+
+        sensitivity.fill("4")
+        bar.get_by_role("button", name="Review").click()
+        review = self.page.locator(".staged-review li")
+        self.assertEqual(review.count(), 2)
+        self.assertIn("On \u2192 Off", " ".join(review.all_text_contents()))
+        bar.get_by_role("button", name="Save").click()
+        count.filter(has_text="Saved. Restart Print Handy").wait_for()
+        self.assertFalse(bar.get_by_role("button", name="Save").is_visible())
+        self.assertTrue(self.page.locator(".restart-needed").is_visible())
+        text = local.read_text()
+        self.assertIn("prompt_brand: false", text)
+        self.assertIn("sensitivity: 4", text)
+        self.assertEqual(len(list(self.tmp.glob("local.yaml.bak-*"))), 1)
+
+    def test_settings_discard_restores_and_a_dangerous_save_asks(self):
+        self.login()
+        local = self.tmp / "local.yaml"
+        before = local.read_text()
+        self.page.goto(self.base + "/config?section=platform")
+        self._open_fold_of("discord.approval_all_users")
+        bar, count = self.page.locator("div.staged-bar"), self.page.locator(".staged-count")
+
+        def edit():
+            self.page.locator('input[name="discord.approval_all_users"]').check()
+            count.filter(has_text="1 unsaved change").wait_for()
+
+        edit()
+        bar.get_by_role("button", name="Discard").click()
+        self.assertFalse(bar.is_visible())
+        asked = []
+
+        def answer(accept):
+            def handle(dialog):
+                asked.append(dialog.message)
+                dialog.accept() if accept else dialog.dismiss()
+            self.page.once("dialog", handle)
+
+        edit()
+        self._expected_settings_refusal = True
+        try:
+            answer(False)
+            bar.get_by_role("button", name="Save").click()
+            count.filter(has_text="Nothing was saved.").wait_for()
+            self.assertEqual(local.read_text(), before)
+            answer(True)
+            bar.get_by_role("button", name="Save").click()
+            count.filter(has_text="Saved. Restart Print Handy").wait_for()
+        finally:
+            self._expected_settings_refusal = False
+        self.assertEqual(len(asked), 2)
+        self.assertIn("approve a print start", asked[0])
+        self.assertIn("approval_all_users: true", local.read_text())
+
+    def test_settings_sections_are_a_picker_on_a_phone_and_a_list_on_desktop(self):
+        self.login()
+        picker = self.page.locator("#section-picker")
+        tabs = self.page.locator(".config-tabs")
+        self.page.set_viewport_size({"width": 375, "height": 812})
+        self.page.goto(self.base + "/config?section=printers")
+        self.assertTrue(picker.is_visible())
+        self.assertFalse(tabs.is_visible())
+        row = self.page.locator(".section-picker").bounding_box()
+        self.assertLess(row["height"], 60, "the picker is one row")
+        picker.select_option("camera")
+        self.assertTrue(self.page.locator("#group-camera").is_visible())
+        self.assertFalse(self.page.locator("#group-printers").is_visible())
+
+        self.page.set_viewport_size({"width": 1440, "height": 900})
+        self.assertFalse(picker.is_visible())
+        self.assertTrue(tabs.is_visible())
+        links = [link.bounding_box() for link in tabs.locator("a").all()]
+        self.assertEqual(len({link["x"] for link in links}), 1, "the sections are one column")
+        form = self.page.locator(".config-form").bounding_box()
+        self.assertGreater(form["x"], links[0]["x"] + links[0]["width"] - 1)
+        self.assertLess(form["y"], links[-1]["y"], "the form sits beside the list")
+
+    def test_printer_editor_stages_edits_and_saves_through_the_same_bar(self):
+        self.login()
+        self.page.goto(self.base + "/printer-settings")
+        name = self.page.locator('input[name="printer.name"], input[name="entry.name"]')
+        name.fill("Renamed in a browser")
+        bar, count = self.page.locator("div.staged-bar"), self.page.locator(".staged-count")
+        count.filter(has_text="1 unsaved change").wait_for()
+        self.assertNotIn("Renamed in a browser", (self.tmp / "local.yaml").read_text())
+        with self.page.expect_response(self.base + "/config/save") as result:
+            bar.get_by_role("button", name="Save").click()
+        self.assertEqual(result.value.status, 200)
+        count.filter(has_text="Saved. Restart Print Handy").wait_for()
+        self.assertIn("Renamed in a browser", (self.tmp / "local.yaml").read_text())
 
     def test_control_post_refuses_browser_cookie_without_api_header(self):
         self.login()
