@@ -184,6 +184,8 @@ def _levels(members, prints):
             levels[index] = max((level(b, path | {index}) + 1 for b in before), default=0)
         return levels[index]
 
+    # A wait for a part outside ``members`` is refused before this matters:
+    # by read_options for Option 1, by _compare for every other option.
     for index in members:
         level(index, frozenset())
     return levels
@@ -557,6 +559,13 @@ def _compare(option, base, parts, base_parts, *, declared, record, review):
     removed = [p for p in base_parts if p["index"] not in ids]
     added = [p for p in parts if p["index"] not in base_ids]
     rejected += _dropped(kept, removed, added)
+    # Plates are planned among the option's own parts, so a wait for a part it
+    # does not print would otherwise vanish there.
+    for part in parts:
+        absent = sorted(set(part["print"].get("after") or []) - ids)
+        if absent:
+            rejected.append(f"{part['name']} must print after part "
+                            f"{', '.join(map(str, absent))}, which this option does not print")
     for part in added:
         info = part["report"].info
         if int(info.get("shell_count") or 1) > 1:
