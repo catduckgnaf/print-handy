@@ -417,7 +417,8 @@ async def _design_handoff(event, gateway, adapter, session, stl_path):
     through the same next-plate flow. Slice it is not an approval: intake
     still asks before anything starts, and each later plate asks again.
 
-    Before intake sees a multi-part design, its exported part files pass the
+    A multi-part design's build options are compared first and one is kept
+    (#2230, section G). Before intake sees it, its exported part files pass the
     assembly review (#1082 Part 2, section F) against the bed of the printer
     they are going to. A failing finding stops the handoff and the design
     waits for a change; warnings and what was not checked are posted either
@@ -475,12 +476,17 @@ async def _design_handoff(event, gateway, adapter, session, stl_path):
         pid = _routed_form(chosen)
         handed.metadata['live_session_key'] = _live_key_for(source, gateway, chosen)
     if part_paths:
-        # The review runs once the printer is known, so the bed it judges
-        # against is the one these parts will be printed on.
+        # The options are compared and the review runs once the printer is
+        # known, so the bed they judge against is the one these parts will be
+        # printed on. The review reads the files the comparison chose.
         try:
+            target_cfg = _design_printer_cfg(pid)
+            plan = await asyncio.to_thread(
+                _design.plan_multipart_handoff, _design_root(_config.cfg()), session, part_paths,
+                record, cfg=target_cfg)
+            part_paths, record = plan['paths'], plan['record']
             review = await asyncio.to_thread(
-                _design.review_multipart_handoff, part_paths, record,
-                cfg=_design_printer_cfg(pid))
+                _design.review_multipart_handoff, part_paths, record, cfg=target_cfg)
         except Exception:
             logger.exception('design assembly review failed')
             _design.mark_waiting(_design_root(_config.cfg()), session['id'], handed_off=True)
@@ -490,6 +496,16 @@ async def _design_handoff(event, gateway, adapter, session, stl_path):
                                        'started. Say a change, "slice it" to try again, or '
                                        '"cancel".')
             return {'action': 'skip', 'reason': 'design assembly review could not run'}
+        await adapter.send(chat_id=source.chat_id, metadata=metadata,
+                           content='\n'.join(plan['lines']))
+        if plan['blocked'] and not review['blocked']:
+            _design.mark_waiting(_design_root(_config.cfg()), session['id'], handed_off=True)
+            await adapter.send(
+                chat_id=source.chat_id, metadata=metadata,
+                content='The design was not handed to intake. Nothing was sliced or started. Say a '
+                        'change that fixes the problem above, "use option 1" if the design has '
+                        'options, or "cancel".')
+            return {'action': 'skip', 'reason': 'design part plan failed'}
         if review['blocked']:
             _design.mark_waiting(_design_root(_config.cfg()), session['id'], handed_off=True)
             await adapter.send(
