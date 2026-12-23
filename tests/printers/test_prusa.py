@@ -212,6 +212,52 @@ def test_client_status_snapshot_and_storage_choice():
     assert auth == "test-key"
 
 
+class _StorageList:
+    """A PrusaLink answering only GET /api/v1/storage, with a given storage list."""
+
+    def __init__(self, storage_list):
+        self.storage_list = storage_list
+        self.paths = []
+
+    def __call__(self, req, timeout=None):
+        path = req.full_url.split("://", 1)[1].split("/", 1)[1]
+        self.paths.append("/" + path)
+        assert req.get_method() == "GET" and path == "api/v1/storage", (req.get_method(), path)
+        return _Raw(200, {"storage_list": self.storage_list})
+
+
+BUDDY_USB = {"path": "/usb/", "name": "usb", "type": "USB", "read_only": False, "available": True}
+BUDDY_INTERNAL = {"path": "/internal/", "name": "internal", "type": "LOCAL", "read_only": False,
+                  "available": True}
+
+
+def test_client_storage_choice_with_the_buddy_9_2_0_storage_list():
+    """Buddy 9.2.0 (#2264) reports storage paths with a trailing slash and, on builds
+    with internal flash, lists a second writable storage after USB. The supported
+    lines list USB alone. USB stays the upload target in both shapes, and the
+    storage key is the bare name the files route takes."""
+    for storage_list in ([BUDDY_USB], [BUDDY_USB, BUDDY_INTERNAL], [BUDDY_INTERNAL, BUDDY_USB]):
+        fake = _StorageList(storage_list)
+        client = PrusaLinkClient("printer.invalid", "test-key", opener=fake)
+        assert client.storage() == "usb", storage_list
+        assert client._file_path("part.gcode") == "/api/v1/files/usb/part.gcode"
+        assert fake.paths == ["/api/v1/storage"]  # read once, then remembered
+
+
+def test_client_storage_choice_never_picks_an_unavailable_or_read_only_storage():
+    unplugged = dict(BUDDY_USB, available=False)
+    locked = dict(BUDDY_INTERNAL, read_only=True)
+    # USB unplugged on a build with internal flash: the first writable storage is used.
+    client = PrusaLinkClient("printer.invalid", "test-key",
+                             opener=_StorageList([unplugged, BUDDY_INTERNAL]))
+    assert client.storage() == "internal"
+    # Nothing writable is listed: the client keeps the documented default rather than
+    # naming a storage the printer marked unavailable or read-only as if it were chosen.
+    for storage_list in ([unplugged], [unplugged, locked], []):
+        client = PrusaLinkClient("printer.invalid", "test-key", opener=_StorageList(storage_list))
+        assert client.storage() == "usb", storage_list
+
+
 def test_client_upload_verifies_size_then_start_and_control(tmp_path):
     fake = FakePrusaLink()
     client = client_for(fake)

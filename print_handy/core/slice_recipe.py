@@ -81,10 +81,20 @@ def slice_recipe(job, source_sha256, state=None, *, copies=None, scale=None, bri
     tuned = get_tuned_nozzle_profile(nozzle['diameter_mm']) if nozzle.get('diameter_mm') else None
     tools = {}
     if adapter.tool_based:
-        if source_is_stl(job) and decisions.get('mode') == 'single_color':
-            # An STL is sliced on its picked toolhead since #2230; before, it was sliced on the first
-            # one whatever was picked. A file made then must not launch as this recipe.
-            tools['stl_tool'] = 'picked'
+        # Only a multi_tool printer's slice takes the job's color picks (slice_job drops them for a
+        # shared-tool accessory), so every other job prints with the toolhead the record implies.
+        if decisions and adapter.multi_tool:
+            if source_is_stl(job) and decisions.get('mode') == 'single_color':
+                # An STL is sliced on its picked toolhead since #2230; before, it was sliced on the
+                # first one whatever was picked. A file made then must not launch as this recipe.
+                tools['stl_tool'] = 'picked'
+        else:
+            # With no pick the slice was always made for the first toolhead before #2230. That recipe
+            # stays as it was while the first one is still implied; another toolhead, or none that can
+            # be named (null: the slice is refused), is another recipe.
+            implied = orca_adapter.implied_toolhead(state, adapter)
+            if implied != 1:
+                tools['implied_slot'] = implied
         if not nozzle.get('diameter_mm'):
             # No recorded nozzle: the size each toolhead is configured with decides the profile.
             tools['nozzles_mm'] = hardware.toolhead_diameters(adapter.config, model=adapter.model)

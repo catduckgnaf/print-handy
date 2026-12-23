@@ -56,6 +56,26 @@ The XL is a **multi-tool** model, like the Flashforge Creator pair: a job's colo
 
 One limit is Prusa's, not Print Handy's: the published PrusaLink API reports a single nozzle temperature and no per-toolhead state (evidence on #670), so readiness and status for the XL are printer-level; there are no per-toolhead temperature or loaded-filament checks, and none are invented. The file itself is fully verified offline before upload, and the firmware cross-checks each used tool's nozzle at print start via the file's own `M862.1` lines.
 
+## Audited Buddy firmware
+
+Print Handy's PrusaLink contracts were last audited against **Buddy firmware 9.2.0** (released 2026-12-17, [#2264](https://github.com/catduckgnaf/print-handy/issues/2264)), the first release for all four supported lines since 8.0.3. The audit read the release notes for 9.0.0 and 9.1.0 (INDX printers only, folded into 9.2.0 for the rest) and 9.2.0, and compared the PrusaLink sources in Prusa's firmware repository between the `v8.0.3` and `v9.2.0` tags. The recorded baselines are in [firmware-baselines.toml](firmware-baselines.toml). Nothing here was checked on a printer.
+
+| Buddy 9.2.0 change | Print Handy surface | Verdict |
+| --- | --- | --- |
+| PrusaLink sources: the v1 request routing, the status answer and the job answer are identical between the tags, and the printer state mapping gains the XL chamber heater test and new warnings without a new state name | `GET /api/v1/info`, `/status`, `/job`, the job pause, resume and stop calls, the printer states Print Handy maps | No action. |
+| Upload and file download resolve the storage from the path instead of assuming USB; `GET /api/v1/storage` lists a second writable storage, `internal`, on builds with internal flash (the iX only) | Storage choice and `PUT /api/v1/files/<storage>/<file>` | No action. MK4S, CORE One, XL and MINI+ still list the single `usb` storage. A test now pins that USB stays the upload target when a second writable storage is listed, in the path form the firmware reports (`/usb/`). |
+| Faster PrusaLink uploads over an unreliable network | Upload, and the size read-back that verifies it | No action. Transport-level; the request and response are the same. |
+| Security fixes for Wi-Fi, Prusa Connect, PrusaLink and USB drives | The PrusaLink client | No action. Print Handy sends well-formed requests; no request or response shape changed. |
+| Malformed `M862.3`, `M331`, `M332` and `M334` lines are ignored instead of stopping the printer | Sliced G-code | No action. OrcaSlicer's Prusa start code does carry `M862.3`, in the quoted form (`M862.3 P "XL"`), which both releases read the same way; only a `P` without a model name is newly skipped. It carries no `M331`, `M332` or `M334`. |
+| G-code sliced for another printer is reported as made for a different printer (new CORE One L+ INDX model) | The offline `printer_model` check before upload | No action. Print Handy already refuses a file sliced for another model before it is uploaded. The INDX and CORE One L models are not supported lines. |
+| XL+ Active Heater: chamber heating to 60 °C, a `M862.6` chamber heater feature check, and a Chamber Heater Test that must pass before the selftest counts as complete | XL profile, readiness | No action. OrcaSlicer's XL start code has no `M141` or `M191` and asks for `M862.6` "Input shaper" only, so the new check never applies. Needs a live printer: what PrusaLink reports for a start on an XL+ whose Chamber Heater Test has not passed. |
+| `M141 S0` clears the chamber target before any other check, and `M191` stops waiting when a fault holds the chamber heater | CORE One start code from OrcaSlicer (`M141`, and `M191` when the filament sets a chamber temperature) | No action. The fault case needs the XL chamber heater; on the CORE One the wait rules are the same as in 8.0.3. |
+| `M106 P3` sets a minimum enclosure fan speed on the XL; `M92` survives homing; `M997` without a file name restarts into the updater | Sliced G-code | No action. OrcaSlicer's start code for the four supported lines carries none of these. |
+| A print paused or changing filament near the top of the Z axis no longer resumes lower; a power outage during a runout no longer resumes without filament; the door opening during a pause no longer crashes (CORE One) | Pause and resume through `PUT /api/v1/job/<id>/pause` and `/resume` | No action. Printer-side fixes behind the same calls. |
+| CORE One homing calibration fix (#5520), phase stepping and Wi-Fi fixes on the XL, OpenPrintTag fixes, chamber filtration kept on mid-print | None | No action. |
+| Printer Functions menu, display brightness and dimming, renamed lights settings, new log file names | None | No action. On-printer settings; PrusaLink does not expose them and Print Handy does not read them. |
+| Prusa Connect: faster transfers, plain G-code starts before the download finishes | None | No action. Print Handy is LAN only. |
+
 ## What is not supported
 
 - PrusaConnect cloud (any model), LAN only, the same decision as Bambu Lab in #187.

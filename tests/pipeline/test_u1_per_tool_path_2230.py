@@ -17,6 +17,7 @@ import pytest
 
 from print_handy import printers, settings
 from print_handy.core import hardware, model_job, orca_adapter, source_colors, support_clearance
+from print_handy.core.nozzle import UntunedNozzleError
 from print_handy.core.slice_refusal import SliceRefusal
 from print_handy.gcode.verify import _gcode_tools, verify_gcode
 from print_handy.jobs import slice as jobs_slice
@@ -278,6 +279,61 @@ def test_an_stl_sliced_before_picks_were_honored_is_not_this_recipe(u1, monkeypa
     assert 'tools' not in slice_recipe.slice_recipe({**job, 'downloaded_file': str(ONE_PART)}, 'sha', state)
 
 
+def _recipe(state, model='snapmaker.u1', source=STL, **job):
+    from print_handy.core import slice_recipe
+    return slice_recipe.slice_recipe({'downloaded_file': str(source), 'printer_model': model, **job}, 'sha', state)
+
+
+@pytest.mark.parametrize('source', [STL, ONE_PART], ids=['stl', '3mf'])
+@pytest.mark.parametrize('state,change,implied', [
+    (u1_state(active=3), None, 3),
+    (u1_state((None, None, 'PLA', None)), None, 3),
+    (u1_state(), None, None),
+    (u1_state(active=1), _active_unknown, None),
+    (u1_state(active=1), _active_twice, None),
+], ids=['active spool on 3', 'only 3 loaded', 'nothing active', 'active spool on no toolhead', 'active spool on two'])
+def test_an_unpicked_job_for_another_toolhead_is_not_the_old_first_toolhead_recipe(
+        u1, monkeypatch, source, state, change, implied):
+    state = json.loads(json.dumps(state))
+    if change:
+        change(state)
+    recipe = _recipe(state, source=source)
+    # Before #2230 the recipe had no 'tools' and the file always printed with toolhead 1.
+    assert recipe.pop('tools') == {'implied_slot': implied}
+    monkeypatch.setattr(orca_adapter, 'implied_toolhead', lambda *_a: 1)
+    assert recipe == _recipe(state, source=source)
+
+
+@pytest.mark.parametrize('state', [u1_state(active=1), u1_state(('PLA', None, None, None))],
+                         ids=['active spool on 1', 'only 1 loaded'])
+def test_an_unpicked_job_still_for_the_first_toolhead_keeps_its_recipe(u1, state):
+    assert 'tools' not in _recipe(state)
+
+
+def test_moving_the_active_spool_outdates_an_unpicked_slice_but_not_a_picked_one(u1, monkeypatch, tmp_path):
+    from print_handy.jobs import store
+    first, third = u1_state(active=1), u1_state(active=3)
+    picked = pick(first, 1)
+    for decisions, saved, outdated in ((None, {}, True),
+                                       (one_color(STL, picked), {'filament_selection': picked}, False)):
+        _text, job = run_job(monkeypatch, tmp_path, STL, first, decisions, **saved)
+        assert store._recipe_changed(job, job) is False
+        monkeypatch.setattr(model_job.printer_state, 'load', lambda *a, **k: json.loads(json.dumps(third)))
+        assert store._recipe_changed(job, job) is outdated
+
+
+@pytest.mark.parametrize('model', ['flashforge.ad5x', 'sovol.sv06'])
+def test_a_printer_without_toolheads_keeps_its_recipe(monkeypatch, model):
+    from print_handy.core import slice_recipe
+    use_model(monkeypatch, model)
+    recipes = [_recipe(state, model) for state in (u1_state(), u1_state(active=1), u1_state(active=3))]
+    assert len({slice_recipe.canonical(recipe) for recipe in recipes}) == 1
+    # Every key of a recipe made before #2230, and no other: a new one would outdate every stored slice.
+    assert set(recipes[0]) == {'recipe_version', 'source_sha256', 'printer_model', 'transform', 'copies',
+                               'supports_brim', 'edits', 'layout', 'purge', 'filament', 'profiles', 'slicer',
+                               'overrides'}
+
+
 # ---------------------------------------------------------------- P04: no global active spool
 
 @pytest.mark.parametrize('active', [None, 1], ids=['no active spool', 'another head is active'])
@@ -404,6 +460,18 @@ def test_toolheads_with_different_nozzles_in_one_job_are_refused(u1, monkeypatch
     with pytest.raises(SliceRefusal) as caught:
         run(FOUR_COLORS, tmp_path / 'slice', state, *args, adapter=adapter, **kw)
     assert 'toolhead 2 (0.4 mm), toolhead 3 (0.6 mm)' in caught.value.plain
+    assert u1.calls == []
+
+
+@pytest.mark.parametrize('slots', [[1, 2, 1, 2], [2, 3, 2, 3]], ids=['not in the job', 'in the job'])
+def test_an_untuned_nozzle_is_the_refusal_whether_or_not_the_job_uses_that_toolhead(u1, monkeypatch, tmp_path, slots):
+    # The U1 as shipped has a profile for 0.4 mm only, so picking other toolheads would not help.
+    adapter = mixed_u1(monkeypatch, (0.4, 0.4, 0.6, 0.4), supported=(0.4,))
+    state = no_recorded_nozzle(active=1)
+    with pytest.raises(UntunedNozzleError) as caught:
+        orca_adapter.slice_model(FOUR_COLORS, tmp_path / 'slice', state, adapter=adapter,
+                                 color_decisions=per_part(FOUR_COLORS, state, slots))
+    assert 'toolhead 3 (T2) has a 0.6 mm nozzle' in caught.value.plain
     assert u1.calls == []
 
 

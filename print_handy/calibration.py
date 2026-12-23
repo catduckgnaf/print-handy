@@ -44,9 +44,10 @@ Klipper docs and source, Moonraker). The load-bearing facts:
   restart, which the result text says out loud).
 - Z offset is report + guide on every ZMod install mode (Stage 0
   verdict): with the native screen the screen owns the offset (its own
-  store, adjusted during printing, saved by the screen; the wiki says
-  adjusting it through the web interface is not advisable and
-  ``Z_OFFSET_APPLY_ENDSTOP`` must not be used); screenless, ZMod saves
+  store, adjusted during printing, saved by the screen; a web-interface
+  adjustment reaches that store only on ZMod 1.7.8+ under the conditions
+  the guide lists, and ``Z_OFFSET_APPLY_ENDSTOP`` must not be used);
+  screenless, ZMod saves
   in-print web adjustments itself once ``LOAD_ZOFFSET=1`` is armed, and
   ``PROBE_CALIBRATE`` is explicitly not the mechanism. Generic Klipper's
   ``PROBE_CALIBRATE`` is an interactive TESTZ paper-test dialogue the
@@ -2093,16 +2094,52 @@ def _native_zprobe_offset(transport):
 
 
 _ZOFFSET_NATIVE_GUIDE = [
-    "To change it: the offset can only be adjusted **during a print**, on the "
-    "printer's own screen — print something, tap the bottom-right square on the "
-    "touch screen, then the pencil icon, and judge by the first layer. The screen "
-    "saves the value itself and uses it for the next print.",
-    "Do not adjust it from Fluidd/Mainsail while the native screen is in use: "
-    "the screen does not know about web changes and overwrites them at print "
-    "start. (On AD5M models the screen also adds a fixed 0.025 mm, so the web "
-    "interface always shows 0.025 mm more than the screen value — that is "
-    "normal.)",
+    "To change it: the offset can only be adjusted **during a print**. The "
+    "printer's own screen is the sure place — print something, tap the "
+    "bottom-right square on the touch screen, then the pencil icon, and judge by "
+    "the first layer. The screen saves the value itself and uses it for the next "
+    "print.",
+    "An adjustment made from Fluidd/Mainsail or another ZMod interface reaches "
+    "the screen's store only on ZMod 1.7.8 or newer (AD5M, AD5M Pro and AD5X), "
+    "and only when all of these hold: it is made during a print, `LOAD_ZOFFSET=1`, "
+    "the screen's \"Local network only\" mode is on, and ZMod's temporary "
+    "automatic offset correction is zero. In every other case, and on any older "
+    "ZMod, it applies to the current print only: the screen does not know about "
+    "it and loads its own value at the next print start. (On AD5M models the "
+    "screen also adds a fixed 0.025 mm, so the web interface always shows "
+    "0.025 mm more than the screen value — that is normal.)",
 ]
+
+
+# The models whose native screen ZMod 1.7.8 can save a web adjustment to (wiki
+# Global.md, LOAD_ZOFFSET, at tag 1.7.8). The Creator 5 pair is excluded there.
+_SCREEN_SAVE_MODELS = frozenset({"flashforge.ad5x", "flashforge.ad5m", "flashforge.ad5m_pro"})
+
+
+def _native_load_zoffset_line(entry, variables) -> str:
+    """What the saved LOAD_ZOFFSET says about web adjustments with the screen on.
+
+    ZMod 1.7.8 saves an in-print adjustment from its own interfaces to the
+    native screen only with LOAD_ZOFFSET=1, and only on the AD5 models; the
+    parameter does not exist on the Creator 5 pair. A value that is neither
+    0 nor 1 is reported as unreadable, never guessed.
+    """
+    if entry.key not in _SCREEN_SAVE_MODELS:
+        return ("- ZMod cannot save a web adjustment to this model's screen; with the "
+                "native screen on, adjust the Z offset on the screen itself.")
+    value = variables.get("load_zoffset") if isinstance(variables, dict) else None
+    if value is None:
+        return ("- LOAD_ZOFFSET could not be read from the printer, so Print Handy "
+                "cannot say whether ZMod would save a web adjustment to the screen.")
+    if isinstance(value, bool) or value not in (0, 1):
+        return (f"- LOAD_ZOFFSET holds an unexpected value ({value!r}); ZMod documents "
+                "only 0 and 1, so Print Handy cannot say whether ZMod would save a "
+                "web adjustment to the screen.")
+    if value == 1:
+        return ("- LOAD_ZOFFSET is 1: on ZMod 1.7.8 or newer, ZMod can save an in-print "
+                "web adjustment to the screen, under the conditions below.")
+    return ("- LOAD_ZOFFSET is 0: ZMod does not save web adjustments to the screen; "
+            "only the screen itself changes this value.")
 _ZOFFSET_SCREENLESS_GUIDE = [
     "To change it: adjustments happen **during a print**, from Fluidd/Mainsail "
     "or the GuppyScreen/HelixScreen panel — ZMod saves the value itself "
@@ -2175,6 +2212,7 @@ def zoffset_report(transport, entry, facts=None) -> str:
         else:
             lines.append("- The screenless saved offset is a separate store and is "
                          "not used while the native screen is in charge.")
+        lines.append(_native_load_zoffset_line(entry, facts.variables))
         lines += ["", *_ZOFFSET_NATIVE_GUIDE, "", _ZOFFSET_SYNCED_NOTE]
     elif mode == "screenless":
         value = saved

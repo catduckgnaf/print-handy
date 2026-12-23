@@ -84,7 +84,7 @@ class BaselineParsing(unittest.TestCase):
         parsed = watch.read_baselines(ROOT)
         self.assertEqual(parsed[0].name, "ZMod")
         self.assertEqual(parsed[0].repo, "ghzserg/zmod")
-        self.assertEqual(parsed[0].baseline, "1.7.7")
+        self.assertEqual(parsed[0].baseline, "1.7.8")
         self.assertEqual(parsed[0].feed, "releases")
 
 
@@ -811,8 +811,8 @@ class ShippedBaselines(unittest.TestCase):
         expected = {
             "Klipper": "0.14.0", "Moonraker": "0.11.0",
             "OctoPrint": "2.0.3", "Marlin": "2.1.3",
-            "Prusa Buddy (MK4S)": "8.0.3", "Prusa Buddy (CORE One)": "8.0.3",
-            "Prusa Buddy (XL)": "8.0.3", "Prusa Buddy (MINI+)": "8.0.3",
+            "Prusa Buddy (MK4S)": "9.2.0", "Prusa Buddy (CORE One)": "9.2.0",
+            "Prusa Buddy (XL)": "9.2.0", "Prusa Buddy (MINI+)": "9.2.0",
             "QIDI Q1 Pro": "6.1.3", "QIDI X-Plus 3": "4.2.15",
             "QIDI X-Plus 4": "2.1.3", "QIDI X-Max 3": "4.3.15",
             "QIDI X-Smart 3": "4.1.13",

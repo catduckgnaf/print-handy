@@ -4,8 +4,9 @@ Quirks: the toolheads are a tool changer (T0-T3, Klipper extruder..extruder3), n
 IFS feeder — the model records tool_count, filament_slots stays 1, and the adapter is the
 multi-tool one (tools, not slots; see adapter.ZmodMultiToolAdapter). START_PRINT takes
 MESH like its siblings (the C5Pro build's macro reads params.MESH; #301 evidence
-addendum), so the start/end G-code is the shared ZMod form. ZMod documents no Klipper
-13 support on the Creator models. Templates: templates/orca/flashforge_creator5,
+addendum), so the start/end G-code is the shared ZMod form. The host Klipper is
+chosen by ZMod's KLIPPER_C5 parameter (see creator5_pro.py); Print Handy does not
+detect it. Templates: templates/orca/flashforge_creator5,
 derived from OrcaSlicer's upstream Flashforge Creator 5 profile the same way the
 AD5M templates were derived from theirs.
 """

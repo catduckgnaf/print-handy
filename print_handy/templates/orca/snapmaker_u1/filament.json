@@ -5,6 +5,8 @@
   "instantiation": "true",
   "filament_type": ["PLA"],
   "filament_colour": ["#FFFFFF"],
+  "filament_flow_ratio": ["0.98"],
+  "filament_max_volumetric_speed": ["12"],
   "filament_z_hop_types": ["Normal Lift"],
   "nozzle_temperature": ["210"],
   "hot_plate_temp": ["60"],
