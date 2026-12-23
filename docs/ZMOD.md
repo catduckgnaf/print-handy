@@ -662,7 +662,10 @@ Klipper 14 input shapers and ZMod's fixes, and is the default ZMod
 documents at 1.7.8; `0` is the stock Klipper. ZMod 1.7.6 introduced the
 parameter as opt-in (default `0`) for the input shapers alone. ZMod's
 new `CANCEL` command works only on Z-Mod Klipper C5. Print Handy does
-not detect which Klipper is running and does not depend on it.
+not detect which Klipper is running and does not depend on it. Because
+the MCU keeps its own firmware, `/print-firmware` never compares host and
+MCU versions on these two models; it does on the AD5X, AD5M and AD5M Pro
+(see [firmware updates](FIRMWARE-UPDATE.md#the-zmod-extras-in-the-report)).
 
 The filament system is where they part:
 
