@@ -128,11 +128,30 @@ def test_a_plate_restarted_from_a_next_plate_button_after_its_failure_is_not_mov
     claim.unlink()  # what the refusal tells the operator to do for one new try
     target = print_next.resolve_next(_plan(), world.tmp / "archive", "plate1")
     assert print_next._take_claim(claim, target) is None
-    claim.write_text(json.dumps({**json.loads(claim.read_text()), "claimed_at": "2099-01-01T00:00:00Z"}))
+    # Both claims can carry the same whole second: the start's id tells them apart, not the time.
+    failed = _assigned()["plate1"]["failed_start"]
+    claim.write_text(json.dumps({**json.loads(claim.read_text()), "claimed_at": failed["outcome_at"]}))
     assert "already started from a next-plate button" in _refused(monkeypatch, capsys, "--reassign", "plate1")
     assert "already started from a next-plate button" in _refused(
         monkeypatch, capsys, "--start", "plate1", "--bed-clear-sha256", _sha("plate1"))
     assert claim.is_file() and len(printer.sent()) == 1
+
+
+def test_a_start_cut_off_before_its_outcome_whose_print_failed_can_move(world, printer, monkeypatch, capsys):
+    _prepared(world, monkeypatch, capsys, *ALL)
+    _go(monkeypatch, capsys, "plate1")
+
+    def cut_off(plan):  # what a crash between print-now and the outcome leaves on the plan
+        row = _part(plan, "plate1")[ASSIGNED]
+        row["state"] = "starting"
+        for key in ("outcome", "outcome_at", "detail"):
+            row["start"].pop(key)
+
+    _change(cut_off)
+    _ended("plate1", success=False, printer_id="ad5x-a")
+    assert _move(monkeypatch, capsys, "plate1")[0] is None
+    _run(monkeypatch, capsys, "--prepare")
+    _go(monkeypatch, capsys, "plate1")
 
 
 def test_a_late_failure_does_not_reopen_a_finished_plate_or_block_the_rest(world, printer, monkeypatch, capsys):

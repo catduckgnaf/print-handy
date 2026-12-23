@@ -920,7 +920,8 @@ def _take_claim(path: Path, target: Mapping[str, Any]) -> str | None:
                     f"Nothing uploaded or started. If that start really failed, check the printer, then delete {path} to allow one new try.")
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump({"claimed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "outcome": "pending",
-                       **{k: target[k] for k in ("plan_id", "part_id", "copy", "gcode", "gcode_sha256")}}, handle)
+                       **{k: target[k] for k in ("plan_id", "part_id", "copy", "gcode", "gcode_sha256")},
+                       **({"claim_id": target["claim_id"]} if target.get("claim_id") else {})}, handle)
             handle.flush()
             os.fsync(handle.fileno())
     return None

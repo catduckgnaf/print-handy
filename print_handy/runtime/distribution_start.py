@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import uuid
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Mapping
 
@@ -89,10 +90,12 @@ def start(plan_id: str, plate_id: str, bed_clear_sha256: str,
         # The same G-code can be prepared for another printer after a move: the bed must be the one confirmed,
         # and the target is built from the record this start is written on.
         _confirmed_here(plate_id, kept["artifact"], confirmed)
-        target = _target(latest, part, kept["artifact"])
+        claim_id = uuid.uuid4().hex  # written on the start claim, so this start's claim is told from any other
+        target = {**_target(latest, part, kept["artifact"]), "claim_id": claim_id}
         part[ASSIGNMENT_KEY] = {**kept, "approval": "approved", "state": "starting",
                                 "start": {"requested": "operator", "approved_at": print_records.utc_now(),
-                                          "printer_id": kept["printer_id"], "gcode_sha256": sha}}
+                                          "printer_id": kept["printer_id"], "gcode_sha256": sha,
+                                          "claim_id": claim_id}}
         _write(path, latest)
     run = starter or print_next.start
     try:
@@ -288,7 +291,7 @@ def _source_claim(plan: Mapping[str, Any], part: Mapping[str, Any]) -> Path | No
     G-code, so its distribution start takes this same claim. That claim is
     the distribution's own, recorded with the plate's start, and is left to
     print_next.start, which refuses it with its own words on how to allow one
-    new try. A claim taken after that start had its outcome is a next-plate
+    new try. A claim that does not carry that start's id is a next-plate
     button's own, even for the same G-code.
     """
     gcode = Path(str(part.get("gcode_path") or ""))
@@ -311,19 +314,16 @@ def _start_claim(plan: Mapping[str, Any], part: Mapping[str, Any], sha: str) -> 
 
 
 def _claimed_by(claim: Path, began: Mapping[str, Any]) -> bool:
-    """Whether the claim was taken by this distribution start, and not by a later one.
+    """Whether the claim was taken by this distribution start: it carries the start's own id.
 
-    A start takes its claim before its outcome is recorded. A claim that cannot be read or
-    placed counts as someone else's, so nothing is started or released over it.
+    A claim that cannot be read or has no id counts as someone else's, so nothing is started or
+    released over it.
     """
     try:
-        taken = json.loads(claim.read_text(encoding="utf-8")).get("claimed_at")
+        held = json.loads(claim.read_text(encoding="utf-8")).get("claim_id")
     except (OSError, ValueError, AttributeError):
         return False
-    taken = print_records._timestamp(taken)
-    ended = print_records._timestamp(began.get("outcome_at") or began.get("settled_at"))
-    # Both are whole seconds of this host's clock.
-    return taken is not None and ended is not None and taken <= ended
+    return bool(held) and held == began.get("claim_id")
 
 
 def release_failed_claim(plan: Mapping[str, Any], part: Mapping[str, Any]) -> None:
