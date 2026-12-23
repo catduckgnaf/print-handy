@@ -52,8 +52,9 @@ The timing varies by a few seconds between runs; compare two or more runs per he
 ## Large painted slice budget (CI gate)
 
 The CI job `large-painted-slice-budget` (`.github/workflows/ci.yml`, #2147) runs this bench on
-a synthetic model once for the Snapmaker U1 and once for the AD5X, then checks every stage
-against a budget. It is blocking.
+a synthetic model twice for the Snapmaker U1 and twice for the AD5X, then checks every stage
+against a budget. It is blocking. The U1 runs are paired with the revision before #2177 (#2217), and
+one more run per printer uses a flagged model (below).
 
 - **Model**: `python -m tests.corpus.large_painted.make_model OUT.3mf [--size full|small|N]`
   writes a Bambu Studio style 3MF: four closed tori, 800,000 triangles at `full` (70 x 70 x
@@ -61,6 +62,10 @@ against a budget. It is blocking.
   configs, mostly-CRLF line endings and a double-escaped `Description` (`&amp;lt;p&amp;gt;`).
   That `&` once sent the whole model off the `mesh_fast` path (#2147); keeping it makes a return of that decline a budget breach.
   Stdlib only, deterministic, generated at run time; never commit the output.
+- **Flagged model** (#2166): `--floating-bar` adds one unsupported bar 10 mm above the bed. Orca
+  reports it, so the with-supports preview and the coverage check run. Reports `u1-supports` and
+  `ad5x-supports` are held to `supports_slicer_s`, `supports_python_s` and `coverage_s`. CI's Flatpak
+  Orca runs one slicer at a time, so these are the serial preview's times.
 - **Job records**: `python -m tests.corpus.large_painted.make_job {u1|ad5x} OUT.json` builds
   the `--job-record` from the sanitized fixture `tests/pipeline/fixtures/printer_hardware.json`.
   Its docstring lists each field the bench reads. The loaded spools match the model's four
@@ -107,6 +112,15 @@ done
 python3 $W/tests/corpus/large_painted/check_budget.py $S/u1.json $S/ad5x.json \
   --budgets $W/tests/corpus/large_painted/budgets.toml
 ```
+
+### Source checked to first question (#2167)
+
+The workflow `Intake overlap evidence` (`.github/workflows/intake-overlap-evidence.yml`) runs the U1
+bench on the commit that overlapped the intake steps (#2176), on its parent and on the current head,
+two pairs in reversed order on one runner. `compare_first_question.py` holds the drop in
+`source_checked` -> `first_question_posted` to the parent's own support clearance time. The two judged
+revisions are frozen, so it runs on demand or when the comparison or this bench changes. The head
+column is context only: later work (#2168) shortened the same span.
 
 ### Why the earlier gates missed #2147
 
