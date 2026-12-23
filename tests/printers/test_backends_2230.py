@@ -424,6 +424,7 @@ def test_an_unsupported_chat_command_answers_with_the_reason(backend, monkeypatc
     source = SimpleNamespace(chat_id="100", thread_id=None, user_id="1")
     monkeypatch.setattr(module, "_control_preamble", lambda *_a, **_k: (source, Chat()))
     monkeypatch.setattr(module, "_routed_printer_id", lambda *_a: backend.pid)
+    monkeypatch.setattr(module, "_undecided_printer_ids", lambda *_a: None, raising=False)
     asyncio.run(dispatch(SimpleNamespace(text=command), SimpleNamespace(_session_key_for_source=lambda _s: "key")))
     [reply] = sent
     assert "not supported" in reply and "Nothing sent" in reply
