@@ -331,7 +331,8 @@ _DIRECT_HTTP_RE = re.compile(r"answered with http (\d{3})")
 #: with no temperatures (core/printer_state.py). Only the slot number and a plain material name
 #: are read out of the text.
 _SLOT_FACT_RE = re.compile(r"^filament (material|color) is required for slot (\d+)$", re.I)
-_UNSUPPORTED_MATERIAL_RE = re.compile(r"\bunsupported filament material '([\w +-]{1,24})';", re.I)
+_UNSUPPORTED_MATERIAL_RE = re.compile(
+    r"\bunsupported filament material '([A-Za-z0-9+][\w +-]{0,23}(?:/[A-Za-z0-9+][\w +-]{0,23})?)';", re.I)
 
 
 def known_cause(exc: BaseException) -> KnownCause | None:

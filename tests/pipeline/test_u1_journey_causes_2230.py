@@ -109,9 +109,17 @@ def test_a_material_with_no_temperatures_is_named_and_not_retried(text):
     assert info.retryable is False
 
 
-def test_only_a_plain_material_name_is_read_out_of_the_error():
-    odd = RuntimeError("Unsupported filament material '/srv/models/x: token=abc'; no PLA fallback is allowed")
+@pytest.mark.parametrize("label", ["/srv/models/x: token=abc", "/PLA", "PLA/", "a/b/c", "PLA//PHA", "x=1"])
+def test_only_a_plain_material_name_is_read_out_of_the_error(label):
+    odd = RuntimeError(f"Unsupported filament material '{label}'; no PLA fallback is allowed")
     assert diagnostics.known_cause(odd) is None
+
+
+@pytest.mark.parametrize("label", ["PLA/PHA", "PA6-CF", "PLA+", "PC/ABS FR"])
+def test_a_blend_material_name_is_still_named(label):
+    known = diagnostics.known_cause(
+        RuntimeError(f"Unsupported filament material '{label}'; no PLA fallback is allowed"))
+    assert f"no temperatures for {label} filament" in known.cause
 
 
 @pytest.mark.parametrize("reason", [
