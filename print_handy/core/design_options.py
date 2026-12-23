@@ -386,6 +386,7 @@ def _skirt(cfg):
     except (OSError, ValueError, TypeError, AttributeError) as exc:
         logger.info("skirt settings could not be read: %r", exc)
         return None, "the skirt in the printer's slicer profile could not be read"
+    # OrcaSlicer writes one of two values here: "combined" or "perobject" (s_keys_map_SkirtType).
     return {"width_mm": round(width, 3),
             "per_object": str(process.get("skirt_type") or "").casefold() == "perobject"}, ""
 

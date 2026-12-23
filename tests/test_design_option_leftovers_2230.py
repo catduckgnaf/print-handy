@@ -118,6 +118,17 @@ def test_a_skirt_in_the_printers_profile_takes_room_on_the_plate(design_env, tmp
     assert "Provisional: nothing is sliced yet" in run.text
 
 
+@pytest.mark.parametrize("kind, own", [("perobject", True), ("combined", False), (None, False)])
+def test_a_skirt_around_each_part_keeps_the_parts_two_skirts_apart(tmp_path, kind, own):
+    """Both values OrcaSlicer writes for skirt_type, and a profile that names none."""
+    cfg = {"printer": {"bed_mm": [220, 220]}}
+    profile(cfg, tmp_path / "orca", **SKIRT, **({"skirt_type": kind} if kind else {}))
+    bed, problem = design_options._bed(cfg)
+    assert problem == "" and bed["own_skirts"] is own
+    assert bed["skirt"] == 10.0
+    assert (bed["spacing"] >= 20.0) is own
+
+
 @pytest.mark.parametrize("settings", [
     {}, dict(SKIRT, skirt_loops="many"), dict(SKIRT, skirt_distance="nan"),
     dict(SKIRT, initial_layer_line_width="0"), dict(SKIRT, initial_layer_line_width="120%")])
