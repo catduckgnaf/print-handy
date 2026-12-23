@@ -199,8 +199,10 @@ def test_overlapped_plate_exports_leave_each_painted_plate_gcode_unchanged(slice
     def stamp(stage, plate):
         return next(row["t"] for row in rows if row["stage"] == stage and row.get("plate_id") == plate)
 
-    # The timing rows show the overlap: plate 2's export begins before Orca has finished plate 1.
-    assert stamp("orca_begin", 1) <= stamp("geometry_begin", 2) < stamp("orca_finalize_done", 1), rows
+    # The timing rows show the overlap: plate 2's export begins once plate 1's is done and before Orca has
+    # finished plate 1. Orca's own start on plate 1 is on another thread at the same moment, so which of
+    # the two is stamped first is chance.
+    assert stamp("geometry_done", 1) <= stamp("geometry_begin", 2) < stamp("orca_finalize_done", 1), rows
 
     # The loop as it was before the overlap: one plate at a time, each slice exporting its own geometry.
     def one_at_a_time(items, _export_fn, slice_fn, **_kwargs):

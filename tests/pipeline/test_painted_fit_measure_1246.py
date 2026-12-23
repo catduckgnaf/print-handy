@@ -17,6 +17,7 @@ placement, with no package built or written. These tests pin:
 """
 from __future__ import annotations
 
+import gc
 import os
 import re
 import statistics
@@ -307,18 +308,26 @@ def test_measuring_a_fit_is_faster_than_writing_each_step(tmp_path, monkeypatch)
     # Compare normalized costs within each round, rotating the call order.
     # Paired ratios are less sensitive to changing runner load than selecting
     # each side's independent minimum, which can come from different conditions.
+    # A full garbage collection walks every object the suite has made so far. It costs about as much as one
+    # of these calls and comes round every few of them, so it can hit the same side round after round.
+    # Collect first and keep it out of the timed calls.
     ratios = []
-    for round_number in range(8):
-        calls = (_old_painted_fit, jobs_slice.painted_fit)
-        if round_number % 2:
-            calls = calls[::-1]
-        durations = {}
-        for call in calls:
-            key = 'old' if call is _old_painted_fit else 'new'
-            start = time.perf_counter()
-            call(path, view, plates, 3.0)
-            durations[key] = time.perf_counter() - start
-        ratios.append((durations['new'] / steps['new']) / (durations['old'] / steps['old']))
+    gc.collect()
+    gc.disable()
+    try:
+        for round_number in range(8):
+            calls = (_old_painted_fit, jobs_slice.painted_fit)
+            if round_number % 2:
+                calls = calls[::-1]
+            durations = {}
+            for call in calls:
+                key = 'old' if call is _old_painted_fit else 'new'
+                start = time.perf_counter()
+                call(path, view, plates, 3.0)
+                durations[key] = time.perf_counter() - start
+            ratios.append((durations['new'] / steps['new']) / (durations['old'] / steps['old']))
+    finally:
+        gc.enable()
     per_step_ratio = statistics.median(ratios)
     # Writing a 3MF at every step costs about 1.0 per step, so 0.8 still
     # rejects that regression while tolerating loaded-runner variation.
