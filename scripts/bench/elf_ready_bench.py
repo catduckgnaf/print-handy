@@ -159,11 +159,33 @@ def _read_timing(job_folder):
     return rows
 
 
+def name_serial_supports(timing_rows):
+    """The rows with a one-at-a-time supports preview tagged ``variant: supports``, as a parallel one is.
+
+    Where two slicers may not run at once (Flatpak Orca, so CI) BackgroundSlice slices the with-supports
+    preview in the intake's own folder after the first slice, and its rows carry no ``variant``. They
+    would overwrite the first slice's numbers. The run is the last ``slice_start`` after a finished
+    first slice and before the coverage check, which only follows a with-supports slice.
+    """
+    rows = [dict(row) for row in timing_rows]
+    if any(row.get('variant') == 'supports' for row in rows):
+        return rows
+    end = next((n for n, row in enumerate(rows) if row.get('stage') == 'preview_support_coverage_done'), None)
+    own = [n for n, row in enumerate(rows[:end]) if not row.get('variant')] if end is not None else []
+    start = next((n for n in reversed(own) if rows[n].get('stage') == 'slice_start'), None)
+    if start is None or not any(n < start and rows[n].get('stage') == 'slice_done' for n in own):
+        return rows
+    for n in own:
+        if n >= start:
+            rows[n]['variant'] = 'supports'
+    return rows
+
+
 def slice_rows(timing_rows):
     """One record per slice that finished: the slicer/Python split and its prepare breakdown.
 
     The intake's own slice has no ``variant`` key; the with-supports slice rows carry
-    ``variant: supports`` (BackgroundSlice merges them in). ``plan_s`` (inventory_done ->
+    ``variant: supports`` (BackgroundSlice merges them in, ``name_serial_supports`` tags the rest). ``plan_s`` (inventory_done ->
     plan_done) and ``geometry_s`` (plan_done, else inventory_done -> geometry_done) appear only
     when the slice wrote those stages; ``printer_guard_s`` is slice_model's own subphase for the
     printer's G-code guard (#2147).
@@ -387,7 +409,7 @@ def run_bench(source, job_record, copies, workdir, timeout_s=1500):
 
     folders = [p for p in archive.iterdir() if (p / 'JOB.json').is_file()]
     folder = snap if snap.is_dir() else (folders[0] if folders else None)
-    timing = _read_timing(folder) if folder else []
+    timing = name_serial_supports(_read_timing(folder)) if folder else []
     slices = slice_rows(timing)
 
     gcodes = {}
