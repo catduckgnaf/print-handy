@@ -261,7 +261,7 @@ def test_a_spool_loaded_just_after_a_sync_looked_goes_to_one_printer(shop, monke
     """The other printer's bind begins between the sync's check of the records and its save."""
     _bind(shop, syncing, 1, 1)
     shop("PATCH", "/api/v1/spool/3", {"extra": {"ph_slot": json.dumps(f"{syncing}:2")}})
-    look, outcomes = spool_sync.spool_loaded_elsewhere, []
+    save, outcomes = spool_sync._reconcile_rebuild, []
 
     def bind():
         try:
@@ -270,13 +270,11 @@ def test_a_spool_loaded_just_after_a_sync_looked_goes_to_one_printer(shop, monke
             outcomes.append(exc)
     binder = threading.Thread(target=bind, daemon=True)
 
-    def look_then_bind(spool_id, *, state_path=None, printer_id=None):
-        found = look(spool_id, state_path=state_path, printer_id=printer_id)
-        if printer_id == syncing and binder.ident is None:
-            binder.start()
-            binder.join(1)  # unguarded, the bind is done by now; guarded, it waits for the sync
-        return found
-    monkeypatch.setattr(spool_sync, "spool_loaded_elsewhere", look_then_bind)
+    def bind_then_save(*args, **kwargs):
+        binder.start()
+        binder.join(1)  # unguarded, the bind is done by now; guarded, it waits for the sync
+        return save(*args, **kwargs)
+    monkeypatch.setattr(spool_sync, "_reconcile_rebuild", bind_then_save)
     assert _sync(shop, syncing)["assignments"] == {1: 1, 2: 3}
     binder.join(WAIT_S)
     assert f"already loaded on {syncing}" in str(outcomes[0])
@@ -308,3 +306,45 @@ def test_a_sync_waits_for_the_other_printers_unfinished_bind(shop, syncing, chan
     assert _sync(shop, syncing)["assignments"] == {1: 1}
     binder.join(WAIT_S)
     assert _isolated(shop) == {syncing: {1: 1}, changing: {4: 3}}
+
+
+def _during_the_list(shop, change):
+    """Run ``change`` once, just after the next sync has read Spoolman's list."""
+    def after(method, path):
+        if path == "/api/v1/spool?allow_archived=true":
+            shop.after = lambda *_: None
+            change()
+    shop.after = after
+
+
+def _unbind(spoolman, printer, slot):
+    return spool_sync.unbind_slot(slot, client=spoolman, mr=spool_fixture.fake_moonraker, printer_id=printer)
+
+
+@pytest.mark.parametrize("printer", PRINTERS)
+def test_a_spool_unloaded_during_the_same_printers_sync_stays_unloaded(shop, printer):
+    _bind(shop, printer, 1, 1)
+    _bind(shop, printer, 2, 3)
+    _during_the_list(shop, lambda: _unbind(shop, printer, 2))
+    assert _sync(shop, printer)["assignments"] == {1: 1}
+    assert _isolated(shop)[printer] == {1: 1}
+
+
+@pytest.mark.parametrize("printer", PRINTERS)
+def test_a_spool_loaded_during_the_same_printers_sync_stays_loaded(shop, printer):
+    _bind(shop, printer, 1, 1)
+    _during_the_list(shop, lambda: _bind(shop, printer, 2, 3))
+    assert _sync(shop, printer)["assignments"] == {1: 1, 2: 3}
+    assert _isolated(shop)[printer] == {1: 1, 2: 3}
+
+
+def test_a_spool_the_other_printer_loaded_and_unloaded_during_a_sync_is_on_neither(shop):
+    _bind(shop, U1, 1, 1)
+    shop("PATCH", "/api/v1/spool/3", {"extra": {"ph_slot": json.dumps(f"{U1}:2")}})
+
+    def load_and_unload():
+        _bind(shop, AD5X, 4, 3)
+        _unbind(shop, AD5X, 4)
+    _during_the_list(shop, load_and_unload)
+    assert _sync(shop, U1)["assignments"] == {1: 1}
+    assert _isolated(shop) == {AD5X: {}, U1: {1: 1}}
