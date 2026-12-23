@@ -40,20 +40,20 @@
     "500"
   ],
   "machine_max_speed_e": [
-    "30",
-    "30"
+    "50",
+    "50"
   ],
   "machine_max_speed_x": [
-    "600",
-    "600"
+    "500",
+    "500"
   ],
   "machine_max_speed_y": [
-    "600",
-    "600"
+    "500",
+    "500"
   ],
   "machine_max_speed_z": [
-    "20",
-    "20"
+    "10",
+    "10"
   ],
   "machine_max_jerk_e": [
     "2.5",
@@ -68,15 +68,13 @@
     "9"
   ],
   "machine_max_jerk_z": [
-    "3",
-    "3"
+    "0.5",
+    "0.5"
   ],
   "machine_min_extruding_rate": [
-    "0",
     "0"
   ],
   "machine_min_travel_rate": [
-    "0",
     "0"
   ],
   "max_layer_height": [
@@ -120,10 +118,10 @@
     "-3"
   ],
   "retraction_speed": [
-    "30"
+    "40"
   ],
   "deretraction_speed": [
-    "30"
+    "40"
   ],
   "single_extruder_multi_material": "0",
   "change_filament_gcode": "",
@@ -155,7 +153,7 @@
   "thumbnails": "140x110/PNG",
   "use_relative_e_distances": "1",
   "z_hop_types": [
-    "Normal Lift"
+    "Auto Lift"
   ],
   "wipe_distance": [
     "2"
@@ -204,14 +202,8 @@
   "printhost_ssl_ignore_revoke": "0",
   "printing_by_object_gcode": "",
   "purge_in_prime_tower": "0",
-  "retract_lift_above": [
-    "0"
-  ],
   "retract_lift_below": [
-    "0"
-  ],
-  "retract_lift_enforce": [
-    "All Surfaces"
+    "343"
   ],
   "retraction_distances_when_cut": [
     "18"

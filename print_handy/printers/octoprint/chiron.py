@@ -6,8 +6,9 @@ has no Moonraker endpoint. Sourced values: OrcaSlicer v2.5.0-alpha (commit
 3880f2c58ec392ed2bd5938ab31c9c7c496c0eb2), Anycubic vendor profiles 02.04.00.09 —
 printable area 400 x 400 mm, printable height 450 mm, 0.4 mm nozzle machine profile
 (the only nozzle size upstream ships for this model). Templates are Print Handy's own
-Marlin template set with those facts substituted (Orca profile content is AGPL-3.0 and is
-not republished here; see docs/OCTOPRINT-MARLIN.md).
+Marlin template set with those facts substituted and the
+speeds, accelerations and retraction of OrcaSlicer's profile for it (see the folder's motion.json and
+docs/OCTOPRINT-MARLIN.md).
 """
 from ..base import PrinterModel
 from . import VENDOR

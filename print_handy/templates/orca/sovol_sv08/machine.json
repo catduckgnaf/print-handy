@@ -24,59 +24,57 @@
     "5000"
   ],
   "machine_max_acceleration_travel": [
-    "20000",
-    "20000"
+    "40000",
+    "40000"
   ],
   "machine_max_acceleration_x": [
-    "20000",
-    "20000"
+    "40000",
+    "40000"
   ],
   "machine_max_acceleration_y": [
-    "20000",
-    "20000"
+    "40000",
+    "40000"
   ],
   "machine_max_acceleration_z": [
     "500",
     "500"
   ],
   "machine_max_speed_e": [
-    "30",
-    "30"
+    "50",
+    "50"
   ],
   "machine_max_speed_x": [
-    "600",
-    "600"
+    "700",
+    "700"
   ],
   "machine_max_speed_y": [
-    "600",
-    "600"
+    "700",
+    "700"
   ],
   "machine_max_speed_z": [
     "20",
     "20"
   ],
   "machine_max_jerk_e": [
-    "2.5",
-    "2.5"
+    "5",
+    "5"
   ],
   "machine_max_jerk_x": [
-    "9",
-    "9"
+    "20",
+    "20"
   ],
   "machine_max_jerk_y": [
-    "9",
-    "9"
+    "20",
+    "20"
   ],
   "machine_max_jerk_z": [
-    "3",
-    "3"
+    "0.5",
+    "0.5"
   ],
   "machine_min_extruding_rate": [
-    "0",
     "0"
   ],
   "machine_min_travel_rate": [
-    "0",
     "0"
   ],
   "max_layer_height": [
@@ -99,13 +97,13 @@
     "1"
   ],
   "retract_before_wipe": [
-    "100%"
+    "0%"
   ],
   "retract_when_changing_layer": [
     "1"
   ],
   "retraction_length": [
-    "0.8"
+    "0.5"
   ],
   "retract_length_toolchange": [
     "5"
@@ -204,14 +202,8 @@
   "printhost_ssl_ignore_revoke": "0",
   "printing_by_object_gcode": "",
   "purge_in_prime_tower": "0",
-  "retract_lift_above": [
-    "0"
-  ],
   "retract_lift_below": [
-    "0"
-  ],
-  "retract_lift_enforce": [
-    "All Surfaces"
+    "343"
   ],
   "retraction_distances_when_cut": [
     "18"

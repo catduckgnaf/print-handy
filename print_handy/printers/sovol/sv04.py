@@ -4,7 +4,8 @@ Build volume is the single-mode size from the SV04 firmware source specification
 (300 x 300 x 400 mm). Copy mode is about 150 x 300 x 400 and mirror mode about
 115 x 300 x 400; those are not this entry. OrcaSlicer has no SV04 profile.
 Templates are Print Handy's own generic set with that volume substituted.
-This is not an IDEX or dual-tool profile. Upstream Orca profile text is not copied.
+This is not an IDEX or dual-tool profile. Speeds, accelerations and
+retraction come from OrcaSlicer (see the folder's motion.json).
 Not checked on a live printer.
 """
 from ..base import PrinterModel

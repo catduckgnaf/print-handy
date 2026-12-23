@@ -64,6 +64,13 @@ and filament vendors who contributed them, licensed AGPL-3.0 as part of
 OrcaSlicer (https://github.com/OrcaSlicer/OrcaSlicer). Values are
 unchanged; only the inherits chains are resolved.
 
+The speeds, accelerations, retraction and firmware limits in the Sovol,
+OctoPrint and generic Klipper templates (motion.json, machine.json and
+process.json under print_handy/templates/orca/) come from OrcaSlicer's
+machine and process profiles for those printers, written by
+scripts/build_orca_motion.py under the same license. Each motion.json
+names the release, the commit and the profiles.
+
 The Snapmaker U1 start, end and head-change G-code
 (print_handy/printers/snapmaker/adapter.py and
 print_handy/templates/orca/snapmaker_u1/machine.json) is adapted from

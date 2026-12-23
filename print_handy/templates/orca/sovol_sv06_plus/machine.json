@@ -12,71 +12,68 @@
     "0x0"
   ],
   "machine_max_acceleration_e": [
-    "5000",
     "5000"
   ],
   "machine_max_acceleration_extruding": [
-    "20000",
-    "20000"
+    "1000",
+    "1250"
   ],
   "machine_max_acceleration_retracting": [
-    "5000",
-    "5000"
+    "1000",
+    "1250"
   ],
   "machine_max_acceleration_travel": [
-    "20000",
-    "20000"
+    "1500",
+    "1250"
   ],
   "machine_max_acceleration_x": [
-    "20000",
-    "20000"
+    "1500",
+    "960"
   ],
   "machine_max_acceleration_y": [
-    "20000",
-    "20000"
+    "1500",
+    "960"
   ],
   "machine_max_acceleration_z": [
-    "500",
-    "500"
+    "200",
+    "200"
   ],
   "machine_max_speed_e": [
-    "30",
-    "30"
+    "120",
+    "120"
   ],
   "machine_max_speed_x": [
-    "600",
-    "600"
+    "140",
+    "140"
   ],
   "machine_max_speed_y": [
-    "600",
-    "600"
+    "140",
+    "140"
   ],
   "machine_max_speed_z": [
-    "20",
-    "20"
+    "12",
+    "12"
   ],
   "machine_max_jerk_e": [
-    "2.5",
-    "2.5"
+    "10",
+    "4.5"
   ],
   "machine_max_jerk_x": [
-    "9",
-    "9"
+    "8",
+    "8"
   ],
   "machine_max_jerk_y": [
-    "9",
-    "9"
+    "8",
+    "8"
   ],
   "machine_max_jerk_z": [
-    "3",
-    "3"
+    "2",
+    "0.4"
   ],
   "machine_min_extruding_rate": [
-    "0",
     "0"
   ],
   "machine_min_travel_rate": [
-    "0",
     "0"
   ],
   "max_layer_height": [
@@ -96,22 +93,22 @@
   "printer_technology": "FFF",
   "printer_variant": "0.4",
   "retraction_minimum_travel": [
-    "1"
+    "0.5"
   ],
   "retract_before_wipe": [
-    "100%"
+    "0%"
   ],
   "retract_when_changing_layer": [
     "1"
   ],
   "retraction_length": [
-    "0.8"
+    "0.5"
   ],
   "retract_length_toolchange": [
     "5"
   ],
   "z_hop": [
-    "0.4"
+    "0"
   ],
   "retract_restart_extra": [
     "0"
@@ -157,9 +154,6 @@
   "z_hop_types": [
     "Normal Lift"
   ],
-  "wipe_distance": [
-    "2"
-  ],
   "use_3mf": "1",
   "setting_id": "D4l8zt8PRijp1mvT",
   "printer_model": "Sovol SV06 Plus (Klipper)",
@@ -204,14 +198,8 @@
   "printhost_ssl_ignore_revoke": "0",
   "printing_by_object_gcode": "",
   "purge_in_prime_tower": "0",
-  "retract_lift_above": [
-    "0"
-  ],
   "retract_lift_below": [
     "0"
-  ],
-  "retract_lift_enforce": [
-    "All Surfaces"
   ],
   "retraction_distances_when_cut": [
     "18"
@@ -227,5 +215,9 @@
   ],
   "upward_compatible_machine": [],
   "use_firmware_retraction": "0",
-  "z_offset": "0"
+  "z_offset": "0",
+  "machine_max_junction_deviation": [
+    "0.06",
+    "0"
+  ]
 }

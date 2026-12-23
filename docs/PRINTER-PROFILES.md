@@ -471,6 +471,16 @@ MODEL = PrinterModel(
 
 Then add `print_handy/templates/orca/sovol_sv08/{machine,process,filament}.json` and select it with `printer: {model: sovol.sv08}`. Discovery registers the new module automatically. A module that leaves out `vendor=` inherits its package's `VENDOR`. A module that names another vendor is refused.
 
+If OrcaSlicer has a profile for the printer, add it to `PRESETS` in `scripts/build_orca_motion.py` and run that script, so the templates do not keep another printer's speeds.
+
+### Speeds and accelerations
+
+Every Sovol, OctoPrint and generic Klipper template moves by OrcaSlicer's own profile for that printer: speeds, accelerations, retraction, Z hop and firmware limits. `scripts/build_orca_motion.py` writes them from the OrcaSlicer release Print Handy ships, into the folder's `machine.json` and `process.json` (0.4 mm) and `motion.json` (one entry per nozzle size OrcaSlicer has a profile for, with the profile's name). A slice with another nozzle size uses that size's entry; a size without one keeps the 0.4 mm speeds, and the filament's flow limit still slows wide lines down.
+
+- OrcaSlicer has no profile for the Sovol SV03, SV04 and M1D. They use its generic Marlin profile, which is slow on purpose.
+- `klipper.generic` uses OrcaSlicer's generic Klipper profile: 5,000 mm/s² printing and 7,000 mm/s² travel. Klipper follows the accelerations in the file even above `max_accel` in printer.cfg, so lower them in your own `[orca] templates` folder if your printer cannot take them.
+- A templates folder without `motion.json`, such as your own `[orca] templates`, is used exactly as it stands.
+
 A new vendor is a package with an `__init__.py` defining `VENDOR = VendorProfile(key="<package name>", ...)`. `VendorProfile` checks its own consistency. An offline vendor cannot offer `printer`, and only Bambu start code can offer `bambu_handoff`.
 
 ## After a slice

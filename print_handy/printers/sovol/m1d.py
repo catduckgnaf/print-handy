@@ -5,7 +5,8 @@ Build volume is the single-toolhead size from Sovol's M1D specification
 and is not this entry.
 OrcaSlicer has no M1D profile. Templates are Print Handy's own generic
 set with the single-toolhead volume substituted. This is not a multi-tool
-profile. Upstream Orca profile text is not copied. Not checked on a live printer.
+profile. Speeds, accelerations and
+retraction come from OrcaSlicer (see the folder's motion.json). Not checked on a live printer.
 """
 from ..base import PrinterModel
 from . import VENDOR

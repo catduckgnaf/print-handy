@@ -1,0 +1,537 @@
+{
+ "source": "OrcaSlicer 2.5.4 resources/profiles (74449c731fb5ebcbb13dd950aa2016feef83a76c)",
+ "nozzles": {
+  "0.2": {
+   "machine_preset": "Creality Ender-3 V3 SE 0.2 nozzle",
+   "process_preset": "0.20mm Standard @Creality Ender3V3SE 0.2",
+   "machine": {
+    "deretraction_speed": [
+     "30"
+    ],
+    "machine_max_acceleration_e": [
+     "5000",
+     "5000"
+    ],
+    "machine_max_acceleration_extruding": [
+     "2500",
+     "2500"
+    ],
+    "machine_max_acceleration_retracting": [
+     "500",
+     "500"
+    ],
+    "machine_max_acceleration_travel": [
+     "2500",
+     "2500"
+    ],
+    "machine_max_acceleration_x": [
+     "2500",
+     "2500"
+    ],
+    "machine_max_acceleration_y": [
+     "2500",
+     "2500"
+    ],
+    "machine_max_acceleration_z": [
+     "500",
+     "500"
+    ],
+    "machine_max_jerk_e": [
+     "5",
+     "5"
+    ],
+    "machine_max_jerk_x": [
+     "10",
+     "10"
+    ],
+    "machine_max_jerk_y": [
+     "10",
+     "10"
+    ],
+    "machine_max_jerk_z": [
+     "0.4",
+     "0.4"
+    ],
+    "machine_max_junction_deviation": [
+     "0.1",
+     "0"
+    ],
+    "machine_max_speed_e": [
+     "40",
+     "40"
+    ],
+    "machine_max_speed_x": [
+     "250",
+     "250"
+    ],
+    "machine_max_speed_y": [
+     "250",
+     "250"
+    ],
+    "machine_max_speed_z": [
+     "5",
+     "5"
+    ],
+    "machine_min_extruding_rate": [
+     "0",
+     "0"
+    ],
+    "machine_min_travel_rate": [
+     "0",
+     "0"
+    ],
+    "retract_before_wipe": [
+     "70%"
+    ],
+    "retract_restart_extra": [
+     "0"
+    ],
+    "retract_when_changing_layer": [
+     "1"
+    ],
+    "retraction_length": [
+     "1.2"
+    ],
+    "retraction_minimum_travel": [
+     "2"
+    ],
+    "retraction_speed": [
+     "40"
+    ],
+    "wipe": [
+     "1"
+    ],
+    "z_hop": [
+     "0.4"
+    ],
+    "z_hop_types": [
+     "Spiral Lift"
+    ]
+   },
+   "process": {
+    "bridge_speed": "100",
+    "default_acceleration": "2500",
+    "gap_infill_speed": "50",
+    "initial_layer_acceleration": "500",
+    "initial_layer_infill_speed": "80",
+    "initial_layer_speed": "30",
+    "inner_wall_acceleration": "2000",
+    "inner_wall_speed": "90",
+    "internal_solid_infill_speed": "180",
+    "ironing_speed": "20",
+    "outer_wall_acceleration": "1000",
+    "outer_wall_speed": "60",
+    "overhang_1_4_speed": "0",
+    "overhang_2_4_speed": "20",
+    "overhang_3_4_speed": "15",
+    "overhang_4_4_speed": "10",
+    "sparse_infill_speed": "180",
+    "support_interface_speed": "100",
+    "support_speed": "50",
+    "top_surface_acceleration": "2500",
+    "top_surface_speed": "50",
+    "travel_acceleration": "2500",
+    "travel_speed": "150"
+   }
+  },
+  "0.4": {
+   "machine_preset": "Creality Ender-3 V3 SE 0.4 nozzle",
+   "process_preset": "0.20mm Standard @Creality Ender3V3SE 0.4",
+   "machine": {
+    "deretraction_speed": [
+     "30"
+    ],
+    "machine_max_acceleration_e": [
+     "5000",
+     "5000"
+    ],
+    "machine_max_acceleration_extruding": [
+     "2500",
+     "2500"
+    ],
+    "machine_max_acceleration_retracting": [
+     "500",
+     "500"
+    ],
+    "machine_max_acceleration_travel": [
+     "2500",
+     "2500"
+    ],
+    "machine_max_acceleration_x": [
+     "2500",
+     "2500"
+    ],
+    "machine_max_acceleration_y": [
+     "2500",
+     "2500"
+    ],
+    "machine_max_acceleration_z": [
+     "500",
+     "500"
+    ],
+    "machine_max_jerk_e": [
+     "5",
+     "5"
+    ],
+    "machine_max_jerk_x": [
+     "10",
+     "10"
+    ],
+    "machine_max_jerk_y": [
+     "10",
+     "10"
+    ],
+    "machine_max_jerk_z": [
+     "0.4",
+     "0.4"
+    ],
+    "machine_max_junction_deviation": [
+     "0.1",
+     "0"
+    ],
+    "machine_max_speed_e": [
+     "40",
+     "40"
+    ],
+    "machine_max_speed_x": [
+     "250",
+     "250"
+    ],
+    "machine_max_speed_y": [
+     "250",
+     "250"
+    ],
+    "machine_max_speed_z": [
+     "5",
+     "5"
+    ],
+    "machine_min_extruding_rate": [
+     "0",
+     "0"
+    ],
+    "machine_min_travel_rate": [
+     "0",
+     "0"
+    ],
+    "retract_before_wipe": [
+     "70%"
+    ],
+    "retract_restart_extra": [
+     "0"
+    ],
+    "retract_when_changing_layer": [
+     "1"
+    ],
+    "retraction_length": [
+     "1.2"
+    ],
+    "retraction_minimum_travel": [
+     "2"
+    ],
+    "retraction_speed": [
+     "40"
+    ],
+    "wipe": [
+     "1"
+    ],
+    "z_hop": [
+     "0.4"
+    ],
+    "z_hop_types": [
+     "Spiral Lift"
+    ]
+   },
+   "process": {
+    "bridge_speed": "100",
+    "default_acceleration": "2500",
+    "gap_infill_speed": "50",
+    "initial_layer_acceleration": "500",
+    "initial_layer_infill_speed": "80",
+    "initial_layer_speed": "30",
+    "inner_wall_acceleration": "2000",
+    "inner_wall_speed": "90",
+    "internal_solid_infill_speed": "180",
+    "ironing_speed": "20",
+    "outer_wall_acceleration": "1000",
+    "outer_wall_speed": "60",
+    "overhang_1_4_speed": "0",
+    "overhang_2_4_speed": "20",
+    "overhang_3_4_speed": "15",
+    "overhang_4_4_speed": "10",
+    "sparse_infill_speed": "180",
+    "support_interface_speed": "100",
+    "support_speed": "50",
+    "top_surface_acceleration": "2500",
+    "top_surface_speed": "50",
+    "travel_acceleration": "2500",
+    "travel_speed": "150"
+   }
+  },
+  "0.6": {
+   "machine_preset": "Creality Ender-3 V3 SE 0.6 nozzle",
+   "process_preset": "0.20mm Standard @Creality Ender3V3SE 0.6",
+   "machine": {
+    "deretraction_speed": [
+     "30"
+    ],
+    "machine_max_acceleration_e": [
+     "5000",
+     "5000"
+    ],
+    "machine_max_acceleration_extruding": [
+     "2500",
+     "2500"
+    ],
+    "machine_max_acceleration_retracting": [
+     "500",
+     "500"
+    ],
+    "machine_max_acceleration_travel": [
+     "2500",
+     "2500"
+    ],
+    "machine_max_acceleration_x": [
+     "2500",
+     "2500"
+    ],
+    "machine_max_acceleration_y": [
+     "2500",
+     "2500"
+    ],
+    "machine_max_acceleration_z": [
+     "500",
+     "500"
+    ],
+    "machine_max_jerk_e": [
+     "5",
+     "5"
+    ],
+    "machine_max_jerk_x": [
+     "10",
+     "10"
+    ],
+    "machine_max_jerk_y": [
+     "10",
+     "10"
+    ],
+    "machine_max_jerk_z": [
+     "0.4",
+     "0.4"
+    ],
+    "machine_max_junction_deviation": [
+     "0.1",
+     "0"
+    ],
+    "machine_max_speed_e": [
+     "40",
+     "40"
+    ],
+    "machine_max_speed_x": [
+     "250",
+     "250"
+    ],
+    "machine_max_speed_y": [
+     "250",
+     "250"
+    ],
+    "machine_max_speed_z": [
+     "5",
+     "5"
+    ],
+    "machine_min_extruding_rate": [
+     "0",
+     "0"
+    ],
+    "machine_min_travel_rate": [
+     "0",
+     "0"
+    ],
+    "retract_before_wipe": [
+     "70%"
+    ],
+    "retract_restart_extra": [
+     "0"
+    ],
+    "retract_when_changing_layer": [
+     "1"
+    ],
+    "retraction_length": [
+     "1.2"
+    ],
+    "retraction_minimum_travel": [
+     "2"
+    ],
+    "retraction_speed": [
+     "40"
+    ],
+    "wipe": [
+     "1"
+    ],
+    "z_hop": [
+     "0.4"
+    ],
+    "z_hop_types": [
+     "Spiral Lift"
+    ]
+   },
+   "process": {
+    "bridge_speed": "100",
+    "default_acceleration": "2500",
+    "gap_infill_speed": "50",
+    "initial_layer_acceleration": "500",
+    "initial_layer_infill_speed": "80",
+    "initial_layer_speed": "30",
+    "inner_wall_acceleration": "2000",
+    "inner_wall_speed": "90",
+    "internal_solid_infill_speed": "180",
+    "ironing_speed": "20",
+    "outer_wall_acceleration": "1000",
+    "outer_wall_speed": "60",
+    "overhang_1_4_speed": "0",
+    "overhang_2_4_speed": "20",
+    "overhang_3_4_speed": "15",
+    "overhang_4_4_speed": "10",
+    "sparse_infill_speed": "180",
+    "support_interface_speed": "100",
+    "support_speed": "50",
+    "top_surface_acceleration": "2500",
+    "top_surface_speed": "50",
+    "travel_acceleration": "2500",
+    "travel_speed": "150"
+   }
+  },
+  "0.8": {
+   "machine_preset": "Creality Ender-3 V3 SE 0.8 nozzle",
+   "process_preset": "0.20mm Standard @Creality Ender3V3SE 0.8",
+   "machine": {
+    "deretraction_speed": [
+     "30"
+    ],
+    "machine_max_acceleration_e": [
+     "5000",
+     "5000"
+    ],
+    "machine_max_acceleration_extruding": [
+     "2500",
+     "2500"
+    ],
+    "machine_max_acceleration_retracting": [
+     "500",
+     "500"
+    ],
+    "machine_max_acceleration_travel": [
+     "2500",
+     "2500"
+    ],
+    "machine_max_acceleration_x": [
+     "2500",
+     "2500"
+    ],
+    "machine_max_acceleration_y": [
+     "2500",
+     "2500"
+    ],
+    "machine_max_acceleration_z": [
+     "500",
+     "500"
+    ],
+    "machine_max_jerk_e": [
+     "5",
+     "5"
+    ],
+    "machine_max_jerk_x": [
+     "10",
+     "10"
+    ],
+    "machine_max_jerk_y": [
+     "10",
+     "10"
+    ],
+    "machine_max_jerk_z": [
+     "0.4",
+     "0.4"
+    ],
+    "machine_max_junction_deviation": [
+     "0.1",
+     "0"
+    ],
+    "machine_max_speed_e": [
+     "40",
+     "40"
+    ],
+    "machine_max_speed_x": [
+     "250",
+     "250"
+    ],
+    "machine_max_speed_y": [
+     "250",
+     "250"
+    ],
+    "machine_max_speed_z": [
+     "5",
+     "5"
+    ],
+    "machine_min_extruding_rate": [
+     "0",
+     "0"
+    ],
+    "machine_min_travel_rate": [
+     "0",
+     "0"
+    ],
+    "retract_before_wipe": [
+     "70%"
+    ],
+    "retract_restart_extra": [
+     "0"
+    ],
+    "retract_when_changing_layer": [
+     "1"
+    ],
+    "retraction_length": [
+     "1.2"
+    ],
+    "retraction_minimum_travel": [
+     "2"
+    ],
+    "retraction_speed": [
+     "40"
+    ],
+    "wipe": [
+     "1"
+    ],
+    "z_hop": [
+     "0.4"
+    ],
+    "z_hop_types": [
+     "Spiral Lift"
+    ]
+   },
+   "process": {
+    "bridge_speed": "100",
+    "default_acceleration": "2500",
+    "gap_infill_speed": "50",
+    "initial_layer_acceleration": "500",
+    "initial_layer_infill_speed": "80",
+    "initial_layer_speed": "30",
+    "inner_wall_acceleration": "2000",
+    "inner_wall_speed": "90",
+    "internal_solid_infill_speed": "180",
+    "ironing_speed": "20",
+    "outer_wall_acceleration": "1000",
+    "outer_wall_speed": "60",
+    "overhang_1_4_speed": "0",
+    "overhang_2_4_speed": "20",
+    "overhang_3_4_speed": "15",
+    "overhang_4_4_speed": "10",
+    "sparse_infill_speed": "180",
+    "support_interface_speed": "100",
+    "support_speed": "50",
+    "top_surface_acceleration": "2500",
+    "top_surface_speed": "50",
+    "travel_acceleration": "2500",
+    "travel_speed": "150"
+   }
+  }
+ }
+}

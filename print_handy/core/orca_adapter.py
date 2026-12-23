@@ -2204,6 +2204,12 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
         # has. A job that maps its toolheads or slots takes its spool from them; any other job still
         # stops on the missing-material refusal below instead of a KeyError.
         state = {**state, 'spool': {}}
+    # The printer's own speeds, accelerations and retraction for this nozzle, where its templates carry them.
+    from . import orca_motion
+    machine, process, motion_source = orca_motion.apply(machine, process, templates, nozzle_dia)
+    destination_process = {**process}
+    if motion_source:
+        print(f"PRINTER MOTION: speeds, accelerations and retraction from OrcaSlicer's {motion_source}", flush=True)
     from .nozzle import get_tuned_nozzle_profile
     tuned_profile = get_tuned_nozzle_profile(nozzle_dia)
     # Every installed nozzle, before any geometry is exported (P09, #2230): a head whose size has no
@@ -2571,7 +2577,9 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
         machine['printer_variant'] = str(tuned_profile.diameter_mm)
         machine['min_layer_height'] = [str(tuned_profile.min_layer_height)]
         machine['max_layer_height'] = [str(tuned_profile.max_layer_height)]
-        machine['retraction_length'] = [str(tuned_profile.retraction_length)]
+        if motion_source is None:
+            # The table's retraction is tuned on the Flashforge printers; a printer with motion data has its own.
+            machine['retraction_length'] = [str(tuned_profile.retraction_length)]
         # Layer heights: the designer's, inside the nozzle's range (#1373); the tuned
         # default only when the project sets none. Line widths and retraction stay the
         # nozzle profile's job.

@@ -55,7 +55,7 @@ def slice_recipe(job, source_sha256, state=None, *, copies=None, scale=None, bri
     copies, scale and brim_override are the slice_job arguments that take precedence over the job.
     """
     from .. import printers, settings
-    from . import hardware, orca_adapter, printer_state, purge
+    from . import hardware, orca_adapter, orca_motion, printer_state, purge
     from ..jobs import store as jobs_store
     from .nozzle import get_tuned_nozzle_profile
     if state is None:
@@ -100,6 +100,8 @@ def slice_recipe(job, source_sha256, state=None, *, copies=None, scale=None, bri
             tools['nozzles_mm'] = hardware.toolhead_diameters(adapter.config, model=adapter.model)
     slots = state.get('filament_slots') or {}
     current = settings.current()
+    # Another nozzle size takes its speeds from here (orca_motion); a printer without it keeps its hash.
+    motion = templates / orca_motion.FILE
     return {
         'recipe_version': RECIPE_VERSION,
         'source_sha256': source_sha256,
@@ -133,6 +135,7 @@ def slice_recipe(job, source_sha256, state=None, *, copies=None, scale=None, bri
                                for key, row in slots.items()},
                      'nozzle': {'diameter_mm': nozzle.get('diameter_mm'), 'type': nozzle.get('type')}},
         'profiles': {**{f'{name}.json': _file_sha256(templates / f'{name}.json') for name in PROFILE_FILES},
+                     **({orca_motion.FILE: _file_sha256(motion)} if motion.is_file() else {}),
                      'nozzle_profile': dataclasses.asdict(tuned) if tuned is not None else None},
         'slicer': {'orca': _executable(orca_adapter.ORCA_COMMAND), 'bambu': _executable(orca_adapter.BAMBU_COMMAND)},
         'overrides': {'scale': scale, 'brim_override': brim_override},

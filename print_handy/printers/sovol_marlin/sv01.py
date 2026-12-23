@@ -2,7 +2,8 @@
 
 Build volume is sourced from OrcaSlicer Sovol SV01 0.4 nozzle printable area. The numbers are the printable area
 and height, not a marketing claim. Templates are Print Handy's own generic
-set with that volume substituted. Upstream Orca profile text is not copied.
+set with that volume substituted. Speeds, accelerations and
+retraction come from OrcaSlicer (see the folder's motion.json).
 Not checked on a live printer.
 """
 from ..base import PrinterModel

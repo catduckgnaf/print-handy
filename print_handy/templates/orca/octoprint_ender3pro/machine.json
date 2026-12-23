@@ -25,7 +25,7 @@
   ],
   "default_print_profile": "0.20mm Standard @Creality Ender-3 Pro",
   "deretraction_speed": [
-    "30"
+    "40"
   ],
   "disable_m73": "0",
   "emit_machine_limits_to_gcode": "0",
@@ -59,60 +59,60 @@
     "5000"
   ],
   "machine_max_acceleration_extruding": [
-    "20000",
-    "20000"
-  ],
-  "machine_max_acceleration_retracting": [
-    "5000",
-    "5000"
-  ],
-  "machine_max_acceleration_travel": [
-    "20000",
-    "20000"
-  ],
-  "machine_max_acceleration_x": [
-    "20000",
-    "20000"
-  ],
-  "machine_max_acceleration_y": [
-    "20000",
-    "20000"
-  ],
-  "machine_max_acceleration_z": [
     "500",
     "500"
   ],
+  "machine_max_acceleration_retracting": [
+    "1000",
+    "1000"
+  ],
+  "machine_max_acceleration_travel": [
+    "1500",
+    "1250"
+  ],
+  "machine_max_acceleration_x": [
+    "500",
+    "500"
+  ],
+  "machine_max_acceleration_y": [
+    "500",
+    "500"
+  ],
+  "machine_max_acceleration_z": [
+    "100",
+    "100"
+  ],
   "machine_max_jerk_e": [
-    "2.5",
-    "2.5"
+    "5",
+    "5"
   ],
   "machine_max_jerk_x": [
-    "9",
-    "9"
+    "8",
+    "8"
   ],
   "machine_max_jerk_y": [
-    "9",
-    "9"
+    "8",
+    "8"
   ],
   "machine_max_jerk_z": [
-    "3",
-    "3"
+    "0.4",
+    "0.4"
   ],
   "machine_max_speed_e": [
-    "30",
-    "30"
+    "60",
+    "60"
   ],
   "machine_max_speed_x": [
-    "600",
-    "600"
+    "500",
+    "500"
   ],
   "machine_max_speed_y": [
-    "600",
-    "600"
+    "500",
+    "500"
   ],
   "machine_max_speed_z": [
-    "20",
-    "20"
+    "10",
+    "10"
   ],
   "machine_min_extruding_rate": [
     "0",
@@ -161,19 +161,10 @@
   "printing_by_object_gcode": "",
   "purge_in_prime_tower": "0",
   "retract_before_wipe": [
-    "100%"
+    "70%"
   ],
   "retract_length_toolchange": [
     "5"
-  ],
-  "retract_lift_above": [
-    "0"
-  ],
-  "retract_lift_below": [
-    "0"
-  ],
-  "retract_lift_enforce": [
-    "All Surfaces"
   ],
   "retract_restart_extra": [
     "0"
@@ -188,13 +179,13 @@
     "18"
   ],
   "retraction_length": [
-    "0.8"
+    "4"
   ],
   "retraction_minimum_travel": [
-    "1"
+    "2"
   ],
   "retraction_speed": [
-    "30"
+    "60"
   ],
   "scan_first_layer": "0",
   "setting_id": "D4l8zt8PRijp1mvT",
@@ -218,14 +209,15 @@
   "wipe": [
     "1"
   ],
-  "wipe_distance": [
-    "2"
-  ],
   "z_hop": [
     "0.4"
   ],
   "z_hop_types": [
     "Normal Lift"
   ],
-  "z_offset": "0"
+  "z_offset": "0",
+  "machine_max_junction_deviation": [
+    "0.08",
+    "0"
+  ]
 }

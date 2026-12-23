@@ -62,7 +62,7 @@ def _read_tree(profiles: Path, kind: str) -> dict[str, dict[str, dict[str, Any]]
             continue
         for path in sorted(folder.rglob("*.json")):
             try:
-                data = json.loads(path.read_text(encoding="utf-8"))
+                data = json.loads(path.read_text(encoding="utf-8-sig"))
             except (OSError, ValueError) as exc:
                 raise ProfileDatabaseError(f"cannot read {path}: {exc}") from exc
             if not isinstance(data, dict):

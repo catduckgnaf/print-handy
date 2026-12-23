@@ -12,64 +12,64 @@
     "0x0"
   ],
   "machine_max_acceleration_e": [
-    "5000",
-    "5000"
+    "2000",
+    "2000"
   ],
   "machine_max_acceleration_extruding": [
-    "20000",
-    "20000"
+    "2000",
+    "2000"
   ],
   "machine_max_acceleration_retracting": [
-    "5000",
-    "5000"
+    "2000",
+    "2000"
   ],
   "machine_max_acceleration_travel": [
     "20000",
     "20000"
   ],
   "machine_max_acceleration_x": [
-    "20000",
-    "20000"
+    "2000",
+    "2000"
   ],
   "machine_max_acceleration_y": [
-    "20000",
-    "20000"
+    "2000",
+    "2000"
   ],
   "machine_max_acceleration_z": [
-    "500",
-    "500"
+    "800",
+    "800"
   ],
   "machine_max_speed_e": [
-    "30",
-    "30"
+    "100",
+    "100"
   ],
   "machine_max_speed_x": [
-    "600",
-    "600"
+    "300",
+    "300"
   ],
   "machine_max_speed_y": [
-    "600",
-    "600"
+    "300",
+    "300"
   ],
   "machine_max_speed_z": [
-    "20",
-    "20"
+    "8",
+    "8"
   ],
   "machine_max_jerk_e": [
-    "2.5",
-    "2.5"
+    "5",
+    "5"
   ],
   "machine_max_jerk_x": [
-    "9",
-    "9"
+    "10",
+    "10"
   ],
   "machine_max_jerk_y": [
-    "9",
-    "9"
+    "10",
+    "10"
   ],
   "machine_max_jerk_z": [
-    "3",
-    "3"
+    "2",
+    "2"
   ],
   "machine_min_extruding_rate": [
     "0",
@@ -99,19 +99,19 @@
     "1"
   ],
   "retract_before_wipe": [
-    "100%"
+    "70%"
   ],
   "retract_when_changing_layer": [
     "1"
   ],
   "retraction_length": [
-    "0.8"
+    "2.5"
   ],
   "retract_length_toolchange": [
     "5"
   ],
   "z_hop": [
-    "0.4"
+    "0"
   ],
   "retract_restart_extra": [
     "0"
@@ -120,10 +120,10 @@
     "-3"
   ],
   "retraction_speed": [
-    "30"
+    "100"
   ],
   "deretraction_speed": [
-    "30"
+    "0"
   ],
   "single_extruder_multi_material": "0",
   "change_filament_gcode": "",
@@ -155,10 +155,10 @@
   "thumbnails": "140x110/PNG",
   "use_relative_e_distances": "1",
   "z_hop_types": [
-    "Normal Lift"
+    "Auto Lift"
   ],
   "wipe_distance": [
-    "2"
+    "1"
   ],
   "use_3mf": "1",
   "setting_id": "D4l8zt8PRijp1mvT",
@@ -205,10 +205,10 @@
   "printing_by_object_gcode": "",
   "purge_in_prime_tower": "0",
   "retract_lift_above": [
-    "0"
+    "0.3"
   ],
   "retract_lift_below": [
-    "0"
+    "258"
   ],
   "retract_lift_enforce": [
     "All Surfaces"

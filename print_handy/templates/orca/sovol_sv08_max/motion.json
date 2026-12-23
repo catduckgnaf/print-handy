@@ -1,0 +1,590 @@
+{
+ "source": "OrcaSlicer 2.5.4 resources/profiles (74449c731fb5ebcbb13dd950aa2016feef83a76c)",
+ "nozzles": {
+  "0.2": {
+   "machine_preset": "Sovol SV08 MAX 0.2 nozzle",
+   "process_preset": "0.10mm Standard @Sovol SV08 MAX 0.2 nozzle",
+   "machine": {
+    "deretraction_speed": [
+     "40"
+    ],
+    "machine_max_acceleration_e": [
+     "20000",
+     "20000"
+    ],
+    "machine_max_acceleration_extruding": [
+     "40000",
+     "40000"
+    ],
+    "machine_max_acceleration_retracting": [
+     "5000",
+     "5000"
+    ],
+    "machine_max_acceleration_travel": [
+     "40000",
+     "40000"
+    ],
+    "machine_max_acceleration_x": [
+     "40000",
+     "40000"
+    ],
+    "machine_max_acceleration_y": [
+     "40000",
+     "40000"
+    ],
+    "machine_max_acceleration_z": [
+     "500",
+     "500"
+    ],
+    "machine_max_jerk_e": [
+     "5",
+     "5"
+    ],
+    "machine_max_jerk_x": [
+     "20",
+     "20"
+    ],
+    "machine_max_jerk_y": [
+     "20",
+     "20"
+    ],
+    "machine_max_jerk_z": [
+     "2.5",
+     "2.5"
+    ],
+    "machine_max_speed_e": [
+     "50",
+     "50"
+    ],
+    "machine_max_speed_x": [
+     "800",
+     "800"
+    ],
+    "machine_max_speed_y": [
+     "800",
+     "800"
+    ],
+    "machine_max_speed_z": [
+     "10",
+     "10"
+    ],
+    "machine_min_extruding_rate": [
+     "0"
+    ],
+    "machine_min_travel_rate": [
+     "0"
+    ],
+    "retract_before_wipe": [
+     "100%"
+    ],
+    "retract_lift_below": [
+     "498"
+    ],
+    "retract_restart_extra": [
+     "0"
+    ],
+    "retract_when_changing_layer": [
+     "1"
+    ],
+    "retraction_length": [
+     "0.8"
+    ],
+    "retraction_minimum_travel": [
+     "0"
+    ],
+    "retraction_speed": [
+     "40"
+    ],
+    "wipe": [
+     "1"
+    ],
+    "wipe_distance": [
+     "2"
+    ],
+    "z_hop": [
+     "0.6"
+    ],
+    "z_hop_types": [
+     "Auto Lift"
+    ]
+   },
+   "process": {
+    "accel_to_decel_enable": "1",
+    "accel_to_decel_factor": "50%",
+    "bridge_acceleration": "50%",
+    "bridge_speed": "50",
+    "default_acceleration": "20000",
+    "gap_infill_speed": "150",
+    "infill_jerk": "5",
+    "initial_layer_acceleration": "1000",
+    "initial_layer_infill_speed": "60",
+    "initial_layer_jerk": "5",
+    "initial_layer_speed": "40",
+    "initial_layer_travel_speed": "80%",
+    "inner_wall_acceleration": "8000",
+    "inner_wall_jerk": "5",
+    "inner_wall_speed": "200",
+    "internal_bridge_speed": "200",
+    "internal_solid_infill_acceleration": "50%",
+    "internal_solid_infill_speed": "230",
+    "ironing_speed": "15",
+    "outer_wall_acceleration": "6000",
+    "outer_wall_jerk": "5",
+    "outer_wall_speed": "160",
+    "overhang_1_4_speed": "0",
+    "overhang_2_4_speed": "50",
+    "overhang_3_4_speed": "30",
+    "overhang_4_4_speed": "20",
+    "skirt_speed": "30",
+    "small_perimeter_speed": "50%",
+    "sparse_infill_speed": "200",
+    "support_interface_speed": "100",
+    "support_speed": "80",
+    "top_surface_acceleration": "5000",
+    "top_surface_jerk": "5",
+    "top_surface_speed": "180",
+    "travel_acceleration": "20000",
+    "travel_jerk": "5",
+    "travel_speed": "600"
+   }
+  },
+  "0.4": {
+   "machine_preset": "Sovol SV08 MAX 0.4 nozzle",
+   "process_preset": "0.20mm Standard @Sovol SV08 MAX 0.4 nozzle",
+   "machine": {
+    "deretraction_speed": [
+     "40"
+    ],
+    "machine_max_acceleration_e": [
+     "20000",
+     "20000"
+    ],
+    "machine_max_acceleration_extruding": [
+     "40000",
+     "40000"
+    ],
+    "machine_max_acceleration_retracting": [
+     "5000",
+     "5000"
+    ],
+    "machine_max_acceleration_travel": [
+     "40000",
+     "40000"
+    ],
+    "machine_max_acceleration_x": [
+     "40000",
+     "40000"
+    ],
+    "machine_max_acceleration_y": [
+     "40000",
+     "40000"
+    ],
+    "machine_max_acceleration_z": [
+     "500",
+     "500"
+    ],
+    "machine_max_jerk_e": [
+     "5",
+     "5"
+    ],
+    "machine_max_jerk_x": [
+     "20",
+     "20"
+    ],
+    "machine_max_jerk_y": [
+     "20",
+     "20"
+    ],
+    "machine_max_jerk_z": [
+     "2.5",
+     "2.5"
+    ],
+    "machine_max_speed_e": [
+     "50",
+     "50"
+    ],
+    "machine_max_speed_x": [
+     "800",
+     "800"
+    ],
+    "machine_max_speed_y": [
+     "800",
+     "800"
+    ],
+    "machine_max_speed_z": [
+     "10",
+     "10"
+    ],
+    "machine_min_extruding_rate": [
+     "0"
+    ],
+    "machine_min_travel_rate": [
+     "0"
+    ],
+    "retract_before_wipe": [
+     "100%"
+    ],
+    "retract_lift_below": [
+     "498"
+    ],
+    "retract_restart_extra": [
+     "0"
+    ],
+    "retract_when_changing_layer": [
+     "1"
+    ],
+    "retraction_length": [
+     "0.8"
+    ],
+    "retraction_minimum_travel": [
+     "0"
+    ],
+    "retraction_speed": [
+     "40"
+    ],
+    "wipe": [
+     "1"
+    ],
+    "wipe_distance": [
+     "2"
+    ],
+    "z_hop": [
+     "0.6"
+    ],
+    "z_hop_types": [
+     "Auto Lift"
+    ]
+   },
+   "process": {
+    "accel_to_decel_enable": "1",
+    "accel_to_decel_factor": "50%",
+    "bridge_acceleration": "50%",
+    "bridge_speed": "50",
+    "default_acceleration": "20000",
+    "gap_infill_speed": "180",
+    "infill_jerk": "5",
+    "initial_layer_acceleration": "1000",
+    "initial_layer_infill_speed": "65",
+    "initial_layer_jerk": "5",
+    "initial_layer_speed": "40",
+    "initial_layer_travel_speed": "60%",
+    "inner_wall_acceleration": "8000",
+    "inner_wall_jerk": "5",
+    "inner_wall_speed": "300",
+    "internal_bridge_speed": "200",
+    "internal_solid_infill_acceleration": "50%",
+    "internal_solid_infill_speed": "230",
+    "ironing_speed": "15",
+    "outer_wall_acceleration": "6000",
+    "outer_wall_jerk": "5",
+    "outer_wall_speed": "200",
+    "overhang_1_4_speed": "0",
+    "overhang_2_4_speed": "50",
+    "overhang_3_4_speed": "30",
+    "overhang_4_4_speed": "20",
+    "small_perimeter_speed": "50%",
+    "sparse_infill_speed": "400",
+    "support_interface_speed": "100",
+    "support_speed": "80",
+    "top_surface_acceleration": "5000",
+    "top_surface_jerk": "5",
+    "top_surface_speed": "180",
+    "travel_acceleration": "20000",
+    "travel_jerk": "5",
+    "travel_speed": "600"
+   }
+  },
+  "0.6": {
+   "machine_preset": "Sovol SV08 MAX 0.6 nozzle",
+   "process_preset": "0.30mm Standard @Sovol SV08 MAX 0.6 nozzle",
+   "machine": {
+    "deretraction_speed": [
+     "40"
+    ],
+    "machine_max_acceleration_e": [
+     "20000",
+     "20000"
+    ],
+    "machine_max_acceleration_extruding": [
+     "40000",
+     "40000"
+    ],
+    "machine_max_acceleration_retracting": [
+     "5000",
+     "5000"
+    ],
+    "machine_max_acceleration_travel": [
+     "40000",
+     "40000"
+    ],
+    "machine_max_acceleration_x": [
+     "40000",
+     "40000"
+    ],
+    "machine_max_acceleration_y": [
+     "40000",
+     "40000"
+    ],
+    "machine_max_acceleration_z": [
+     "500",
+     "500"
+    ],
+    "machine_max_jerk_e": [
+     "5",
+     "5"
+    ],
+    "machine_max_jerk_x": [
+     "20",
+     "20"
+    ],
+    "machine_max_jerk_y": [
+     "20",
+     "20"
+    ],
+    "machine_max_jerk_z": [
+     "2.5",
+     "2.5"
+    ],
+    "machine_max_speed_e": [
+     "50",
+     "50"
+    ],
+    "machine_max_speed_x": [
+     "800",
+     "800"
+    ],
+    "machine_max_speed_y": [
+     "800",
+     "800"
+    ],
+    "machine_max_speed_z": [
+     "10",
+     "10"
+    ],
+    "machine_min_extruding_rate": [
+     "0"
+    ],
+    "machine_min_travel_rate": [
+     "0"
+    ],
+    "retract_before_wipe": [
+     "0%"
+    ],
+    "retract_lift_below": [
+     "498"
+    ],
+    "retract_restart_extra": [
+     "0.1"
+    ],
+    "retract_when_changing_layer": [
+     "1"
+    ],
+    "retraction_length": [
+     "1.8"
+    ],
+    "retraction_minimum_travel": [
+     "0"
+    ],
+    "retraction_speed": [
+     "40"
+    ],
+    "wipe": [
+     "1"
+    ],
+    "wipe_distance": [
+     "3"
+    ],
+    "z_hop": [
+     "0.6"
+    ],
+    "z_hop_types": [
+     "Auto Lift"
+    ]
+   },
+   "process": {
+    "accel_to_decel_enable": "1",
+    "accel_to_decel_factor": "50%",
+    "bridge_acceleration": "50%",
+    "bridge_speed": "30",
+    "default_acceleration": "20000",
+    "gap_infill_speed": "50",
+    "infill_jerk": "5",
+    "initial_layer_acceleration": "1000",
+    "initial_layer_infill_speed": "55",
+    "initial_layer_jerk": "5",
+    "initial_layer_speed": "35",
+    "initial_layer_travel_speed": "60%",
+    "inner_wall_acceleration": "8000",
+    "inner_wall_jerk": "5",
+    "inner_wall_speed": "160",
+    "internal_bridge_speed": "50",
+    "internal_solid_infill_acceleration": "50%",
+    "internal_solid_infill_speed": "160",
+    "ironing_speed": "15",
+    "outer_wall_acceleration": "6000",
+    "outer_wall_jerk": "5",
+    "outer_wall_speed": "140",
+    "overhang_1_4_speed": "0",
+    "overhang_2_4_speed": "30",
+    "overhang_3_4_speed": "20",
+    "overhang_4_4_speed": "10",
+    "small_perimeter_speed": "50%",
+    "sparse_infill_speed": "160",
+    "support_interface_speed": "100",
+    "support_speed": "50",
+    "top_surface_acceleration": "5000",
+    "top_surface_jerk": "5",
+    "top_surface_speed": "150",
+    "travel_acceleration": "20000",
+    "travel_jerk": "5",
+    "travel_speed": "600"
+   }
+  },
+  "0.8": {
+   "machine_preset": "Sovol SV08 MAX 0.8 nozzle",
+   "process_preset": "0.40mm Standard @Sovol SV08 MAX 0.8 nozzle",
+   "machine": {
+    "deretraction_speed": [
+     "40"
+    ],
+    "machine_max_acceleration_e": [
+     "20000",
+     "20000"
+    ],
+    "machine_max_acceleration_extruding": [
+     "40000",
+     "40000"
+    ],
+    "machine_max_acceleration_retracting": [
+     "5000",
+     "5000"
+    ],
+    "machine_max_acceleration_travel": [
+     "40000",
+     "40000"
+    ],
+    "machine_max_acceleration_x": [
+     "40000",
+     "40000"
+    ],
+    "machine_max_acceleration_y": [
+     "40000",
+     "40000"
+    ],
+    "machine_max_acceleration_z": [
+     "500",
+     "500"
+    ],
+    "machine_max_jerk_e": [
+     "5",
+     "5"
+    ],
+    "machine_max_jerk_x": [
+     "20",
+     "20"
+    ],
+    "machine_max_jerk_y": [
+     "20",
+     "20"
+    ],
+    "machine_max_jerk_z": [
+     "2.5",
+     "2.5"
+    ],
+    "machine_max_speed_e": [
+     "50",
+     "50"
+    ],
+    "machine_max_speed_x": [
+     "800",
+     "800"
+    ],
+    "machine_max_speed_y": [
+     "800",
+     "800"
+    ],
+    "machine_max_speed_z": [
+     "10",
+     "10"
+    ],
+    "machine_min_extruding_rate": [
+     "0"
+    ],
+    "machine_min_travel_rate": [
+     "0"
+    ],
+    "retract_before_wipe": [
+     "0%"
+    ],
+    "retract_lift_below": [
+     "498"
+    ],
+    "retract_restart_extra": [
+     "0.1"
+    ],
+    "retract_when_changing_layer": [
+     "1"
+    ],
+    "retraction_length": [
+     "3.0"
+    ],
+    "retraction_minimum_travel": [
+     "0"
+    ],
+    "retraction_speed": [
+     "40"
+    ],
+    "wipe": [
+     "1"
+    ],
+    "wipe_distance": [
+     "2"
+    ],
+    "z_hop": [
+     "0.6"
+    ],
+    "z_hop_types": [
+     "Auto Lift"
+    ]
+   },
+   "process": {
+    "accel_to_decel_enable": "1",
+    "accel_to_decel_factor": "50%",
+    "bridge_acceleration": "50%",
+    "bridge_speed": "30",
+    "default_acceleration": "20000",
+    "gap_infill_speed": "50",
+    "infill_jerk": "5",
+    "initial_layer_acceleration": "1000",
+    "initial_layer_infill_speed": "55",
+    "initial_layer_jerk": "5",
+    "initial_layer_speed": "30",
+    "initial_layer_travel_speed": "60%",
+    "inner_wall_acceleration": "8000",
+    "inner_wall_jerk": "5",
+    "inner_wall_speed": "150",
+    "internal_bridge_speed": "50",
+    "internal_solid_infill_acceleration": "50%",
+    "internal_solid_infill_speed": "150",
+    "ironing_speed": "15",
+    "outer_wall_acceleration": "6000",
+    "outer_wall_jerk": "5",
+    "outer_wall_speed": "120",
+    "overhang_1_4_speed": "0",
+    "overhang_2_4_speed": "30",
+    "overhang_3_4_speed": "10",
+    "overhang_4_4_speed": "5",
+    "small_perimeter_speed": "50%",
+    "sparse_infill_speed": "120",
+    "support_interface_speed": "100",
+    "support_speed": "50",
+    "top_surface_acceleration": "5000",
+    "top_surface_jerk": "5",
+    "top_surface_speed": "120",
+    "travel_acceleration": "20000",
+    "travel_jerk": "5",
+    "travel_speed": "600"
+   }
+  }
+ }
+}

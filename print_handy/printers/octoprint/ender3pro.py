@@ -3,8 +3,9 @@
 Sourced values: OrcaSlicer v2.5.0-alpha (commit 3880f2c58ec392ed2bd5938ab31c9c7c496c0eb2),
 Creality vendor profiles 02.03.02.87 — Marlin flavour, printable area 220 x 220 mm,
 printable height 250 mm, 0.4 mm nozzle machine profile (0.2/0.6/0.8 also exist upstream).
-Templates are Print Handy's own Marlin template set with those facts substituted (Orca
-profile content is AGPL-3.0 and is not republished here; see docs/OCTOPRINT-MARLIN.md).
+Templates are Print Handy's own Marlin template set with those facts substituted and the
+speeds, accelerations and retraction of OrcaSlicer's profile for it (see the folder's motion.json and
+docs/OCTOPRINT-MARLIN.md).
 """
 from ..base import PrinterModel
 from . import VENDOR

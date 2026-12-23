@@ -1,0 +1,521 @@
+{
+ "source": "OrcaSlicer 2.5.4 resources/profiles (74449c731fb5ebcbb13dd950aa2016feef83a76c)",
+ "nozzles": {
+  "0.2": {
+   "machine_preset": "MyKlipper 0.2 nozzle",
+   "process_preset": "0.20mm Standard @MyKlipper",
+   "machine": {
+    "deretraction_speed": [
+     "30"
+    ],
+    "machine_max_acceleration_e": [
+     "5000",
+     "5000"
+    ],
+    "machine_max_acceleration_extruding": [
+     "20000",
+     "20000"
+    ],
+    "machine_max_acceleration_retracting": [
+     "5000",
+     "5000"
+    ],
+    "machine_max_acceleration_travel": [
+     "20000",
+     "20000"
+    ],
+    "machine_max_acceleration_x": [
+     "20000",
+     "20000"
+    ],
+    "machine_max_acceleration_y": [
+     "20000",
+     "20000"
+    ],
+    "machine_max_acceleration_z": [
+     "500",
+     "200"
+    ],
+    "machine_max_jerk_e": [
+     "2.5",
+     "2.5"
+    ],
+    "machine_max_jerk_x": [
+     "9",
+     "9"
+    ],
+    "machine_max_jerk_y": [
+     "9",
+     "9"
+    ],
+    "machine_max_jerk_z": [
+     "0.2",
+     "0.4"
+    ],
+    "machine_max_speed_e": [
+     "25",
+     "25"
+    ],
+    "machine_max_speed_x": [
+     "500",
+     "200"
+    ],
+    "machine_max_speed_y": [
+     "500",
+     "200"
+    ],
+    "machine_max_speed_z": [
+     "12",
+     "12"
+    ],
+    "machine_min_extruding_rate": [
+     "0",
+     "0"
+    ],
+    "machine_min_travel_rate": [
+     "0",
+     "0"
+    ],
+    "retract_before_wipe": [
+     "70%"
+    ],
+    "retract_restart_extra": [
+     "0"
+    ],
+    "retract_when_changing_layer": [
+     "1"
+    ],
+    "retraction_length": [
+     "0.8"
+    ],
+    "retraction_minimum_travel": [
+     "1"
+    ],
+    "retraction_speed": [
+     "30"
+    ],
+    "wipe": [
+     "1"
+    ],
+    "z_hop": [
+     "0.4"
+    ],
+    "z_hop_types": [
+     "Slope Lift"
+    ]
+   },
+   "process": {
+    "bridge_speed": "50",
+    "default_acceleration": "5000",
+    "gap_infill_speed": "100",
+    "initial_layer_acceleration": "500",
+    "initial_layer_infill_speed": "105",
+    "initial_layer_speed": "50",
+    "inner_wall_acceleration": "5000",
+    "inner_wall_speed": "200",
+    "internal_solid_infill_speed": "200",
+    "ironing_speed": "30",
+    "outer_wall_acceleration": "3000",
+    "outer_wall_speed": "120",
+    "overhang_1_4_speed": "0",
+    "overhang_2_4_speed": "50",
+    "overhang_3_4_speed": "30",
+    "overhang_4_4_speed": "10",
+    "sparse_infill_speed": "200",
+    "support_interface_speed": "80",
+    "support_speed": "150",
+    "top_surface_acceleration": "3000",
+    "top_surface_speed": "100",
+    "travel_acceleration": "7000",
+    "travel_speed": "350"
+   }
+  },
+  "0.4": {
+   "machine_preset": "MyKlipper 0.4 nozzle",
+   "process_preset": "0.20mm Standard @MyKlipper",
+   "machine": {
+    "deretraction_speed": [
+     "30"
+    ],
+    "machine_max_acceleration_e": [
+     "5000",
+     "5000"
+    ],
+    "machine_max_acceleration_extruding": [
+     "20000",
+     "20000"
+    ],
+    "machine_max_acceleration_retracting": [
+     "5000",
+     "5000"
+    ],
+    "machine_max_acceleration_travel": [
+     "20000",
+     "20000"
+    ],
+    "machine_max_acceleration_x": [
+     "20000",
+     "20000"
+    ],
+    "machine_max_acceleration_y": [
+     "20000",
+     "20000"
+    ],
+    "machine_max_acceleration_z": [
+     "500",
+     "200"
+    ],
+    "machine_max_jerk_e": [
+     "2.5",
+     "2.5"
+    ],
+    "machine_max_jerk_x": [
+     "9",
+     "9"
+    ],
+    "machine_max_jerk_y": [
+     "9",
+     "9"
+    ],
+    "machine_max_jerk_z": [
+     "0.2",
+     "0.4"
+    ],
+    "machine_max_speed_e": [
+     "25",
+     "25"
+    ],
+    "machine_max_speed_x": [
+     "500",
+     "200"
+    ],
+    "machine_max_speed_y": [
+     "500",
+     "200"
+    ],
+    "machine_max_speed_z": [
+     "12",
+     "12"
+    ],
+    "machine_min_extruding_rate": [
+     "0",
+     "0"
+    ],
+    "machine_min_travel_rate": [
+     "0",
+     "0"
+    ],
+    "retract_before_wipe": [
+     "70%"
+    ],
+    "retract_restart_extra": [
+     "0"
+    ],
+    "retract_when_changing_layer": [
+     "1"
+    ],
+    "retraction_length": [
+     "0.8"
+    ],
+    "retraction_minimum_travel": [
+     "1"
+    ],
+    "retraction_speed": [
+     "30"
+    ],
+    "wipe": [
+     "1"
+    ],
+    "z_hop": [
+     "0.4"
+    ],
+    "z_hop_types": [
+     "Slope Lift"
+    ]
+   },
+   "process": {
+    "bridge_speed": "50",
+    "default_acceleration": "5000",
+    "gap_infill_speed": "100",
+    "initial_layer_acceleration": "500",
+    "initial_layer_infill_speed": "105",
+    "initial_layer_speed": "50",
+    "inner_wall_acceleration": "5000",
+    "inner_wall_speed": "200",
+    "internal_solid_infill_speed": "200",
+    "ironing_speed": "30",
+    "outer_wall_acceleration": "3000",
+    "outer_wall_speed": "120",
+    "overhang_1_4_speed": "0",
+    "overhang_2_4_speed": "50",
+    "overhang_3_4_speed": "30",
+    "overhang_4_4_speed": "10",
+    "sparse_infill_speed": "200",
+    "support_interface_speed": "80",
+    "support_speed": "150",
+    "top_surface_acceleration": "3000",
+    "top_surface_speed": "100",
+    "travel_acceleration": "7000",
+    "travel_speed": "350"
+   }
+  },
+  "0.6": {
+   "machine_preset": "MyKlipper 0.6 nozzle",
+   "process_preset": "0.20mm Standard @MyKlipper",
+   "machine": {
+    "deretraction_speed": [
+     "30"
+    ],
+    "machine_max_acceleration_e": [
+     "5000",
+     "5000"
+    ],
+    "machine_max_acceleration_extruding": [
+     "20000",
+     "20000"
+    ],
+    "machine_max_acceleration_retracting": [
+     "5000",
+     "5000"
+    ],
+    "machine_max_acceleration_travel": [
+     "20000",
+     "20000"
+    ],
+    "machine_max_acceleration_x": [
+     "20000",
+     "20000"
+    ],
+    "machine_max_acceleration_y": [
+     "20000",
+     "20000"
+    ],
+    "machine_max_acceleration_z": [
+     "500",
+     "200"
+    ],
+    "machine_max_jerk_e": [
+     "2.5",
+     "2.5"
+    ],
+    "machine_max_jerk_x": [
+     "9",
+     "9"
+    ],
+    "machine_max_jerk_y": [
+     "9",
+     "9"
+    ],
+    "machine_max_jerk_z": [
+     "0.2",
+     "0.4"
+    ],
+    "machine_max_speed_e": [
+     "25",
+     "25"
+    ],
+    "machine_max_speed_x": [
+     "500",
+     "200"
+    ],
+    "machine_max_speed_y": [
+     "500",
+     "200"
+    ],
+    "machine_max_speed_z": [
+     "12",
+     "12"
+    ],
+    "machine_min_extruding_rate": [
+     "0",
+     "0"
+    ],
+    "machine_min_travel_rate": [
+     "0",
+     "0"
+    ],
+    "retract_before_wipe": [
+     "70%"
+    ],
+    "retract_restart_extra": [
+     "0"
+    ],
+    "retract_when_changing_layer": [
+     "1"
+    ],
+    "retraction_length": [
+     "0.8"
+    ],
+    "retraction_minimum_travel": [
+     "1"
+    ],
+    "retraction_speed": [
+     "30"
+    ],
+    "wipe": [
+     "1"
+    ],
+    "z_hop": [
+     "0.4"
+    ],
+    "z_hop_types": [
+     "Slope Lift"
+    ]
+   },
+   "process": {
+    "bridge_speed": "50",
+    "default_acceleration": "5000",
+    "gap_infill_speed": "100",
+    "initial_layer_acceleration": "500",
+    "initial_layer_infill_speed": "105",
+    "initial_layer_speed": "50",
+    "inner_wall_acceleration": "5000",
+    "inner_wall_speed": "200",
+    "internal_solid_infill_speed": "200",
+    "ironing_speed": "30",
+    "outer_wall_acceleration": "3000",
+    "outer_wall_speed": "120",
+    "overhang_1_4_speed": "0",
+    "overhang_2_4_speed": "50",
+    "overhang_3_4_speed": "30",
+    "overhang_4_4_speed": "10",
+    "sparse_infill_speed": "200",
+    "support_interface_speed": "80",
+    "support_speed": "150",
+    "top_surface_acceleration": "3000",
+    "top_surface_speed": "100",
+    "travel_acceleration": "7000",
+    "travel_speed": "350"
+   }
+  },
+  "0.8": {
+   "machine_preset": "MyKlipper 0.8 nozzle",
+   "process_preset": "0.20mm Standard @MyKlipper",
+   "machine": {
+    "deretraction_speed": [
+     "30"
+    ],
+    "machine_max_acceleration_e": [
+     "5000",
+     "5000"
+    ],
+    "machine_max_acceleration_extruding": [
+     "20000",
+     "20000"
+    ],
+    "machine_max_acceleration_retracting": [
+     "5000",
+     "5000"
+    ],
+    "machine_max_acceleration_travel": [
+     "20000",
+     "20000"
+    ],
+    "machine_max_acceleration_x": [
+     "20000",
+     "20000"
+    ],
+    "machine_max_acceleration_y": [
+     "20000",
+     "20000"
+    ],
+    "machine_max_acceleration_z": [
+     "500",
+     "200"
+    ],
+    "machine_max_jerk_e": [
+     "2.5",
+     "2.5"
+    ],
+    "machine_max_jerk_x": [
+     "9",
+     "9"
+    ],
+    "machine_max_jerk_y": [
+     "9",
+     "9"
+    ],
+    "machine_max_jerk_z": [
+     "0.2",
+     "0.4"
+    ],
+    "machine_max_speed_e": [
+     "25",
+     "25"
+    ],
+    "machine_max_speed_x": [
+     "500",
+     "200"
+    ],
+    "machine_max_speed_y": [
+     "500",
+     "200"
+    ],
+    "machine_max_speed_z": [
+     "12",
+     "12"
+    ],
+    "machine_min_extruding_rate": [
+     "0",
+     "0"
+    ],
+    "machine_min_travel_rate": [
+     "0",
+     "0"
+    ],
+    "retract_before_wipe": [
+     "70%"
+    ],
+    "retract_restart_extra": [
+     "0"
+    ],
+    "retract_when_changing_layer": [
+     "1"
+    ],
+    "retraction_length": [
+     "0.8"
+    ],
+    "retraction_minimum_travel": [
+     "1"
+    ],
+    "retraction_speed": [
+     "30"
+    ],
+    "wipe": [
+     "1"
+    ],
+    "z_hop": [
+     "0.4"
+    ],
+    "z_hop_types": [
+     "Slope Lift"
+    ]
+   },
+   "process": {
+    "bridge_speed": "50",
+    "default_acceleration": "5000",
+    "gap_infill_speed": "100",
+    "initial_layer_acceleration": "500",
+    "initial_layer_infill_speed": "105",
+    "initial_layer_speed": "50",
+    "inner_wall_acceleration": "5000",
+    "inner_wall_speed": "200",
+    "internal_solid_infill_speed": "200",
+    "ironing_speed": "30",
+    "outer_wall_acceleration": "3000",
+    "outer_wall_speed": "120",
+    "overhang_1_4_speed": "0",
+    "overhang_2_4_speed": "50",
+    "overhang_3_4_speed": "30",
+    "overhang_4_4_speed": "10",
+    "sparse_infill_speed": "200",
+    "support_interface_speed": "80",
+    "support_speed": "150",
+    "top_surface_acceleration": "3000",
+    "top_surface_speed": "100",
+    "travel_acceleration": "7000",
+    "travel_speed": "350"
+   }
+  }
+ }
+}

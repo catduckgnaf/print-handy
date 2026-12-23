@@ -249,71 +249,68 @@
     "machine_end_gcode": "PRINT_END",
     "machine_load_filament_time": "39",
     "machine_max_acceleration_e": [
-      "5000",
       "5000"
     ],
     "machine_max_acceleration_extruding": [
-      "20000",
-      "20000"
+      "1000",
+      "1250"
     ],
     "machine_max_acceleration_retracting": [
-      "5000",
-      "5000"
+      "1000",
+      "1250"
     ],
     "machine_max_acceleration_travel": [
-      "20000",
-      "20000"
+      "1500",
+      "1250"
     ],
     "machine_max_acceleration_x": [
-      "20000",
-      "20000"
+      "500",
+      "960"
     ],
     "machine_max_acceleration_y": [
-      "20000",
-      "20000"
+      "500",
+      "960"
     ],
     "machine_max_acceleration_z": [
-      "500",
-      "500"
+      "100",
+      "200"
     ],
     "machine_max_jerk_e": [
-      "2.5",
-      "2.5"
+      "5",
+      "4.5"
     ],
     "machine_max_jerk_x": [
-      "9",
-      "9"
+      "8",
+      "8"
     ],
     "machine_max_jerk_y": [
-      "9",
-      "9"
+      "8",
+      "8"
     ],
     "machine_max_jerk_z": [
-      "3",
-      "3"
+      "0.4",
+      "0.4"
     ],
     "machine_max_speed_e": [
       "30",
-      "30"
+      "120"
     ],
     "machine_max_speed_x": [
-      "600",
-      "600"
+      "80",
+      "100"
     ],
     "machine_max_speed_y": [
-      "600",
-      "600"
+      "80",
+      "100"
     ],
     "machine_max_speed_z": [
-      "20",
-      "20"
+      "10",
+      "12"
     ],
     "machine_min_extruding_rate": [
-      "0",
       "0"
     ],
     "machine_min_travel_rate": [
-      "0",
       "0"
     ],
     "machine_pause_gcode": "PAUSE",
@@ -359,19 +356,13 @@
     "printing_by_object_gcode": "",
     "purge_in_prime_tower": "0",
     "retract_before_wipe": [
-      "100%"
+      "0%"
     ],
     "retract_length_toolchange": [
       "5"
     ],
-    "retract_lift_above": [
-      "0"
-    ],
     "retract_lift_below": [
       "0"
-    ],
-    "retract_lift_enforce": [
-      "All Surfaces"
     ],
     "retract_restart_extra": [
       "0"
@@ -386,7 +377,7 @@
       "18"
     ],
     "retraction_length": [
-      "0.8"
+      "0.5"
     ],
     "retraction_minimum_travel": [
       "1"
@@ -417,11 +408,8 @@
     "wipe": [
       "1"
     ],
-    "wipe_distance": [
-      "2"
-    ],
     "z_hop": [
-      "0.4"
+      "0"
     ],
     "z_hop_types": [
       "Normal Lift"
@@ -429,16 +417,14 @@
     "z_offset": "0"
   },
   "process": {
-    "accel_to_decel_enable": "0",
     "adaptive_layer_height": "0",
     "arc_fitting": "0",
     "bottom_shell_layers": "3",
     "bottom_shell_thickness": "0",
     "bottom_surface_pattern": "monotonic",
-    "bridge_acceleration": "50%",
     "bridge_flow": "1",
     "bridge_no_support": "0",
-    "bridge_speed": "50",
+    "bridge_speed": "25",
     "brim_object_gap": "0.1",
     "brim_type": "outer_only",
     "brim_width": "0",
@@ -446,7 +432,7 @@
       "Sovol SV06 0.4 nozzle"
     ],
     "compatible_printers_condition": "",
-    "default_acceleration": "4500",
+    "default_acceleration": "0",
     "detect_overhang_wall": "1",
     "detect_thin_wall": "0",
     "draft_shield": "disabled",
@@ -459,27 +445,25 @@
     "filter_out_gap_fill": "0",
     "from": "system",
     "gap_fill_target": "everywhere",
-    "gap_infill_speed": "200",
+    "gap_infill_speed": "30",
     "gcode_label_objects": "0",
     "infill_combination": "0",
     "infill_direction": "45",
     "infill_wall_overlap": "50%",
-    "initial_layer_acceleration": "500",
-    "initial_layer_infill_speed": "80",
+    "initial_layer_acceleration": "0",
+    "initial_layer_infill_speed": "35",
     "initial_layer_line_width": "0.5",
     "initial_layer_print_height": "0.24",
-    "initial_layer_speed": "50",
-    "initial_layer_travel_acceleration": "500",
-    "inner_wall_acceleration": "4500",
+    "initial_layer_speed": "35",
+    "inner_wall_acceleration": "0",
     "inner_wall_line_width": "110%",
-    "inner_wall_speed": "300",
+    "inner_wall_speed": "40",
     "instantiation": "true",
     "interface_shells": "0",
-    "internal_bridge_speed": "50",
+    "internal_bridge_speed": "150%",
     "internal_bridge_support_thickness": "0.8",
-    "internal_solid_infill_acceleration": "4500",
     "internal_solid_infill_line_width": "0.42",
-    "internal_solid_infill_speed": "250",
+    "internal_solid_infill_speed": "40",
     "ironing_flow": "15%",
     "ironing_spacing": "0.1",
     "ironing_speed": "15",
@@ -491,14 +475,13 @@
     "minimum_sparse_infill_area": "15",
     "name": "0.20mm Standard @Sovol SV06",
     "only_one_wall_top": "1",
-    "outer_wall_acceleration": "3200",
+    "outer_wall_acceleration": "0",
     "outer_wall_line_width": "100%",
-    "outer_wall_speed": "60.0",
+    "outer_wall_speed": "25.0",
     "overhang_1_4_speed": "0",
-    "overhang_2_4_speed": "40",
-    "overhang_3_4_speed": "20",
+    "overhang_2_4_speed": "20",
+    "overhang_3_4_speed": "15",
     "overhang_4_4_speed": "10",
-    "overhang_speed_classic": "0",
     "post_process": "",
     "prime_tower_width": "45",
     "print_sequence": "by layer",
@@ -514,12 +497,10 @@
     "skirt_loops": "0",
     "slow_down_layers": "1",
     "slowdown_for_curled_perimeters": "1",
-    "small_perimeter_speed": "50%",
-    "sparse_infill_acceleration": "4500",
     "sparse_infill_density": "10%",
     "sparse_infill_line_width": "110%",
     "sparse_infill_pattern": "gyroid",
-    "sparse_infill_speed": "270",
+    "sparse_infill_speed": "60",
     "spiral_mode": "0",
     "standby_temperature_delta": "-5",
     "support_base_pattern": "rectilinear",
@@ -530,24 +511,24 @@
     "support_interface_filament": "0",
     "support_interface_loop_pattern": "0",
     "support_interface_spacing": "0.2",
-    "support_interface_speed": "80",
+    "support_interface_speed": "100",
     "support_interface_top_layers": "2",
     "support_line_width": "96%",
     "support_object_xy_distance": "0.3",
     "support_on_build_plate_only": "0",
-    "support_speed": "150",
+    "support_speed": "40",
     "support_style": "default",
     "support_threshold_angle": "30",
     "support_top_z_distance": "0.18",
     "support_type": "tree(auto)",
     "top_shell_layers": "5",
     "top_shell_thickness": "1",
-    "top_surface_acceleration": "3000",
+    "top_surface_acceleration": "0",
     "top_surface_line_width": "93.75%",
     "top_surface_pattern": "monotonicline",
-    "top_surface_speed": "200",
-    "travel_acceleration": "4500",
-    "travel_speed": "500",
+    "top_surface_speed": "30",
+    "travel_acceleration": "0",
+    "travel_speed": "150",
     "tree_support_branch_angle": "45",
     "tree_support_wall_count": "0",
     "tree_support_with_infill": "0",
@@ -555,7 +536,6 @@
     "wall_generator": "classic",
     "wall_infill_order": "inner wall/outer wall/infill",
     "wall_loops": "1",
-    "wipe_speed": "200",
     "wipe_tower_no_sparse_layers": "0",
     "xy_contour_compensation": "0",
     "xy_hole_compensation": "0"
