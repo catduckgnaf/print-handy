@@ -13,9 +13,13 @@ What it does and does not decide:
 * It never makes geometry. A joined part exists only when the design drew it
   and it rendered; nothing here fuses, cuts, turns over or edits a part file.
 * Plates come from the repository's own hull packer (``plate_merge.pack_polygon``)
-  with the target printer's margins, spacing and bed exclusions, plus the
-  brim and prime tower the design declares. No slicer has run, so a plate
-  plan is always *provisional*: intake and the slicer decide the real plates.
+  with the target printer's margins, spacing and bed exclusions, the skirt its
+  slicer profile turns on, plus the brim and prime tower the design declares.
+  No slicer has run, so supports are a fixed allowance and a plate plan is
+  always *provisional*: intake and the slicer decide the real plates.
+* A keep-clear zone is judged from the placed parts. With ``open=+z`` the
+  straight way out of the zone is judged too, so a covered nut recess or a
+  blocked intake fails. An opening the design does not declare is not found.
 * An option other than Option 1 is chosen on its own only when everything
   the design asked to keep was measured to hold. A requirement geometry
   cannot show (load path, heat, any rack mount) leaves the decision to the
@@ -30,6 +34,7 @@ Uploads, links and one-piece designs never come through here.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import math
 import re
@@ -55,6 +60,13 @@ STEEP_OVERHANG_DEG = 45.0
 MAX_JOIN_TRIES = 80
 PACK_NODES = 1500
 SUPPORT_KINDS = ("none", "slicer", "designed")
+# From the outermost plastic to the bed edge: the smallest edge margin the
+# ``minimum`` spacing preset uses (docs/SETTINGS.md).
+MIN_EDGE_MM = 1.0
+# An opening is tested this far in from its declared sides, so a box drawn
+# exactly to a recess's walls is not taken for touching them.
+OPENING_INSET_MM = 0.05
+PREVIEW_LIMIT_S = 10.0      # for the assembled pictures of all options together
 
 NOT_MEASURED = ("Not measured for any option: strength, heat or creep, fastener fit, airflow "
                 "and slicer clearance.")
@@ -73,7 +85,8 @@ _PRINT_ATTEMPT = re.compile(
     r"^[ \t]*//[ \t]*print\b(?:[ \t]*\d+[ \t]*:|[^\r\n]*\b(?:colou?rs?|materials?|supports?|brim|after)"
     r"[ \t]*[=:])[^\r\n]*$", re.I | re.M)
 _ZONE = re.compile(r"^[ \t]*//[ \t]*keep[ \t-]+clear[ \t]+([^:\[\r\n]{1,60}?)[ \t]*:[ \t]*"
-                   r"(\[[^\]\r\n]*\])[ \t]*to[ \t]*(\[[^\]\r\n]*\])[ \t]*$", re.I | re.M)
+                   r"(\[[^\]\r\n]*\])[ \t]*to[ \t]*(\[[^\]\r\n]*\])"
+                   r"(?:[ \t]*;[ \t]*open[ \t]*=[ \t]*([+-][xyz]))?[ \t]*$", re.I | re.M)
 _ZONE_ATTEMPT = re.compile(
     r"^[ \t]*//[ \t]*keep[ \t-]+clear\b(?:[^\r\n]*\[|[^\r\n]*:[^\r\n]*\d)[^\r\n]*$", re.I | re.M)
 _REQUIRES = re.compile(r"^[ \t]*//[ \t]*requires?\b[ \t]*:?[ \t]*(.*?)[ \t]*$", re.I | re.M)
@@ -196,7 +209,7 @@ def read_options(source, names) -> dict:
 
     Returns ``{"options": [{"number", "parts", "joints", "hardware"}...],
     "use": int | None, "print": {part: {...}}, "keep_clear": [{"name", "lo",
-    "hi"}], "requires": [text]}``. Without ``// Option N:`` lines there is one
+    "hi", "open": "+x".."-z" | None}], "requires": [text]}``. Without ``// Option N:`` lines there is one
     option holding every part. Raises ValueError in words the model can act on;
     a line that is meant as a declaration is refused, never skipped.
     """
@@ -211,7 +224,7 @@ def read_options(source, names) -> dict:
     _strict(_USE_ATTEMPT, _USE, text, "// Use option: N")
     _strict(_PRINT_ATTEMPT, _PRINT, text,
             "// Print N: color=black; material=PETG; supports=none; brim=5; after=[1]")
-    _strict(_ZONE_ATTEMPT, _ZONE, text, "// Keep clear <name>: [x0, y0, z0] to [x1, y1, z1]")
+    _strict(_ZONE_ATTEMPT, _ZONE, text, "// Keep clear <name>: [x0, y0, z0] to [x1, y1, z1]; open=+z")
 
     found = {}
     for number_text, body in _OPTION.findall(text):
@@ -255,7 +268,7 @@ def read_options(source, names) -> dict:
         if outside:
             raise ValueError(f"part {index} waits for part {min(outside)}, which Option 1 does "
                              "not print")
-    for name, low, high in _ZONE.findall(text):
+    for name, low, high, way in _ZONE.findall(text):
         name, where = " ".join(name.split()), f"the '// Keep clear {name.strip()}:' line"
         lo, hi = _corner(low, where), _corner(high, where)
         if any(b - a < 0.1 for a, b in zip(lo, hi, strict=True)):
@@ -263,7 +276,7 @@ def read_options(source, names) -> dict:
                              "0.1 mm in each direction")
         if name.casefold() in {z["name"].casefold() for z in out["keep_clear"]}:
             raise ValueError(f"{where} appears twice; give every zone its own name")
-        out["keep_clear"].append({"name": name, "lo": lo, "hi": hi})
+        out["keep_clear"].append({"name": name, "lo": lo, "hi": hi, "open": way.lower() or None})
     if len(out["keep_clear"]) > MAX_KEEP_CLEAR:
         raise ValueError(f"at most {MAX_KEEP_CLEAR} '// Keep clear' zones are checked")
     for line in _REQUIRES.findall(text):
@@ -346,6 +359,37 @@ def _measure(path, row, prints):
 
 # ---------------------------------------------------------------- plates
 
+def _skirt(cfg):
+    """({"width_mm", "per_object"}, "") from the target printer's slicer profile.
+
+    ``width_mm`` is how far the skirt reaches past the part and its brim. The
+    second value says why it is unknown; an unknown skirt counts as none and
+    the plan says so. Loops the slicer adds to reach a minimum skirt length
+    are not known here.
+    """
+    folder = ((cfg or {}).get("orca") or {}).get("templates")
+    if not folder:
+        return None, "the printer's slicer profile is not configured"
+
+    def number(key):
+        value = process.get(key)
+        return float(value[0] if isinstance(value, list) and value else value)
+    try:
+        process = json.loads((Path(folder) / "process.json").read_text(encoding="utf-8"))
+        loops = number("skirt_loops")
+        if loops == 0:
+            return {"width_mm": 0.0, "per_object": False}, ""
+        distance, line = number("skirt_distance"), number("initial_layer_line_width")
+        width = distance + loops * line
+        if loops < 0 or distance < 0 or line <= 0 or not math.isfinite(width):
+            raise ValueError("a skirt setting is out of range")
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
+        logger.info("skirt settings could not be read: %r", exc)
+        return None, "the skirt in the printer's slicer profile could not be read"
+    return {"width_mm": round(width, 3),
+            "per_object": str(process.get("skirt_type") or "").casefold() == "perobject"}, ""
+
+
 def _bed(cfg):
     """The target printer's packing geometry, or (None, why it is unknown)."""
     from . import orca_adapter, plate_merge
@@ -360,12 +404,20 @@ def _bed(cfg):
     except RuntimeError:
         return None, "the printer's bed exclusion zones could not be read"
     layout, tower = (cfg or {}).get("layout") or {}, (cfg or {}).get("prime_tower") or {}
-    single = float(layout.get("single_copy_edge_mm", orca_adapter.SINGLE_COPY_EDGE_MM))
+    skirt, skirt_problem = _skirt(cfg)
+    reach = skirt["width_mm"] if skirt else 0.0
+    own_skirts = bool(skirt and skirt["per_object"])
+    # The edge settings may already leave room for the skirt (docs/SETTINGS.md
+    # says to raise them), so the larger of the two holds, never their sum.
+    least = MIN_EDGE_MM + reach if reach else 0.0
+    single = max(least, float(layout.get("single_copy_edge_mm", orca_adapter.SINGLE_COPY_EDGE_MM)))
+    spacing = float(layout.get("merge_spacing_mm", plate_merge.SPACING_MM))
     return {"xy": (volume[0], volume[1]), "z": volume[2] or math.inf, "exclusions": exclusions,
             "single_edge": single,
             "edge": max(single, float(layout.get("merge_edge_margin_mm",
                                                  plate_merge.EDGE_MARGIN_MM))),
-            "spacing": float(layout.get("merge_spacing_mm", plate_merge.SPACING_MM)),
+            "spacing": max(spacing, 2 * reach) if own_skirts else spacing,
+            "skirt": reach, "own_skirts": own_skirts, "skirt_problem": skirt_problem,
             "tower": float(tower.get("size_mm", plate_merge.TOWER_MM)),
             "tower_gap": float(tower.get("part_clearance_mm", plate_merge.TOWER_CLEARANCE_MM)),
             }, ""
@@ -388,7 +440,7 @@ def _place(members, bed, *, edge, bare=False):
     """{part index: corner} for ``[(part, yaw)]`` on one bed, or None.
 
     ``bare`` asks only whether the outlines fit the bed clear of exclusions,
-    with no margin, brim or tower.
+    with no margin, brim, skirt or tower.
     """
     from .plate_merge import _polygon_area, pack_polygon
     from .split_fit import _rotate_hull_xy
@@ -400,8 +452,32 @@ def _place(members, bed, *, edge, bare=False):
         hulls["tower"] = [(0.0, 0.0), (side, 0.0), (side, side), (0.0, side)]
     if sum(_polygon_area(h) for h in hulls.values()) > bed["xy"][0] * bed["xy"][1]:
         return None
-    return pack_polygon(hulls, bed["xy"], spacing=bed["spacing"], edge=edge,
-                        exclusions=bed["exclusions"], feature=feature, max_nodes=PACK_NODES)
+    skirt = 0.0 if bare else bed["skirt"]
+    zones = [(x0 - skirt, y0 - skirt, x1 + skirt, y1 + skirt)
+             for x0, y0, x1, y1 in bed["exclusions"]]
+    corners = pack_polygon(hulls, bed["xy"], spacing=bed["spacing"], edge=edge,
+                           exclusions=zones, feature=feature, max_nodes=PACK_NODES)
+    if corners and skirt and zones and len(hulls) > 1 and not bed["own_skirts"] \
+            and _skirt_meets(hulls, corners, zones, feature):
+        return None  # another plate instead: more plates, never a wrong one
+    return corners
+
+
+def _skirt_meets(hulls, corners, zones, feature):
+    """Whether the one skirt around every part of a plate crosses an exclusion.
+
+    ``zones`` are already grown by the skirt. The skirt runs around all the
+    parts together, so it can cross a zone that lies between them.
+    """
+    from .orca_adapter import _hull
+    from .plate_merge import _polygons_overlap, _rect_polygon, hull_distance
+    points = []
+    for key, hull in hulls.items():
+        low = min(p[0] for p in hull), min(p[1] for p in hull)
+        points += [(x - low[0] + corners[key][0], y - low[1] + corners[key][1]) for x, y in hull]
+    around = _hull(points)
+    return any(_polygons_overlap(around, _rect_polygon(zone))
+               or hull_distance(around, _rect_polygon(zone)) < feature - 1e-9 for zone in zones)
 
 
 def _plate_key(part):
@@ -417,8 +493,8 @@ def plan_plates(parts, bed):
     Largest outline first, each part joins the first plate it fits in one of
     its flat turns. A part printed after another is never on the same or an
     earlier plate, and parts of different declared material or color never
-    share one. A part that fits the bed only without its margin, brim or
-    tower gets its own plate marked ``tight``. ``problem`` names a part that
+    share one. A part that fits the bed only without its margin, brim, skirt
+    or tower gets its own plate marked ``tight``. ``problem`` names a part that
     fits no plate.
     """
     from .plate_merge import _polygon_area
@@ -478,13 +554,40 @@ def _assembled(parts):
             [max(b[1][i] for b in bounds) for i in range(3)]]
 
 
-def _zone_problems(parts, zones, folder):
-    """[(level, text)] for declared keep-clear zones that a placed part enters."""
+def _way_out(zone, parts):
+    """(lo, hi) of an opening's box carried straight out past every placed part."""
+    lo, hi = list(zone["lo"]), list(zone["hi"])
+    for i in range(3):
+        inset = min(OPENING_INSET_MM, (hi[i] - lo[i]) / 4.0)
+        lo[i], hi[i] = lo[i] + inset, hi[i] - inset
+    axis, placed = "xyz".index(zone["open"][1]), [p["bounds"] for p in parts if p["bounds"]]
+    if zone["open"][0] == "+":
+        hi[axis] = max([hi[axis], *(b[1][axis] + 1.0 for b in placed)])
+    else:
+        lo[axis] = min([lo[axis], *(b[0][axis] - 1.0 for b in placed)])
+    return lo, hi
+
+
+def _check_zones(parts, zones, folder):
+    """([(level, text)] of what is in a declared keep-clear zone, [zones shown clear]).
+
+    ``fail`` is a blocked zone, ``warn`` one that could not be told, ``note``
+    something the person should know.
+
+    A zone is clear only when every part that belongs in the assembly has a
+    declared place and the solid test found each one out of the zone.
+    Reference geometry in the way out of an opening is a note: it may be
+    fitted after the opening is used.
+    """
     from . import assembly_check
     from .geometry_layout import write_binary_stl
-    out = []
+    out, clear = [], []
+    assembled = [p for p in parts if p["role"] != "coupon"]
     for number, zone in enumerate(zones, 1):
-        (x0, y0, z0), (x1, y1, z1) = zone["lo"], zone["hi"]
+        way = zone.get("open")
+        judged = assembled if way else _structural(parts)
+        found = len(out)
+        (x0, y0, z0), (x1, y1, z1) = _way_out(zone, assembled) if way else (zone["lo"], zone["hi"])
         v = [(x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0),
              (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)]
         faces = [(0, 2, 1), (0, 3, 2), (4, 5, 6), (4, 6, 7), (0, 1, 5), (0, 5, 4),
@@ -493,17 +596,21 @@ def _zone_problems(parts, zones, folder):
             write_binary_stl([[v[a], v[b], v[c]] for a, b, c in faces],
                              Path(folder) / f"zone-{number}.stl"),
             declaration={"role": "reference", "assembly_transform": {"translate_mm": [0, 0, 0]}})
-        for part in _structural(parts):
+        where = (f"the way into '{zone['name']}' from {way.upper()}" if way
+                 else f"the keep-clear zone '{zone['name']}'")
+        for part in judged:
             if part["report"].transform is None:
                 continue
             for finding in assembly_check.check_assembly_collision(part["report"], box):
-                if finding.level == "fail":
-                    out.append(("fail", f"{part['name']} blocks the keep-clear zone "
-                                        f"'{zone['name']}'"))
+                if finding.level == "fail" and part["role"] == "reference":
+                    out.append(("note", f"the reference part {part['name']} is in {where}"))
+                elif finding.level == "fail":
+                    out.append(("fail", f"{part['name']} blocks {where}"))
                 elif finding.level == "warn":
-                    out.append(("warn", f"{part['name']} touches the keep-clear zone "
-                                        f"'{zone['name']}' too closely to tell"))
-    return out
+                    out.append(("warn", f"{part['name']} touches {where} too closely to tell"))
+        if len(out) == found and all(p["report"].transform is not None for p in judged):
+            clear.append(zone["name"] + (f" (open to {way.upper()})" if way else ""))
+    return out, clear
 
 
 def _describe(option, parts, bed, bed_problem):
@@ -520,10 +627,11 @@ def _describe(option, parts, bed, bed_problem):
                                  else round(sum(volumes) / 1000.0, 2)),
             "steep_overhang_cm2": round(sum(p["overhang"] for p in printed) / 100.0, 2),
             "assembled_mm": _assembled(parts), "rejected": [], "needs_decision": [], "notes": [],
+            "clear_zones": [],
             "measured": [{"index": p["index"], "name": p["name"], "role": p["role"],
                           "file": p["path"].name, "sha256": p["sha256"],
                           "dimensions_mm": list(p["dims"]), "volume_mm3": p["volume"],
-                          "steep_overhang_mm2": round(p["overhang"], 2),
+                          "steep_overhang_mm2": round(p["overhang"], 2), "faces": p["faces"],
                           "assembly_transform": p["report"].transform,
                           "print": p["print"]} for p in parts]}
 
@@ -575,7 +683,7 @@ def _compare(option, base, parts, base_parts, *, declared, record, review):
         rejected.append(option["plate_problem"])
     else:
         new = {p["index"] for p in added}
-        rejected += [f"{row['name']} fits the bed only without its margin, brim or tower"
+        rejected += [f"{row['name']} fits the bed only without its margin, brim, skirt or tower"
                      for plate in option["plates"] if plate["tight"]
                      for row in plate["parts"] if row["index"] in new]
     if sum(p["faces"] for p in parts) > MAX_OPTION_FACES:
@@ -587,7 +695,9 @@ def _compare(option, base, parts, base_parts, *, declared, record, review):
     if verdict["blocked"]:
         rejected += verdict["failures"]
     with tempfile.TemporaryDirectory() as folder:
-        rejected += [text for _level, text in _zone_problems(parts, declared["keep_clear"], folder)]
+        found, option["clear_zones"] = _check_zones(parts, declared["keep_clear"], folder)
+        rejected += [text for level, text in found if level != "note"]
+        option["notes"] += [text for level, text in found if level == "note"]
     ours, theirs = option["assembled_mm"], base["assembled_mm"]
     if ours is None or theirs is None:
         decision.append("not every part has a declared place in the assembly, so it cannot be "
@@ -644,10 +754,14 @@ def _plate_lines(option, parts):
         out.append(f"Plate {number}: " + ", ".join(p["name"] for p in plate["parts"])
                    + (f" ({finish})" if finish else "")
                    + (", with room for a prime tower" if plate["tower"] else "")
-                   + (", fits only without its normal margin, brim or tower" if plate["tight"]
-                      else "") + ".")
+                   + (", fits only without its normal margin, brim, skirt or tower"
+                      if plate["tight"] else "") + ".")
     if any(p["print"].get("after") for p in parts):
         out.append("The plates are listed in the declared print order; start them in that order.")
+    supported = [p["name"] for p in parts if p["print"].get("supports") == "slicer"]
+    if supported:
+        out.append(f"Supports are counted as a fixed {SUPPORT_ALLOWANCE_MM:g} mm around "
+                   + ", ".join(supported) + ", not measured.")
     return out
 
 
@@ -707,9 +821,12 @@ def minimize(paths, record, *, cfg, review, clock=time.monotonic) -> dict:
                                        "many faces")
             elif zones:
                 with tempfile.TemporaryDirectory() as folder:
-                    for level, text in _zone_problems(parts, zones, folder):
-                        result["rejected" if level == "fail" else "notes"].append(text)
-                loose = [p["name"] for p in _structural(parts) if p["report"].transform is None]
+                    found, result["clear_zones"] = _check_zones(parts, zones, folder)
+                for level, text in found:
+                    result["rejected" if level == "fail" else "notes"].append(text)
+                judged = ([p for p in parts if p["role"] != "coupon"]
+                          if any(zone.get("open") for zone in zones) else _structural(parts))
+                loose = [p["name"] for p in judged if p["report"].transform is None]
                 if loose:
                     result["notes"].append("the keep-clear zones were not checked against "
                                            + ", ".join(loose) + ", which has no declared place")
@@ -765,6 +882,13 @@ def minimize(paths, record, *, cfg, review, clock=time.monotonic) -> dict:
     ids = [i for i in chosen["parts"] if i in files]
     if chosen.get("plates"):
         lines += _plate_lines(chosen, [measured[i] for i in ids])
+        if bed["skirt"]:
+            lines.append(f"Room is kept for the {bed['skirt']:g} mm skirt in the printer's slicer "
+                         "profile.")
+        elif bed["skirt_problem"]:
+            lines.append(f"No room is kept for a skirt: {bed['skirt_problem']}.")
+    if chosen.get("clear_zones"):
+        lines.append("Shown clear of every placed part: " + "; ".join(chosen["clear_zones"]) + ".")
     if declared["requires"]:
         lines.append("Declared to be kept, not measured here: " + ", ".join(declared["requires"])
                      + ".")
@@ -776,9 +900,68 @@ def minimize(paths, record, *, cfg, review, clock=time.monotonic) -> dict:
                      "chosen": chosen["number"], "chosen_by": "user" if declared["use"] else "pass",
                      "blocked": blocked, "time_limit_reached": late,
                      "bed_mm": list(bed["xy"]) if bed else None,
+                     "footprints": {
+                         "skirt_mm": bed["skirt"] if bed and not bed["skirt_problem"] else None,
+                         "support_allowance_mm": SUPPORT_ALLOWANCE_MM, "sliced": False},
                      "keep_clear": declared["keep_clear"], "requires": declared["requires"],
                      "options": results}}
 
 
-__all__ = ["MAX_OPTIONS", "NOT_MEASURED", "choose_option", "minimize", "plan_plates",
-           "read_options"]
+# ---------------------------------------------------------------- pictures
+
+def assembled_previews(plan, paths, folder, stem, *, clock=time.monotonic):
+    """Draw each option of a finished comparison assembled: (chat lines, picture paths).
+
+    ``plan`` is ``minimize``'s and ``paths`` the part files it was given. Each
+    picture is ``<stem>-option-N.png`` in ``folder``; the option's entry in
+    ``plan`` gets its name as ``assembled_preview``, or None and
+    ``assembled_preview_problem``. An option is drawn only when every part
+    but test coupons has a declared place, so a picture never leaves a part
+    out unsaid. The pictures decide nothing, and one that cannot be drawn is
+    said and never stops the design.
+    """
+    from . import assembly_preview
+    deadline = clock() + PREVIEW_LIMIT_S
+    files, lines, made = {Path(p).name: Path(p) for p in paths}, [], []
+    for option in plan["options"]:
+        number = option["number"]
+        target = Path(folder) / f"{stem}-option-{number}.png"
+        problem = ""
+        parts = [p for p in option.get("measured") or [] if p["role"] != "coupon"]
+        loose = [p["name"] for p in parts if not p["assembly_transform"]]
+        try:
+            target.unlink(missing_ok=True)  # one from an earlier Slice it of this turn
+            if not parts:
+                problem = "it was not measured"
+            elif loose:
+                problem = ", ".join(loose) + (" has" if len(loose) == 1 else " have") \
+                    + " no declared place in the assembly"
+            elif sum(p["faces"] for p in parts) > MAX_OPTION_FACES:
+                problem = f"its parts have over {MAX_OPTION_FACES} faces"
+            else:
+                target.write_bytes(assembly_preview.render(
+                    [(p["name"], files[p["file"]], p["assembly_transform"],
+                      p["role"] == "reference") for p in parts],
+                    title=f"Option {number} assembled", expired=lambda: clock() > deadline))
+                made.append(target)
+        except assembly_preview.TooMuchWork as exc:
+            problem = str(exc)
+        except Exception as exc:
+            logger.warning("option %s could not be drawn assembled: %r", number, exc)
+            problem = "the picture could not be drawn"
+        option["assembled_preview"] = None if problem else target.name
+        if problem:
+            option["assembled_preview_problem"] = problem
+            lines.append(f"No assembled picture of option {number}: {problem}.")
+    if made:
+        lines.append("The attached pictures show each option assembled, placed as the design "
+                     "declares. They are not a check of fit." if len(made) > 1 else
+                     "The attached picture shows the design assembled, placed as it declares. It is "
+                     "not a check of fit." if len(plan["options"]) == 1 else
+                     "The attached picture shows one option assembled, placed as the design "
+                     "declares. It is not a check of fit.")
+    return lines, made
+
+
+__all__ = ["MAX_OPTIONS", "NOT_MEASURED", "assembled_previews", "choose_option", "minimize",
+           "plan_plates", "read_options"]

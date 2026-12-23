@@ -497,7 +497,8 @@ async def _design_handoff(event, gateway, adapter, session, stl_path):
                                        '"cancel".')
             return {'action': 'skip', 'reason': 'design assembly review could not run'}
         await adapter.send(chat_id=source.chat_id, metadata=metadata,
-                           content='\n'.join(plan['lines']))
+                           content='\n'.join([*plan['lines'],
+                                              *(f'MEDIA:{path}' for path in plan['previews'])]))
         if plan['blocked'] and not review['blocked']:
             _design.mark_waiting(_design_root(_config.cfg()), session['id'], handed_off=True)
             await adapter.send(

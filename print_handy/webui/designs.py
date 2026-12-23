@@ -198,13 +198,14 @@ def file_for(data, session_id, kind):
     return path, content_type, inline
 
 
-def turn_preview_for(data, session_id, turn):
+def turn_preview_for(data, session_id, turn, option=None):
     """(path, content_type, inline) for one turn's preview, or None.
 
-    The picture a turn posted in the thread (``?turn=N``), resolved by
+    The picture a turn posted in the thread (``?turn=N``, with ``&option=M``
+    for a build option drawn assembled), resolved by
     :func:`print_handy.core.design.turn_preview` from the session record,
     so only that session's own preview files can be named."""
-    path = design.turn_preview(designs_root(data), session_id, turn)
+    path = design.turn_preview(designs_root(data), session_id, turn, option)
     if path is None:
         return None
     content_type, inline = FILE_KINDS["preview"]
@@ -331,10 +332,11 @@ def _thread_entry(entry, session_id):
         return dict(entry)
     try:
         turn = int(entry.get("turn"))
+        option = None if entry.get("option") is None else int(entry["option"])
     except (TypeError, ValueError):
         return None
     return {"kind": "image", "caption": entry.get("caption") or f"Turn {turn} preview",
-            "url": web.preview_url(session_id, turn)}
+            "url": web.preview_url(session_id, turn, option)}
 
 
 def session_thread(data, session):

@@ -395,6 +395,25 @@ def test_a_manifest_from_before_declarations_is_reviewed_as_undeclared(tmp_path)
     assert "Not checked: assembly transforms and collisions" in ac.summary_text(findings)
 
 
+@pytest.mark.parametrize("places, unplaced", [
+    ({"a": (0, 0, 0), "b": (100, 0, 0)}, ["c.stl"]), ({"a": (0, 0, 0)}, ["b.stl", "c.stl"]), ({}, None)])
+def test_a_manifest_with_missing_transforms_never_calls_the_rest_clear(tmp_path, places, unplaced):
+    """Three equal boxes that would all overlap at their exported origins."""
+    paths = write(tmp_path, a=box(50, 50, 5), b=box(50, 50, 5), c=box(50, 50, 5))
+    findings = ac.review(paths, bed_mm=BED, project=manifest(
+        paths, **{name: placed(at) for name, at in places.items()}))
+    assert [f.part for f in findings if f.code == "assembly_placement"] == [
+        f"{name}.stl" for name in places]
+    pairs = [f.part for f in findings if f.code.startswith("assembly_") and "|" in (f.part or "")]
+    assert pairs == (["a.stl|b.stl"] if len(places) == 2 else [])
+    if unplaced is None:
+        assert verdicts(findings) == []
+        assert "no part declares an assembly placement" in ac.summary_text(findings)
+    else:
+        assert verdicts(findings) == [("warn", "assembly_placement_partial", None)]
+        assert only(findings, "assembly_placement_partial").evidence["unplaced"] == unplaced
+
+
 def test_a_listed_part_with_no_exported_file_is_named(tmp_path):
     paths = write(tmp_path, a=box(50, 50, 5), b=box(50, 50, 5), c=box(50, 50, 5))
     findings = ac.review(paths[:2], bed_mm=BED, project=manifest(paths))

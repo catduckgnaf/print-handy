@@ -341,6 +341,8 @@ THREAD_FILE = "thread.json"
 THREAD_LIMIT = 400
 _THREAD_KINDS = ("operator", "message", "prompt", "prompt_closed", "image")
 _PREVIEW_NAME = re.compile(r"turn-([0-9]{1,3})(?:-compare)?\.png")
+# A build option drawn assembled (design_options.assembled_previews).
+_OPTION_PREVIEW_NAME = re.compile(r"part-plan-turn-([0-9]{1,3})-option-([0-9])\.png")
 
 
 def load_thread(root, session_id) -> list:
@@ -374,11 +376,12 @@ def append_thread(root, session_id, entries) -> None:
 
 
 def preview_turn(root, path):
-    """(session id, turn) when ``path`` is a turn preview the engine wrote, else None.
+    """(session id, turn, option) when ``path`` is a preview the engine wrote, else None.
 
     The file must sit directly in a session folder of this store and be
     named the way the engine names a turn's preview (``turn-N.png``, or
-    ``turn-N-compare.png`` for the before/after sheet).
+    ``turn-N-compare.png`` for the before/after sheet; ``option`` is None) or
+    a build option's assembled picture (``part-plan-turn-N-option-M.png``).
     """
     try:
         path = Path(path).resolve()
@@ -387,14 +390,16 @@ def preview_turn(root, path):
             return None
     except (OSError, ValueError):
         return None
-    match = _PREVIEW_NAME.fullmatch(path.name)
+    match = _PREVIEW_NAME.fullmatch(path.name) or _OPTION_PREVIEW_NAME.fullmatch(path.name)
     if match is None or load_session(root, folder.name) is None:
         return None
-    return folder.name, int(match.group(1))
+    return folder.name, int(match[1]), int(match[2]) if match.re.groups > 1 else None
 
 
-def turn_preview(root, session_id, turn):
+def turn_preview(root, session_id, turn, option=None):
     """The preview posted for one turn of a session, or None.
+
+    With ``option``, the picture of that build option assembled instead.
 
     Resolved from the session record, never from a name in the request:
     ``turn`` must be a whole number from 1 to the session's turn count,
@@ -404,12 +409,14 @@ def turn_preview(root, session_id, turn):
     try:
         session = load_session(root, session_id)
         turn = int(str(turn))
+        option = None if option is None else int(str(option))
     except (DesignError, ValueError):
         return None
     if session is None or not 1 <= turn <= int(session.get("turns") or 0):
         return None
     folder = _session_path(Path(root), session_id)
-    for name in (f"turn-{turn}-compare.png", f"turn-{turn}.png"):
+    for name in ((f"turn-{turn}-compare.png", f"turn-{turn}.png") if option is None
+                 else (f"part-plan-turn-{turn}-option-{option}.png",)):
         if (folder / name).is_file():
             return folder / name
     return None
@@ -869,7 +876,9 @@ _SYSTEM_PROMPT = (
     "across a span longer than the bed, and never leave out a part, color or material to "
     "lower the count. Say what every option must keep: '// Keep clear <name>: [x0, y0, z0] to "
     "[x1, y1, z1]' (mm in the assembly, low corner to high corner) for each port, vent, strap "
-    "slot and screw access, and '// Requires: load path, heat' for what a shape alone cannot "
+    "slot and screw access. When it must be reached from outside (a nut recess, a screw head, an "
+    "air intake) end that line with '; open=+z', the side it is reached from (+x, -x, +y, -y, +z "
+    "or -z), so a part covering it is found. Add '// Requires: load path, heat' for what a shape alone cannot "
     "show. Where a part needs it add '// Print N: color=black; material=PETG; "
     "supports=none, slicer or designed; brim=5; after=[1]' (after: parts to print first).\n"
     "- You may NOT use import, include, use or surface statements: the file may not read "
@@ -2171,12 +2180,16 @@ def plan_multipart_handoff(root, session, paths, record, *, cfg) -> dict:
     :func:`review_multipart_handoff`, which reviews the files this returns.
     See ``design_options.minimize`` for the rules and the result. The full
     comparison (every option, its measurements, placements and reasons) is
-    written to ``part-plan-turn-N.json`` in the session folder.
+    written to ``part-plan-turn-N.json`` in the session folder, beside a
+    picture of each option assembled; ``previews`` lists those pictures.
     """
     plan = design_options.minimize(
         paths, record, cfg=cfg,
         review=lambda files, rows: review_multipart_handoff(files, rows, cfg=cfg))
-    target = _session_path(Path(root), session["id"]) / f"part-plan-turn-{session['turns']}.json"
+    folder, stem = _session_path(Path(root), session["id"]), f"part-plan-turn-{session['turns']}"
+    lines, plan["previews"] = design_options.assembled_previews(plan["plan"], paths, folder, stem)
+    plan["lines"] += lines
+    target = folder / f"{stem}.json"
     target.write_text(json.dumps(plan["plan"], indent=2, sort_keys=True), encoding="utf-8")
     return plan
 

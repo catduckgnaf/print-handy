@@ -359,7 +359,8 @@ def design_route(handler, rest):
         _detail_page(handler, segments[0])
         return
     if len(segments) == 2 and segments[0] and segments[1] in designs_module.FILE_KINDS:
-        turn = (parse_qs(urlparse(handler.path).query).get("turn") or [None])[0]
+        query = parse_qs(urlparse(handler.path).query)
+        turn = (query.get("turn") or [None])[0]
         if segments[1] == "preview" and turn is not None:
             session = None
             try:
@@ -380,7 +381,8 @@ def design_route(handler, rest):
             if not designs_module.turn_preview_allowed(session, scope):
                 handler._json(404, {"ok": False, "reason": "no such design file"})
                 return
-            found = designs_module.turn_preview_for(data, segments[0], turn)
+            found = designs_module.turn_preview_for(data, segments[0], turn,
+                                                    (query.get("option") or [None])[0])
         else:
             found = designs_module.file_for(data, segments[0], segments[1])
         if found is None:

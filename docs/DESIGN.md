@@ -203,7 +203,9 @@ together and what must be kept:
 
 Option 1 is the safe design. `Keep clear` is a box in the assembled position
 that no structural part may enter: a port, a vent, a strap slot, the way in
-for a screw. `Requires` names what a shape cannot show. `Print N` gives a
+for a screw. With `; open=+z` at the end (or `-z`, `+x`, `-x`, `+y`, `-y`) the
+straight way out of the box on that side must be free too, so a part covering
+a nut recess, a screw head or an air intake is found. `Requires` names what a shape cannot show. `Print N` gives a
 part's color, material, supports (`none`, `slicer` or `designed`), brim width
 and the parts to print before it. All of it is optional, and a line that
 cannot be read goes back to the model.
@@ -237,7 +239,12 @@ design itself also stops the handoff.
 The chosen option's own files, roles and placements then go through the
 assembly review below, so nothing reaches intake on the comparison alone. The
 whole comparison, with every measurement, plate position, turn and reason, is
-saved as `part-plan-turn-N.json` in the session folder.
+saved as `part-plan-turn-N.json` in the session folder. Beside it, and posted
+with the comparison, is a picture of each option assembled
+(`part-plan-turn-N-option-M.png`: a three-quarter and a top view, one color per
+part). Parts are drawn where the design declares them, so it is not a check of
+fit. An option with a part that has no declared place gets no picture, and the
+reply says so; test coupons are left out. All pictures together get 10 seconds.
 
 Limits:
 
@@ -247,7 +254,10 @@ Limits:
 - **Plates are provisional.** They use part outlines (convex hulls), the
   printer's margins, spacing and bed exclusion zones, and the declared brim,
   colors (room for a prime tower) and slicer supports (a fixed 5 mm allowance).
-  Nothing has been sliced, so skirts, real supports and purge are unknown.
+  A skirt is counted when the printer's own slicer profile turns one on; if
+  that cannot be read, the reply says no room is kept for it. Loops the slicer
+  adds for a minimum skirt length are not counted. Nothing has been sliced, so
+  real supports and purge are unknown.
   Intake arranges the parts again and the slicer decides; intake does not
   read the declared color, material or print order, so choose and start them
   as listed. The search is bounded, so it finds few plates, not provably the
@@ -257,8 +267,11 @@ Limits:
   for any option, and the reply says so. Only keep-clear zones and the
   outline are compared in place; mounting-hole alignment is not, unless a
   zone covers the hole.
-- The preview shows all drawn parts side by side. There is no separate picture
-  of each option assembled.
+- A zone is reported as clear only when every part has a declared place and
+  none is in it. An `open=` box is tested 0.05 mm in from its declared sides.
+  Reference geometry in the way is a note, not a failure. An opening the design
+  does not declare is not found, and a clear intake says nothing about airflow.
+- The design turn's own preview shows all drawn parts side by side.
 - An option over 60,000 faces is not compared, and Option 1 is kept if the
   comparison passes 30 seconds.
 

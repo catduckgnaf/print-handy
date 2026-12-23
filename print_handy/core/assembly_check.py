@@ -60,7 +60,9 @@ What is checked (each finding carries the measured evidence):
 
 Not covered here (stated, not implied): every review carries one
 ``not_checked`` finding per aspect of ``NOT_CHECKED``, which names what no
-check in this module measures. Nothing a manifest says removes one.
+check in this module measures. Nothing a manifest says removes one. The
+openings and footprints a design declares are judged by
+``core.design_options`` before this review.
 """
 from __future__ import annotations
 
@@ -98,7 +100,8 @@ NOT_CHECKED = {
     "slicer_clearance": "skirt, brim, purge tower and bed exclusion zones",
     "plate_packing": "whether several parts fit on one plate together",
     "print_orientation": "supports, and what the print orientation does to holes",
-    "openings": "whether holes, nut recesses, ports and air intakes stay open",
+    "openings": "whether holes, nut recesses, ports and air intakes stay open, apart from any "
+                "keep-clear zone the part plan shows clear",
     "joints": "whether touching parts are joined, and how tight fits are",
     "materials": "colors, materials and purge",
 }

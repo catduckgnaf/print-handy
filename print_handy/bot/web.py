@@ -1034,7 +1034,7 @@ class DesignThreads:
         """What a thread file keeps of one live row: never its live url."""
         kept = {key: row[key] for key in ("kind", "content", "question", "choices",
                                           "clarify_id", "note", "caption", "session",
-                                          "turn") if key in row}
+                                          "turn", "option") if key in row}
         kept["at"] = round(time.time(), 3)
         return kept
 
@@ -1061,19 +1061,24 @@ class DesignThreads:
             logger.exception("could not save a design thread entry")
 
     def image_for(self, path):
-        """An image entry for a design turn's preview, or None for any other file."""
+        """An image entry for a design's own preview, or None for any other file."""
         from ..core import design
         found = design.preview_turn(self._root(), path)
         if found is None:
             return None
-        session_id, turn = found
-        return {"url": preview_url(session_id, turn), "session": session_id,
-                "turn": turn, "caption": f"Turn {turn} preview"}
+        session_id, turn, option = found
+        entry = {"url": preview_url(session_id, turn, option), "session": session_id,
+                 "turn": turn, "caption": f"Turn {turn} preview"}
+        if option is not None:
+            entry.update(option=option, caption=f"Turn {turn}, option {option} assembled")
+        return entry
 
 
-def preview_url(session_id, turn):
-    """The Web UI route that serves one turn's preview (webui design_route)."""
-    return f"/designs/{session_id}/preview?turn={int(turn)}"
+def preview_url(session_id, turn, option=None):
+    """The Web UI route that serves one turn's preview, or one of its build
+    options drawn assembled (webui design_route)."""
+    return (f"/designs/{session_id}/preview?turn={int(turn)}"
+            + ("" if option is None else f"&option={int(option)}"))
 
 
 def _close_prompt(registry, clarify_id):
