@@ -35,7 +35,7 @@ PRINT_LABELS = [
 def web(tmp_path, monkeypatch):
     data = load_settings(tmp_path)
     monkeypatch.setattr(_config, "_override", data)
-    monkeypatch.setattr(printer_state, "load", lambda **kwargs: state())
+    monkeypatch.setattr(printer_state, "load", lambda *args, **kwargs: state())
     srv = webui_server.make_server(data, environ={}, port=0)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield srv, srv.server_address[1]
