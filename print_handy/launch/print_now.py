@@ -663,6 +663,8 @@ def _record_start_with_context(gcode_path, moonraker_name=None, started_at=None,
                             **_per_tool_filament_settings(text),
                             "source_profile":src.get("title"),"source_file":(job or {}).get("downloaded_file"),"local_gcode":str(g)},
          "active_spool":{"id":spool.get("spoolman_id"),"material":spool.get("material"),"color":spool.get("name")}}
+    # Which printer this print ran on: its record, cost and statistics are that printer's.
+    ctx.update(print_records.printer_identity(_job_printer_id(job)))
     if correlation_id:
         # Persisted by record_start with a one-field merge; never rewrite the
         # whole JOB.json here, or a stale copy drops the plate's project claim.

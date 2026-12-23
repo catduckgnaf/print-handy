@@ -238,12 +238,15 @@ def _external_claim_for(ledger: dict[str, Any], key: str, context: dict[str, Any
 
     A claim names it by any of its identities (_identity_fields). A claim
     naming only the job key (the file) counts when it was recorded after
-    this print started; an earlier one was about an earlier print.
+    this print started; an earlier one was about an earlier print. A
+    Moonraker job id is only a counter on one printer, so it never names
+    this print from a claim recorded for another one.
     """
+    from print_handy import instance
+
     fields = _identity_fields(key, context, job_id)
     ids = set(fields["print_ids"])
-    if fields.get("moonraker_job_id"):
-        ids.add(fields["moonraker_job_id"])
+    own = str(context.get("printer_id") or instance.printer_id() or "")
     job_key = str(context.get("job_key") or "").strip()
     started = _iso_seconds(context.get("started_at"))
     claims = [entry for entry in ledger.values() if isinstance(entry, dict)]
@@ -256,6 +259,9 @@ def _external_claim_for(ledger: dict[str, Any], key: str, context: dict[str, Any
         if not print_id:
             continue
         if print_id in ids:
+            return entry
+        claimed_on = str(entry.get("printer_id") or "")
+        if print_id == fields.get("moonraker_job_id") and (not own or not claimed_on or claimed_on == own):
             return entry
         recorded = _number(entry.get("recorded_at"))
         if print_id == job_key and started is not None and recorded is not None and recorded >= started:

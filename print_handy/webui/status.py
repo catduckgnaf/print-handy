@@ -655,6 +655,8 @@ def last_job(data, entry, view):
             state = str(record.get("status") or "").strip().lower()
             if state not in _dashboard._FINISHED:
                 continue
+            if record.get("printer_id") and record["printer_id"] != entry["id"]:
+                continue  # another printer with the same name
             when = (_dashboard._epoch(record.get("completed_at"))
                     or _dashboard._epoch(record.get("started_at")) or 0.0)
             if best is None or when > best[0]:

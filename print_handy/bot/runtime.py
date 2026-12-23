@@ -1244,15 +1244,27 @@ class BotCore(_RoutedAdapter):
         if not rows or not self.chat_id:
             return
         from ..core import print_name
-        row = rows[0]
-        raw_name = row.get("remote") or row.get("job_json")
-        file_name = print_name.chat_label(None, raw_name) if raw_name else "a print file"
-        extra = f" ({len(rows)} launches are held)" if len(rows) > 1 else ""
+
+        def file_name(row):
+            raw_name = row.get("remote") or row.get("job_json")
+            return print_name.chat_label(None, raw_name) if raw_name else "a print file"
+        names = {str(entry.get("id")): entry.get("name") for entry in self.cfg.get("printers") or []}
+        if len(names) > 1:
+            # Each held start blocks its own printer only, so each is named with its printer.
+            files = " and ".join(
+                f"{file_name(row)} on {print_name.chat_safe(names.get(str(row['printer'])) or row['printer'])}"
+                for row in rows)
+            extra = ""
+            wait = ("New prints on that printer wait" if len(rows) == 1 else "New prints on those printers wait")
+        else:
+            files = file_name(rows[0])
+            extra = f" ({len(rows)} launches are held)" if len(rows) > 1 else ""
+            wait = "New prints wait"
         try:
             await self.adapter.send(
                 chat_id=self.chat_id,
-                content=(f"Print Handy restarted while a print start was in flight: {file_name} "
-                         f"may or may not have started{extra}. New prints wait until it is settled. "
+                content=(f"Print Handy restarted while a print start was in flight: {files} "
+                         f"may or may not have started{extra}. {wait} until it is settled. "
                          "That happens by itself when the printer shows that file printing, or about "
                          "a minute after the printer gives up on it. If new prints stay blocked, "
                          "ask whoever runs Print Handy to settle it on the server."))
