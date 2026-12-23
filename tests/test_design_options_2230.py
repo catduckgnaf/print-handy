@@ -207,7 +207,7 @@ def test_an_alternative_that_does_not_render_never_spoils_the_design(design_env)
 
 # ------------------------------------------------ G4: footprints
 
-def plates_of(*lines, parts=(("left half", (100, 90, 10)), ("right half", (100, 90, 10)))):
+def plates_of(*lines, parts=(("front half", (100, 90, 10)), ("back half", (100, 90, 10)))):
     run = slice_it(declare(multi(list(parts)), *lines))
     assert run.handed is not None, run.text
     shutil.rmtree(run.folder)
@@ -228,7 +228,7 @@ def test_plates_count_brim_supports_material_and_print_order(design_env, lines, 
 
 
 def test_a_multicolor_plate_keeps_room_for_the_prime_tower(design_env):
-    parts = (("left half", (200, 95, 10)), ("right half", (200, 90, 10)))
+    parts = (("front half", (200, 95, 10)), ("back half", (200, 90, 10)))
     assert "on 1 plate" in plates_of(parts=parts).text
     run = plates_of("// Print 1: color=red, blue", "// Print 2: color=red, blue", parts=parts)
     assert "on 2 plates" in run.text and "with room for a prime tower" in run.text
