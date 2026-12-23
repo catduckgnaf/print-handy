@@ -12,7 +12,10 @@ What is checked (each finding carries the measured evidence):
 * **Per part** — readable, non-empty, watertight, manifold, consistent
   winding, one shell, positive volume; measured extents. A file that is
   missing or is not an STL fails as ``unreadable_stl`` and the other
-  parts are still measured.
+  parts are still measured. A file whose bodies cannot touch each other is
+  not one printed part and fails; coordinates too large for the file to
+  resolve the contact distance fail, because nothing measured from them
+  can be trusted; a mesh turned inside out is a warning.
 * **Bed fit** — the part's footprint on the actual bed in either flat
   orientation (90° about Z allowed), the height against the build height,
   and the edge margin. A margin under ``min_margin_mm`` is a warning, not
@@ -22,8 +25,12 @@ What is checked (each finding carries the measured evidence):
   the height a panel may occupy: EIA-310 panels are 1/32 in (0.794 mm)
   shorter per installation, so a 2U ear may be at most 88.106 mm, not
   88.9 mm. An ear above the panel clearance fails even though it is
-  below the pitch.
-* **Mirrored pairs** — left/right parts must agree in extents and volume.
+  below the pitch. A part with a declared placement is measured as
+  installed (its height along the assembly's Z), otherwise as exported.
+* **Mirrored pairs** — left/right parts must agree in extents and volume,
+  and their volume must be distributed as mirror images. The same part
+  exported twice under both names fails; a pair that is neither is a
+  warning. Individual holes and mating faces are not compared.
 * **Project shape** — a "two or more pieces" request is not satisfied by
   one part, coupons, or a reference model: at least two distinct
   structural printable parts must exist, and reference geometry named as
@@ -47,13 +54,17 @@ What is checked (each finding carries the measured evidence):
   told from contact and is reported as unchecked, never as clearance.
   Parts without a declared placement are named as unchecked;
   a review where nothing is placed still states transforms and
-  collisions as not checked.
+  collisions as not checked. The pairwise work of one review is limited
+  (``MAX_PAIR_TRIANGLES``, ``MAX_PAIR_WORK``); a pair past the limit is
+  unchecked, never clear.
 
-Not covered here (stated, not implied): fastener reach and clearances,
-load and thermal behavior, and slicer toolpath fit.
+Not covered here (stated, not implied): every review carries one
+``not_checked`` finding per aspect of ``NOT_CHECKED``, which names what no
+check in this module measures. Nothing a manifest says removes one.
 """
 from __future__ import annotations
 
+import itertools
 import math
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -68,6 +79,29 @@ MIRROR_VOLUME_TOLERANCE = 0.001  # relative
 NOT_FOR_PRINTING_MARKERS = ("NOT_FOR_PRINTING", "REFERENCE_", "_REFERENCE")
 COUPON_MARKERS = ("_TEST_", "TEST_", "COUPON")
 CONTACT_EPS_MM = 0.01  # within this of a surface is contact, not penetration
+MIRROR_SHAPE_TOLERANCE = 1e-5  # on volume moments scaled by volume and size
+# From here on, neighboring binary STL (float32) coordinates are further
+# apart than CONTACT_EPS_MM: 2**17 mm.
+MAX_COORDINATE_MM = 131072.0
+# Limits on one review. They bound time and memory on a huge or hostile
+# file and are far above what a designed part needs. Work is counted, not
+# timed, so the same files always get the same verdict.
+MAX_PART_BYTES = 200 * 1024 * 1024
+MAX_PAIR_TRIANGLES = 100_000  # per part, for the pairwise tests
+MAX_PAIR_WORK = 10_000_000  # triangles looked at, over all pairs of a review
+MAX_SHELLS_COMPARED = 1000
+
+# What no check here measures. Stated with every review.
+NOT_CHECKED = {
+    "strength": "strength (load, snap fits, cantilevers, thin walls)",
+    "heat_creep": "softening or creep of the plastic under heat and long-term load",
+    "slicer_clearance": "skirt, brim, purge tower and bed exclusion zones",
+    "plate_packing": "whether several parts fit on one plate together",
+    "print_orientation": "supports, and what the print orientation does to holes",
+    "openings": "whether holes, nut recesses, ports and air intakes stay open",
+    "joints": "whether touching parts are joined, and how tight fits are",
+    "materials": "colors, materials and purge",
+}
 
 
 @dataclass
@@ -113,6 +147,7 @@ class PartReport:
     declared_role: str | None = None
     transform: dict[str, Any] | None = None  # normalized assembly_transform, or None
     path: str = ""
+    optional: bool = False  # the manifest says ``required: false``
 
     @property
     def dims(self) -> tuple[float, float, float]:
@@ -183,10 +218,18 @@ def describe_part(path: Path | str, role: str | None = None, *,
     structural here and is kept on ``declared_role`` for the ear check.
     """
     from .geometry_layout import describe_triangles
+    from .mesh_fast import bounds_and_volume
     from .orca_adapter import read_stl_triangles
 
     path = Path(path)
-    info = describe_triangles(read_stl_triangles(path))
+    triangles = read_stl_triangles(path)
+    if not all(math.isfinite(v) for tri in triangles for point in tri for v in point):
+        raise ValueError(f"{path.name} has a coordinate that is not a finite number")
+    info = describe_triangles(triangles)
+    if _closed(info):
+        info["inside_out"] = bounds_and_volume(triangles)[2] < 0
+        if int(info.get("shell_count") or 1) > 1 and len(triangles) <= MAX_PAIR_TRIANGLES:
+            info["separate_bodies"] = _separate_bodies(triangles)
     declared_role, transform = _validate_declaration(declaration, path.name)
     if declared_role is not None:
         coarse = "structural" if declared_role == "rack_ear" else declared_role
@@ -194,6 +237,46 @@ def describe_part(path: Path | str, role: str | None = None, *,
                           declared_role=declared_role, transform=transform, path=str(path))
     return PartReport(path.name, role or part_role(path.name), info,
                       transform=transform, path=str(path))
+
+
+def _closed(info: dict) -> bool:
+    """Whether the mesh has an inside at all: closed, manifold, one winding."""
+    return bool(info.get("watertight") and not info.get("non_manifold_edges")
+                and info.get("winding_consistent", True))
+
+
+def _separate_bodies(triangles) -> int:
+    """How many groups of shells provably cannot touch each other.
+
+    Two shells are apart when their bounds are, or when their bounds meet
+    only along an edge or at a point (no area to join them). Shells whose
+    bounds do overlap, such as a cavity inside its body, are not judged and
+    count as one group, so a result over 1 is a proof and 1 is not.
+    """
+    from .geometry_layout import split_disconnected_shells
+
+    shells = split_disconnected_shells(triangles)
+    if len(shells) > MAX_SHELLS_COMPARED:
+        return 1
+    boxes = [(tuple(min(p[i] for tri in shell for p in tri) for i in range(3)),
+              tuple(max(p[i] for tri in shell for p in tri) for i in range(3)))
+             for shell in shells]
+
+    def apart(a, b):
+        shared = [min(a[1][i], b[1][i]) - max(a[0][i], b[0][i]) for i in range(3)]
+        return (min(shared) < -CONTACT_EPS_MM
+                or sum(v <= CONTACT_EPS_MM for v in shared) >= 2)
+
+    groups, waiting = 0, set(range(len(boxes)))
+    while waiting:
+        groups += 1
+        stack = [waiting.pop()]
+        while stack:
+            box = boxes[stack.pop()]
+            near = {i for i in waiting if not apart(box, boxes[i])}
+            waiting -= near
+            stack.extend(near)
+    return groups
 
 
 def declarations_from_project(project: dict, stl_paths) -> dict[str, dict]:
@@ -204,21 +287,48 @@ def declarations_from_project(project: dict, stl_paths) -> dict[str, dict]:
     manifest's own ordering. A component with no declared role or
     transform contributes no declaration.
     """
+    paths = [Path(raw) for raw in stl_paths]
+    matched, _missing = _match_components(project, paths)
+    return {str(path): declaration for path, component in zip(paths, matched)
+            if (declaration := _declaration(component))}
+
+
+def _declaration(component: dict | None) -> dict:
+    return {key: component[key] for key in ("role", "assembly_transform")
+            if component and component.get(key) is not None}
+
+
+def _match_components(project: dict, paths: list[Path]):
+    """(each file's component or None, names of components with no file)."""
     components = list((project or {}).get("components") or [])
     used: set[int] = set()
-    out: dict[str, dict] = {}
-    for raw in stl_paths:
-        path = Path(raw)
-        for idx, component in enumerate(components):
-            if idx in used or component.get("name") != path.name:
-                continue
-            used.add(idx)
-            declaration = {key: component[key] for key in ("role", "assembly_transform")
-                           if component.get(key) is not None}
-            if declaration:
-                out[str(path)] = declaration
-            break
-    return out
+    matched: list[dict | None] = []
+    for path in paths:
+        found = next((idx for idx, component in enumerate(components)
+                      if idx not in used and component.get("name") == path.name), None)
+        if found is not None:
+            used.add(found)
+        matched.append(None if found is None else components[found])
+    return matched, [str(component.get("name")) for idx, component in enumerate(components)
+                     if idx not in used]
+
+
+def _validate_project(project: dict) -> None:
+    """Refuse a manifest whose declarations cannot be read reliably."""
+    from .projects import SCHEMA
+
+    if not isinstance(project, dict) or project.get("schema") != SCHEMA:
+        found = project.get("schema") if isinstance(project, dict) else type(project).__name__
+        raise ValueError(f"the project manifest must be a {SCHEMA}; got {found!r}")
+    ids = [component["component_id"] for component in project.get("components") or []
+           if component.get("component_id") is not None]
+    repeated = sorted({str(value) for value in ids if ids.count(value) > 1})
+    if repeated:
+        raise ValueError("the project manifest uses a component id twice: " + ", ".join(repeated))
+    for component in project.get("components") or []:
+        if not isinstance(component.get("required", True), bool):
+            raise ValueError(f"required must be true or false for {component.get('name')}; "
+                             f"got {component['required']!r}")
 
 
 # ---------------------------------------------------------------- checks
@@ -245,9 +355,30 @@ def check_part(part: PartReport) -> list[Finding]:
     if part.volume is not None and part.volume <= 0:
         out.append(Finding("fail", "no_volume", "the mesh encloses no volume", part.name,
                            {"abs_volume_mm3": part.volume}))
+    if int(info.get("separate_bodies") or 1) > 1:
+        out.append(Finding("fail", "disconnected_bodies",
+                           f"the file holds {info['separate_bodies']} bodies that do not touch, "
+                           "so it is not one printed part. Join them, or export each as its own "
+                           "part", part.name, {"separate_bodies": info["separate_bodies"]}))
+    if info.get("inside_out"):
+        out.append(Finding("warn", "mesh_inside_out",
+                           "every face points inward; the outside of the part is a guess until "
+                           "the mesh is exported the right way out", part.name, evidence))
+    if not _resolved(part):
+        out.append(Finding("fail", "coordinates_too_large",
+                           "the part sits so far from its origin that its file cannot resolve "
+                           f"{CONTACT_EPS_MM:g} mm, so its measurements cannot be trusted. "
+                           "Export it near the origin", part.name,
+                           {"bounds_mm": [info.get("bounds_min_mm"), info.get("bounds_max_mm")]}))
     out.append(Finding("info", "measured", "measured extents and volume", part.name,
                        {"dimensions_mm": list(part.dims), "abs_volume_mm3": part.volume}))
     return out
+
+
+def _resolved(part: PartReport) -> bool:
+    """Whether the file's coordinates can express the contact distance."""
+    return all(abs(float(v)) < MAX_COORDINATE_MM for key in ("bounds_min_mm", "bounds_max_mm")
+               for v in part.info.get(key) or ())
 
 
 def check_bed_fit(part: PartReport, bed_mm: Iterable[float],
@@ -273,13 +404,27 @@ def check_bed_fit(part: PartReport, bed_mm: Iterable[float],
     return [Finding("info", "bed_fit", f"fits with {margin:g} mm per side", part.name, evidence)]
 
 
+def _rack_height(part: PartReport) -> float:
+    """The part's height in the rack: along the assembly's Z when its
+    placement is declared (an ear may print lying down), else as exported."""
+    rotate = (part.transform or {}).get("rotate_deg") or (0.0, 0.0, 0.0)
+    if not any(rotate):
+        return part.dims[2]
+    from .orca_adapter import read_stl_triangles
+
+    row = _rotation_rows(rotate)[2]
+    heights = [_dot(row, point) for tri in read_stl_triangles(Path(part.path)) for point in tri]
+    return round(max(heights) - min(heights), 4)
+
+
 def check_rack_ear(part: PartReport, units: int) -> list[Finding]:
     """A rack-mounted part's height against the panel clearance, not the pitch."""
-    height = part.dims[2]
+    height = _rack_height(part)
     pitch = round(units * RACK_UNIT_MM, 3)
     clearance = panel_clearance_mm(units)
     evidence = {"height_mm": height, "units": units, "unit_pitch_mm": pitch,
-                "panel_clearance_mm": clearance}
+                "panel_clearance_mm": clearance,
+                "measured": "as placed" if part.transform else "as exported"}
     if height > pitch:
         return [Finding("fail", "rack_over_pitch", f"{height:g} mm is taller than {units}U ({pitch:g} mm)",
                         part.name, evidence)]
@@ -288,7 +433,7 @@ def check_rack_ear(part: PartReport, units: int) -> list[Finding]:
                         f"{height:g} mm is under the {units}U pitch ({pitch:g} mm) but over the "
                         f"{clearance:g} mm a {units}U panel may occupy; it can foul the device above "
                         "or below. Reduce the ear height or measure the rack", part.name, evidence)]
-    return [Finding("info", "rack_clearance_ok", f"{height:g} mm is within the {clearance:g} mm "
+    return [Finding("info", "rack_clearance_ok", f"{height:g} mm {evidence['measured']} is within the {clearance:g} mm "
                     f"{units}U panel clearance", part.name, evidence)]
 
 
@@ -303,13 +448,86 @@ def check_mirrored_pair(a: PartReport, b: PartReport) -> list[Finding]:
     if a.volume and b.volume and abs(a.volume - b.volume) / max(a.volume, b.volume) > MIRROR_VOLUME_TOLERANCE:
         return [Finding("fail", "mirror_mismatch", f"{a.name} and {b.name} differ in volume",
                         f"{a.name}|{b.name}", evidence)]
-    return [Finding("info", "mirror_ok", f"{a.name} and {b.name} match as a mirrored pair",
-                    f"{a.name}|{b.name}", evidence)]
+    if (not (_closed(a.info) and _closed(b.info) and a.volume and b.volume
+             and _resolved(a) and _resolved(b))
+            or max(int(a.info["faces"]), int(b.info["faces"])) > MAX_PAIR_TRIANGLES):
+        return [Finding("warn", "mirror_unchecked",
+                        f"{a.name} and {b.name} agree in extents, but whether they are mirror "
+                        "images could not be measured", f"{a.name}|{b.name}", evidence)]
+    mirrored, same = _mirror_residuals(a, b)
+    evidence["mirrored_residual"], evidence["same_hand_residual"] = mirrored, same
+    if mirrored <= MIRROR_SHAPE_TOLERANCE:
+        return [Finding("info", "mirror_ok", f"{a.name} and {b.name} match as a mirrored pair in "
+                        "extents, volume and how the volume is distributed",
+                        f"{a.name}|{b.name}", evidence)]
+    if same <= MIRROR_SHAPE_TOLERANCE:
+        return [Finding("fail", "mirror_same_hand",
+                        f"{a.name} and {b.name} are the same part, not mirror images. Mirror one "
+                        "of them, or do not name them left and right if one shape serves both "
+                        "sides", f"{a.name}|{b.name}", evidence)]
+    return [Finding("warn", "mirror_unconfirmed",
+                    f"{a.name} and {b.name} agree in extents and volume, but their shapes are not "
+                    "mirror images of each other", f"{a.name}|{b.name}", evidence)]
+
+
+def _shape_moments(part: PartReport):
+    """First, second and third volume moments about the bounds' center,
+    scaled by the volume and the largest extent. They do not depend on how
+    the surface is cut into triangles."""
+    from .orca_adapter import read_stl_triangles
+
+    lo, hi = part.info["bounds_min_mm"], part.info["bounds_max_mm"]
+    center = [(lo[i] + hi[i]) / 2.0 for i in range(3)]
+    size = max(part.dims)
+    index2 = [(i, j) for i in range(3) for j in range(i, 3)]
+    index3 = [(i, j, k) for i, j in index2 for k in range(j, 3)]
+    volume = 0.0
+    first, second, third = [0.0] * 3, dict.fromkeys(index2, 0.0), dict.fromkeys(index3, 0.0)
+    for tri in read_stl_triangles(Path(part.path)):
+        a, b, c = (tuple((p[i] - center[i]) / size for i in range(3)) for p in tri)
+        # The signed tetrahedron from the center to this face.
+        v = _dot(a, _cross(b, c)) / 6.0
+        volume += v
+        s = tuple(a[i] + b[i] + c[i] for i in range(3))
+        t = {(i, j): a[i] * a[j] + b[i] * b[j] + c[i] * c[j] for i, j in index2}
+        for i in range(3):
+            first[i] += v * s[i] / 4.0
+        for i, j in index2:
+            second[i, j] += v * (s[i] * s[j] + t[i, j]) / 20.0
+        for i, j, k in index3:
+            third[i, j, k] += v * (
+                s[i] * s[j] * s[k] + s[i] * t[j, k] + s[j] * t[i, k] + s[k] * t[i, j]
+                + 2.0 * (a[i] * a[j] * a[k] + b[i] * b[j] * b[k] + c[i] * c[j] * c[k])) / 120.0
+    moments = {(i,): value for i, value in enumerate(first)} | second | third
+    return {key: value / volume for key, value in moments.items()}
+
+
+def _mirror_residuals(a: PartReport, b: PartReport) -> tuple[float, float]:
+    """(how far ``b`` is from a mirror image of ``a``, how far from ``a``
+    itself), each the smallest over the quarter turns that keep the extents."""
+    of_a, of_b = _shape_moments(a), _shape_moments(b)
+    best = {-1: math.inf, 1: math.inf}
+    for order in itertools.permutations(range(3)):
+        if any(abs(a.dims[order[i]] - b.dims[i]) > MIRROR_TOLERANCE_MM for i in range(3)):
+            continue
+        parity = 1 if order in ((0, 1, 2), (1, 2, 0), (2, 0, 1)) else -1
+        for signs in itertools.product((1, -1), repeat=3):
+            residual = max(
+                abs(value - math.prod(signs[i] for i in key)
+                    * of_a[tuple(sorted(order[i] for i in key))])
+                for key, value in of_b.items())
+            hand = parity * math.prod(signs)
+            best[hand] = min(best[hand], residual)
+    return best[-1], best[1]
 
 
 def check_project_shape(parts: list[PartReport], min_structural: int = 2) -> list[Finding]:
-    structural = [p.name for p in parts if p.role == "structural"]
+    # One file listed twice is one part, and a part the manifest marks as
+    # not required can be left out, so neither makes the project multi-part.
+    counted = {p.path or id(p): p for p in parts if p.role == "structural" and not p.optional}
+    structural = [p.name for p in counted.values()]
     evidence = {"structural": structural,
+                "optional": [p.name for p in parts if p.optional],
                 "coupons": [p.name for p in parts if p.role == "coupon"],
                 "reference": [p.name for p in parts if p.role == "reference"],
                 "role_source": {p.name: p.role_source for p in parts}}
@@ -333,12 +551,33 @@ def _dot(a, b):
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
 
+_RAY_SHIFT_MM = (0.00137, 0.00211)  # well under CONTACT_EPS_MM, along no common angle
+
+
+class _WorkLimit(Exception):
+    """The pairwise tests looked at more triangles than one review may."""
+
+
+class _Work:
+    """What is left of one review's pairwise work."""
+
+    def __init__(self, limit: int):
+        self.left = limit
+
+    def spend(self, amount: int) -> None:
+        self.left -= amount
+        if self.left < 0:
+            raise _WorkLimit
+
+
 class _Solid:
     """One part's triangles in assembly coordinates, with the indexes the
     interpenetration test needs: a YZ grid for ray casting and a uniform
     3D grid for near-surface and segment queries."""
 
-    def __init__(self, triangles):
+    def __init__(self, triangles, work: _Work):
+        self.work = work
+        work.spend(10 * len(triangles))
         self.triangles = [[tuple(float(v) for v in point) for point in tri]
                           for tri in triangles]
         lo = tuple(min(p[i] for tri in self.triangles for p in tri) for i in range(3))
@@ -351,6 +590,8 @@ class _Solid:
         for idx, tri in enumerate(self.triangles):
             tlo = tuple(min(p[i] for p in tri) for i in range(3))
             thi = tuple(max(p[i] for p in tri) for i in range(3))
+            work.spend(4 * math.prod(int(thi[i] // self.cell) - int(tlo[i] // self.cell) + 1
+                                     for i in range(3)))
             for j in range(int(tlo[1] // self.cell), int(thi[1] // self.cell) + 1):
                 for k in range(int(tlo[2] // self.cell), int(thi[2] // self.cell) + 1):
                     self.yz.setdefault((j, k), []).append(idx)
@@ -372,6 +613,21 @@ class _Solid:
             for dj in (-1, 0, 1):
                 for dk in (-1, 0, 1):
                     out.update(self.grid.get((i + di, j + dj, k + dk), ()))
+        self.work.spend(27 + len(out))
+        return out
+
+    def _in_box(self, lo, hi):
+        """The triangles in the grid cells of a box."""
+        cells = [range(int(lo[i] // self.cell), int(hi[i] // self.cell) + 1) for i in range(3)]
+        # Outside the solid's own cells there is nothing to look up.
+        cells = [range(max(r.start, int(self.bounds[0][i] // self.cell)),
+                       min(r.stop, int(self.bounds[1][i] // self.cell) + 1))
+                 for i, r in enumerate(cells)]
+        self.work.spend(1 + math.prod(len(r) for r in cells))
+        out = set()
+        for key in itertools.product(*cells):
+            out.update(self.grid.get(key, ()))
+        self.work.spend(len(out))
         return out
 
     def distance_to_surface(self, point) -> float:
@@ -381,20 +637,23 @@ class _Solid:
             best = min(best, _point_triangle_distance(point, self.triangles[idx]))
         return best
 
-    def _parity_inside(self, point) -> bool:
+    def _parity_inside(self, point, shift=(0.0, 0.0)) -> bool:
         """Inside by ray parity alone, surface contact included.
 
         A +X ray's crossings decide inside/outside (crossings closer than
         1e-7 mm are one crossing — a ray through a shared edge counts
-        once). Points on the bounds are outside.
+        once). Points on the bounds are outside. ``shift`` moves the ray
+        in Y and Z.
         """
         lo, hi = self.bounds
         if any(point[i] <= lo[i] or point[i] >= hi[i] for i in range(3)):
             return False
-        key = (int(point[1] // self.cell), int(point[2] // self.cell))
+        origin = (point[0], point[1] + shift[0], point[2] + shift[1])
+        candidates = self.yz.get((int(origin[1] // self.cell), int(origin[2] // self.cell)), ())
+        self.work.spend(1 + len(candidates))
         hits = []
-        for idx in self.yz.get(key, ()):
-            t = _ray_triangle_t(point, (1.0, 0.0, 0.0), self.triangles[idx])
+        for idx in candidates:
+            t = _ray_triangle_t(origin, (1.0, 0.0, 0.0), self.triangles[idx])
             if t is not None and t > 1e-9:
                 hits.append(t)
         crossings = 0
@@ -408,9 +667,18 @@ class _Solid:
     def _inside_state(self, point) -> int:
         """0 outside, 1 inside but within CONTACT_EPS_MM of the surface
         (the contact band), 2 strictly inside."""
-        if not self._parity_inside(point):
+        inside = self._parity_inside(point)
+        # A ray that only grazes a ridge or a tip crosses there once and
+        # reads the wrong side of everything behind it. Away from the
+        # surface a point and its close neighbor are on the same side, so a
+        # slightly moved ray, which misses the tip, settles a disagreement.
+        moved = self._parity_inside(point, _RAY_SHIFT_MM)
+        if not inside and not moved:
             return 0
-        return 2 if self.distance_to_surface(point) > CONTACT_EPS_MM else 1
+        deep = self.distance_to_surface(point) > CONTACT_EPS_MM
+        if deep:
+            return 2 if moved else 0
+        return 1 if inside else 0
 
     def strictly_inside(self, point) -> bool:
         """Inside the solid, and not merely touching its surface: the
@@ -419,33 +687,28 @@ class _Solid:
         return self._inside_state(point) == 2
 
     def segment_crossing_samples(self, a, b):
-        """Points just either side of where segment a→b pierces this
-        solid's faces, sampled 0.05 mm along the segment from each
-        transversal crossing (coplanar contact yields no samples)."""
+        """Points of segment a→b beside where it pierces this solid's
+        faces: 0.05 mm to either side of each transversal crossing, and
+        halfway between neighboring crossings, which is inside a wall
+        thinner than that (coplanar contact yields no samples)."""
         lo = tuple(min(a[i], b[i]) for i in range(3))
         hi = tuple(max(a[i], b[i]) for i in range(3))
-        candidates = set()
-        for i in range(int(lo[0] // self.cell), int(hi[0] // self.cell) + 1):
-            for j in range(int(lo[1] // self.cell), int(hi[1] // self.cell) + 1):
-                for k in range(int(lo[2] // self.cell), int(hi[2] // self.cell) + 1):
-                    candidates.update(self.grid.get((i, j, k), ()))
         direction = _sub(b, a)
         length = math.sqrt(_dot(direction, direction))
         if length <= 0:
             return []
-        unit = tuple(v / length for v in direction)
-        samples = []
-        for idx in candidates:
+        crossings = set()
+        for idx in self._in_box(lo, hi):
             t = _segment_triangle_t(a, direction, self.triangles[idx])
-            if t is None or t <= 1e-9 or t >= 1.0 - 1e-9:
-                continue
-            hit = tuple(a[i] + direction[i] * t for i in range(3))
-            axis = max(range(3), key=lambda i: abs(direction[i]))
-            for side in (-0.05, 0.05):
-                point = tuple(hit[i] + unit[i] * side for i in range(3))
-                if 0.0 < (point[axis] - a[axis]) / direction[axis] < 1.0:
-                    samples.append(point)
-        return samples
+            if t is not None and 1e-9 < t < 1.0 - 1e-9:
+                crossings.add(t)
+        if not crossings:
+            return []
+        step = 0.05 / length
+        stops = [0.0, *sorted(crossings), 1.0]
+        where = [t + side for t in stops[1:-1] for side in (-step, step)]
+        where += [(t0 + t1) / 2.0 for t0, t1 in zip(stops, stops[1:])]
+        return [tuple(a[i] + direction[i] * t for i in range(3)) for t in where if 0.0 < t < 1.0]
 
 
 def _point_triangle_distance(point, tri) -> float:
@@ -519,14 +782,14 @@ def _segment_triangle_t(a, direction, tri) -> float | None:
     return t
 
 
-def _placed_solid(part: PartReport) -> _Solid:
+def _placed_solid(part: PartReport, work: _Work) -> _Solid:
     from .orca_adapter import read_stl_triangles
 
     triangles = read_stl_triangles(Path(part.path))
     if part.transform:
         triangles = [[apply_transform(part.transform, point) for point in tri]
                      for tri in triangles]
-    return _Solid(triangles)
+    return _Solid(triangles, work)
 
 
 def _interpenetration(a: _Solid, b: _Solid):
@@ -653,11 +916,7 @@ def _coplanar_patches(a: _Solid, b: _Solid):
             continue
         lo = tuple(min(p[i] for p in tri_a) for i in range(3))
         hi = tuple(max(p[i] for p in tri_a) for i in range(3))
-        candidates = set()
-        for i in range(int(lo[0] // b.cell), int(hi[0] // b.cell) + 1):
-            for j in range(int(lo[1] // b.cell), int(hi[1] // b.cell) + 1):
-                for k in range(int(lo[2] // b.cell), int(hi[2] // b.cell) + 1):
-                    candidates.update(b.grid.get((i, j, k), ()))
+        candidates = sorted(b._in_box(lo, hi))
         drop = max(range(3), key=lambda i: abs(normal_a[i]))
         axes = tuple(i for i in range(3) if i != drop)
         proj_a = [(p[axes[0]], p[axes[1]]) for p in tri_a]
@@ -686,7 +945,8 @@ def _overlap_band(a: _Solid, b: _Solid):
 
     Reached only when no interpenetration witness exists: a vertex of
     one solid inside the other but within CONTACT_EPS_MM of its surface,
-    or a coplanar patch whose just-off-plane samples are inside both
+    an edge of one passing through a wall of the other too thin to hold a
+    deeper point, or a coplanar patch whose just-off-plane samples are inside both
     solids but within the band of one. Such an overlap is real but no
     deeper than the distance the check itself calls contact, so it
     cannot honestly be reported as either a collision or as clearance.
@@ -695,8 +955,15 @@ def _overlap_band(a: _Solid, b: _Solid):
         for vertex in solid.vertices:
             if other._inside_state(vertex) == 1:
                 return vertex
+        for start, end in solid.edges:
+            for sample in other.segment_crossing_samples(start, end):
+                # Exact contact (a point on the surface, give or take the
+                # file's own rounding) is not an overlap.
+                if other._inside_state(sample) == 1 and other.distance_to_surface(sample) > 1e-4:
+                    return sample
     for point, normal in _coplanar_patches(a, b):
-        for side in (0.05, -0.05):
+        # The second step reaches into parts thinner than the first.
+        for side in (0.05, -0.05, 0.005, -0.005):
             sample = tuple(point[i] + normal[i] * side for i in range(3))
             states = (a._inside_state(sample), b._inside_state(sample))
             if states[0] >= 1 and states[1] >= 1 and states != (2, 2):
@@ -704,8 +971,13 @@ def _overlap_band(a: _Solid, b: _Solid):
     return None
 
 
-def check_assembly_collision(a: PartReport, b: PartReport) -> list[Finding]:
-    """Collision between two placed parts, from their placed geometry."""
+def check_assembly_collision(a: PartReport, b: PartReport,
+                             work: _Work | None = None) -> list[Finding]:
+    """Collision between two placed parts, from their placed geometry.
+
+    ``work`` is what is left of the review's limit; past it the pair is
+    unchecked.
+    """
     pair = f"{a.name}|{b.name}"
     alo, ahi = a.placed_bounds
     blo, bhi = b.placed_bounds
@@ -721,10 +993,27 @@ def check_assembly_collision(a: PartReport, b: PartReport) -> list[Finding]:
         return [Finding("warn", "assembly_collision_unchecked",
                         "placed bounds overlap within the contact resolution; "
                         "clearance is not established", pair, evidence)]
-    solid_a, solid_b = _placed_solid(a), _placed_solid(b)
-    point = _interpenetration(solid_a, solid_b)
+
+    def unchecked(why):
+        return [Finding("warn", "assembly_collision_unchecked",
+                        f"placed bounding boxes overlap, but {why}, so whether the parts collide "
+                        "was not checked", pair, evidence)]
+
+    if not (_closed(a.info) and _closed(b.info)):
+        return unchecked("a mesh that is not a closed solid has no inside to test")
+    if not (_resolved(a) and _resolved(b)
+            and all(abs(v) < MAX_COORDINATE_MM for v in (*alo, *ahi, *blo, *bhi))):
+        return unchecked("the coordinates are too large to resolve contact")
+    if max(int(a.info["faces"]), int(b.info["faces"])) > MAX_PAIR_TRIANGLES:
+        return unchecked(f"a part has more than {MAX_PAIR_TRIANGLES:,} triangles")
+    work = work or _Work(MAX_PAIR_WORK)
+    try:
+        solid_a, solid_b = _placed_solid(a, work), _placed_solid(b, work)
+        point = _interpenetration(solid_a, solid_b)
+        band = _overlap_band(solid_a, solid_b) if point is None else None
+    except _WorkLimit:
+        return unchecked("comparing the parts passed the limit on how much one review looks at")
     if point is None:
-        band = _overlap_band(solid_a, solid_b)
         if band is not None:
             evidence["contact_band_at_mm"] = [round(float(v), 4) for v in band]
             return [Finding("warn", "assembly_collision_unchecked",
@@ -732,6 +1021,10 @@ def check_assembly_collision(a: PartReport, b: PartReport) -> list[Finding]:
                             f"{CONTACT_EPS_MM:g} mm contact band, so the overlap cannot be "
                             "told from contact at this resolution; it is reported as "
                             "unchecked, not as clearance", pair, evidence)]
+        if max(int(part.info.get("shell_count") or 1) for part in (a, b)) > 1:
+            # Where two shells of one file overlap, a point inside both
+            # counts as outside, so finding nothing proves nothing.
+            return unchecked("a file with more than one shell may overlap itself")
         return [Finding("info", "assembly_no_collision",
                         "placed bounding boxes overlap but the placed solids do not "
                         "interpenetrate (contact or clearance only)", pair, evidence)]
@@ -742,13 +1035,37 @@ def check_assembly_collision(a: PartReport, b: PartReport) -> list[Finding]:
                     pair, evidence)]
 
 
-def _mirror_key(name: str) -> str | None:
-    upper = name.upper()
-    for side in ("LEFT", "RIGHT"):
-        if side in upper:
-            stem = Path(upper).stem.replace(side, "#")
-            return "".join(ch for ch in stem if not ch.isdigit())
-    return None
+def _mirror_pairs(parts: list[PartReport]):
+    """(left/right pairs by name, parts whose partner is ambiguous).
+
+    Numbers and separators are ignored first, because export prefixes differ between the
+    two sides (``02_RIGHT``, ``03_LEFT``); with several pairs of one name
+    the numbers tell them apart.
+    """
+    sides: dict[str, dict[str, list[PartReport]]] = {}
+    for part in parts:
+        stem = Path(part.name.upper()).stem
+        side = next((side for side in ("LEFT", "RIGHT") if side in stem), None)
+        if side and part.role == "structural":
+            name = stem.replace(side, "#")
+            key = "".join(ch for ch in name if ch.isalpha() or ch == "#")
+            sides.setdefault(key, {}).setdefault(side, []).append((name, part))
+    pairs, unpaired = [], []
+    for group in sides.values():
+        lefts, rights = group.get("LEFT", []), group.get("RIGHT", [])
+        if not lefts or not rights:
+            continue
+        if len(lefts) == len(rights) == 1:
+            pairs.append((lefts[0][1], rights[0][1]))
+            continue
+        for name in sorted({name for name, _part in lefts + rights}):
+            left = [part for key, part in lefts if key == name]
+            right = [part for key, part in rights if key == name]
+            if len(left) == len(right) == 1:
+                pairs.append((left[0], right[0]))
+            else:
+                unpaired += left + right
+    return pairs, unpaired
 
 
 def review(stl_paths: Iterable[Path | str], *, bed_mm: Iterable[float], rack_units: int | None = None,
@@ -760,27 +1077,50 @@ def review(stl_paths: Iterable[Path | str], *, bed_mm: Iterable[float], rack_uni
     manifest declaration (``role`` / ``assembly_transform``); ``project``
     is a whole project_v1 manifest, matched to the files by
     :func:`declarations_from_project`. An explicit ``declarations`` entry
-    wins over the manifest for the same part.
+    wins over the manifest for the same part. A manifest of another schema
+    or with a repeated component id, and a declaration for a file that is
+    not reviewed, raise: they would otherwise be judged as undeclared. The
+    findings do not depend on the order of ``stl_paths``.
     """
     bed = tuple(bed_mm)
     paths = [Path(p) for p in stl_paths]
-    declared: dict[str, dict] = {}
-    if project is not None:
-        declared.update(declarations_from_project(project, paths))
-    for key, declaration in (declarations or {}).items():
-        match = [p for p in paths if str(p) == str(key) or p.name == str(key)]
-        for p in match:
-            declared[str(p)] = declaration
-    parts: list[PartReport] = []
+    components: list[dict | None] = [None] * len(paths)
     findings: list[Finding] = []
+    if project is not None:
+        _validate_project(project)
+        components, missing = _match_components(project, paths)
+        findings += [Finding("warn", "component_not_reviewed",
+                             "the project lists this part, but no exported file was reviewed "
+                             "for it", name) for name in sorted(missing)]
+    declared = [_declaration(component) for component in components]
+    for key, declaration in (declarations or {}).items():
+        match = [i for i, p in enumerate(paths) if str(p) == str(key) or p.name == str(key)]
+        if not match:
+            raise ValueError(f"a declaration names {key}, which is not one of the reviewed files")
+        if len({str(paths[i]) for i in match}) > 1:
+            raise ValueError(f"a declaration names {key}, which is the name of several files; "
+                             "use the path")
+        for i in match:
+            declared[i] = declaration
+    parts: list[PartReport] = []
     unreadable: list[str] = []
-    for p in paths:
+    for p, component, declaration in zip(paths, components, declared):
         # A bad declaration is the caller's error and raises, as before. A
         # file that is missing or is not an STL is a finding about that
         # part, so the rest of the project is still measured.
-        _validate_declaration(declared.get(str(p)), p.name)
+        _validate_declaration(declaration, p.name)
         try:
-            parts.append(describe_part(p, declaration=declared.get(str(p))))
+            size = p.stat().st_size
+            if size > MAX_PART_BYTES:
+                unreadable.append(p.name)
+                findings.append(Finding(
+                    "fail", "part_too_large",
+                    f"the exported STL is over the {MAX_PART_BYTES // 2 ** 20} MiB one review "
+                    "reads, so nothing about this part was checked", p.name, {"bytes": size}))
+                continue
+            part = describe_part(p, declaration=declaration)
+            part.optional = bool(component) and component.get("required") is False
+            parts.append(part)
         except Exception as exc:
             unreadable.append(p.name)
             findings.append(Finding(
@@ -788,6 +1128,7 @@ def review(stl_paths: Iterable[Path | str], *, bed_mm: Iterable[float], rack_uni
                 "the exported STL is missing or could not be read as a mesh, so nothing "
                 "about this part was checked", p.name,
                 {"exists": p.is_file(), "error": type(exc).__name__}))
+    parts.sort(key=lambda part: (part.name, part.path))
     for part in parts:
         findings += check_part(part)
         if part.role != "reference":
@@ -803,21 +1144,20 @@ def review(stl_paths: Iterable[Path | str], *, bed_mm: Iterable[float], rack_uni
                     "clearance was not checked", part.name,
                     {"declared_role": "rack_ear"}))
         elif (part.role_source == "inferred" and rack_units and part.role == "structural"
-              and part.dims[2] >= rack_units * RACK_UNIT_MM * 0.5):
+              and _rack_height(part) >= rack_units * RACK_UNIT_MM * 0.5):
             # Undeclared parts that span most of the rack height are
             # still presumed ears/brackets, as before declarations existed.
             findings += check_rack_ear(part, rack_units)
         if part.role == "reference":
             findings.append(Finding("info", "reference_not_printable",
                                     "reference geometry: never offered for printing", part.name))
-    pairs: dict[str, list[PartReport]] = {}
-    for part in parts:
-        key = _mirror_key(part.name)
-        if key and part.role == "structural":
-            pairs.setdefault(key, []).append(part)
-    for group in pairs.values():
-        if len(group) == 2:
-            findings += check_mirrored_pair(*group)
+    pairs, unpaired = _mirror_pairs(parts)
+    for left, right in pairs:
+        findings += check_mirrored_pair(left, right)
+    for part in unpaired:
+        findings.append(Finding("warn", "mirror_unchecked",
+                                "named left or right, but which part it mirrors is not clear from "
+                                "the names, so it was not compared", part.name))
     if not unreadable:
         # A part that could not be read has no role to count: its own
         # failure already blocks, and a count without it would be a guess.
@@ -837,9 +1177,12 @@ def review(stl_paths: Iterable[Path | str], *, bed_mm: Iterable[float], rack_uni
                                 "and collisions were checked only among the placed parts",
                                 None, {"placed": [p.name for p in placed],
                                        "unplaced": [p.name for p in unplaced]}))
+    work = _Work(MAX_PAIR_WORK)
     for i, a in enumerate(placed):
         for b in placed[i + 1:]:
-            findings += check_assembly_collision(a, b)
+            findings += check_assembly_collision(a, b, work)
+    findings += [Finding("info", "not_checked", text, None, {"aspect": aspect})
+                 for aspect, text in NOT_CHECKED.items()]
     order = {"fail": 0, "warn": 1, "info": 2}
     return sorted(findings, key=lambda f: (order[f.level], f.part or "", f.code))
 
@@ -865,10 +1208,13 @@ def summary_text(findings: list[Finding]) -> str:
         tail = ("Not checked: assembly transforms and collisions (no part declares an "
                 "assembly placement), fastener fit, load, heat, slicer toolpaths.")
     lines.append(f"{fails} failure(s), {warns} warning(s). {tail}")
+    aspects = [f.message for f in findings if f.code == "not_checked"]
+    if aspects:
+        lines.append("Also not checked, so still unproven: " + "; ".join(aspects) + ".")
     return "\n".join(lines)
 
 
-__all__ = ["Finding", "PartReport", "RACK_UNIT_MM", "apply_transform", "check_assembly_collision",
+__all__ = ["Finding", "NOT_CHECKED", "PartReport", "RACK_UNIT_MM", "apply_transform", "check_assembly_collision",
            "check_bed_fit", "check_mirrored_pair", "check_part", "check_project_shape",
            "check_rack_ear", "declarations_from_project", "describe_part",
            "panel_clearance_mm", "part_role", "review", "summary_text"]
