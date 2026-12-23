@@ -72,3 +72,27 @@ ceiling_s = 120
 [ad5x.total]
 ratio = 5.5
 ceiling_s = 150
+
+[u1-supports.supports_slicer_s]
+ratio = 3.0
+ceiling_s = 60
+
+[u1-supports.supports_python_s]
+ratio = 3.0
+ceiling_s = 60
+
+[u1-supports.coverage_s]
+ratio = 3.0
+ceiling_s = 60
+
+[ad5x-supports.supports_slicer_s]
+ratio = 3.0
+ceiling_s = 60
+
+[ad5x-supports.supports_python_s]
+ratio = 3.0
+ceiling_s = 60
+
+[ad5x-supports.coverage_s]
+ratio = 3.0
+ceiling_s = 60
