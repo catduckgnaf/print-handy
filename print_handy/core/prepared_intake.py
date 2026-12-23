@@ -2788,8 +2788,10 @@ def split_turn_supports_note(job):
 
 
 def _needs_posed_clearance(job):
-    """True when ``job['support_clearance']`` does not match the job's current pose."""
+    """True when ``job['support_clearance']`` does not match the job's current pose or toolhead nozzle."""
     from . import support_clearance
+    if support_clearance.nozzle_pick_outdates(job):
+        return True
     rotation = (job.get('orientation') or {}).get('rotation')
     scale = job.get('scale')
     want = support_clearance.pose_key(rotation, scale)

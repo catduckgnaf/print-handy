@@ -136,7 +136,9 @@ def test_u1_slice_model_preparation_completes_without_a_spool_color(tmp_path):
         record.parent.mkdir(parents=True, exist_ok=True)
         record.write_bytes(hardware.read_bytes())
         state = copy.deepcopy(model_job.printer_state.load())
-    state["filament_slots"] = {}
+    # The active spool is on toolhead 1, and neither record names a color.
+    state["filament_slots"] = {"1": {"material": "PLA", "spoolman_id": state["spool"]["spoolman_id"],
+                                     "physical_color_verified": True}}
     state["spool"].update(material="PLA", density=1.24, color_code=None, color=None)
     source = tmp_path / "part.stl"
     source.write_text("solid x\nfacet normal 0 0 0\nouter loop\nvertex 0 0 0\n"
@@ -161,7 +163,7 @@ def test_u1_slice_model_preparation_completes_without_a_spool_color(tmp_path):
     assert output.is_file()
     written = {path.name: json.loads(path.read_text()) for path in configs}
     assert written["process.json"]["brim_type"] == "outer_only"
-    assert written["filament.json"]["filament_colour"] == ["#FFFFFF"]
+    assert written["filament.json"]["filament_colour"] == ["#9E9E9E"]  # the neutral default of an uncolored slot
 
 
 def test_u1_status_uses_the_selected_toolhead_temperature():

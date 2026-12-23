@@ -52,6 +52,20 @@ def _gcode_tools(text):
     return tools
 
 
+def _with_printed_tool_spool(state, text, adapter):
+    """state whose empty active-spool record is filled from the toolhead the file prints with (#2230 P04).
+
+    A printer with toolheads has one spool per head and may have no active one. The file names its
+    heads (tool n is toolhead n + 1), so the lowest one it uses supplies the material that every
+    single-spool check reads. A record that names a spool, a head with no filament recorded, and a
+    printer that remaps its tools live (tool_head_map) are left as they are.
+    """
+    if not getattr(adapter, 'tool_based', False) or callable(getattr(adapter, 'tool_head_map', None)) \
+            or (state.get('spool') or {}).get('material'):
+        return state
+    return printer_state.with_artifact_spool(state, None, slot=min(_gcode_tools(text) or {0}) + 1)
+
+
 def _refuse_multicolor(text, adapter=None):
     """Non-multi-slot families refuse a G-code that selects any tool but T0, through the adapter.
 
@@ -91,7 +105,7 @@ def _live_tool_heads(adapter, state):
         return None
 
 
-def _tool_material_problems(text, listed, state, spool_material, heads=None, map_known=True):
+def _tool_material_problems(text, listed, state, spool_material, heads=None, map_known=True, names_first=False):
     """Material warnings for a toolhead printer's file, one tool at a time.
 
     The slicer writes one filament_type entry per toolhead, so the whole
@@ -106,8 +120,14 @@ def _tool_material_problems(text, listed, state, spool_material, heads=None, map
     adapter's tool_head_map): tool n prints from position heads[n] + 1.
     Without one, position n + 1 is checked, and when ``map_known`` is
     False the warning says the printer's map was not read.
+
+    The first tool counts as used even when no T line names it, because a
+    start macro can print with it. ``names_first`` says this file cannot: a
+    native U1 file is refused when it extrudes before its first T line, so
+    a job on toolhead 3 is not asked about toolhead 1's filament (#2230).
     """
-    used = sorted(_gcode_tools(text) | {0})
+    named = _gcode_tools(text)
+    used = sorted(named if names_first and named else named | {0})
     slots = state.get("filament_slots") or {}
     problems = []
     for tool in used:
@@ -316,6 +336,7 @@ def verify_gcode_offline(gcode_path, state, adapter=None, recorded_temps=None, s
         if mapping is not None:
             adapter.normalize_tool_mapping({tool: entry['physical_slot'] for tool, entry in mapping.items()}, state)
         adapter.normalize_tool_mapping({str(t): t + 1 for t in _gcode_tools(text)}, state)
+        state = _with_printed_tool_spool(state, text, adapter)
         result = _verify_offline(gcode_path, state, adapter, recorded_temps=recorded_temps)
         bounds = cached_motion_bounds(artifact.raw, text)
         printer = (getattr(adapter, "config", {}) or {}).get("printer", {})
@@ -495,6 +516,7 @@ def verify_gcode(gcode_path, adapter=None, state=None, printer_id=None, recorded
         kw = {'recorded_temps': recorded_temps} if recorded_temps else {}
         return _verify_offline(gcode_path, st, adapter, **kw)
     artifact=GcodeArtifact.of(gcode_path); p=artifact.path; raw=artifact.raw; text=artifact.text
+    st = _with_printed_tool_spool(st, text, adapter)
     lines=_verify_lines(text, adapter)
     errors=[]
     # The installed native screen requires ZMod's documented first-line MD5.
@@ -567,7 +589,8 @@ def verify_gcode(gcode_path, adapter=None, state=None, printer_id=None, recorded
             maps = callable(getattr(adapter, "tool_head_map", None))
             heads = _live_tool_heads(adapter, st) if maps else None
             errors += _tool_material_problems(text, listed, st, spool_material, heads=heads,
-                                              map_known=heads is not None or not maps)
+                                              map_known=heads is not None or not maps,
+                                              names_first=u1 and u1_startup.is_native(text))
         elif not printer_state.same_material(material, spool_material):
             # A warning the operator may accept at start, never a hard block (#1336).
             errors += material_accept.material_problem(material, spool_material)

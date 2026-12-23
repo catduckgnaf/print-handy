@@ -444,7 +444,32 @@ def _authored_project(source):
         return {}
 
 
-def profile_first_layer_mm(printer_id=None, source=None):
+def _fitted_nozzle_mm(printer_id=None, tools=None):
+    """The nozzle a slice on this printer uses: the job's own toolheads' (``tools``, 0-based).
+
+    The rule the slice follows (hardware.resolve_job_nozzle_diameter), so the clearance check and
+    the layer heights come from one nozzle (#2230 P05/P16). None when nothing names it, or when the
+    toolheads carry different sizes (that slice is refused). A printer with no hardware record yet
+    answers with its own configured size, but only where one nozzle does every job.
+    """
+    from .. import settings
+    from . import hardware, printer_state
+    view = settings.view_for(printer_id) if printer_id else settings.current()
+    try:
+        state = printer_state.load(printer_id)
+    except FileNotFoundError:
+        printer = view['printer']
+        if int(printer.get('tool_count') or 1) > 1:
+            return hardware.resolve_job_nozzle_diameter(view, {}, tools=tools)[0]
+        return printer['nozzle_diameter_mm']
+    try:
+        return hardware.resolve_job_nozzle_diameter(view, state, tools=tools)[0]
+    except hardware.JobToolNozzleError as exc:
+        logger.warning('support clearance: %s; only touching surfaces count as contact', exc)
+        return None
+
+
+def profile_first_layer_mm(printer_id=None, source=None, tools=None):
     """The first layer height a slice of ``source`` uses on this printer, or None.
 
     Every slice resolves ``initial_layer_print_height`` with
@@ -454,13 +479,10 @@ def profile_first_layer_mm(printer_id=None, source=None):
     or its nozzle profile cannot be read; the analysis then keeps CONTACT_MM only.
     """
     try:
-        from . import printer_state
         from .nozzle import get_tuned_nozzle_profile
-        try:
-            diameter = printer_state.load(printer_id)['nozzle']['diameter_mm']
-        except FileNotFoundError:
-            from .. import settings
-            diameter = settings.current()['printer']['nozzle_diameter_mm']
+        diameter = _fitted_nozzle_mm(printer_id, tools)
+        if diameter is None:
+            return None
         profile = get_tuned_nozzle_profile(float(diameter))
         if profile is None:
             return None
@@ -468,6 +490,27 @@ def profile_first_layer_mm(printer_id=None, source=None):
         return float(resolve_layer_heights(profile, _authored_project(source))[1])
     except Exception:  # noqa: BLE001 - an unreadable record keeps the plain contact threshold
         return None
+
+
+def nozzle_pick_outdates(job):
+    """True when ``job['support_clearance']`` was measured for another nozzle than its toolheads carry.
+
+    The report made at intake precedes the toolhead pick. Only a printer whose settings name
+    different sizes per toolhead can make it wrong, so every other job answers without a file read.
+    """
+    from .. import settings
+    from . import hardware
+    report = (job or {}).get('support_clearance')
+    if not isinstance(report, dict) or not (job or {}).get('color_decisions'):
+        return False
+    printer_id = job.get('printer_id')
+    try:
+        view = settings.view_for(printer_id) if printer_id else settings.current()
+    except settings.SettingsError:
+        return False
+    if len(set(hardware.toolhead_diameters(view) or ())) < 2:
+        return False
+    return (report.get('thresholds') or {}).get('first_layer_mm') != job_first_layer_mm(job)
 
 
 def job_first_layer_mm(job, printer_id=None):
@@ -479,8 +522,15 @@ def job_first_layer_mm(job, printer_id=None):
             return float(edited)
     except (TypeError, ValueError):
         logger.debug("Best-effort recovery from (TypeError, ValueError)", exc_info=True)
+    from .hardware import job_tool_indexes
+    try:
+        tools = job_tool_indexes((job or {}).get('color_decisions'))
+    except ValueError as exc:
+        # The slice refuses these picks; until then no nozzle is assumed for them.
+        logger.warning('support clearance: %s; only touching surfaces count as contact', exc)
+        return None
     return profile_first_layer_mm(printer_id or (job or {}).get('printer_id'),
-                                  source=(job or {}).get('downloaded_file'))
+                                  source=(job or {}).get('downloaded_file'), **({'tools': tools} if tools else {}))
 
 
 def analyze(source, gap_mm=GAP_MM, area_mm2=AREA_MM2, span_mm=SPAN_MM, min_coverage=MIN_COVERAGE,

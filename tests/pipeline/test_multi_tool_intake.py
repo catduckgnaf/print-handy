@@ -720,10 +720,9 @@ def test_merge_for_toolhead_picks_survives_a_creator_process(creator, tmp_path, 
     assert saved['tool_mapping'] == {'1': 2, '3': 4}
 
 
-def test_slice_single_colour_decisions_on_an_stl_keep_the_plain_path(tmp_path, monkeypatch):
-    # An STL carries no tool assignment channel: a recorded single-colour
-    # decision must not push it into the 3MF identity export (which would
-    # fail); it slices exactly as a plain single-colour STL does today.
+def test_slice_single_colour_decisions_on_an_stl_reach_the_picked_toolhead(tmp_path, monkeypatch):
+    # An STL carries no tool assignment channel, so it used to slice on toolhead 1 whatever was
+    # picked. It is wrapped as a one-object 3MF and exported onto the picked toolhead (#2230 P08).
     from print_handy.core import slice_guard
     monkeypatch.setattr(orca_adapter, 'pre_slice', lambda **k: slice_guard.Result())
     monkeypatch.setattr(orca_adapter, 'post_slice', lambda *a, **k: slice_guard.Result())
@@ -745,7 +744,8 @@ def test_slice_single_colour_decisions_on_an_stl_keep_the_plain_path(tmp_path, m
     output, provenance, configs = orca_adapter.slice_model(
         src, tmp_path / 'slice', tool_state(), adapter=adapter, color_decisions=decisions)
     assert Path(output).exists()
-    assert provenance['tool_mapping'] is None  # no identity export for an STL
+    assert provenance['tool_mapping'] == {'1': 2}
+    assert exported_extruders(tmp_path / 'slice') == {'2'}
 
 
 def test_slice_single_colour_toolhead_pick_rotation_refusal_names_the_real_reason(tmp_path, monkeypatch):

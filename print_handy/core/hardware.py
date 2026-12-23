@@ -219,6 +219,78 @@ def resolve_nozzle_diameter(view, state=None, *, model=None, tool_index: int | N
     return None, None
 
 
+class JobToolNozzleError(nozzle.NozzleError):
+    """The toolheads a job uses do not resolve to one nozzle size.
+
+    ``sizes`` maps each named tool index (0-based) to its nozzle diameter, or to ``None`` for a
+    tool this printer has no head for.
+    """
+
+    def __init__(self, message: str, sizes: dict[int, float | None]):
+        super().__init__(message)
+        self.sizes = dict(sizes)
+
+
+def job_tool_indexes(decisions) -> list[int]:
+    """The 0-based toolheads a job's color decisions name, sorted: position n is tool n - 1.
+
+    No decisions name no toolhead. A pick that names no whole positive position, or decisions of
+    another shape, raise ``ValueError``: leaving one out would answer for fewer toolheads than the
+    job prints with.
+    """
+    if not decisions:
+        return []
+    mode = decisions.get("mode") if isinstance(decisions, dict) else None
+    choices = decisions.get("choices") if mode == "per_part" else None
+    if mode == "single_color":
+        rows = [decisions.get("selection")]
+    elif isinstance(choices, dict) and choices:
+        rows = list(choices.values())
+    else:
+        raise ValueError("color decisions name no toolhead: choose single_color or per_part selections")
+    slots = set()
+    for row in rows:
+        slot = row.get("slot") if isinstance(row, dict) else None
+        if type(slot) is not int or slot < 1:
+            raise ValueError(f"filament slot must be an integer from 1: a color pick names toolhead {slot!r}")
+        slots.add(slot)
+    return sorted(slot - 1 for slot in slots)
+
+
+def resolve_job_nozzle_diameter(view, state=None, *, model=None,
+                                tools=None) -> tuple[float | None, str | None]:
+    """Resolve ``(diameter_mm, source)`` for the toolheads one job prints with.
+
+    ``tools`` are the job's 0-based tool indexes. The hardware record names one nozzle for the
+    whole printer, so a recorded diameter answers for every tool. Without one, each named tool
+    answers from its own ``toolheads`` entry (see :func:`toolhead_diameters`), never from the
+    first head's: a job on toolhead 3 is sliced for toolhead 3's nozzle. One job has one layer
+    height and line width, so tools of different sizes, or a tool the printer has no head for,
+    raise :class:`JobToolNozzleError` instead of taking one of the sizes.
+
+    A job that names no tool (a printer with one nozzle, or a slice with no tool channel, which
+    prints with the first head) resolves exactly like :func:`resolve_nozzle_diameter`.
+    """
+    diameter, source = resolve_nozzle_diameter(view, state, model=model, allow_model_default=False)
+    named = sorted({int(tool) for tool in (tools or ())})
+    if diameter is None or source == SOURCE_HARDWARE_RECORD or not named:
+        return diameter, source
+    per_head = toolhead_diameters(view, model=model_for(view, model))
+    if per_head is None:
+        return diameter, source
+    sizes = {tool: (per_head[tool] if 0 <= tool < len(per_head) else None) for tool in named}
+    unknown = [tool for tool, size in sizes.items() if size is None]
+    if unknown:
+        raise JobToolNozzleError(
+            "no toolhead " + ", ".join(str(tool + 1) for tool in unknown)
+            + f" on this printer ({len(per_head)} toolheads configured)", sizes)
+    if max(sizes.values()) - min(sizes.values()) > 1e-3:
+        raise JobToolNozzleError(
+            "the job's toolheads carry different nozzle sizes: "
+            + ", ".join(f"toolhead {tool + 1} {size:g} mm" for tool, size in sizes.items()), sizes)
+    return sizes[named[0]], SOURCE_ENTRY_CONFIG
+
+
 def resolve_toolheads(view, state=None, *, model=None, fallback_diameter: float | None = None,
                       fallback_type: str | None = None, tool_count: int | None = None) -> list[dict]:
     """Resolve per-toolhead nozzle type and diameter (with sources) for all ``tool_count`` heads.

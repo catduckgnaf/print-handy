@@ -45,13 +45,17 @@ def _executable(command):
     return {'command': command, 'executable': {'path': real, 'size': stat.st_size, 'mtime_ns': stat.st_mtime_ns}}
 
 
+def source_is_stl(job):
+    return str(job.get('downloaded_file') or '').lower().endswith('.stl')
+
+
 def slice_recipe(job, source_sha256, state=None, *, copies=None, scale=None, brim_override=None):
     """Recipe for slicing `job` from source bytes `source_sha256` with `state` (default: the hardware record).
 
     copies, scale and brim_override are the slice_job arguments that take precedence over the job.
     """
     from .. import printers, settings
-    from . import orca_adapter, printer_state, purge
+    from . import hardware, orca_adapter, printer_state, purge
     from ..jobs import store as jobs_store
     from .nozzle import get_tuned_nozzle_profile
     if state is None:
@@ -75,6 +79,15 @@ def slice_recipe(job, source_sha256, state=None, *, copies=None, scale=None, bri
     decisions = job.get('color_decisions') or {}
     nozzle = state.get('nozzle') or {}
     tuned = get_tuned_nozzle_profile(nozzle['diameter_mm']) if nozzle.get('diameter_mm') else None
+    tools = {}
+    if adapter.tool_based:
+        if source_is_stl(job) and decisions.get('mode') == 'single_color':
+            # An STL is sliced on its picked toolhead since #2230; before, it was sliced on the first
+            # one whatever was picked. A file made then must not launch as this recipe.
+            tools['stl_tool'] = 'picked'
+        if not nozzle.get('diameter_mm'):
+            # No recorded nozzle: the size each toolhead is configured with decides the profile.
+            tools['nozzles_mm'] = hardware.toolhead_diameters(adapter.config, model=adapter.model)
     slots = state.get('filament_slots') or {}
     current = settings.current()
     return {
@@ -114,6 +127,7 @@ def slice_recipe(job, source_sha256, state=None, *, copies=None, scale=None, bri
         'slicer': {'orca': _executable(orca_adapter.ORCA_COMMAND), 'bambu': _executable(orca_adapter.BAMBU_COMMAND)},
         'overrides': {'scale': scale, 'brim_override': brim_override},
         # A per-job bed target (#2130) changes the slice; absent keeps older recipes' hashes.
+        **({'tools': tools} if tools else {}),
         **({'bed_override_c': job.get('bed_override_c')} if job.get('bed_override_c') is not None else {}),
     }
 

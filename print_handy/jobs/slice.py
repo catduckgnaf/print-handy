@@ -3026,6 +3026,11 @@ def _slice_job(job_path, brim_override=None, copies=None, scale=None, recipe_sha
                                            brim_override=brim_override))
         job['slice_recipe'] = recipe
     decisions = None if (generic and not multi_tool and not layered_single) else slice_decisions_in
+    if decisions is not None and adapter.tool_based:
+        # Every picked toolhead needs its own filament record (#2230 P04): refused here with what to
+        # record, before planning, geometry and the slicer, not as an unbound spool further on.
+        from ..core import hardware, orca_adapter
+        orca_adapter.require_tool_filaments(adapter, st, hardware.job_tool_indexes(decisions))
     if decisions is not None:
         decisions = validate_decisions(manifest, decisions, st,
                                        lambda state, selection: resolve_filament_selection(state, selection, adapter=adapter),
@@ -3419,6 +3424,10 @@ def _slice_job(job_path, brim_override=None, copies=None, scale=None, recipe_sha
         job['unit_provenance'] = unit_provenance
     else:
         job.pop('unit_provenance', None)
+    if adapter.multi_tool:
+        # The toolhead this file prints with, recorded as the merged path records it (#346).
+        mapping = {str(tool): int(slot) for tool, slot in ((provenance or {}).get("tool_mapping") or {}).items()}
+        job["tool_mapping"] = adapter.normalize_tool_mapping(mapping, st)
     job.update({"printer_model": adapter.key, "slice_config": [str(p) for p in configs], "gcode": str(out),
                 "provenance": provenance, "gcode_verified": True,
                 # Only this path clones copies into the G-code; estimates read it, never the request.

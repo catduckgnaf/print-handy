@@ -1614,16 +1614,30 @@ def _validate_slice_decisions(manifest, color_decisions, state, resolve, *, obje
     return validate_decisions(manifest, color_decisions, state, resolve)
 
 
-def _resolve_slice_nozzle_diameter(state, printer, view=None, printer_id=None):
+def _resolve_slice_nozzle_diameter(state, printer, view=None, printer_id=None, tools=None):
     """Resolve ``(diameter_mm, source)`` for a slice; refuses when nothing names what is fitted.
 
-    The hardware record's diameter, else the first head's when ``toolheads`` names a size for every
-    head. A printer-wide configured size alone never answers: it seeds the record instead.
+    The hardware record's diameter, else the size ``toolheads`` names for the job's own toolheads
+    (``tools``, 0-based; see ``hardware.resolve_job_nozzle_diameter``). A slice with no tool channel
+    prints with the first head and takes that head's size. A printer-wide configured size alone
+    never answers: it seeds the record instead. A job whose toolheads carry different sizes is
+    refused: one process profile cannot be right for both.
     """
     from . import hardware
     resolved_view = view if isinstance(view, dict) else (getattr(printer, 'config', None) or {})
-    diameter, source = hardware.resolve_nozzle_diameter(
-        resolved_view, state, model=getattr(printer, 'model', None), allow_model_default=False)
+    try:
+        diameter, source = hardware.resolve_job_nozzle_diameter(
+            resolved_view, state, model=getattr(printer, 'model', None), tools=tools)
+    except hardware.JobToolNozzleError as exc:
+        from .slice_refusal import SliceRefusal
+        named = ', '.join(f'toolhead {tool + 1} ({size:g} mm)' if size is not None else f'toolhead {tool + 1} (not fitted)'
+                          for tool, size in sorted(exc.sizes.items()))
+        raise SliceRefusal(
+            f'{printer.label}: {exc}; one job is sliced with one layer height and line width. Nothing sliced',
+            plain=(f'This job uses {named} on the {printer.label}. One job is sliced with one layer height '
+                   'and line width, so its toolheads must carry the same nozzle size.'),
+            next_step=('Pick toolheads that carry the same nozzle size, or correct the nozzle sizes in the '
+                       "printer's toolhead settings, then prepare the model again.")) from exc
     if diameter is None:
         from .slice_refusal import missing_nozzle, printer_id_for_moonraker
         config = resolved_view if isinstance(resolved_view, dict) else {}
@@ -1638,6 +1652,141 @@ def _resolve_slice_nozzle_diameter(state, printer, view=None, printer_id=None):
             f'the {printer.label} hardware record has no valid nozzle diameter; refusing to assume one',
             printer_label=printer.label, printer_id=resolved_printer_id, moonraker_url=url)
     return diameter, source
+
+
+def implied_tool_decisions(source, state, printer, filament_slot=None):
+    """The decisions of a slice nobody picked a toolhead for, on a tool-based printer (#2230 P08/P12).
+
+    The plain slice path has no tool channel: it prints with the first toolhead whatever spool the
+    job is for. The spool names the toolhead instead: ``filament_slot`` when the caller gives one,
+    else the one toolhead whose record holds the active spool, else, with no active spool, the only
+    toolhead with a filament recorded. Returns ``None`` when that is the first toolhead holding the
+    active spool, which the plain path already prints with. When nothing names exactly one toolhead
+    the slice is refused; it never starts on the first one by default.
+    """
+    from ..jobs.filament import position_limit
+    from .slice_refusal import SliceRefusal, unconfirmed_slot_color
+    from .source_colors import inventory
+    slots = state.get('filament_slots') if isinstance(state, dict) else None
+    recorded = {}
+    for number in range(1, position_limit(printer) + 1):
+        record = slots.get(str(number)) if isinstance(slots, dict) else None
+        if isinstance(record, dict) and str(record.get('material') or '').strip():
+            recorded[number] = record
+    spool = state.get('spool') if isinstance(state, dict) else None
+    spool = spool if isinstance(spool, dict) else {}
+    active = spool.get('spoolman_id')
+    holding = [n for n, record in recorded.items() if active is not None and record.get('spoolman_id') == active]
+    if filament_slot is not None:
+        if type(filament_slot) is not int or not 1 <= filament_slot <= position_limit(printer):
+            raise ValueError(f'filament slot must be an integer from 1 through {position_limit(printer)}')
+        record = recorded.get(filament_slot)
+        if record is None:
+            require_tool_filaments(printer, state, [filament_slot - 1])
+        slot = filament_slot
+    elif len(holding) == 1:
+        slot = holding[0]
+        if slot == 1:
+            return None
+    elif active is None and not spool.get('material') and len(recorded) == 1:
+        slot = next(iter(recorded))
+    else:
+        loaded = ', '.join(f'toolhead {n} {record["material"]}' for n, record in recorded.items())
+        raise SliceRefusal(
+            f'{printer.label}: no toolhead was picked and the active spool does not name exactly one '
+            f'(recorded: {loaded or "none"}); refusing to assume the first toolhead. Nothing sliced',
+            plain=(f'No toolhead was picked for this job, and the active spool does not say which '
+                   f'{printer.label} toolhead to use, so I stopped before slicing.'),
+            next_step=('Pick the toolhead to print with, or record the spool loaded on each toolhead, '
+                       'then prepare the model again.'))
+    record = recorded[slot]
+    if not record.get('spoolman_id') or not record.get('physical_color_verified'):
+        # The rule the plain path holds a slot spool to: nobody picked it, so the record must be sure.
+        raise unconfirmed_slot_color(slot, record, 'toolhead color/material mapping is unverified')
+    color = next((value.strip() for value in (record.get('color'), record.get('name'))
+                  if isinstance(value, str) and value.strip()), 'loaded')
+    return {'source_sha256': inventory(source).get('source_sha256') or digest(source), 'mode': 'single_color',
+            'schema': 'part_slots_v1',
+            'selection': {'slot': slot, 'color': color, 'material': record['material'],
+                          'spoolman_id': record.get('spoolman_id')}}
+
+
+def _require_printed_tools(text, mapping, printer):
+    """Refuse a sliced file that prints with a toolhead its job did not map (#2230 P08/P12).
+
+    A file with no tool command prints with the first toolhead. Only for the U1, whose real Orca
+    output is proven in CI to select every head with a bare ``T<n>`` line.
+    """
+    if printer.key != 'snapmaker.u1':
+        return
+    from ..gcode.verify import _gcode_tools
+    wanted = {int(tool) for tool in mapping}
+    printed = _gcode_tools(text) or {0}
+    if printed - wanted:
+        def heads(tools):
+            return ', '.join(f'T{tool} (toolhead {tool + 1})' for tool in sorted(tools))
+        raise SliceFailure(f'the sliced file prints with {heads(printed)}, but this job is for {heads(wanted)}; '
+                           'the file is not used', kind='guard')
+
+
+def require_tool_filaments(printer, state, tools):
+    """Refuse, before any export or slicer run, a job whose toolhead has no filament recorded.
+
+    ``tools`` are the job's 0-based toolheads. Each one prints from its own position's record, so
+    that record must name a material; the printer-wide active spool never stands in for it, except
+    where the pick itself was offered from it (``configured_slots``: a printer with no toolhead map
+    at all offers its one spool as position 1).
+    """
+    from ..jobs.filament import configured_slots, position_limit
+    slots = configured_slots(state, printer)
+    limit = position_limit(printer)
+    missing = []
+    for tool in tools or ():
+        if not 0 <= tool < limit:
+            raise ValueError(f'filament slot must be an integer from 1 through {limit}')
+        record = slots.get(str(tool + 1)) if isinstance(slots, dict) else None
+        material = record.get('material') if isinstance(record, dict) else None
+        if not isinstance(material, str) or not material.strip():
+            missing.append(tool + 1)
+    if not missing:
+        return
+    from .slice_refusal import SliceRefusal
+    heads = ', '.join(str(head) for head in missing)
+    noun = 'toolhead' if len(missing) == 1 else 'toolheads'
+    raise SliceRefusal(
+        f'{printer.label} {noun} {heads} has no filament material recorded; nothing sliced',
+        plain=(f'The {printer.label} has no filament recorded for {noun} {heads}, '
+               'so I stopped before slicing.'),
+        next_step=(f'Record the spool loaded on {noun} {heads} (its material and color), '
+                   'or pick another toolhead, then prepare the model again.'))
+
+
+def _clone_copies(input_path, folder, copies, state, printer):
+    """Write ``copies`` of the input's triangles on an explicit grid: (clones file, geometry record).
+
+    Clone placement must be explicit: slicer auto-arrange can overlap clones on transformed STL
+    input, producing a self-conflicting G-code path.
+    """
+    points = _unique_points(source_triangles(input_path))
+    if not points:
+        raise RuntimeError(f'cannot arrange {copies} copies: transformed geometry is empty')
+    bounds = [(min(p[a] for p in points), max(p[a] for p in points)) for a in range(3)]
+    width, depth = bounds[0][1] - bounds[0][0], bounds[1][1] - bounds[1][0]
+    bed_x, bed_y = state.get('bed_mm', BED)
+    count = int(copies)
+    cols = max(1, int((float(bed_x) + 10) // (width + 10)))
+    rows = (count + cols - 1) // cols
+    if rows * (depth + 10) > float(bed_y) + 10:
+        raise SliceFailure(f'{count} copies of {width:g}x{depth:g} mm do not fit the printer bed',
+                           kind='layout')
+    shifts = []
+    for index in range(count):
+        col, row = index % cols, index // cols
+        shifts.append((col * (width + 10), row * (depth + 10)))
+    clones = folder / 'clones.stl'
+    triangles = source_triangles(input_path)
+    duplicated = _shifted_copies(triangles, shifts)
+    return clones, _place_triangles(duplicated, clones, bed=printer.build_volume().bed_mm)
 
 
 def _recorded_nozzle_or_refuse(state, printer, view=None, printer_id=None):
@@ -1760,7 +1909,10 @@ def export_per_part_for_slice(source, folder, state, color_decisions, *, item_sh
     else:
         printer_view = getattr(printer, 'config', None) or {}
     _geometry_kw = {'printer_id': printer_id, 'adapter': adapter} if printer_id else {'adapter': printer}
-    nozzle_dia, nozzle_dia_source = _resolve_slice_nozzle_diameter(state, printer, view=printer_view, printer_id=printer_id)
+    from . import hardware
+    nozzle_dia, nozzle_dia_source = _resolve_slice_nozzle_diameter(
+        state, printer, view=printer_view, printer_id=printer_id,
+        tools=hardware.job_tool_indexes(color_decisions) if getattr(printer, 'tool_based', False) else None)
     from .color_geometry import effective_tower_mm
     from .nozzle import UntunedNozzleError, get_tuned_nozzle_profile
     from .printer_geometry import resolve_printer_geometry
@@ -1781,8 +1933,13 @@ def export_per_part_for_slice(source, folder, state, color_decisions, *, item_sh
             f'no tuned profile exists for {nozzle_dia:g} mm on printer {printer.label!r}')
     tower_mm = effective_tower_mm(nozzle_dia)
     manifest = inventory(source)
+    multi_tool = bool(getattr(printer, 'tool_based', False))
+    if multi_tool:
+        require_tool_filaments(printer, state, hardware.job_tool_indexes(color_decisions))
     validated = _validate_slice_decisions(
-        manifest, color_decisions, state, resolve_filament_selection, object_ids=object_ids)
+        manifest, color_decisions, state,
+        lambda record, selection: resolve_filament_selection(record, selection, adapter=printer),
+        object_ids=object_ids)
     if getattr(printer, 'has_native_screen', False):
         from . import purge
         purge_plan = purge.resolve(state=state, adapter=printer, live=True)
@@ -1791,7 +1948,6 @@ def export_per_part_for_slice(source, folder, state, color_decisions, *, item_sh
         tower_mm = purge.tower_mm(nozzle_dia, purge_plan)
     if towerless:
         tower_mm = 0.0
-    multi_tool = bool(getattr(printer, 'tool_based', False))
     route_slicer = ('flash_studio' if printer.config.get('slicer', {}).get('flash_studio_path')
                     else slicer_choice(printer))
     job_geometry = resolve_printer_geometry(**_geometry_kw)
@@ -1842,6 +1998,16 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
     # printer's model passes no adapter (it keeps TEMPLATES) but may carry its own
     # bed_mm / max_print_height_mm, so its id names the geometry to resolve.
     _geometry_kw = {'printer_id': printer_id, 'adapter': adapter} if printer_id else {'adapter': printer}
+    if getattr(printer, 'tool_based', False):
+        from . import hardware
+        if color_decisions:
+            if filament_slot is not None and hardware.job_tool_indexes(color_decisions) != [filament_slot - 1]:
+                raise ValueError(f'the job picks another toolhead than the requested toolhead {filament_slot}')
+        else:
+            # What the printer carries is asked first: a record with no nozzle has its own refusal.
+            _resolve_slice_nozzle_diameter(state, printer, view=printer_view, printer_id=printer_id)
+            color_decisions = implied_tool_decisions(source, state, printer, filament_slot)
+        filament_slot = None  # the decisions carry the toolhead from here
     if scale is not None:
         scale = float(scale)
         if not scale > 0:
@@ -1858,6 +2024,24 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
     identity_single = bool(color_decisions and color_decisions.get('mode') == 'single_color'
                            and getattr(printer, 'tool_based', False)
                            and source.suffix.lower() == '.3mf')
+    # An STL carries no tool assignment of its own, and the plain path below hands it to the
+    # slicer as it is, which prints it with the first toolhead and the printer-wide spool
+    # whatever was picked. A toolhead pick for an STL is honored instead: the STL is turned,
+    # sized and copied as asked, wrapped as a one-object 3MF and exported onto the picked
+    # toolhead through the same identity export (#2230 P08/P12).
+    identity_stl = bool(color_decisions and color_decisions.get('mode') == 'single_color'
+                        and getattr(printer, 'tool_based', False)
+                        and source.suffix.lower() == '.stl'
+                        and not (preserve_layout or item_shifts or fit_by_object is not None))
+    # A job whose picks reach the slicer as toolheads (the identity mapping below).
+    tool_job = bool(color_decisions and getattr(printer, 'tool_based', False)
+                    and (color_decisions.get('mode') == 'per_part' or identity_single or identity_stl))
+    if (color_decisions and color_decisions.get('mode') == 'single_color'
+            and getattr(printer, 'tool_based', False) and source.suffix.lower() == '.stl' and not identity_stl):
+        # A placed or per-object layout is a 3MF plate's; an STL has neither, and slicing it the
+        # plain way would drop the toolhead pick without a word.
+        raise ValueError('a toolhead pick for an STL cannot be combined with a preserved layout, '
+                         'item shifts or per-object fits')
     # A single-color decision that chose pauses at the height color changes
     # (#870) slices through the geometry export too: the export writes the
     # changes as pauses on the one tool, where the plain STL path would drop
@@ -1893,7 +2077,12 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
     _process_text = (templates / 'process.json').read_text()
     process, destination_process = json.loads(_process_text), json.loads(_process_text)
     template_nozzle_dia = float(machine.get('nozzle_diameter', [NOZZLE_MM])[0] if isinstance(machine.get('nozzle_diameter'), list) else machine.get('nozzle_diameter', NOZZLE_MM))
-    nozzle_dia, nozzle_dia_source = _resolve_slice_nozzle_diameter(state, printer, view=printer_view, printer_id=printer_id)
+    from . import hardware
+    # The job's own toolheads name the nozzle the process profile is built for (#2230 P05/P16):
+    # layer heights, line widths, the vendor profile and the tower width below all follow it.
+    nozzle_dia, nozzle_dia_source = _resolve_slice_nozzle_diameter(
+        state, printer, view=printer_view, printer_id=printer_id,
+        tools=hardware.job_tool_indexes(color_decisions) if tool_job else None)
     if not isinstance(state.get('spool'), dict):
         # A record with no active-spool section reads as the empty spool a fresh or unassigned record
         # has. A job that maps its toolheads or slots takes its spool from them; any other job still
@@ -1919,9 +2108,20 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
     _inventory_started = time.monotonic()
     manifest = inventory(source) if color_decisions else None
     _inventory_s = time.monotonic() - _inventory_started
+    if tool_job:
+        # Each picked toolhead prints from its own record (#2230 P04): a pick with no filament
+        # recorded is refused here, before the export and the slicer, with what to do about it.
+        require_tool_filaments(printer, state, hardware.job_tool_indexes(color_decisions))
+        if not state.get('filament_slots'):
+            # The one spool of a printer with no toolhead map, offered and picked as position 1.
+            from ..jobs.filament import configured_slots
+            state = {**state, 'filament_slots': configured_slots(state, printer)}
     color_decisions = (
         _validate_slice_decisions(
-            manifest, color_decisions, state, resolve_filament_selection, object_ids=object_ids,
+            manifest, color_decisions, state,
+            # The job's own printer bounds and resolves its picks, never the default printer.
+            lambda record, selection: resolve_filament_selection(record, selection, adapter=printer),
+            object_ids=object_ids,
         )
         if color_decisions else None
     )
@@ -1952,8 +2152,7 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
     # path with every part on that toolhead: the pick becomes the geometry's
     # tool and that toolhead's own filament profile, never T0 (P1-73, P1-117).
     shared_tool = bool(getattr(printer, 'shared_tool', False))
-    multi_tool = bool(color_decisions and getattr(printer, 'tool_based', False)
-                      and (color_decisions.get('mode') == 'per_part' or identity_single))
+    multi_tool = tool_job
     _geometry_started = time.monotonic()
     from . import intake_resources
     _export_cache_dir = _geometry_export_cache_dir(source)
@@ -2032,6 +2231,41 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
             if cache_key:
                 _save_cached_geometry(_export_cache_dir, cache_key, input_path, mapping, geometry)
         author = project['author']
+    elif identity_stl:
+        # The STL first becomes the geometry the plain path would have sliced (turned, mirrored
+        # and sized by place_stl, copies on an explicit grid), then a one-object 3MF the identity
+        # export can put on the picked toolhead. The export centers it on the job printer's bed.
+        from .color_geometry import export_color_geometry
+        from .geometry_layout import write_geometry_only_3mf
+        from .printer_geometry import resolve_printer_geometry
+        from ..jobs.slice import _per_part_view
+        placed = source
+        if rotation is not None or mirror is not None or scale is not None:
+            placed = folder / 'geometry.stl'
+            geometry.update(place_stl(source, placed, scale=scale or 1.0, rotation=rotation,
+                                      bed=printer.build_volume().bed_mm, mirror=mirror))
+        if copies and int(copies) > 1:
+            placed, _clone_record = _clone_copies(placed, folder, copies, state, printer)
+            geometry.update(_clone_record)
+            copies = None
+        wrapped = folder / 'tool_source.3mf'
+        write_geometry_only_3mf([{'name': source.stem, 'triangles': read_stl_triangles(placed)}], wrapped,
+                                record_tables=True)
+        wrapped_manifest = inventory(wrapped)
+        input_path = folder / 'geometry.3mf'
+        mapping, exported = export_color_geometry(
+            wrapped, input_path,
+            _per_part_view(wrapped_manifest, {**color_decisions,
+                                              'source_sha256': wrapped_manifest['source_sha256']}),
+            identity_tools=True, tower_mm=0.0,  # one toolhead never purges: a full-bed part keeps the whole bed
+            printer_geometry=resolve_printer_geometry(**_geometry_kw))
+        # The record keeps the job's source as its source; the wrapped copy is named beside it.
+        geometry = {**geometry, **exported, 'source_sha256': digest(source),
+                    'tool_source': {'policy': 'STL wrapped as a one-object 3MF so the picked toolhead '
+                                              'reaches the slicer',
+                                    'wrapped_sha256': exported.get('source_sha256')}}
+        # The transform is in the wrapped vertices: nothing is left for the slicer to apply.
+        scale = rotation = None
     elif pause_single:
         # One extruder, manual swaps: every part on the picked slot, and the
         # height color changes written as pauses at their heights (#870).
@@ -2687,6 +2921,25 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
         configs.append(path)
     filament_paths = [configs[2]]
     if mapping and multi_tool:
+        # The exported mapping is what the slicer will print with. It can name a toolhead the
+        # picks did not (a support filament's spool), so the per-tool inputs are checked again
+        # on it: every mapped toolhead has a filament record and the nozzle this process
+        # profile was built for.
+        _mapped_tools = sorted(int(tool) for tool in mapping)
+        require_tool_filaments(printer, state, _mapped_tools)
+        _other_nozzles = {_th['index']: _th['nozzle_diameter_mm'] for _th in _toolheads
+                          if _th['index'] in _mapped_tools
+                          and abs(float(_th['nozzle_diameter_mm']) - float(nozzle_dia)) > 1e-3}
+        if _other_nozzles:
+            from .slice_refusal import SliceRefusal
+            _named = ', '.join(f'toolhead {tool + 1} ({size:g} mm)' for tool, size in sorted(_other_nozzles.items()))
+            raise SliceRefusal(
+                f'{printer.label}: {_named} does not carry the {nozzle_dia:g} mm nozzle this job is '
+                'sliced for; one job is sliced with one layer height and line width. Nothing sliced',
+                plain=(f'This job is sliced for a {nozzle_dia:g} mm nozzle, but it also prints with {_named} '
+                       f'on the {printer.label}.'),
+                next_step=('Pick toolheads that carry the same nozzle size, or correct the nozzle sizes in the '
+                           "printer's toolhead settings, then prepare the model again."))
         import copy
         # One filament profile per toolhead, in toolhead order: Orca's multi-extruder templates pair filament i
         # with extruder i, and the identity mapping means filament i must describe toolhead i+1's recorded spool.
@@ -2815,29 +3068,8 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
         mapping = {'0': int(filament_slot)}
     prepositioned_scale = (scale is not None or rotation is not None) and input_path != source and not preserve_layout
     if copies and int(copies) > 1 and not (preserve_layout or item_shifts or mapped_profile):
-        # Clone placement must be explicit: slicer auto-arrange can overlap clones on
-        # transformed STL input, producing a self-conflicting G-code path.
-        points = _unique_points(source_triangles(input_path))
-        if not points:
-            raise RuntimeError(f'cannot arrange {copies} copies: transformed geometry is empty')
-        bounds = [(min(p[a] for p in points), max(p[a] for p in points)) for a in range(3)]
-        width, depth = bounds[0][1] - bounds[0][0], bounds[1][1] - bounds[1][0]
-        bed_x, bed_y = state.get('bed_mm', BED)
-        count = int(copies)
-        cols = max(1, int((float(bed_x) + 10) // (width + 10)))
-        rows = (count + cols - 1) // cols
-        if rows * (depth + 10) > float(bed_y) + 10:
-            raise SliceFailure(f'{count} copies of {width:g}x{depth:g} mm do not fit the printer bed',
-                               kind='layout')
-        shifts = []
-        for index in range(count):
-            col, row = index % cols, index // cols
-            shifts.append((col * (width + 10), row * (depth + 10)))
-        clones = folder / 'clones.stl'
-        triangles = source_triangles(input_path)
-        duplicated = _shifted_copies(triangles, shifts)
-        geometry.update(_place_triangles(duplicated, clones, bed=printer.build_volume().bed_mm))
-        input_path = clones
+        input_path, _clone_record = _clone_copies(input_path, folder, copies, state, printer)
+        geometry.update(_clone_record)
         copies = None
     output = folder / 'plate_1.gcode'
     prepositioned_scale = (scale is not None or rotation is not None) and input_path != source and not preserve_layout
@@ -3031,7 +3263,8 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
         (folder / 'result.json').unlink(missing_ok=True)
         result = _run_slicer(command, 'OrcaSlicer', folder, timing_sink=_slicer_runs)
         (folder / 'orca.log').write_text(result.stdout + result.stderr)
-    if (primary == 'orca' and mapped_profile and result.returncode and _orca_conflict(folder)
+    if (primary == 'orca' and mapped_profile and geometry.get('prime_tower_xy_mm')
+            and result.returncode and _orca_conflict(folder)
             and (purge_plan is None or purge_plan.prime_tower)):
         # Tower placement clears mesh bounds, but tree supports and brims can
         # still reach it. Retry the precomputed alternate tower origins only;
@@ -3254,6 +3487,9 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
     if printer_final != final_text:
         output.write_text(printer_final)
         final_text = printer_final
+    if getattr(printer, 'tool_based', False):
+        # The toolhead picked for the job is the one the file prints with (#2230 P08/P12).
+        _require_printed_tools(final_text, mapping or {'0': 1}, printer)
     # One traversal of the finalized text feeds the post-slice guard and the baseline check (#1779).
     # The baseline reuses it only while the file on disk is still the bytes that were scanned
     # (size and mtime unchanged); any other state re-reads the file as before.

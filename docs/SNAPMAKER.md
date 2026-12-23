@@ -12,6 +12,10 @@ Select it with `printer.model: snapmaker.u1`.
 
 `filament_slots` stays 1. `tool_count` is 4. Slicer tool 0 prints with toolhead 1, tool 1 with toolhead 2, and so on. A file that remaps a tool onto a different head is refused. In a selected-tool split, the bound toolhead's filament record supplies the spool; the global active-spool pointer is not required.
 
+A job prints with the toolhead picked for it, STL files included: an STL is wrapped as a one-object 3MF so the pick reaches the slicer, and a sliced file that selects any other toolhead is refused. Each picked toolhead needs its own filament record; a missing one is refused before slicing, with the toolhead named. No active spool is needed. When nobody picked a toolhead (a CLI slice, or the convert page with the material left blank), the toolhead whose record holds the active spool is used, or the only loaded one when there is no active spool. If neither names exactly one toolhead, the slice is refused instead of starting on toolhead 1.
+
+Layer heights, line widths and the support clearance check use the picked toolhead's nozzle: the size in the hardware record, or, without one, the size `toolheads` gives that head. Toolheads of different sizes cannot share a job.
+
 ## Moonraker
 
 Set `services.moonraker_url` to the printer's Moonraker endpoint (for example `http://192.168.1.70:7125`). Upload, start and watch use the same Moonraker path as any other Klipper printer. The web UI lists `snapmaker.u1` with the other registered models.
