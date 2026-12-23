@@ -80,6 +80,8 @@ def chat_page(handler, notice=None, error=None):
             form_token=ft, notice=notice, error=error, route="/chat?view=design"),
             "text/html; charset=utf-8", headers=headers)
         return
+    if query.get("cleared") == ["1"] and not error:
+        notice = notice or "Chat history deleted."
     view = handler._chat_view()
     headers = handler._chat_cookie_headers()
     prefill = (parse_qs(urlparse(handler.path).query).get("text") or [""])[0]
@@ -181,6 +183,36 @@ def chat_conversations_post(handler, form):
         handler._redirect("/chat", headers=handler._chat_cookie_headers())
         return
     handler._redirect("/chat", headers=handler._chat_cookie_headers() + conv_cookie_headers(handler))
+
+
+def chat_clear_page(handler, error=None):
+    """GET /chat/clear: say what would be deleted and ask. Deletes nothing."""
+    if not handler._web_chat_enabled():
+        handler._chat_page()
+        return
+    handler._chat_view(issue=False)
+    handler._send(200, chat_module.render_clear_history_page(
+        handler._chat_service().conversation_rows(handler._chat_browser_scope),
+        form_token=handler._form_token(), error=error, theme=handler._theme(),
+        nav=data_module.nav_for(handler.server.settings_data)),
+        "text/html; charset=utf-8")
+
+
+def chat_clear_post(handler, form):
+    """POST /chat/clear: delete this browser's saved chats, once confirmed."""
+    if not handler._web_chat_enabled():
+        handler._chat_page()
+        return
+    if form.get("confirm") != ["yes"]:
+        chat_clear_page(handler, error="Nothing was deleted. Confirm below to delete.")
+        return
+    handler._chat_view(issue=False)
+    reason = handler._chat_service().clear_history(handler._chat_browser_scope)
+    if reason:
+        chat_clear_page(handler, error=reason)
+        return
+    handler._clear_conv_cookie = True
+    handler._redirect("/chat?cleared=1", headers=conv_cookie_headers(handler))
 
 
 def chat_attach_post(handler, form):

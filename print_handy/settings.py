@@ -152,6 +152,7 @@ OPTIONAL_KEYS = {("printer", "nozzle_type"): str, ("printer", "tool_count"): int
                  ("webui", "port"): int, ("webui", "access_token_env"): str,
                  ("webui", "chat_llm_enabled"): bool,
                  ("webui", "chat_enabled"): bool,
+                 ("webui", "chat_retention_days"): int,
                  ("webui", "trusted_proxies"): str,
                  ("design", "enabled"): bool,
                  ("design", "model"): str,
@@ -1755,6 +1756,13 @@ def _validate_webui(data):
     chat_page = webui.setdefault("chat_enabled", True)
     if not isinstance(chat_page, bool):
         raise SettingsError(f"[webui] chat_enabled must be true or false, got {chat_page!r}")
+    # chat_retention_days (#1763): how long a saved web chat conversation
+    # is kept after its last message. 0 (the default, and a missing key)
+    # keeps it until it is cleared on the chat page.
+    keep_days = webui.setdefault("chat_retention_days", 0)
+    if isinstance(keep_days, bool) or not isinstance(keep_days, int) or keep_days < 0:
+        raise SettingsError("[webui] chat_retention_days must be a whole number of days, "
+                            f"0 or more, got {keep_days!r}")
     # trusted_proxies (#1145): the reverse proxies whose X-Forwarded-For
     # header names the client for the login throttle. IP addresses or
     # CIDR networks, comma- or space-separated; empty (the default)

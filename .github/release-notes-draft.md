@@ -13,6 +13,7 @@ Print Handy 2.3.9 adds per-printer hardware settings and nozzle-aware slice chec
 - **Hardware record wins for the nozzle.** A slice uses the printer's recorded nozzle. `nozzle_type` in settings or the Web UI applies only when the record names none. If a nozzle size is missing, slicing refuses unless `toolheads` names one for every head. (#2233)
 - **New per-printer settings:** `plate_temps`, `toolheads`, `nozzle_diameter_mm`, `bed_mm`, `max_print_height_mm`, and `material_temps`. (#2233)
 - **New spool settings:** `spool.low_days` and `spool.days_on_hand` (`PRINT_HANDY__SPOOL__LOW_DAYS`, `PRINT_HANDY__SPOOL__DAYS_ON_HAND`). (#2025)
+- **New web chat setting:** `webui.chat_retention_days` (`PRINT_HANDY__WEBUI__CHAT_RETENTION_DAYS`) deletes web chat conversations that have had no message for that many days. The default, `0`, keeps them, as before. (#2230)
 - **Per-printer secrets:** OctoPrint printers can name their own API key variable; stock Flashforge printers can name their own serial and check-code variables. (#2077)
 - **Printables downloads need a login.** Save the `auth.access_token` cookie through Web UI **Sources** > **Connect a site**, or set `PRINTABLES_TOKEN`. The token lasts about two hours and is not refreshed, so Print Handy asks you to renew it. (#2093)
 - **Adding a second printer** is supported in guided setup, including when the first connection comes from the user's settings file. Environment-only connection values cannot be moved; unset them and rerun setup. Restart the app, not printer firmware. (#1988, #1990)
@@ -59,6 +60,7 @@ Print Handy 2.3.9 adds per-printer hardware settings and nozzle-aware slice chec
 ### Web UI, chat, and spool handling
 
 - Status, Data, Print cost, Printers, Firmware, and Spools pages drop leftover noise. Data includes filtered restock lists with prices, expected date, and CSV; read-only `/api/v1` routes and an event stream are available. (#2025, #2053)
+- **Clear chat history** on the chat page deletes this browser's saved chats after a confirmation. When design is not set up, the Design view says which Settings section to open instead of naming configuration keys. (#2230)
 - Multi-printer web chat asks which printer before accepting a model link and starts nothing if none is selected.
 - Phone layouts use single-row tabs, stacked table cards, and shared controls. Notifications open a page; spool weights show whole grams; chat opens at the newest message. (#2005, #2014, #2015, #2017, #1999, #2000, #2050)
 - Prints show readable names instead of file hashes in pages, posts, alerts, and `/cost`. Filament colors appear across Discord, Telegram, Matrix, and Web UI. Spool answer buttons show color and material; Discord uses a drop-down for long choices. (#2080, #2101, #2215, #2225, #2228)

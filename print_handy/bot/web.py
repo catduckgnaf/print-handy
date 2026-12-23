@@ -118,6 +118,8 @@ OUTBOX_LIMIT = 200
 # Web UI sessions whose transcripts are kept; the least recently used
 # one is forgotten past this.
 MAX_SCOPES = 64
+# How often saved conversations are checked against [webui] chat_retention_days.
+RETENTION_CHECK_S = 3600
 
 
 # The web chat scope the running turn belongs to (a per-session id, see
@@ -363,10 +365,16 @@ class WebChatService:
         self._message_count = 0
         self._heartbeat = None
         self._feed_task = None
+        self._retention_task = None
         self._alert_tasks = set()
         # Lines the listener writes from now on (a restart replays nothing).
         self._feed = web_feed.FeedReader(_state_dir(cfg))
         if chat_enabled(cfg):
+            # Before the first page is served, so it never shows a
+            # conversation that expired while Print Handy was down.
+            self._prune_quietly()
+            self._retention_task = asyncio.run_coroutine_threadsafe(
+                self._run_retention(), self._loop)
             asyncio.run_coroutine_threadsafe(self._announce_startup(), self._loop)
             self._heartbeat = asyncio.run_coroutine_threadsafe(
                 self._in_scope("", self._run_heartbeat), self._loop)
@@ -441,10 +449,18 @@ class WebChatService:
         row that uses the seq, so it is never behind a saved transcript.
         Caller holds ``_lock``.
         """
+        self._restore_seq_locked()
+        seq = self._seq + 1
+        self._write_seq_mark(seq)
+        return seq
+
+    def _restore_seq_locked(self):
         if not self._seq_restored:
             self._seq = max(self._seq, self._saved_high_water_locked())
             self._seq_restored = True
-        seq = self._seq + 1
+
+    def _write_seq_mark(self, seq):
+        """Save the high-water mark; False when it could not be written."""
         path = self._chat_dir() / self.SEQ_MARK
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -453,7 +469,8 @@ class WebChatService:
             tmp.replace(path)
         except OSError:
             logger.warning("could not save the web chat seq mark %s", path, exc_info=True)
-        return seq
+            return False
+        return True
 
     def _saved_high_water_locked(self):
         """The highest seq any saved transcript may hold.
@@ -529,6 +546,116 @@ class WebChatService:
             tmp.replace(path)
         except OSError:
             logger.debug("could not save web chat transcript %s", path, exc_info=True)
+
+    # -- retention and clearing ---------------------------------------------
+
+    def _saved_scopes(self, prefix="s"):
+        """Scopes with a saved transcript file whose name starts with ``prefix``.
+
+        Only names :meth:`_store_path` itself would write, so nothing else
+        in the folder (the seq mark, a stray file) is ever a candidate."""
+        folder = self._chat_dir()
+        if not folder.is_dir():
+            return []
+        return sorted(path.stem for path in folder.glob(prefix + "*.json")
+                      if self._store_path(path.stem) == path)
+
+    def _scopes_with_open_prompts(self):
+        return {self.adapter.prompt_scope(cid) for cid, _row in self.adapter.prompts_snapshot()
+                if self.adapter.registry.is_open(cid)}
+
+    def _delete_scope_locked(self, scope):
+        """Delete one saved transcript, on disk and in memory. False when it failed.
+
+        The seq mark is written first: with the files gone it is the only
+        record of how far the seq went, and a page's cursor needs it to
+        keep growing. Caller holds ``_lock``."""
+        path = self._store_path(scope)
+        if path is None:
+            return False
+        self._restore_seq_locked()
+        if not self._write_seq_mark(self._seq):
+            return False
+        try:
+            path.with_suffix(".tmp").unlink(missing_ok=True)
+            path.unlink(missing_ok=True)
+        except OSError:
+            logger.warning("could not delete web chat transcript %s", path, exc_info=True)
+            return False
+        self._transcripts.pop(scope, None)
+        return True
+
+    def prune_transcripts(self, now=None):
+        """Delete conversations idle longer than [webui] chat_retention_days.
+
+        The age is the time since the conversation's last entry (its file's
+        write time). 0 keeps every conversation. One with a turn running or
+        a question open is left alone. Returns the deleted scopes."""
+        days = chat_retention_days(self.cfg)
+        if days <= 0:
+            return []
+        cutoff = (time.time() if now is None else now) - days * 86400
+        asking = self._scopes_with_open_prompts()
+        deleted = []
+        with self._lock:
+            for scope in self._saved_scopes():
+                if scope in asking or self._inflight.get(scope, 0) > 0:
+                    continue
+                try:
+                    if self._store_path(scope).stat().st_mtime >= cutoff:
+                        continue
+                except OSError:
+                    continue
+                if self._delete_scope_locked(scope):
+                    deleted.append(scope)
+        if deleted:
+            logger.info("deleted %d web chat conversation(s) with no message for %d days",
+                        len(deleted), days)
+        return deleted
+
+    def _prune_quietly(self):
+        try:
+            self.prune_transcripts()
+        except Exception:
+            logger.exception("web chat retention pass failed")
+
+    async def _run_retention(self):
+        while True:
+            await asyncio.sleep(RETENTION_CHECK_S)
+            await asyncio.to_thread(self._prune_quietly)
+
+    def clear_history(self, browser_scope):
+        """Delete one browser's main chat and its side conversations.
+
+        Only their saved transcripts: design threads, other browsers'
+        conversations, print records, receipts and files are not touched.
+        Refused while any of them has a turn running or a question open, so
+        a print question never loses its place. Returns "" when done, else
+        the reason in plain words."""
+        browser_scope = str(browser_scope or "")
+        if not re.fullmatch(r"s[0-9a-f]{32}", browser_scope):
+            return "This browser has no saved chat to delete."
+        asking = self._scopes_with_open_prompts()
+        side = browser_scope + "c"
+        failed = False
+        with self._lock:
+            scopes = {browser_scope, *self._saved_scopes(side)}
+            scopes.update(scope for scope in (*self._transcripts, *self._inflight)
+                          if scope.startswith(side))
+            if any(scope in asking or self._inflight.get(scope, 0) > 0 for scope in scopes):
+                return ("A conversation is still running or waiting for your answer. "
+                        "Finish or cancel it first. Nothing was deleted.")
+            for scope in sorted(scopes):
+                failed = not self._delete_scope_locked(scope) or failed
+        try:
+            from ..webui.api_v1 import publish
+            publish("chat")
+        except Exception:  # an open page catches up on its next load
+            logger.warning("web chat could not publish a chat event", exc_info=True)
+        if failed:
+            return ("Some of the chat history could not be deleted from the state folder. "
+                    "The log has the reason.")
+        return ""
 
     def _linked_file(self, path):
         """A receipt-scoped download for one sliced file, or None."""
@@ -1107,6 +1234,14 @@ def chat_enabled(cfg):
     return bool((cfg.get("webui") or {}).get("chat_enabled", True))
 
 
+def chat_retention_days(cfg):
+    """Days an idle saved conversation is kept ([webui] chat_retention_days).
+
+    0, the default, keeps conversations until they are cleared."""
+    return int((cfg.get("webui") or {}).get("chat_retention_days", 0) or 0)
+
+
 __all__ = ["CHAT_ID", "DesignThreads", "FEED_POLL_S", "HEARTBEAT_CHECKS", "OPERATOR_ID",
            "ScopedChat", "WebAdapter", "WebChatService", "chat_enabled", "chat_llm_enabled",
+           "chat_retention_days",
            "design_scope", "design_thread_of", "preview_url", "scope_for"]

@@ -213,6 +213,12 @@ def turn_preview_for(data, session_id, turn):
 
 # ---------------------------------------------------------------- workshop
 
+# The Settings page's own names for the section and its fields (pages.GROUPS
+# and the catalog labels), so the message reads like the page it sends to.
+SETUP_STEPS = ("In Settings, open AI and models, fill in AI endpoint URL and AI model, "
+               "then restart Print Handy.")
+
+
 def design_availability(data):
     """(ready, reason) for designing from this page (#1449).
 
@@ -225,19 +231,13 @@ def design_availability(data):
     """
     raw = ((data or {}).get("design") or {}).get("enabled")
     if raw is False:
-        return False, ("Design is turned off: design.enabled is false. Set "
-                       "design.enabled = true (PRINT_HANDY__DESIGN__ENABLED=true), "
-                       "or remove it so design turns on when a model is configured. "
-                       "See the design guide, linked below.")
+        return False, ("Design is turned off for this install. That switch is not on "
+                       "the Settings page; the design guide says how to turn it back on.")
     if design.resolve_http_config(data) is not None:
         return True, ""
     if raw is True:
-        return False, ("Design is enabled, but no design model is configured: set "
-                       "[llm] chat_url and model (design.model may name a different "
-                       "model), then reload this page.")
-    return False, ("Design is not set up yet: configure a design model by setting "
-                   "[llm] chat_url and model (design.model may name a different "
-                   "model), then reload this page.")
+        return False, "Design is turned on, but no design model is configured. " + SETUP_STEPS
+    return False, "Design is not set up yet. " + SETUP_STEPS
 
 
 def owner_for_scope(scope):
@@ -524,13 +524,17 @@ def _render_workshop(workshop, *, form_token, route="/designs"):
     if workshop is None or workshop["chat_off"]:
         parts.append("<h2>Design something new</h2>"
                      "<p>Designing from this page runs through web chat, and web "
-                     "chat is turned off (<code>webui.chat_enabled</code>). Turn it "
-                     "on in Settings to design here, or design from Discord, "
+                     "chat is turned off. To design here, turn on Web chat in the "
+                     "<a href=\"/config?section=webui\">Web UI section of Settings</a> "
+                     "and restart Print Handy, or design from Discord, "
                      "Telegram or Matrix with <code>/print-design</code>.</p></section>")
         return "".join(parts)
     if not workshop["ready"]:
-        parts.append(f"<h2>Design something new</h2><p>{_esc(workshop['reason'])}</p>"
-                     "</section>")
+        parts.append(f"<h2>Design something new</h2><p>{_esc(workshop['reason'])}</p>")
+        if SETUP_STEPS in workshop["reason"]:
+            parts.append('<p><a href="/config?section=ai">Open AI and models in '
+                         "Settings</a></p>")
+        parts.append("</section>")
         return "".join(parts)
     session = workshop["session"]
     entries = workshop["entries"]

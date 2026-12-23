@@ -194,6 +194,8 @@ ROUTES = (
     _get("/data/restock.csv", SESSION, "_restock_csv_route"),
     # Chat transcript fragment (#1763): the poll patches this, it does not reload.
     _get("/chat/live", SESSION, "_chat_live"),
+    # Clear chat history (#1763): the page that asks first.
+    _get("/chat/clear", SESSION, "_chat_clear_page"),
     # Versioned reads and the event stream (#1755). The events row is
     # exact so it wins over /api/v1/*.
     _get("/api/v1/events", SESSION, "_api_v1_events"),
@@ -211,6 +213,7 @@ ROUTES = (
     _post("/chat/new", SESSION_CSRF, "_chat_design_new_post", back="/chat"),
     _post("/chat/inbox", SESSION_CSRF, "_chat_inbox_post", back="/upload"),
     _post("/chat/conversations", SESSION_CSRF, "_chat_conversations_post", back="/chat"),
+    _post("/chat/clear", SESSION_CSRF, "_chat_clear_post", back="/chat/clear"),
     _post("/designs", SESSION_CSRF, "_designs_post", back="/designs"),
     _post("/designs/upload", SESSION_CSRF, "_designs_upload_post", back="/designs", multipart=True),
     _post("/designs/choice", SESSION_CSRF, "_designs_choice_post", back="/designs"),

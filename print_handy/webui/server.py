@@ -1058,6 +1058,12 @@ class _Handler(BaseHTTPRequestHandler):
     def _chat_conversations_post(self, form):
         return chat_handlers_module.chat_conversations_post(self, form)
 
+    def _chat_clear_page(self):
+        return chat_handlers_module.chat_clear_page(self)
+
+    def _chat_clear_post(self, form):
+        return chat_handlers_module.chat_clear_post(self, form)
+
     def _upload_page(self):
         return upload_handlers_module.upload_page(self)
 

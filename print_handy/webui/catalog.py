@@ -262,6 +262,7 @@ GROUP_OF = {
     "webui.cookie_secure": "webui",
     "webui.chat_llm_enabled": "webui",
     "webui.chat_enabled": "webui",
+    "webui.chat_retention_days": "webui",
     "live_stream.enabled": "camera",
     "live_stream.voice_channel_id": "camera",
     "live_stream.auto_start_on_print": "camera",
@@ -1180,6 +1181,13 @@ CATALOG = (
            "own switch; Web chat AI replies above only governs the model "
            "lane.",
            validator="settings webui check", level="advanced"),
+    _field("webui", "chat_retention_days", "Web chat history", "number",
+           "Days a saved web chat conversation is kept after its last message. "
+           "0, the default, keeps conversations until they are cleared on the "
+           "chat page. Each conversation keeps its newest 200 messages either way.",
+           validator="settings webui check", minimum=0, level="advanced",
+           danger="Any number above 0 permanently deletes web chat conversations that "
+                  "have been idle for more than that many days, in every browser."),
     # Live camera in Discord (#311): the [live_stream] section. No secret
     # is a field here — the Discord client secret and the Activity
     # session secret live only in the environment, and the tunnel token

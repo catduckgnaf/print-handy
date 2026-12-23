@@ -57,6 +57,7 @@ PAGE_ROUTES = {
     "/config": ("/config", None), "/notifications": ("/notifications", "Notification settings"),
     "/printer-settings": ("/printer-settings", None),
     "/chat": ("/chat", "Slice summary"), "/workflow": ("/workflow", None),
+    "/chat/clear": ("/chat/clear", "Delete chat history"),
     "/upload": ("/upload", None), "/convert": ("/convert", "Convert a model"),
     "/sources": ("/sources", None),
     "/sliced": ("/sliced", "Long synthetic archive job title"),

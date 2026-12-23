@@ -90,6 +90,9 @@ webui:
   # The Web UI chat page switch: off shows a disabled page and web chat
   # processes nothing at all.
   chat_enabled: true
+  # Days a saved web chat conversation is kept after its last message; older
+  # ones are deleted. 0 keeps them until cleared on the chat page.
+  chat_retention_days: 0
 natural_language:
   # The deterministic plain-language layer (#1524): see docs/STANDALONE.md,
   # 'Plain words first'. shadow_mode logs disagreements locally and lets
