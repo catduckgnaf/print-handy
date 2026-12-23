@@ -27,6 +27,7 @@ from .print_records import (
     build_record_data,
     load_context,
     plan_is_complete,
+    printer_identity,
     utc_now,
     write_completed_record,
     format_multipart_summary,
@@ -926,6 +927,10 @@ def record_completion(job_key, filename, stats, completed_at=None):
     """Persist confirmed completion data; unavailable optional reads stay absent."""
     context = load_context(job_key)
     context["job_key"] = job_key
+    if not context.get("printer_id"):
+        # A print started outside Print Handy, or before records named their printer: it ran on
+        # the printer this listener serves.
+        context.update(printer_identity())
     stats = dict(stats or {})
     if not context.get("started_at") and not (stats.get("start_time") or stats.get("print_start_time")):
         history_job = _finished_history_job(filename, completed_at)

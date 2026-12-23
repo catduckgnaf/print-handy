@@ -273,11 +273,17 @@ def test_report_notes_a_correct_pairing():
     assert "pair correctly" in text
 
 
-# ------------------------------------------------------------------ MCU (Klipper 13)
+# ------------------------------------------------- MCU (ZMod's Klipper 13 and 14)
 
 STATUS_K13 = {"result": {"version_info": {
     "klipper": {"version": "v0.13.0-100", "remote_version": "v0.13.0-100"},
     "zmod": {"version": "1.9.2", "remote_version": "1.9.2"}}}}
+
+# ZMod 1.7.7 and newer. Its Moonraker lists Klipper as `klippy`, and the
+# version is the string ZMod ships in klippy/.version.
+STATUS_K14 = {"result": {"version_info": {
+    "klippy": {"version": "v0.14.0-45-g6c3ac6375", "remote_version": "v0.14.0-45-g6c3ac6375"},
+    "Z-Mod": {"version": "1.7.8", "remote_version": "1.7.8"}}}}
 
 
 def _mcu_payload(version):
@@ -287,9 +293,19 @@ def _mcu_payload(version):
 @pytest.mark.parametrize("host,mcu,expected", [
     ("v0.13.0-100", "v0.13.0-90", "match"),       # same release triple: in step
     ("v0.13.0-100", "v0.12.0-289", "mismatch"),
-    ("v0.14.0-12-gabc123", "v0.13.0-200", "unknown"),  # 0.14 is outside ZMod-specific 13 check
-    ("v0.14.0-12-gabc123", "v0.14.0-12-gabc123", "unknown"),
-    ("v0.12.0-289", "v0.11.0-1", "unknown"),      # only Klipper 13 is judged
+    # ZMod 1.7.7 moved the AD5 printers from Klipper 13 to 14 (#2273).
+    ("v0.14.0-1-gabc", "v0.13.0-5-gdef", "mismatch"),
+    ("v0.14.0-45-g6c3ac6375-ZMOD-20261128", "v0.13.0-761-g3487ad41-ZMOD-20260821", "mismatch"),
+    ("v0.14.0-12-gabc123", "v0.14.0-12-gabc123", "match"),
+    ("v0.14.0-45-gabc123", "v0.14.0-31-gdef456", "match"),
+    ("v0.13.0-100", "v0.14.0-45", "mismatch"),    # MCU newer than the host
+    ("v0.15.0-1", "v0.14.0-45", "mismatch"),      # a later ZMod Klipper is not dropped again
+    ("v0.12.0-289", "v0.11.0-1", "unknown"),      # Flashforge's own Klipper, not ZMod's
+    ("v0.11.0-1", "v0.14.0-45", "unknown"),
+    # The native MCU firmware names no release (ZMod FAQ, "MCU Protocol error").
+    ("v0.14.0-45", "?-20230317_182329-ubuntu20-virtual-machine", "unknown"),
+    ("v0.14.0-45", None, "unknown"),
+    ("v0.14.0-45", "garbage", "unknown"),
     ("v0.13.0-100", None, "unknown"),
     ("v0.13.0-100", "garbage", "unknown"),
     (None, "v0.13.0-1", "unknown"),
@@ -305,8 +321,55 @@ def test_report_names_an_mcu_mismatch_when_the_data_exposes_one():
     # ZMod's bare UPDATE_MCU toggles the MCU firmware: on a Klipper 13
     # install it flashes the native build, the opposite of in step.
     # The report must name the explicit Klipper 13 form.
-    assert "UPDATE_MCU FORCE=13" in text
+    assert "UPDATE_MCU FORCE=13" in text and "ZMod's Klipper 13" in text
     assert "run ZMod's `UPDATE_MCU` macro" not in text
+    # FORCE=new does not exist on the ZMod releases that ship Klipper 13.
+    assert "FORCE=new" not in text
+
+
+@pytest.mark.parametrize("key", ["flashforge.ad5x", "flashforge.ad5m", "flashforge.ad5m_pro"])
+def test_report_names_a_klipper_14_mcu_mismatch_on_every_ad5_model(key):
+    transport = FakeTransport(status=STATUS_K14, mcu=_mcu_payload("v0.13.0-761-g3487ad41"))
+    text = fw.firmware_report(transport, entry(key))
+    assert "**MCU out of step:** Klipper on the host is v0.14.0-45-g6c3ac6375" in text
+    assert "v0.13.0-761-g3487ad41" in text
+    assert "On ZMod's Klipper 14, run `UPDATE_MCU FORCE=new`" in text
+    assert "Klipper 13" not in text and "FORCE=13" not in text
+
+
+def test_report_is_silent_when_a_klipper_14_mcu_is_in_step():
+    transport = FakeTransport(status=STATUS_K14, mcu=_mcu_payload("v0.14.0-45-g6c3ac6375"))
+    text = fw.firmware_report(transport, AD5X)
+    assert "MCU out of step" not in text and "UPDATE_MCU" not in text
+
+
+@pytest.mark.parametrize("key", ["flashforge.creator5", "flashforge.creator5_pro"])
+@pytest.mark.parametrize("host", ["v0.13.0-100", "v0.14.0-45"])
+def test_report_never_tells_a_creator_to_update_its_mcu(key, host):
+    # KLIPPER_C5 swaps the host Klipper alone, so the MCU differs by design,
+    # and ZMod's UPDATE_MCU refuses to run on these models.
+    status = {"result": {"version_info": {
+        "klippy": {"version": host, "remote_version": host},
+        "Z-Mod": {"version": "1.7.8", "remote_version": "1.7.8"}}}}
+    text = fw.firmware_report(
+        FakeTransport(status=status, mcu=_mcu_payload("v0.12.0-289")), entry(key))
+    assert "MCU out of step" not in text and "UPDATE_MCU" not in text
+
+
+@pytest.mark.parametrize("host", ["v0.13.0-100", "v0.14.0-45"])
+def test_report_never_names_zmods_mcu_step_on_a_printer_without_zmod(host):
+    status = {"result": {"version_info": {
+        "klipper": {"version": host, "remote_version": host}}}}
+    text = fw.firmware_report(
+        FakeTransport(status=status, mcu=_mcu_payload("v0.12.0-289")), GENERIC)
+    assert "MCU out of step" not in text and "UPDATE_MCU" not in text
+
+
+def test_every_zmod_printer_has_an_mcu_verdict():
+    # A new ZMod model must be placed: judged, or known to keep its MCU firmware.
+    from print_handy import knowledge
+    zmod = {e.key for e in knowledge.default_registry().printers if e.firmware_family == "zmod"}
+    assert zmod == fw.ZMOD_MCU_MODELS | {"flashforge.creator5", "flashforge.creator5_pro"}
 
 
 def test_report_is_silent_about_the_mcu_when_it_cannot_be_read():
@@ -849,16 +912,20 @@ def test_zmod_guide_and_mismatch_report_say_where_the_os_version_is():
     assert "System, Distribution" in report and "instability" in report
 
 
-def test_zmod_guide_closing_mcu_step_names_force_13_never_bare():
-    # A bare UPDATE_MCU toggles the MCU firmware (back to native on a
-    # Klipper 13 install); the closing step must name FORCE=13 and be
+def test_zmod_guide_closing_mcu_step_names_the_force_form_never_bare():
+    # A bare UPDATE_MCU toggles the MCU firmware (back to native on ZMod's
+    # own Klipper); the closing step must name the FORCE form each ZMod
+    # takes (`new` since 1.7.7, `13` before it) and be
     # conditional on the report, matching the MCU-mismatch report line.
     text = fw.guide_text("zmod", AD5X)
     step6 = text.split("\n6. ", 1)[1].split(fw.GUIDE_VERIFY_LINE, 1)[0]
-    assert "`UPDATE_MCU FORCE=13`" in step6
-    assert "Klipper 13" in step6 and "out of step" in step6
+    assert "`UPDATE_MCU FORCE=new`" in step6
+    flat = " ".join(step6.split())
+    assert "On ZMod 1.7.6 or older, run `UPDATE_MCU FORCE=13`" in flat
+    assert "14 since ZMod 1.7.7" in flat and "out of step" in step6
+    assert "Creator 5 and Creator 5 Pro have no such step" in flat
     assert "`/print-firmware` reports" in step6
-    assert step6.index("FORCE=13") < step6.index("bare `UPDATE_MCU`")
+    assert step6.index("FORCE=new") < step6.index("bare `UPDATE_MCU`")
     for line in text.splitlines():
         if "`UPDATE_MCU`" in line:
             assert "bare" in line or "without" in line, line
@@ -873,6 +940,10 @@ def test_stock_guide_covers_every_documented_pre_and_post_step():
                    "UPDATE_MCU", "RESET_PASSWD", "AD5X-enable-zmod.tgz",
                    "IFS Update", "Firmware Update"):
         assert needle in text, needle
+    # The MCU step covers ZMod's Klipper 14 as well as 13 (#2273).
+    step2 = " ".join(text.split("\n2. ", 1)[1].split("\n3. ", 1)[0].split())
+    assert "14 since ZMod 1.7.7, 13 before it" in step2
+    assert "AD5X, AD5M or AD5M Pro" in step2
     assert text.rstrip().endswith(fw.GUIDE_VERIFY_LINE)
 
 

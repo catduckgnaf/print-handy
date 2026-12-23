@@ -20,6 +20,7 @@ until a human says which spool is loaded; `resume_usage()` re-points it.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import urllib.error
@@ -201,6 +202,81 @@ def _loaded_spool_ids(state: dict[str, Any]) -> set[int]:
     return ids
 
 
+class SpoolBusy(SpoolError):
+    """Another printer's change holds the spool."""
+
+
+def _printers_dir(target: Path) -> Path:
+    """The folder of per-printer records a hardware record belongs with (spool_loaded_elsewhere)."""
+    return target.parent.parent if target.parent.parent.name == "printers" else target.parent / "printers"
+
+
+def _claim_folder(state_path: Path | None, printer_id: str | None) -> Path:
+    return _printers_dir(_hardware_path(state_path, printer_id)).parent / "spool-claims"
+
+
+def _claim_marks(state_path: Path | None, printer_id: str | None) -> dict[int, int]:
+    """{spool id: when this install last finished changing who holds it}, for every spool ever changed."""
+    marks = {}
+    for path in _claim_folder(state_path, printer_id).glob("*.changed"):
+        if path.stem.isdigit():
+            marks[int(path.stem)] = path.stat().st_mtime_ns
+    return marks
+
+
+def _mark_claims(spool_ids: Any, state_path: Path | None, printer_id: str | None) -> None:
+    """Record that these spools changed hands, so a Spoolman list read earlier is known to be old.
+
+    Called while they are held (_spool_claims), after the record is saved.
+    """
+    for spool_id in spool_ids:
+        path = _claim_folder(state_path, printer_id) / f"{spool_id}.changed"
+        path.touch()
+        now = max(time.time_ns(), path.stat().st_mtime_ns + 1)
+        os.utime(path, ns=(now, now))
+
+
+@contextlib.contextmanager
+def _spool_claims(*spool_ids: Any, state_path: Path | None = None, printer_id: str | None = None,
+                  timeout: float = 30.0, changes: bool = True):
+    """Hold these spools against every other printer of this install, from the check to the save (#2230).
+
+    A hardware record's lock covers one printer. Two printers loading the
+    same spool at once each held their own, both found it loaded nowhere
+    else, and both recorded it. The lock is one file per spool, so printers
+    changing different spools never wait for each other. Several spools are
+    taken in id order. Raises SpoolBusy when another change keeps a spool
+    longer than ``timeout`` seconds. ``changes=False`` only looks: the
+    spools are not marked as changed (_mark_claims) at the end.
+    """
+    from ..core import printer_state
+    folder = _claim_folder(state_path, printer_id)
+    spools = sorted({int(sid) for sid in spool_ids if sid is not None})
+    with contextlib.ExitStack() as held:
+        for spool_id in spools:
+            try:
+                held.enter_context(printer_state.hardware_lock(path=folder / str(spool_id), timeout=timeout))
+            except TimeoutError:
+                raise SpoolBusy(f"spool #{spool_id} is being changed for another printer right now. "
+                                "Nothing changed; try again in a minute") from None
+        try:
+            yield
+        finally:
+            if changes:
+                _mark_claims(spools, state_path, printer_id)
+
+
+def _claims_its_spool(fn):
+    """Run a bind holding its spool (_spool_claims)."""
+    import functools
+
+    @functools.wraps(fn)
+    def wrapper(slot, spool_id, **kwargs):
+        with _spool_claims(spool_id, state_path=kwargs.get("state_path"), printer_id=kwargs.get("printer_id")):
+            return fn(slot, spool_id, **kwargs)
+    return wrapper
+
+
 def spool_loaded_elsewhere(spool_id: int, *, state_path: Path | None = None,
                            printer_id: str | None = None) -> str | None:
     """The id of another printer whose record already loads this spool, or None (#334).
@@ -213,8 +289,7 @@ def spool_loaded_elsewhere(spool_id: int, *, state_path: Path | None = None,
     Best-effort: a record that cannot be read proves nothing and is skipped.
     """
     target = _hardware_path(state_path, printer_id)
-    printers_dir = (target.parent.parent if target.parent.parent.name == "printers"
-                    else target.parent / "printers")
+    printers_dir = _printers_dir(target)
     for candidate in sorted(printers_dir.glob("*/printer_hardware.json")):
         if candidate == target:
             continue
@@ -1074,6 +1149,7 @@ def _slot_record(slot: int, spool: dict[str, Any], old: dict[str, Any] | None, n
 
 
 @_hw_locked
+@_claims_its_spool
 def bind_slot(slot: int, spool_id: int, *, client: Client = spoolman, mr: Client = moonraker,
               state_path: Path | None = None, pending_path: Path | None = None,
               prior_disposition: str = "shelf", note: str = "Bound from Discord /spool",
@@ -1486,43 +1562,44 @@ def swap_slots(slot_a: int, slot_b: int, *, client: Client = spoolman, mr: Clien
                                  "and try again")
     if id_a is None and id_b is None:
         raise SpoolError(f"slots {slot_a} and {slot_b} are both empty. Nothing changed")
-    spools: dict[int, dict[str, Any]] = {}
-    for spool_id in (id_a, id_b):
-        if spool_id is None:
-            continue
-        spool = client("GET", f"/api/v1/spool/{int(spool_id)}", None)
-        if not isinstance(spool, dict) or spool.get("id") is None:
-            raise SpoolError(f"Spoolman has no spool #{spool_id}. Check the id with /spool list. Nothing changed")
-        if spool.get("archived"):
-            raise SpoolError(f"spool #{spool_id} is archived (used up); pick a live one")
-        elsewhere = spool_loaded_elsewhere(int(spool_id), state_path=state_path,
-                                           printer_id=printer_id)
-        if elsewhere is not None:
-            raise SpoolError(f"spool #{spool_id} is already loaded on {elsewhere}. "
-                             "One spool cannot be loaded on two printers. Nothing changed")
-        spools[int(spool_id)] = spool
-    # (spool now in slot_a, spool now in slot_b) is (id_b, id_a).
-    moves = ((slot_a, id_b, old_a), (slot_b, id_a, old_b))
-    for new_slot, spool_id, _old in moves:
-        if spool_id is None:
-            continue
-        client("PATCH", f"/api/v1/spool/{int(spool_id)}", {"location": f"IFS Slot {new_slot}"})
-        if effective_printer:
-            _set_ph_slot(client, int(spool_id), format_ph_slot(effective_printer, new_slot))
-    if effective_printer:
+    with _spool_claims(id_a, id_b, state_path=state_path, printer_id=printer_id):
+        spools: dict[int, dict[str, Any]] = {}
+        for spool_id in (id_a, id_b):
+            if spool_id is None:
+                continue
+            spool = client("GET", f"/api/v1/spool/{int(spool_id)}", None)
+            if not isinstance(spool, dict) or spool.get("id") is None:
+                raise SpoolError(f"Spoolman has no spool #{spool_id}. Check the id with /spool list. Nothing changed")
+            if spool.get("archived"):
+                raise SpoolError(f"spool #{spool_id} is archived (used up); pick a live one")
+            elsewhere = spool_loaded_elsewhere(int(spool_id), state_path=state_path,
+                                               printer_id=printer_id)
+            if elsewhere is not None:
+                raise SpoolError(f"spool #{spool_id} is already loaded on {elsewhere}. "
+                                 "One spool cannot be loaded on two printers. Nothing changed")
+            spools[int(spool_id)] = spool
+        # (spool now in slot_a, spool now in slot_b) is (id_b, id_a).
+        moves = ((slot_a, id_b, old_a), (slot_b, id_a, old_b))
         for new_slot, spool_id, _old in moves:
-            _clear_ph_slot_claims(client, effective_printer, new_slot,
-                                  keep_spool_id=int(spool_id) if spool_id is not None else None)
-    records: dict[int, dict[str, Any] | None] = {}
-    for new_slot, spool_id, old in moves:
-        if spool_id is None:
-            slots.pop(str(new_slot), None)
-            records[new_slot] = None
-            continue
-        record = _slot_record(new_slot, spools[int(spool_id)], old, note)
-        slots[str(new_slot)] = record
-        records[new_slot] = record
-    save_state(state, state_path, printer_id=printer_id)
+            if spool_id is None:
+                continue
+            client("PATCH", f"/api/v1/spool/{int(spool_id)}", {"location": f"IFS Slot {new_slot}"})
+            if effective_printer:
+                _set_ph_slot(client, int(spool_id), format_ph_slot(effective_printer, new_slot))
+        if effective_printer:
+            for new_slot, spool_id, _old in moves:
+                _clear_ph_slot_claims(client, effective_printer, new_slot,
+                                      keep_spool_id=int(spool_id) if spool_id is not None else None)
+        records: dict[int, dict[str, Any] | None] = {}
+        for new_slot, spool_id, old in moves:
+            if spool_id is None:
+                slots.pop(str(new_slot), None)
+                records[new_slot] = None
+                continue
+            record = _slot_record(new_slot, spools[int(spool_id)], old, note)
+            slots[str(new_slot)] = record
+            records[new_slot] = record
+        save_state(state, state_path, printer_id=printer_id)
     # Both lane records move with the spools, before either screen push:
     # the screen rewrites a slot's record in place on CHANGE_ZCOLOR, and a
     # record still naming the spool that left would read to the lane_data
@@ -2144,22 +2221,37 @@ def _reconcile_locked(pid: str, result: dict[str, Any], *, client: Client, mr: C
 
     # Spoolman first, with no record lock held.
     ensure_ph_slot_field(client)
-    try:
-        rows = _call_client(client, "GET", "/api/v1/spool?allow_archived=true", None)
-    except Exception:
-        rows = None
-    if not isinstance(rows, list):
-        result["error"] = ("Spool reconcile: Spoolman did not answer, so the local slot "
-                           "record was left unchanged")
-        return result
-    spools = [row for row in rows if isinstance(row, dict) and row.get("id") is not None]
-    by_id = {int(row["id"]): row for row in spools}
-    deferred_clears: list[int] = []
     from ..state_layout import StrandedStateError
     try:
-        with record_lock():
-            assignments = _reconcile_record(pid, result, spools=spools, by_id=by_id,
-                                            state_path=state_path, deferred_clears=deferred_clears)
+        for _read in range(RECONCILE_READS):
+            # What the list must be newer than: the last change of each spool on any printer, and of
+            # this printer's own slots (#2230).
+            marks = _claim_marks(state_path, pid)
+            with record_lock():
+                known_slots = _recorded_slots(state_path, pid)
+            try:
+                rows = _call_client(client, "GET", "/api/v1/spool?allow_archived=true", None)
+            except Exception as exc:
+                logging.getLogger(__name__).warning("Spool reconcile for %s: Spoolman did not answer: %s", pid, exc)
+                rows = None
+            if not isinstance(rows, list):
+                result["error"] = ("Spool reconcile: Spoolman did not answer, so the local slot "
+                                   "record was left unchanged")
+                return result
+            spools = [row for row in rows if isinstance(row, dict) and row.get("id") is not None]
+            by_id = {int(row["id"]): row for row in spools}
+            deferred_clears: list[int] = []
+            try:
+                with record_lock():
+                    assignments = _reconcile_record(pid, result, spools=spools, by_id=by_id, marks=marks,
+                                                    known_slots=known_slots,
+                                                    state_path=state_path, deferred_clears=deferred_clears)
+                break
+            except _ListOutdated as exc:
+                with _spool_claims(*exc.spools, state_path=state_path, printer_id=pid, changes=False):
+                    pass  # an unfinished change is waited out here, with this printer's record free
+        else:
+            raise SpoolBusy("the same spools kept changing during the sync; run the sync again")
     except StrandedStateError as exc:
         result["error"] = f"Spool reconcile: nothing was changed. {exc}"
         return result
@@ -2181,21 +2273,44 @@ def _reconcile_locked(pid: str, result: dict[str, Any], *, client: Client, mr: C
     if assignments is None:
         # Spoolman holds no claim for this printer: the cache seeds it, with no lock held.
         assignments = _reconcile_seed(pid, result, client=client, by_id=by_id,
-                                      old_slots=result.pop("_old_slots"))
+                                      old_slots=result.pop("_old_slots"), state_path=state_path)
     for spool_id in deferred_clears:
         _set_ph_slot(client, spool_id, None)  # archived spools' stale claims, decided by the rebuild
     return _reconcile_finish(pid, result, assignments, by_id=by_id, mr=mr,
                              state_path=state_path, pending_path=pending_path)
 
 
+RECONCILE_READS = 4  # Spoolman list reads in one reconcile while its spools are being changed
+
+
+class _ListOutdated(Exception):
+    """Spoolman must be listed again: ``spools`` or this printer's slots changed since the list was read."""
+
+    def __init__(self, spools: list[int]):
+        super().__init__(spools)
+        self.spools = spools
+
+
+def _recorded_slots(state_path: Path | None, printer_id: str) -> Any:
+    """The slot map in this printer's record, as it is now."""
+    state = load_state(state_path, printer_id=printer_id)
+    return state.get("filament_slots") if isinstance(state, dict) else None
+
+
 def _reconcile_record(pid: str, result: dict[str, Any], *, spools: list[dict[str, Any]],
                       by_id: dict[int, dict[str, Any]], state_path: Path | None,
-                      deferred_clears: list[int]) -> dict[int, int] | None:
+                      deferred_clears: list[int], marks: dict[int, int],
+                      known_slots: Any) -> dict[int, int] | None:
     """Read the record and rebuild it from Spoolman's claims, under the hardware lock; no network.
 
     Returns the assignments, or None when Spoolman holds no claim for this
     printer and the cache names spools to seed it with (the cache is left in
-    ``result["_old_slots"]`` for _reconcile_seed).
+    ``result["_old_slots"]`` for _reconcile_seed). A spool newly
+    loaded here is held (_spool_claims) from this check to the save. Raises
+    _ListOutdated, with nothing changed, when the list may be older than the
+    truth: another printer is changing such a spool now or finished changing
+    it since ``marks`` was read, or this printer's slots are no longer
+    ``known_slots``. Both were read just before the list.
     """
     state = load_state(state_path, printer_id=pid)
     if not isinstance(state, dict):
@@ -2203,6 +2318,8 @@ def _reconcile_record(pid: str, result: dict[str, Any], *, spools: list[dict[str
     slots = state.get("filament_slots")
     if slots is not None and not isinstance(slots, dict):
         raise ValueError("local filament_slots field must be a JSON object")
+    if slots != known_slots:
+        raise _ListOutdated([])
     # Slicing requires a recorded nozzle diameter; a slot map alone is not a
     # usable hardware record and must not be rebuilt as if it were one.
     from ..core import printer_state
@@ -2222,9 +2339,21 @@ def _reconcile_record(pid: str, result: dict[str, Any], *, spools: list[dict[str
     if not claims and any(rec.get("spoolman_id") is not None for rec in old_slots.values()):
         result["_old_slots"] = old_slots
         return None
-    return _reconcile_rebuild(pid, result, state=state, old_slots=old_slots,
-                              claims=claims, by_id=by_id, state_path=state_path,
-                              deferred_clears=deferred_clears)
+    held = _loaded_spool_ids({"filament_slots": old_slots})
+    new = sorted({int(row["id"]) for rows in claims.values() for row in rows if not row.get("archived")} - held)
+    try:
+        # Never waits: this printer's record is locked, and a launch may need it (#1147).
+        with _spool_claims(*new, state_path=state_path, printer_id=pid, timeout=0, changes=False):
+            now = _claim_marks(state_path, pid)
+            if any(now.get(sid) != marks.get(sid) for sid in new):
+                raise _ListOutdated(new)
+            assignments = _reconcile_rebuild(pid, result, state=state, old_slots=old_slots,
+                                             claims=claims, by_id=by_id, state_path=state_path,
+                                             deferred_clears=deferred_clears)
+            _mark_claims(new, state_path, pid)
+            return assignments
+    except SpoolBusy:
+        raise _ListOutdated(new) from None
 
 
 def _reconcile_finish(pid: str, result: dict[str, Any], assignments: dict[int, int], *,
@@ -2323,7 +2452,8 @@ def _settle_lane_conflicts_seen(pid: str, assignments: dict[int, int], agreed: s
 
 def _reconcile_seed(pid: str, result: dict[str, Any], *, client: Client,
                     by_id: dict[int, dict[str, Any]],
-                    old_slots: dict[str, dict[str, Any]]) -> dict[int, int]:
+                    old_slots: dict[str, dict[str, Any]],
+                    state_path: Path | None = None) -> dict[int, int]:
     """Write the local cache's assignments into Spoolman ``ph_slot`` (#798).
 
     Runs while Spoolman holds no claim for this printer, so a newly added
@@ -2357,13 +2487,23 @@ def _reconcile_seed(pid: str, result: dict[str, Any], *, client: Client,
                 f"Slot {slot}: the local record names spool #{sid}, which is archived in "
                 "Spoolman — it was not written to Spoolman")
             continue
-        claimed = spool_ph_slot(spool)
+        # Another printer's first sync may have claimed the spool since the list was read (#2230):
+        # its claim is read again, and this one written, while no other printer can claim it.
+        claimed, claim_written = spool_ph_slot(spool), False
+        try:
+            if claimed is None:
+                with _spool_claims(sid, state_path=state_path, printer_id=pid):
+                    claimed = spool_ph_slot(_call_client(client, "GET", f"/api/v1/spool/{int(sid)}", None))
+                    if claimed is None:
+                        claim_written = _set_ph_slot(client, int(sid), format_ph_slot(pid, slot))
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Could not claim spool #%s for %s:%s: %s", sid, pid, slot, exc)
         if claimed is not None:
             result["conflicts"].append(
                 f"Slot {slot}: the local record names spool #{sid}, which Spoolman already "
                 f"assigns to {format_ph_slot(*claimed)} — it was not taken over")
             continue
-        if _set_ph_slot(client, int(sid), format_ph_slot(pid, slot)):
+        if claim_written:
             assignments[slot] = int(sid)
             records[key] = rec
             written.append(int(sid))

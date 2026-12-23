@@ -4,8 +4,10 @@ Opt-in and one plate at a time: nothing here runs unless an operator asks with
 ``model_job distribution-plan <plan_id> --start <plate_id> --bed-clear-sha256 <sha>``.
 The SHA256 is the operator's bed-clear confirmation for that plate's prepared
 G-code on its destination printer, and it is the plate's start approval: it
-names exactly one artifact, so it cannot approve another plate, another
-printer or a later slice. Approving one plate changes no other plate.
+names exactly one artifact, so it cannot approve another plate or a later
+slice. ``--bed-clear-printer`` names the printer whose bed was checked, so a
+plate moved since, even one whose G-code came out identical, is refused.
+Approving one plate changes no other plate.
 
 The start itself goes through print_next.start, the same path a next-plate
 button uses: a fresh idle check of the destination printer, the durable
@@ -33,6 +35,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import uuid
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Mapping
 
@@ -59,8 +62,12 @@ def started_plates(plan: Mapping[str, Any]) -> list[str]:
 
 
 def start(plan_id: str, plate_id: str, bed_clear_sha256: str,
-          starter: Starter | None = None) -> tuple[bool, str, dict[str, Any]]:
-    """Approve and start one prepared plate. Returns whether print-now sent it, its words, and the plan."""
+          starter: Starter | None = None, bed_clear_printer: str | None = None) -> tuple[bool, str, dict[str, Any]]:
+    """Approve and start one prepared plate. Returns whether print-now sent it, its words, and the plan.
+
+    ``bed_clear_printer`` is the printer whose bed the operator confirmed. Without it the
+    confirmation is for the printer the plate is prepared for as this call begins.
+    """
     sha = str(bed_clear_sha256 or "").strip().lower()
     if len(sha) != SHA_LENGTH or any(c not in "0123456789abcdef" for c in sha):
         raise DistributionError("the bed-clear confirmation must be the 64-character SHA256 of the plate's "
@@ -71,7 +78,8 @@ def start(plan_id: str, plate_id: str, bed_clear_sha256: str,
     if sha != artifact.get("gcode_sha256"):
         raise DistributionError(f"the bed-clear confirmation does not name {plate_id}'s prepared G-code for "
                                 f"{_name(artifact.get('printer_id'))}; confirm the bed for that exact file")
-    target = _target(plan, part, artifact)
+    confirmed = str(artifact["printer_id"]) if bed_clear_printer is None else str(bed_clear_printer)
+    _confirmed_here(plate_id, artifact, confirmed)
     path = plan_distribution._plan_path(plan_id)
     with state_file.locked(path, raise_on_timeout=True):
         latest = _load(plan_id)
@@ -79,9 +87,15 @@ def start(plan_id: str, plate_id: str, bed_clear_sha256: str,
         if kept["artifact"].get("gcode_sha256") != sha:
             raise DistributionError(f"{plate_id} was prepared again while the start was approved; "
                                     "confirm the bed for the new G-code")
+        # The same G-code can be prepared for another printer after a move: the bed must be the one confirmed,
+        # and the target is built from the record this start is written on.
+        _confirmed_here(plate_id, kept["artifact"], confirmed)
+        claim_id = uuid.uuid4().hex  # written on the start claim, so this start's claim is told from any other
+        target = {**_target(latest, part, kept["artifact"]), "claim_id": claim_id}
         part[ASSIGNMENT_KEY] = {**kept, "approval": "approved", "state": "starting",
                                 "start": {"requested": "operator", "approved_at": print_records.utc_now(),
-                                          "printer_id": kept["printer_id"], "gcode_sha256": sha}}
+                                          "printer_id": kept["printer_id"], "gcode_sha256": sha,
+                                          "claim_id": claim_id}}
         _write(path, latest)
     run = starter or print_next.start
     try:
@@ -98,10 +112,17 @@ def start(plan_id: str, plate_id: str, bed_clear_sha256: str,
     return ok, str(detail or ""), plan
 
 
+def _confirmed_here(plate_id: str, artifact: Mapping[str, Any], confirmed: str) -> None:
+    if confirmed != str(artifact.get("printer_id")):
+        raise DistributionError(f"the bed was confirmed clear on {_name(confirmed)}, but {plate_id} is prepared for "
+                                f"{_name(artifact.get('printer_id'))}; confirm that printer's bed")
+
+
 def command(plan_id: str, plate_id: str, bed_clear_sha256: str, *, as_json: bool = False,
-            starter: Starter | None = None) -> tuple[bool, str]:
+            starter: Starter | None = None, bed_clear_printer: str | None = None) -> tuple[bool, str]:
     """The ``model_job distribution-plan <plan_id> --start <plate_id>`` answer, and whether it started."""
-    ok, detail, plan = start(plan_id, plate_id, bed_clear_sha256, starter=starter)
+    ok, detail, plan = start(plan_id, plate_id, bed_clear_sha256, starter=starter,
+                             bed_clear_printer=bed_clear_printer)
     row = next((p.get(ASSIGNMENT_KEY) or {} for p in plan.get("parts") or ()
                 if isinstance(p, dict) and str(p.get("id")) == str(plate_id)), {})
     if as_json:
@@ -197,12 +218,16 @@ def note_print_failed(plan: dict[str, Any], part_id: str, data: Mapping[str, Any
     for part in plan.get("parts") or ():
         if not isinstance(part, dict) or str(part.get("id")) != str(part_id):
             continue
+        if part.get("status") == "completed":
+            return False  # finished work is never reopened by a late or repeated failure
         kept = part.get(ASSIGNMENT_KEY)
         if not isinstance(kept, dict) or kept.get("state") not in STARTED_STATES:
             return False
         if not _failure_matches_start(kept, data):
             return False
         part[ASSIGNMENT_KEY] = {**kept, "state": "print_failed", "approval": "pending",
+                                # Kept through later steps: it tells this start's claim from a newer one.
+                                "failed_start": dict(kept.get("start") or {}),
                                 "print_failure": {"at": data.get("completed_at") or print_records.utc_now(),
                                                   "success": data.get("success")}}
         return True
@@ -266,18 +291,62 @@ def _source_claim(plan: Mapping[str, Any], part: Mapping[str, Any]) -> Path | No
     G-code, so its distribution start takes this same claim. That claim is
     the distribution's own, recorded with the plate's start, and is left to
     print_next.start, which refuses it with its own words on how to allow one
-    new try.
+    new try. A claim that does not carry that start's id is a next-plate
+    button's own, even for the same G-code.
     """
     gcode = Path(str(part.get("gcode_path") or ""))
     if not gcode.is_file():
         return None
     sha = print_next._sha256(gcode)
-    if ((part.get(ASSIGNMENT_KEY) or {}).get("start") or {}).get("gcode_sha256") == sha:
+    claim = _start_claim(plan, part, sha)
+    if not claim.exists():
         return None
-    done = int(part.get("completed_quantity") or 0)
-    claim = print_next.claim_path({"plan_id": plan.get("plan_id"), "part_id": part.get("id"),
-                                   "copy": done + 1, "gcode_sha256": sha})
-    return claim if claim.exists() else None
+    kept = part.get(ASSIGNMENT_KEY) or {}
+    own = any(began.get("gcode_sha256") == sha and _claimed_by(claim, began)
+              for began in (kept.get("start") or {}, kept.get("failed_start") or {}))
+    return None if own else claim
+
+
+def _start_claim(plan: Mapping[str, Any], part: Mapping[str, Any], sha: str) -> Path:
+    """Where the start claim for the plate's next copy of this G-code is kept."""
+    return print_next.claim_path({"plan_id": plan.get("plan_id"), "part_id": part.get("id"),
+                                  "copy": int(part.get("completed_quantity") or 0) + 1, "gcode_sha256": sha})
+
+
+def _claimed_by(claim: Path, began: Mapping[str, Any]) -> bool:
+    """Whether the claim was taken by this distribution start: it carries the start's own id.
+
+    A claim that cannot be read or has no id counts as someone else's, so nothing is started or
+    released over it.
+    """
+    try:
+        held = json.loads(claim.read_text(encoding="utf-8")).get("claim_id")
+    except (OSError, ValueError, AttributeError):
+        return False
+    return bool(held) and held == began.get("claim_id")
+
+
+def release_failed_claim(plan: Mapping[str, Any], part: Mapping[str, Any]) -> None:
+    """Free the start claim of a plate whose print came back failed, when the plate gets a new assignment.
+
+    The new assignment drops the failed start, and the claim it left would then read as a
+    next-plate start and refuse the plate on every printer. The caller holds the plan lock and
+    writes the plan after this, so an interruption leaves the plate failed and the step repeatable.
+    A claim that is not provably the failed start's own is left alone.
+    """
+    kept = part.get(ASSIGNMENT_KEY) or {}
+    began = kept.get("failed_start") or {}
+    sha = str(began.get("gcode_sha256") or "")
+    if kept.get("state") in STARTED_STATES or not sha:
+        return
+    from .distribution_settle import _verify_own_claim
+
+    claim = _start_claim(plan, part, sha)
+    with state_file.locked(claim, raise_on_timeout=True):
+        copy = int(part.get("completed_quantity") or 0) + 1
+        if _verify_own_claim(claim, str(plan.get("plan_id")), str(part.get("id")), copy, sha) is not None \
+                and _claimed_by(claim, began):
+            claim.unlink(missing_ok=True)
 
 
 def _target(plan: Mapping[str, Any], part: Mapping[str, Any], artifact: Mapping[str, Any]) -> dict[str, Any]:

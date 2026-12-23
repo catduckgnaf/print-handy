@@ -194,6 +194,11 @@ chat to a two-printer roster (`u1_roster.py`), picks the Snapmaker U1 and runs t
 Only the chat client, Spoolman, the model site and the printers' Moonraker transport are simulated. The model journeys
 run with the stub slicer in the offline job and with the pinned Orca in the slicer job.
 
+Two printers at once (#2230): `tests/two_printers.py` opens one install with an AD5X and a U1, both simulated at their
+transport and both able to print. It slices with `slice_job` (stub slicer) and starts with `print_now`, and at every upload
+and start it checks that the printer reached is the one whose control lock is held. `tests/launch/test_two_printer_*_2230.py`
+and `tests/corpus/test_two_printer_intakes_2230.py` use it.
+
 Fit-check time: `harness.FIT_CHECK_STEPS` names the offloaded bed fit probes. `time_corpus` sums their duration into
 `fit_check_s`. This measures the fit probes inside the fake Discord flow on a CI runner, not a user's wall clock.
 

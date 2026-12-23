@@ -310,7 +310,7 @@ BROAD_NO_LOG_ALLOWANCE = {
         "Pre-existing broad no-log handlers in runtime watchers and listeners, frozen at the #1467 count so a new one fails CI; burning them down beyond the #1467 decision paths is future work, not done here."),
     "print_handy/runtime/spool_codes.py": (1,
         "Pre-existing broad no-log handlers in runtime watchers and listeners, frozen at the #1467 count so a new one fails CI; burning them down beyond the #1467 decision paths is future work, not done here."),
-    "print_handy/runtime/spool_sync.py": (26,
+    "print_handy/runtime/spool_sync.py": (25,
         "Pre-existing broad no-log handlers in runtime watchers and listeners, frozen at the #1467 count so a new one fails CI; burning them down beyond the #1467 decision paths is future work, not done here. Lowered 32 -> 28 in #1817: the legacy root-record adoption lookups that swallowed every settings or missing-file failure are gone. Lowered 28 -> 27 in #2061: the unbind-slot spool read failure now logs. Lowered 27 -> 26 in #2116: the missing or unreadable hardware record fallback now refuses instead of swallowing the failure."),
     "print_handy/runtime/starter_pings.py": (2,
         "Pre-existing broad no-log handlers in runtime watchers and listeners, frozen at the #1467 count so a new one fails CI; burning them down beyond the #1467 decision paths is future work, not done here."),

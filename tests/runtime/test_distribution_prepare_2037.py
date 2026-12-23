@@ -215,9 +215,9 @@ def test_a_plate_that_fails_its_destination_is_failed_and_the_others_are_prepare
                         "and no approval is given.")
     sha = {pid: row["artifact"]["gcode_sha256"] for pid, row in assigned.items() if "artifact" in row}
     assert lines[6] == ("  Prepared: plate_1.gcode, its own slice, laid out for AD5X A. Start it with "
-                        f"--start plate1 --bed-clear-sha256 {sha['plate1']} once its bed is clear.")
+                        f"--start plate1 --bed-clear-sha256 {sha['plate1']} --bed-clear-printer ad5x-a once its bed is clear.")
     assert lines[8] == ("  Prepared: plate_1.gcode, sliced for U1 A. Start it with "
-                        f"--start plate2 --bed-clear-sha256 {sha['plate2']} once its bed is clear.")
+                        f"--start plate2 --bed-clear-sha256 {sha['plate2']} --bed-clear-printer u1-a once its bed is clear.")
     assert lines[10] == "  Failed: it does not fit U1 B: height 20.000000 exceeds 15 mm."
 
     assert _run(monkeypatch, capsys, "--recorded").splitlines() == lines[1:]
