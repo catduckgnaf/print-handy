@@ -2,6 +2,8 @@
 import re
 import zipfile
 
+import pytest
+
 from tests.corpus.large_painted import make_model
 
 BAMBU_MEMBERS = {'[Content_Types].xml', '_rels/.rels', '3D/3dmodel.model', 'Metadata/model_settings.config',
@@ -77,3 +79,43 @@ def test_print_handy_reads_four_painted_states(tmp_path):
     assert set(states) == {1, 2, 3, 4}
     assert sum(states.values()) == stats['painted']
     assert census['2']['unpainted'] == stats['triangles'] - stats['painted']
+
+
+def test_the_floating_bar_is_one_closed_unpainted_part_clear_of_the_tori(tmp_path):
+    """#2230: the bar is what makes the gate's flagged job need supports, so it must float and touch nothing."""
+    path = tmp_path / 'flagged.3mf'
+    stats = make_model.build(path, 'small', floating_bar=True)
+    data = zipfile.ZipFile(path).read('3D/3dmodel.model')
+    vertices = [tuple(map(float, v)) for v in re.findall(rb'<vertex x="([^"]+)" y="([^"]+)" z="([^"]+)"', data)]
+    triangles = [tuple(map(int, t)) for t in re.findall(rb'<triangle v1="(\d+)" v2="(\d+)" v3="(\d+)"', data)]
+    assert stats['triangles'] == len(triangles) == 5120 + 12
+    base = len(vertices) - 8
+    bar = [t for t in triangles if min(t) >= base]
+    assert len(bar) == 12 and all(max(t) < base for t in triangles if t not in bar)
+    edges = [e for a, b, c in bar for e in ((a, b), (b, c), (c, a))]
+    assert len(set(edges)) == 36 and all((b, a) in edges for a, b in edges)  # closed, consistently wound
+    volume = sum(x1 * (y2 * z3 - y3 * z2) - y1 * (x2 * z3 - x3 * z2) + z1 * (x2 * y3 - x3 * y2)
+                 for (x1, y1, z1), (x2, y2, z2), (x3, y3, z3) in ([vertices[n] for n in t] for t in bar)) / 6
+    assert volume == pytest.approx(16 * 3 * 3)  # outward normals
+    assert min(z for _, _, z in vertices[base:]) + make_model.TUBE_B == pytest.approx(10.0)
+    outer = make_model.MAJOR_R + make_model.TUBE_A
+    for x, y, _ in vertices[base:]:
+        assert all(((x - cx) ** 2 + (y - cy) ** 2) ** 0.5 > outer + 2 for cx, cy in make_model.CENTERS)
+
+
+def test_each_authored_plate_holds_its_own_painted_object(tmp_path):
+    from print_handy.core import source_colors
+    path = tmp_path / 'plates.3mf'
+    stats = make_model.build(path, 'small', plates=2)
+    assert stats['plates'] == 2
+    archive = zipfile.ZipFile(path)
+    assert set(archive.namelist()) == BAMBU_MEMBERS | {'Metadata/plate_2.json'}
+    assert archive.read('3D/3dmodel.model').count(b'<mesh>') == 2
+    manifest = source_colors.inventory(path)
+    assert manifest['painted'] and set(manifest['plate_usage']) == {'1', '2'}
+
+
+@pytest.mark.parametrize('plates', [0, -1, True, 1.5, '2'])
+def test_a_bad_plate_count_is_refused(tmp_path, plates):
+    with pytest.raises(ValueError, match='plates must be an integer'):
+        make_model.build(tmp_path / 'bad.3mf', 'small', plates=plates)

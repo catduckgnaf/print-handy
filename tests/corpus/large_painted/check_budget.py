@@ -140,6 +140,8 @@ def _raw_measure(report, stage):
         return (value, None) if isinstance(value, (int, float)) else (
             None, 'supports slice python_s missing from report.slices.supports')
     if stage == 'coverage_s':
+        if (report.get('coverage') or {}).get('checked') is not True:
+            return None, 'the support coverage check did not reach a verdict (report.coverage.checked)'
         value = (report.get('coverage') or {}).get('elapsed_s')
         return (value, None) if isinstance(value, (int, float)) else (
             None, 'coverage elapsed_s missing from report.coverage')

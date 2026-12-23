@@ -138,18 +138,18 @@ def test_the_committed_budgets_cover_both_printers():
     import tomllib
     from pathlib import Path
     budgets = tomllib.loads((Path(check_budget.__file__).parent / 'budgets.toml').read_text())
-    assert set(budgets) == {'u1', 'ad5x'}
+    assert set(budgets) == {'u1', 'ad5x', 'u1-supports', 'ad5x-supports'}
     # Loosening needs a linked issue (budgets.toml). These ceilings are the current recorded ones,
     # set after #2152 and #2154: python_s holds the #2147 target of 1.5 x slicer_s on both printers.
     assert all(budgets[label]['python_s']['ratio'] <= 1.5 for label in ('u1', 'ad5x'))
     assert budgets['u1']['python_s']['ratio'] <= 0.9 and budgets['ad5x']['python_s']['ratio'] <= 0.9
     assert budgets['u1']['printer_guard_s']['ratio'] <= 0.1
     assert budgets['u1']['total']['ratio'] <= 7.0 and budgets['ad5x']['total']['ratio'] <= 5.5
-    # supports_slicer_s, supports_python_s and coverage_s are stages the checker can
-    # evaluate (see the test below) but have no committed budget yet: the gate's
-    # serial run reports no supports slice or coverage row to record one from (#2166).
-    assert all({'audit', 'inventory', 'python_s', 'choice_to_ready_s', 'total'} <= set(stages)
-               for stages in budgets.values())
+    assert all({'audit', 'inventory', 'python_s', 'choice_to_ready_s', 'total'} <= set(budgets[label])
+               for label in ('u1', 'ad5x'))
+    # The flagged job's own rows (#2166, #2230): the supports preview and its coverage check.
+    assert all(set(budgets[label]) == {'supports_slicer_s', 'supports_python_s', 'coverage_s'}
+               for label in ('u1-supports', 'ad5x-supports'))
     assert 'printer_guard_s' in budgets['u1']
     for label, stages in budgets.items():
         assert set(stages) <= set(check_budget.STAGES), label
@@ -176,7 +176,11 @@ ceiling_s = 20
     budgets_path.write_text(extra_budgets)
     assert check_budget.main([str(path), '--budgets', str(budgets_path)]) == 0
 
-    report['coverage']['elapsed_s'] = 12.0
+    report['coverage']['checked'] = False  # a fast check that reached no verdict is not a measurement (#2230)
+    path.write_text(json.dumps(report))
+    assert check_budget.main([str(path), '--budgets', str(budgets_path)]) == 1
+
+    report['coverage'] = {'elapsed_s': 12.0, 'checked': True}
     path.write_text(json.dumps(report))
     assert check_budget.main([str(path), '--budgets', str(budgets_path)]) == 1
 
