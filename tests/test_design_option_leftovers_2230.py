@@ -131,7 +131,8 @@ def test_a_skirt_around_each_part_keeps_the_parts_two_skirts_apart(tmp_path, kin
 
 @pytest.mark.parametrize("settings", [
     {}, dict(SKIRT, skirt_loops="many"), dict(SKIRT, skirt_distance="nan"),
-    dict(SKIRT, initial_layer_line_width="0"), dict(SKIRT, initial_layer_line_width="120%")])
+    dict(SKIRT, initial_layer_line_width="0"), dict(SKIRT, initial_layer_line_width="120%"),
+    dict(SKIRT, skirt_type="individual")])
 def test_a_skirt_that_cannot_be_read_is_said_not_guessed(design_env, tmp_path, settings):  # noqa: F811
     profile(design_env, tmp_path / "orca", **settings)
     run = plates_of()

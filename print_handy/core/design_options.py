@@ -383,12 +383,16 @@ def _skirt(cfg):
         width = distance + loops * line
         if loops < 0 or distance < 0 or line <= 0 or not math.isfinite(width):
             raise ValueError("a skirt setting is out of range")
+        # OrcaSlicer writes "combined" or "perobject" (s_keys_map_SkirtType), and means
+        # combined when the key is absent. Anything else could need more room.
+        kind = process.get("skirt_type")
+        kind = str(kind[0] if isinstance(kind, list) and kind else kind or "combined").casefold()
+        if kind not in ("combined", "perobject"):
+            raise ValueError(f"unknown skirt_type {kind!r}")
     except (OSError, ValueError, TypeError, AttributeError) as exc:
         logger.info("skirt settings could not be read: %r", exc)
         return None, "the skirt in the printer's slicer profile could not be read"
-    # OrcaSlicer writes one of two values here: "combined" or "perobject" (s_keys_map_SkirtType).
-    return {"width_mm": round(width, 3),
-            "per_object": str(process.get("skirt_type") or "").casefold() == "perobject"}, ""
+    return {"width_mm": round(width, 3), "per_object": kind == "perobject"}, ""
 
 
 def _bed(cfg):
