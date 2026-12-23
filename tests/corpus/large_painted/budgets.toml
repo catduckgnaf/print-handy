@@ -72,3 +72,32 @@ ceiling_s = 120
 [ad5x.total]
 ratio = 5.5
 ceiling_s = 150
+
+# The flagged job (#2166, #2230): the same model with one unsupported bar (make_model --floating-bar), so the
+# with-supports preview and its coverage check run. supports_slicer_s and supports_python_s are
+# slices.supports of the report, coverage_s is coverage.elapsed_s; the ratio is to the same run's first slice.
+# supports_python_s is small because the preview reuses the first slice's geometry export: exporting
+# again would add about 0.55 x slicer_s and breach it.
+[u1-supports.supports_slicer_s]
+ratio = 1.4
+ceiling_s = 40
+
+[u1-supports.supports_python_s]
+ratio = 0.2
+ceiling_s = 4
+
+[u1-supports.coverage_s]
+ratio = 0.2
+ceiling_s = 4
+
+[ad5x-supports.supports_slicer_s]
+ratio = 1.4
+ceiling_s = 40
+
+[ad5x-supports.supports_python_s]
+ratio = 0.2
+ceiling_s = 4
+
+[ad5x-supports.coverage_s]
+ratio = 0.2
+ceiling_s = 4
