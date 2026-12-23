@@ -2,8 +2,9 @@
 
 ``write_split_plan`` replaces the plan file of its plan id, and the id comes from the intake id
 alone. What keeps a plan with progress safe is that one intake reaches the split step at most
-once: its receipt is created exclusively, so the same chat message is refused as a duplicate,
-and an edit, a Resume or a resend is a new intake with a new plan id and its own job folder.
+once: its receipt is created exclusively, so the same chat message is refused as a duplicate, and
+so is its job folder, which stops the intake even when the receipt is gone. An edit, a Resume or
+a resend is a new intake with a new plan id and its own job folder.
 These tests pin that through the real intake. Slicing and print-now are stand-ins (offline).
 """
 import asyncio
@@ -165,6 +166,21 @@ def test_the_same_message_cannot_slice_its_split_again(split, progress):
 
     assert result == {'action': 'skip', 'reason': 'duplicate model-link event'}
     assert again.questions == [] and again.sent == []
+    assert (len(split.slices), len(split.starts)) == (slices, starts)
+    assert _files(split, *records) == before
+
+
+@pytest.mark.parametrize('progress', PROGRESS)
+def test_a_lost_receipt_still_does_not_let_the_split_be_sliced_again(split, progress):
+    _with_progress(split, progress)
+    records = ('Plans', 'claims', 'archive')
+    before, slices, starts = _files(split, *records), len(split.slices), len(split.starts)
+    (receipt,) = split.root.glob('*.json')
+    receipt.unlink()
+
+    result = _intake(split, 'first', Operator())
+
+    assert result == {'action': 'skip', 'reason': 'source-first intake failed closed'}
     assert (len(split.slices), len(split.starts)) == (slices, starts)
     assert _files(split, *records) == before
 

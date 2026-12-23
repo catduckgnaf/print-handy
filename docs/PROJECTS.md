@@ -132,6 +132,11 @@ three separate STL files may fit on **one physical print plate**.
 When one project is sliced into multiple G-code plates, `multipart_plan`
 preserves a plate id and alphabetic suffix (A, B, ... Z, AA, AB).
 
+Slicing the model again, by an edit, **Resume** or sending it again, makes a new
+plan with its own id and all its plates unprinted. The earlier plan keeps its
+finished plates, start records and recorded distribution, and
+`/print-next <plan id>` still reaches it by its own id.
+
 Every print still gets its own permanent `print_number` (since #988 a
 number names one print, not a job), so the plates of one project have
 different print numbers: the center tray might be print #82 and an arm
