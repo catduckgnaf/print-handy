@@ -43,7 +43,7 @@ def ids(kinds):
 
 def entries(kinds):
     return [{"id": pid, "name": NAME, "model": MODELS[kind], "moonraker_url": url(pid)}
-            for pid, kind in zip(ids(kinds), kinds)]
+            for pid, kind in zip(ids(kinds), kinds, strict=True)]
 
 
 def load(tmp_path, roster, *, extra=None, name="roster.yaml"):

@@ -640,7 +640,7 @@ The old `Hermes slot <n> <material>` and `Hermes toolhead <n> <material>` filame
 
 `print_handy/printer_control.py` (#1317) is the single front door for printer control. `printer_control.for_printer(printer_id)` returns the control for one roster printer; no id means the configured default printer. It owns:
 
-* **Capability discovery.** `connection` and `capabilities()` name the verbs the printer's transport carries (Moonraker carries all of them; the adapter-control families carry status, pause, resume and cancel, plus temperature or G-code where the adapter offers them; offline carries none).
+* **Capability discovery.** `connection` and `capabilities()` name the verbs the printer's transport carries (Moonraker carries all of them; the adapter-control families carry status, pause, resume and cancel, plus temperature or G-code where the adapter offers them; offline carries none). `unsupported(verb)` gives the reason one is missing: the Moonraker-only operations (emergency stop, restarts, REBOOT, purge, exclude) refuse with it and send nothing on every other connection.
 * **The heater ceiling.** `ceiling()` and `refusal()` ask `core.heater_ceiling` with the printer's adapter, settings view and hardware record, so the Web UI temperature routes and the CLI purge refuse the same values.
 * **Cancel, then verify the heaters.** `cancel()` re-reads the state, sends one cancel for the confirmed file, reads the state back, then reads the heater targets back and names any heater still set. Nothing is sent to turn a heater off.
 * **Pause and resume** with the same discipline, and `send_pause()` for the camera alert, which runs its own readback.

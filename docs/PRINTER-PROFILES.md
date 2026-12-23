@@ -2,6 +2,8 @@
 
 ## Find your printer
 
+What each backend is shown to do is in the [capability matrix](CAPABILITY-MATRIX.md).
+
 Every printer Print Handy knows has a **profile**: its bed size, its
 nozzles, how it takes filament, and how a finished slice gets to it.
 You pick yours with one setting; the **model key**, written

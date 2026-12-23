@@ -39,7 +39,7 @@ def roster(request, tmp_path, monkeypatch):
 
 def test_each_printer_reads_its_own_model_address_and_record(roster):
     paths = set()
-    for pid, kind in zip(roster.ids, roster.kinds):
+    for pid, kind in zip(roster.ids, roster.kinds, strict=True):
         view = settings.view_for(pid)
         assert view["printer"]["model"] == rosters.MODELS[kind]
         assert view["services"]["moonraker_url"] == rosters.url(pid)
@@ -53,7 +53,7 @@ def test_each_printer_reads_its_own_model_address_and_record(roster):
 
 def test_the_same_file_uploads_starts_and_is_approved_on_its_own_printer(roster, moonraker):
     jobs = {}
-    for pid, kind in zip(roster.ids, roster.kinds):
+    for pid, kind in zip(roster.ids, roster.kinds, strict=True):
         path, gcode, job = _make_job(moonraker, pid, pid)
         job.update(title="Cube", printer_model=rosters.MODELS[kind])
         path.write_text(json.dumps(job))

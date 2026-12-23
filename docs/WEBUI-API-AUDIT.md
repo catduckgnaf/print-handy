@@ -42,7 +42,7 @@ Every row in `print_handy.webui.routes.ROUTES` whose pattern starts with `/api/`
 
 ## Sub-routes under `POST /api/printers/<id>/<verb>`
 
-Routed by `printer_handlers.printer_control_route` under policy `header`, JSON limit 4096 bytes, and `[webui] controls_enabled = true`:
+Routed by `printer_handlers.printer_control_route` under policy `header`, JSON limit 4096 bytes, and `[webui] controls_enabled = true`. An operation the printer's connection does not have answers `501` with the reason before the printer is contacted, so it is never reported as an unreachable printer:
 
 - `pause` (`controls.control`): optional `{}`; reads live status first; refuses `409` from invalid state or `501` if family lacks control support; re-reads after timeout (`504`).
 - `resume` (`controls.control`): same guard and read-back contract as `pause`.

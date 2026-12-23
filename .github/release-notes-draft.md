@@ -34,6 +34,11 @@ Print Handy 2.3.9 adds per-printer hardware settings and nozzle-aware slice chec
 - Printers use their own camera, maintenance record, geometry, axis limits, exports, next-plate offers, watchdog mutes, and start-slot maps. (#2211, #2098, #2099, #2144, #2210, #2109)
 - Status and Printers pages read printers side by side, so one hung connection costs one timeout. (#2074)
 
+- Changing a printer's address in settings now moves its uploads and starts too. They kept going to the address in the printer's hardware record, while status, pause and cancel used the new one.
+- A printer you add never takes over the saved state of one you removed: it gets a new id. Adding or editing a printer refuses an address another printer already uses.
+- Restart, emergency stop, purge and object exclusion now say they are not supported on Bambu Lab, PrusaLink, OctoPrint, Elegoo SDCP and stock Flashforge printers, and send nothing.
+- A [capability matrix](https://github.com/catduckgnaf/print-handy/blob/main/docs/CAPABILITY-MATRIX.md) lists what is CI-verified, physically verified or untested, by backend, slicing architecture and roster.
+
 ### Splitting projects across printers
 
 - The command-line `distribution-plan` proposes compatible printers for the remaining plates of a full-size split. It can record the plan, prepare each plate, start a plate with its own bed-clear confirmation, reassign a plate, or settle an uncertain start. Proposals do not upload, start, or approve prints. (#2075, #2085, #2091, #2110, #2111, #2115, #2141, #2146)
