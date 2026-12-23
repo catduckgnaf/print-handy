@@ -642,13 +642,19 @@ def last_job(data, entry, view):
     recent prints read, through the Data tab's cached loader; nothing
     contacts the printer. A record names its printer by the adapter's
     display name the listener wrote (the configured name, else the model
-    label), so that name and the id select this printer's records.
+    label), so that name and the id select this printer's records. When
+    another roster printer has the same name, the name proves nothing and
+    only a record carrying this printer's id counts (#2230).
     """
     from ..core import print_stats
     from . import dashboard as _dashboard
     from . import data as _data
     records, _skipped = _data._load(data, None)
-    names = {entry["id"], printers.get(entry["model"], view).display_name}
+    display_name = printers.get(entry["model"], view).display_name
+    names = {entry["id"], display_name}
+    if any(other["id"] != entry["id"] and str(other.get("name") or "").strip().lower() == display_name.strip().lower()
+           for other in settings.printers(data)):
+        records = [record for record in records if str(record.get("printer_id") or "") == entry["id"]]
     best = None
     for name in names:
         for record in print_stats.filter_records(records, printer=name):

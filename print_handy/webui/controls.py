@@ -184,8 +184,9 @@ def unsupported_reason(adapter, command):
     return None
 
 
-def _require_supported(adapter, command):
-    reason = unsupported_reason(adapter, command)
+def _require_supported(send, adapter, command):
+    """Refuse (501) what ``default_send`` cannot carry for this printer; another sender decides for itself."""
+    reason = unsupported_reason(adapter, command) if send is default_send else None
     if reason is not None:
         raise ControlError(501, reason)
 
@@ -198,7 +199,7 @@ def default_send(adapter, view, command):
     ``("gcode", script)`` for raw G-code (which the exclude route also
     uses for its EXCLUDE_OBJECT script, on Moonraker only).
     """
-    _require_supported(adapter, command)
+    _require_supported(default_send, adapter, command)
     connection = _connection(adapter)
     if command[0] == "control":
         action = command[1]
@@ -308,7 +309,7 @@ def control(data, printer_id, action, body=None, *, adapter=None, read=None, sen
         if action == "cancel" and not (isinstance(body, dict) and body.get("confirm") is True):
             raise ControlError(400, 'cancel needs the JSON body {"confirm": true}. Nothing sent.')
         adapter = adapter or printers.get(entry["model"], view)
-        _require_supported(adapter, ("control", action))
+        _require_supported(send, adapter, ("control", action))
         state = _live_state(adapter, view, read)
         if state not in _ALLOWED_FROM[action]:
             raise ControlError(409, f"cannot {action}: printer is {state}. Nothing sent.")
@@ -383,7 +384,7 @@ def set_temperature(data, printer_id, body=None, *, adapter=None, read=None, sen
         if not 0 <= target <= limit:
             raise ControlError(400, f"{heater} target {target:g}°C is outside 0..{limit:g}°C "
                                     "for this printer. Nothing sent.")
-        _require_supported(adapter, ("temperature", heater, float(target)))
+        _require_supported(send, adapter, ("temperature", heater, float(target)))
         _live_state(adapter, view, read)
         service = printer_control.for_printer(printer_id, adapter=adapter, view=view)
         try:
@@ -437,7 +438,7 @@ def set_targets(data, printer_id, body=None, *, adapter=None, read=None, send=No
             if not 0 <= target <= limits[key]:
                 raise ControlError(400, f"{key} {target:g}°C is outside 0..{limits[key]:g}°C "
                                         "for this printer. Nothing sent.")
-        _require_supported(adapter, ("temperature", *wanted[0][1:]))
+        _require_supported(send, adapter, ("temperature", *wanted[0][1:]))
         _live_state(adapter, view, read)
         service = printer_control.for_printer(printer_id, adapter=adapter, view=view)
         for key, heater, target in wanted:
@@ -550,7 +551,7 @@ def power_action(data, printer_id, action, body=None, *, adapter=None, read=None
         entry, view = _resolve(data, printer_id)
         _require_confirm(body, action)
         adapter = adapter or printers.get(entry["model"], view)
-        _require_supported(adapter, ("power", action))
+        _require_supported(send, adapter, ("power", action))
         service = printer_control.for_printer(printer_id, adapter=adapter, view=view)
         if action == "emergency_stop":
             return _emergency_stop(entry, service, send)
@@ -835,7 +836,7 @@ def send_gcode(data, printer_id, body=None, *, adapter=None, read=None, send=Non
                 raise ControlError(400, f"{word} sets the {label} to {target:g}°C, "
                                         f"outside 0..{limit:g}°C for this printer. "
                                         "Nothing sent.")
-        _require_supported(adapter, ("gcode", script))
+        _require_supported(send, adapter, ("gcode", script))
         live = _live_status(adapter, view, read)
         state = str(live.get("state") or "unknown")
         if state.strip().lower() in _GCODE_REFUSED_STATES:
