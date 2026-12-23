@@ -160,7 +160,7 @@ def test_slice_model_reuses_exported_geometry_across_preview_variants(tmp_path, 
 def test_elf_ready_bench_exits_zero_for_multicolor_without_copies_question(tmp_path, monkeypatch):
     out_path = tmp_path / "report.json"
 
-    def fake_run_bench(source, job_record, copies, workdir, timeout_s=1500):
+    def fake_run_bench(source, job_record, copies, workdir, timeout_s=1500, think_s=0.0):
         return {
             "reached_ready": True,
             "copies_to_ready_s": None,
@@ -188,7 +188,7 @@ def test_elf_ready_bench_exits_zero_for_multicolor_without_copies_question(tmp_p
     assert elf_ready_bench.main() == 0
 
     # A run that did ask for copies but failed to record copies_to_ready_s still fails.
-    def fake_missing_copies(source, job_record, copies, workdir, timeout_s=1500):
+    def fake_missing_copies(source, job_record, copies, workdir, timeout_s=1500, think_s=0.0):
         return {
             "reached_ready": True,
             "copies_to_ready_s": None,
