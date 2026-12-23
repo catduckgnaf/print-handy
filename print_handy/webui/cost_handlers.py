@@ -91,6 +91,9 @@ def cost_history_fragment(data, records_vault=None):
     rows = cost_page_module.history_cost_cells(records)
     if not rows:
         return ""
-    return ("<h2>Recorded print costs</h2><p>The 20 most recent finished prints, "
-            "frozen when each one finished.</p>"
-            + shell.render_table(("Print", "Outcome", "Out of pocket", "Full cost"), rows))
+    # Starts closed on a phone, where 20 rows would bury the form (#1769).
+    return ('<details class="phone-fold" data-phone-fold open>'
+            "<summary><h2>Recorded print costs</h2></summary>"
+            "<p>The 20 most recent finished prints, frozen when each one finished.</p>"
+            + shell.render_table(("Print", "Outcome", "Out of pocket", "Full cost"), rows)
+            + f"</details><script>{shell.PHONE_FOLD_SCRIPT}</script>")

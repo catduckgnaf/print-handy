@@ -532,6 +532,8 @@ img { max-width: 100%; }
     display: inline-flex; align-items: center; gap: 0.5rem;
     min-height: 2.75rem; min-width: 2.75rem; box-sizing: border-box;
   }
+  /* The tap target already leaves room below the label, so the help stays by its own box. */
+  .field:has(> input[type="checkbox"]) > label[for] { margin-bottom: 0; }
   .spools-page > nav[aria-label="Printer"] a { display: inline-flex; align-items: center; min-height: 2.75rem; box-sizing: border-box; }
   /* Keep the brand and quick destinations readable above full-width tabs. */
   header.site .wrap { gap: 0.5rem; }
@@ -978,6 +980,13 @@ def render_field(label_html, control_html, *, help_text="", error_text="", extra
         parts.append(f'<p class="help"{help_id_attr}>{_esc(help_text)}</p>')
     parts.append("</div>")
     return "".join(parts)
+
+
+# Closes every ``data-phone-fold`` disclosure on a phone. They are rendered open,
+# so without JavaScript nothing is out of reach. Goes after the folds it closes.
+PHONE_FOLD_SCRIPT = (
+    "if(window.matchMedia('(max-width: 40rem)').matches){"
+    "document.querySelectorAll('details[data-phone-fold]').forEach(function(d){d.open=false;});}")
 
 
 def render_disclosure(summary, body_html, *, open=False, attrs=""):

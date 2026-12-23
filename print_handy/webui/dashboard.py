@@ -1084,8 +1084,7 @@ def _insults(dash, now):
 # button does nothing: no control is ever sent by the page itself.
 _SCRIPT = (
     "<script>"
-    "if(window.matchMedia('(max-width: 40rem)').matches){"
-    "document.querySelectorAll('details[data-phone-fold]').forEach(function(d){d.open=false;});}"
+    + shell.PHONE_FOLD_SCRIPT +
     "document.querySelectorAll('img[data-dash-cam],img[data-dash-screen]').forEach(function(img){"
     "var note=img.parentElement.querySelector('.dash-cam-note,.dash-screen-note');"
     "var base=img.src.split('?')[0];var failures=0;"

@@ -20,6 +20,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
+from print_handy.core import design
+from print_handy.runtime import spool_sync
+from print_handy.webui import data as data_module
 from tests.test_webui_browser_smoke import BROWSER_SMOKE, GATE_REASON, BrowserCase
 from tests.webui_layout_audit import VIEWPORTS, measure_content, measure_layout
 
@@ -113,8 +116,10 @@ class ViewportAuditTests(BrowserCase):
                 self.open_page(f"/config?section={section}")
                 self.assertIn(heading, self.page.locator("main").inner_text())
                 self.assertGreater(
+                    # A section with no Basic field (AI) shows its advanced fold instead.
                     self.page.locator("main form input:visible, main form select:visible, "
-                                      "main form textarea:visible, main form a:visible").count(), 0,
+                                      "main form textarea:visible, main form a:visible, "
+                                      "main form details.advanced-settings > summary:visible").count(), 0,
                     f"{section} shows nothing to set")
                 self.audit(f"settings-{section}", width)
                 self.open_folds()
@@ -124,6 +129,8 @@ class ViewportAuditTests(BrowserCase):
     # -- #1765 Status --------------------------------------------------
 
     def test_1765_status(self):
+        # The nickname would stand in for the long filament name on slot 1.
+        del self.seed.fake_spoolman.spools[20]["extra"][spool_sync.PH_NICKNAME_FIELD]
         for state, live in (("idle", IDLE), ("printing", PRINTING)):
             self.seed_live_status(live)
             for width in self.each_width():
@@ -176,7 +183,9 @@ class ViewportAuditTests(BrowserCase):
             (watched / f"{name}.gcode").write_text(f"; synthetic {number}\nG28\n", encoding="utf-8")
         upload.create_link(data, self.httpd.access.credential_fingerprint())
         data["external_intake"] = {"enabled": True, "directory": str(watched)}
-        for session in self.seed.designs.glob("*/session.json"):
+        sessions = sorted(design.sessions_root(self.seed.cache).glob("*/session.json"))
+        self.assertTrue(sessions, "the seed has designs")
+        for session in sessions:
             saved = json.loads(session.read_text(encoding="utf-8"))
             saved["description"] = LONG_TITLE
             session.write_text(json.dumps(saved), encoding="utf-8")
@@ -280,6 +289,7 @@ class ViewportAuditTests(BrowserCase):
                 "print_number": 100 + number, "title": LONG_TITLE, "status": "completed",
                 "printer": "Synthetic AD5X", "started_at": started, "print_duration_seconds": 3600,
                 "filament_used_g": 900.0, "filament_material": "PLA", "filament_color": color}), encoding="utf-8")
+        data_module.clear_cache()  # signing in opened Status, which cached the records
         for width in self.each_width():
             self.open_page("/data")
             section = self.page.locator("#data-running-low")
@@ -295,7 +305,7 @@ class ViewportAuditTests(BrowserCase):
                     self.assertLessEqual(card["right"], width)
                 if width == 375:
                     self.assertEqual({card["left"] for card in cards}, {cards[0]["left"]}, "one card per row")
-                    for above, below in zip(cards, cards[1:]):
+                    for above, below in zip(cards, cards[1:], strict=False):
                         self.assertGreaterEqual(below["top"], above["bottom"], "cards do not overlap")
             self.audit("data-restock", width)
             self.open_folds()
