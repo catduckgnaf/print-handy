@@ -156,6 +156,24 @@ def _join_printer(record):
     return name
 
 
+def _different_owner(left, right):
+    """Whether two records may not be joined because of the printers they ran on.
+
+    One file started on two printers in the same second shares a record id, so the id alone
+    never joins across printers. When only one record names its printer (the other predates
+    that), the same print number, which is unique per install, or the same printer name must
+    show they are one print.
+    """
+    lid, rid = left.get("printer_id"), right.get("printer_id")
+    if not lid and not rid:
+        return False
+    if lid and rid:
+        return lid != rid
+    number, name = left.get("print_number"), _join_printer(left)
+    same_number = number is not None and number == right.get("print_number")
+    return not same_number and (name is None or name != _join_printer(right))
+
+
 def _same_print(left, right):
     """Whether two loaded records are one physical print (#1758).
 
@@ -167,8 +185,8 @@ def _same_print(left, right):
     starts after the earlier print ended, so its interval cannot
     overlap the earlier print's.
     """
-    if left.get("printer_id") and right.get("printer_id") and left["printer_id"] != right["printer_id"]:
-        return False  # one file started on two printers in the same second shares a record id
+    if _different_owner(left, right):
+        return False
     lid = left.get("record_id")
     rid = right.get("record_id")
     if isinstance(lid, str) and lid and lid == rid:

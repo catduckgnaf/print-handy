@@ -126,6 +126,21 @@ def test_a_stop_reason_is_filed_on_the_stopped_printers_record(two, hit, other, 
     assert "stop_reason" not in _records(other)[0]
 
 
+@pytest.mark.parametrize("older, prints", [
+    ({}, 2), ({"printer": "Klipper 3D Printer"}, 2), ({"print_number": 7}, 2),
+    ({"print_number": 8}, 1), ({"printer": NAME[U1]}, 1)])
+def test_an_older_record_joins_a_named_one_only_when_something_proves_one_print(two, older, prints):
+    """The file and the start second alone can be two printers' prints."""
+    shared = {"record_id": "abcd1234", "gcode_file": "vase.gcode", "job_key": "vase.gcode",
+              "started_at": "2026-12-01T10:00:00Z"}
+    folder = print_records.PRINTS_DIR
+    folder.mkdir(parents=True)
+    (folder / "a.json").write_text(json.dumps({**shared, "status": "printing", **older}))
+    (folder / "b.json").write_text(json.dumps({**shared, "status": "completed", "print_number": 8, "printer_id": U1,
+                                               "printer": NAME[U1], "completed_at": "2026-12-01T11:00:00Z"}))
+    assert len(print_stats.load_records(folder.parent)[0]) == prints
+
+
 @pytest.mark.parametrize("job_kept", [True, False], ids=["job-kept", "job-gone"])
 @both_ways
 def test_a_start_recorded_before_records_named_printers_is_finished_only_by_its_own(
