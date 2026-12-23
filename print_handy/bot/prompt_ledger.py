@@ -117,7 +117,7 @@ def saved_job_state(intake_id):
         return "started"
     if status == "SLICED_NOT_STARTED":
         return "sliced"
-    if status in {"START_REQUESTED", "START_PENDING", "START_UNCERTAIN"}:
+    if status in {"START_REQUESTED", "RETRYING", "START_PENDING", "START_UNCERTAIN"}:
         # The request may already have reached the printer. A stale prompt must
         # not assert that no print started or invite an unsafe resend.
         return "pending"

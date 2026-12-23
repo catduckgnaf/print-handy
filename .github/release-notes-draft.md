@@ -70,6 +70,9 @@ Large and painted models reach their first question and Ready card sooner throug
 
 ## Fixes
 
+- With more than one printer, each print record now names the printer that ran it. A second printer's prints were priced at the default printer's rates, counted under one shared name in Data and Wrapped, and never shown as that printer's last job. (#2230)
+- A finished print's cost is now saved on its record; it was worked out and then dropped, so Data, Print cost and `/cost` could only show estimates. Older prints keep the estimate. (#2230)
+- After a restart with a start still unconfirmed, the notice names the printer it concerns and says the other printers are not held up. A print started at one printer's own screen is no longer announced as another printer's model with the same file name. (#2230)
 - A print start whose confirmation was lost could block every later start on that printer until someone ran a server command; one AD5X was locked for 11 days. Print Handy now releases it once the printer has sat idle and cold past the start's own watch window, and readiness names any start that is still held. (#2241, #2251)
 - A single-color print on a Snapmaker U1 of a model whose pieces touch on the plate no longer fails with "merged G-code prints 1 objects but the source has 2". (#2241)
 - Slicing for a second printer no longer trips over the first one: a command-line slice checks colors against the job's own printer's filament slots, and a multi-plate slice no longer fails with `KeyError: 'max_merged_hours'`. `layout.max_merged_hours` now applies to every printer with your configured value. (#2242, #2243)
