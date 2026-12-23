@@ -2206,7 +2206,8 @@ def _reconcile_locked(pid: str, result: dict[str, Any], *, client: Client, mr: C
             # before its record, so a list read now says whose the spool is (#2230).
             try:
                 rows = _call_client(client, "GET", "/api/v1/spool?allow_archived=true", None)
-            except Exception:
+            except Exception as exc:
+                logging.getLogger(__name__).warning("Could not read Spoolman's list again for %s: %s", pid, exc)
                 rows = None
             if not isinstance(rows, list):
                 result["error"] = ("Spool reconcile: Spoolman did not answer, so the local slot "

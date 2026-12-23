@@ -237,3 +237,20 @@ def test_a_nozzle_change_during_the_same_printers_sync_is_kept(shop):
     assert _sync(shop, U1)["assignments"] == {1: 1, 2: 3}
     assert printer_state.load(U1)["nozzle"]["diameter_mm"] == 0.6
     assert printer_state.load(AD5X)["nozzle"]["diameter_mm"] == 0.4
+
+
+def test_a_sync_that_cannot_read_the_list_again_changes_nothing(shop):
+    """Whose the spool is cannot be known then, so the record stays as it was and the sync says so."""
+    _bind(shop, U1, 1, 1)
+    shop("PATCH", "/api/v1/spool/3", {"extra": {"ph_slot": json.dumps(f"{U1}:2")}})
+
+    def moves(method, path):
+        if path == "/api/v1/spool?allow_archived=true":
+            shop.after = lambda *_: None
+            _bind(shop, AD5X, 4, 3)
+            shop.fail_first = 1
+    shop.after = moves
+    before = printer_state.load(U1)
+    result = _sync(shop, U1)
+    assert result["ok"] is False and "Spoolman did not answer" in result["error"]
+    assert printer_state.load(U1) == before and _loaded(AD5X) == {4: 3}
