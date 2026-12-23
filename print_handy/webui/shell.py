@@ -550,6 +550,10 @@ img { max-width: 100%; }
 }
 @media (min-width: 40.001rem) and (max-width: 63.999rem) {
   .wrap { padding: 0 var(--space-5); }
+  /* Seven columns on a tablet: the name column keeps room for a whole word. */
+  .design-catalog { font-size: var(--text-sm); }
+  .design-catalog th, .design-catalog td { padding: var(--space-2); }
+  .design-catalog td.wrap-anywhere { min-width: 14rem; }
 }
 @media (min-width: 64rem) {
   .wrap.wide { max-width: var(--content-wide); }

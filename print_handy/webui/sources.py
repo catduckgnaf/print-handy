@@ -73,6 +73,13 @@ _STATE_TEXT = {"ready": "Connected", "expired": "Login expired",
                "empty": "Saved login is empty", "missing": "Not connected"}
 
 
+def _link(match):
+    """A bare link that wraps between its parts instead of inside a word."""
+    url = match.group(1)
+    shown = re.sub(r"(/+)(?=[^/])", r"\1<wbr>", url)
+    return f'<a href="{url}" target="_blank" rel="noopener noreferrer">{shown}</a>'
+
+
 def _inline(text):
     """The walkthrough's chat markup as HTML: `code`, **bold**, bare links."""
     out = []
@@ -81,7 +88,7 @@ def _inline(text):
             out.append(f"<code>{_esc(piece)}</code>")
             continue
         piece = _BOLD.sub(r"<strong>\1</strong>", _esc(piece))
-        out.append(_URL.sub(r'<a href="\1" target="_blank" rel="noopener noreferrer">\1</a>', piece))
+        out.append(_URL.sub(_link, piece))
     return "".join(out).replace("\n", "<br>")
 
 

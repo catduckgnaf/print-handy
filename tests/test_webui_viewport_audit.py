@@ -22,6 +22,7 @@ from unittest import mock
 
 from print_handy.core import design
 from print_handy.runtime import spool_sync
+from print_handy.runtime.discord_print_summary import filament_label
 from print_handy.webui import data as data_module
 from tests.test_webui_browser_smoke import BROWSER_SMOKE, GATE_REASON, BrowserCase
 from tests.webui_layout_audit import VIEWPORTS, measure_content, measure_layout
@@ -131,13 +132,15 @@ class ViewportAuditTests(BrowserCase):
     def test_1765_status(self):
         # The nickname would stand in for the long filament name on slot 1.
         del self.seed.fake_spoolman.spools[20]["extra"][spool_sync.PH_NICKNAME_FIELD]
+        filaments = self.seed.fake_spoolman.filaments
+        labels = [filament_label(name, filaments[number]["material"]) for number, name in LONG_FILAMENTS.items()]
         for state, live in (("idle", IDLE), ("printing", PRINTING)):
             self.seed_live_status(live)
             for width in self.each_width():
                 self.open_page("/")
                 text = self.page.locator("main").inner_text()
-                for name in LONG_FILAMENTS.values():
-                    self.assertIn(name, text)
+                for label in labels:
+                    self.assertIn(label, text)
                 self.audit(f"status-{state}", width)
                 cards, side = self.box(".status-cards"), self.box(".status-side")
                 before_advanced = self.top_of("#status-advanced")
