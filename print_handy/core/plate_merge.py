@@ -81,10 +81,13 @@ SEPARATE_RE = re.compile(
 
 def author_text(source, job=None):
     """Free text an author or the job may use to ask for separate printing."""
+    from . import mesh_fast
     chunks = []
     with zipfile.ZipFile(source) as archive:
         if '3D/3dmodel.model' in archive.namelist():
-            root = ET.fromstring(archive.read('3D/3dmodel.model'))
+            # Structure only: the text is never inside a mesh, and the element tree of a large
+            # model's vertices and triangles cost seconds per slice (#2230).
+            root = ET.fromstring(mesh_fast.archive_tables(archive, '3D/3dmodel.model')[0])
             for node in root.iter():
                 if node.tag.split('}')[-1] == 'metadata' and node.get('name') in (
                         'Description', 'Title', 'Designer', 'CopyRight', 'License', 'Notes', 'Summary'):

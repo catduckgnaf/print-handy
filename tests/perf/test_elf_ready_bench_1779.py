@@ -195,3 +195,21 @@ def test_an_unmatched_color_through_send_clarify_ends_the_run_fast_with_the_erro
     assert both.startswith(rec.fatal) and both.endswith('(then TimeoutError: x)')  # the color cause stays first
     from print_handy.core import prompts as core_prompts
     assert len(ids) == 1 and not core_prompts.is_open(ids[0])  # the prompt is closed, nothing left waiting
+
+
+@pytest.mark.parametrize('think_s', [0.0, 0.3])
+def test_the_proposed_colors_are_accepted_after_the_think_time(think_s):
+    """#2230: the wait is counted from the press, so the time spent looking is never part of it."""
+    import asyncio
+    import time
+    from types import SimpleNamespace as S
+
+    from print_handy.core import link_intake
+
+    rec = bench.Recorder(time.monotonic, copies=1, slot=1, color_word='white', think_s=think_s)
+    source = S(chat_id='bench', thread_id=None, user_id='bench')
+    question = 'Colors for these parts: Body: White. Use these colors?'
+    choices = ['Use these colors', 'Change colors', 'One color for everything']
+    assert asyncio.run(link_intake.ask(rec, source, 'bench-key', question, choices, timeout=30)) == 0
+    asked = rec.questions[0]['t']
+    assert think_s <= rec.t_colors_accepted - asked < think_s + 10

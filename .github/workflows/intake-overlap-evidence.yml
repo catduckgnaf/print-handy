@@ -4,12 +4,17 @@ name: Intake overlap evidence
 # revisions are frozen (tests/corpus/large_painted/compare_first_question.py), so this is not part of every
 # CI run: it runs when the comparison itself changes, or on demand. Same bench, model, Orca pin and native
 # kernel build as the large-painted-slice-budget job in ci.yml. Offline; no printer is contacted.
+#
+# #2165 / #2217: the same job also times "Use these colors" -> Ready on the pre-#2177 baseline and on this
+# head for a person who looks at the proposal for 0, 10 and 40 s (compare_think_time.py). The gate's own
+# pair in ci.yml answers at once, which leaves the early slice nothing to overlap; it is unchanged.
 on:
   pull_request:
     paths:
       - '.github/workflows/intake-overlap-evidence.yml'
       - 'scripts/bench/elf_ready_bench.py'
       - 'tests/corpus/large_painted/compare_first_question.py'
+      - 'tests/corpus/large_painted/compare_think_time.py'
   workflow_dispatch:
 
 permissions:
@@ -27,7 +32,7 @@ jobs:
   first-question:
     name: Source checked to first question (real Orca, U1)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       ORCA_FLATPAK_APP_ID: com.orcaslicer.OrcaSlicer
       PYTHONPATH: ${{ github.workspace }}
@@ -71,11 +76,13 @@ jobs:
           revision() { python -c "from tests.corpus.large_painted import compare_first_question as c; print(c.$1)"; }
           before=$(revision BEFORE)
           after=$(revision AFTER)
-          git fetch --no-tags --depth=1 origin "$before" "$after"
+          baseline=$(python -c 'from tests.corpus.large_painted.compare_choice import BASELINE; print(BASELINE)')
+          git fetch --no-tags --depth=1 origin "$before" "$after" "$baseline"
           git worktree add --detach "$RUNNER_TEMP/before" "$before"
           git worktree add --detach "$RUNNER_TEMP/after" "$after"
+          git worktree add --detach "$RUNNER_TEMP/baseline" "$baseline"
           git worktree add --detach "$RUNNER_TEMP/head" HEAD
-          for leg in before after head; do
+          for leg in before after baseline head; do
             (
               cd "$RUNNER_TEMP/$leg"
               mkdir -p native/bounds/print_handy/core
@@ -89,11 +96,12 @@ jobs:
       - name: Bench both pairs (real Orca, U1, one copy)
         run: |
           reports="$GITHUB_WORKSPACE/first-question"
-          mkdir -p "$reports" "$GITHUB_WORKSPACE/.slicer-work"
+          thinking="$GITHUB_WORKSPACE/think-time"
+          mkdir -p "$reports" "$thinking" "$GITHUB_WORKSPACE/.slicer-work"
           python -m tests.corpus.large_painted.make_model "$reports/model.3mf" --size full | tee "$reports/model.json"
           python -m tests.corpus.large_painted.make_job u1 "$reports/JOB_u1.json"
           bench() {
-            local leg="$1" label="$1-$2" scratch rc=0
+            local leg="$1" label="$1-$2" out="${3:-$reports}" think="${4:-0}" scratch rc=0
             # Fresh state and cache per leg: a remembered audit or clearance report would skip the measured work.
             scratch=$(mktemp -d "$GITHUB_WORKSPACE/.slicer-work/$label-XXXXXX")
             mkdir -p "$scratch/tmp"
@@ -103,18 +111,27 @@ jobs:
               export PRINT_HANDY__PATHS__STATE_HOME="$scratch/home" PRINT_HANDY__PATHS__CACHE="$scratch/cache"
               export PRINT_HANDY__PATHS__ARCHIVE="$scratch/archive"
               xvfb-run -a python "$GITHUB_WORKSPACE/scripts/bench/elf_ready_bench.py" --source "$reports/model.3mf" \
-                --job-record "$reports/JOB_u1.json" --out "$reports/$label.json" --copies 1 --timeout 1200 \
-                --workdir "$scratch"
+                --job-record "$reports/JOB_u1.json" --out "$out/$label.json" --copies 1 --timeout 1200 \
+                --workdir "$scratch" --think "$think"
             ) || rc=$?
-            printf '%s\n' "$rc" > "$reports/$label.exit"
+            printf '%s\n' "$rc" > "$out/$label.exit"
             echo "$label bench exit $rc"
           }
           # Predeclared order, reversed on pair 2 to balance runner drift.
           bench before 1; bench after 1; bench head 1
           bench head 2; bench after 2; bench before 2
+          for think in 0 10 40; do
+            bench baseline "think$think-1" "$thinking" "$think"; bench head "think$think-1" "$thinking" "$think"
+            bench head "think$think-2" "$thinking" "$think"; bench baseline "think$think-2" "$thinking" "$think"
+          done
       - name: Compare the pairs
         run: |
           python -m tests.corpus.large_painted.compare_first_question first-question --head "$(git rev-parse HEAD)" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --summary "$GITHUB_STEP_SUMMARY"
+      - name: Compare the think-time pairs
+        if: ${{ !cancelled() }}
+        run: |
+          python -m tests.corpus.large_painted.compare_think_time think-time --head "$(git rev-parse HEAD)" \
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --summary "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()
@@ -122,4 +139,5 @@ jobs:
           name: intake-overlap-evidence
           path: |
             first-question/
+            think-time/
             !first-question/*.3mf
