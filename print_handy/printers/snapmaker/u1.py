@@ -2,7 +2,8 @@
 
 Sourced values: facts.py (U1), the manufacturer's published specification.
 Every fact is unverified. Templates: templates/orca/snapmaker_u1, written
-for this project. Snapmaker and OrcaSlicer profiles are not shipped.
+for this project, except the start, end and head-change G-code, which follow
+OrcaSlicer's U1 profile (docs/SNAPMAKER.md names the source and differences).
 """
 from ..base import PrinterModel
 from . import VENDOR

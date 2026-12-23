@@ -10,13 +10,14 @@ from ..calibration_requirements import UNKNOWN, BASIS_NONE, CalibrationRequireme
 from ..klipper.adapter import KlipperAdapter
 from . import facts, guard
 
-# Snapmaker's U1 start, from OrcaSlicer's Snapmaker U1 (0.4 nozzle) machine profile
-# (resources/profiles/Snapmaker/machine, start dated 20260128), with one block left out: the
+# The U1 start of OrcaSlicer's Snapmaker U1 (0.4 nozzle) machine profile (start dated 20260128; compared
+# with v2.5.4, commit 74449c731fb5, resources/profiles/Snapmaker/machine), with one block left out: the
 # per-head SM_PRINT_CHECK_SWITCH_EXTRUDER / SM_PRINT_EXTRUDER_PREHEAT / SM_PRINT_AUTO_FEED /
-# SM_PRINT_FLOW_CALIBRATE run and the M104 S0 resets after it. Those macros act only on heads
-# flagged in print_task_config.extruders_used, which the printer's own print task sets and a
-# Moonraker start leaves false (startup.py), so they would do nothing here. Everything that homes,
-# checks the plate, cleans the nozzle, meshes the bed and primes runs exactly as Snapmaker wrote it.
+# SM_PRINT_FLOW_CALIBRATE run and the M104 S0 resets after it. Those macros act only on heads flagged in
+# print_task_config.extruders_used, which the printer's own print task sets and a plain Moonraker start
+# leaves false (startup.py), so they would do nothing here. SM_PRINT_PREEXTRUDE_FILAMENT, which is kept,
+# has the same condition; the prime line at the end does not. tests/printers/test_u1_official_profile_2230.py
+# holds this text to a copy of the profile, and docs/SNAPMAKER.md explains each difference.
 UNIFIED_START = """SET_PRINT_AUTO_BED_LEVELING ENABLE=1
 SET_TIME_LAPSE_CAMERA ENABLE=1
 PRINT_START

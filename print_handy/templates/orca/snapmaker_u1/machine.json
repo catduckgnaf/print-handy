@@ -6,6 +6,7 @@
   "instantiation": "true",
   "gcode_flavor": "klipper",
   "printer_model": "Snapmaker U1",
+  "printer_notes": "Start, end and head change compared with OrcaSlicer v2.5.4, profile Snapmaker U1 (0.4 nozzle), commit 74449c731fb5 of 2026-12-14: start dated 20260128, end dated 20260605, head change dated 20260607. Print Handy writes the start and end itself (printers/snapmaker/adapter.py). Every difference is listed in docs/SNAPMAKER.md.",
   "printable_area": ["0x0", "270x0", "270x270", "0x270"],
   "printable_height": "270",
   "nozzle_diameter": ["0.4", "0.4", "0.4", "0.4"],

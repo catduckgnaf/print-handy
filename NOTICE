@@ -64,6 +64,13 @@ and filament vendors who contributed them, licensed AGPL-3.0 as part of
 OrcaSlicer (https://github.com/OrcaSlicer/OrcaSlicer). Values are
 unchanged; only the inherits chains are resolved.
 
+The Snapmaker U1 start, end and head-change G-code
+(print_handy/printers/snapmaker/adapter.py and
+print_handy/templates/orca/snapmaker_u1/machine.json) is adapted from
+OrcaSlicer's Snapmaker U1 profile, and
+tests/printers/fixtures/u1_official/ holds a verbatim copy of that G-code
+for comparison, from the commit it names, under the same license.
+
 Bundled vision weights
 ----------------------
 
