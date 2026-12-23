@@ -119,6 +119,112 @@ def measure_layout(page):
     }""")
 
 
+def measure_content(page):
+    """What a person could not read on the page, measured from the text itself.
+
+    ``measure_layout`` asks whether boxes fit the window. This asks whether
+    the words inside them can be read, for every visible text node:
+
+    * ``clipped``: text runs past a box that hides its overflow;
+    * ``offscreen``: text (a table header, a column) is outside a box that
+      scrolls sideways. A ``nav`` strip of tabs is meant to scroll;
+    * ``escapes``: text runs past the edge of its own card or table cell;
+    * ``brokenWords``: a word of up to 24 letters, digits or underscores is
+      split over two lines. Longer runs, code and ids may break;
+    * ``hiddenCells``: a table cell a phone hides without the shared cue;
+    * ``strayHelp``: a field's help is not nearer to its own control than to
+      whatever follows the field.
+
+    ``counts`` says how much was looked at, so a pass cannot be an empty page.
+    """
+    return page.evaluate(r"""() => {
+      const out = {clipped: [], offscreen: [], escapes: [], brokenWords: [],
+                   hiddenCells: [], strayHelp: []};
+      const counts = {texts: 0, words: 0, headers: 0, helps: 0};
+      const shown = e => e.checkVisibility({visibilityProperty: true}) &&
+        e.getBoundingClientRect().width > 0;
+      const name = e => e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') +
+        (typeof e.className === 'string' && e.className ? '.' + e.className.split(/\s+/).join('.') : '');
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const parent = node.parentElement;
+        if (!node.data.trim() || !parent || parent.closest('script, style, noscript, textarea, select, svg')
+            || !shown(parent)) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const rects = [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0);
+        if (!rects.length) continue;
+        counts.texts += 1;
+        const left = Math.min(...rects.map(r => r.left)), right = Math.max(...rects.map(r => r.right));
+        const top = Math.min(...rects.map(r => r.top)), bottom = Math.max(...rects.map(r => r.bottom));
+        const text = node.data.trim().slice(0, 80);
+        for (let box = parent; box && box !== document.body; box = box.parentElement) {
+          const style = getComputedStyle(box), edge = box.getBoundingClientRect();
+          if (style.display === 'inline') continue;
+          const past = left < edge.left - 1 || right > edge.right + 1;
+          const below = top < edge.top - 1 || bottom > edge.bottom + 1;
+          const hides = v => v === 'hidden' || v === 'clip';
+          if ((hides(style.overflowX) && past) || (hides(style.overflowY) && below)) {
+            out.clipped.push({text, box: name(box)}); break;
+          }
+          if (['auto', 'scroll'].includes(style.overflowX) && past) {
+            if (!box.matches('nav')) out.offscreen.push({text, box: name(box)});
+            break;
+          }
+        }
+        const card = parent.closest('.card, details.disclosure, td, th, .notice, .toast, .banner, fieldset');
+        if (card) {
+          const edge = card.getBoundingClientRect();
+          if ((left < edge.left - 1 || right > edge.right + 1) && !parent.closest('nav')) {
+            out.escapes.push({text, box: name(card)});
+          }
+        }
+        if (parent.closest('code, pre, .mono')) continue;
+        for (const word of node.data.matchAll(/[A-Za-z0-9_]+/g)) {
+          if (word[0].length < 2 || word[0].length > 24) continue;
+          counts.words += 1;
+          const part = document.createRange();
+          part.setStart(node, word.index);
+          part.setEnd(node, word.index + word[0].length);
+          const tops = [...part.getClientRects()].filter(r => r.width > 0).map(r => r.top);
+          if (tops.length && Math.max(...tops) - Math.min(...tops) > 3) {
+            out.brokenWords.push({word: word[0], text, box: name(parent)});
+          }
+        }
+      }
+      for (const head of document.querySelectorAll('th')) if (shown(head)) counts.headers += 1;
+      for (const table of document.querySelectorAll('table')) {
+        if (!shown(table)) continue;
+        const cue = table.parentElement.querySelector('.table-hidden-cue');
+        if (cue && shown(cue)) continue;
+        for (const cell of table.querySelectorAll('tbody td, tbody th')) {
+          if (cell.textContent.trim() && getComputedStyle(cell).display === 'none') {
+            out.hiddenCells.push({text: cell.textContent.trim().slice(0, 80)});
+          }
+        }
+      }
+      for (const field of document.querySelectorAll('.field')) {
+        const help = field.querySelector(':scope > .help');
+        const controls = [...field.querySelectorAll('input:not([type=hidden]), select, textarea')].filter(shown);
+        if (!help || !shown(help) || !controls.length) continue;
+        counts.helps += 1;
+        const box = help.getBoundingClientRect();
+        const own = box.top - Math.max(...controls.map(c => c.getBoundingClientRect().bottom));
+        let next = field.nextElementSibling;
+        while (next && !shown(next)) next = next.nextElementSibling;
+        const away = next ? next.getBoundingClientRect().top - box.bottom : Infinity;
+        if (own < -1 || own + 4 > away) out.strayHelp.push({text: help.textContent.slice(0, 80), own, away});
+      }
+      return {...out, counts};
+    }""")
+
+
+def content_problems(page):
+    """Only the findings of :func:`measure_content`; empty when the page is readable."""
+    return {kind: found for kind, found in measure_content(page).items()
+            if kind != "counts" and found}
+
+
 def assert_route_inventory():
     import ast
     from pathlib import Path

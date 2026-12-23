@@ -1251,7 +1251,7 @@ jobs:
         env:
           PRINT_HANDY_BROWSER_SMOKE: '1'
           PRINT_HANDY_SCREENSHOT_DIR: webui-browser-artifacts
-        run: python -m pytest -q -rs tests/test_webui_browser_smoke.py --junitxml=browser-smoke.xml
+        run: python -m pytest -q -rs tests/test_webui_browser_smoke.py tests/test_webui_viewport_audit.py --junitxml=browser-smoke.xml
       - name: Refuse missing or skipped browser tests
         run: |
           python - <<'PY'

@@ -743,8 +743,12 @@ the honest limits:
   no fake-clock seam; the soak drives the persisted state through the real `supervisor_state` code.
 - **Browser smoke** — `tests/test_webui_browser_smoke.py`: a small Playwright set (login, walkthrough,
   controls, camera, no page errors) gated on `PRINT_HANDY_BROWSER_SMOKE=1` plus an importable `playwright`,
-  mirroring the real-slicer gate. It skips in the normal suite and is unexecuted until a CI job installs a
-  browser (`playwright install --with-deps chromium`); that job is not added here.
+  mirroring the real-slicer gate. It skips in the normal suite and runs in the blocking CI job
+  "Web UI browser smoke (Chromium)", which fails on a skip.
+- **Viewport audit** — `tests/test_webui_viewport_audit.py`, same gate and job: Settings, Status, Files,
+  Print cost, Printers, Firmware and the restock list at 375, 768 and 1440 px with long seeded titles. It
+  measures clipped and off-screen text, broken words, help spacing, phone page height and columns
+  (`tests/webui_layout_audit.py`), and saves each page and width in the `webui-layout-screenshots` artifact.
 - **Mutation pilot** — `tests/test_mutation_pilot.py` + `tests/MUTATION-PILOT.md`: 17 hand-built mutants
   across the bounds dispatcher and the slot-naming conversion, each paired with its killer test; 17/17
   killed, measured against scratch copies (method in the note).

@@ -803,7 +803,8 @@ def _filament(card):
         groups = {}
         for spool in shelf:
             groups.setdefault(spool.get("material") or "Other", []).append(spool)
-        parts.append('<p class="eyebrow">Shelf</p>')
+        parts.append('<details class="phone-fold" data-phone-fold open>'
+                     '<summary class="eyebrow">Shelf</summary>')
         shown = 0
         for material, rows in groups.items():
             if shown >= _SHELF_LIMIT:
@@ -820,6 +821,7 @@ def _filament(card):
         if len(shelf) > shown:
             parts.append(f'<p class="muted">and {len(shelf) - shown} more on the '
                          f'<a href="/spools/{printer_id}">Spools page</a>.</p>')
+        parts.append("</details>")
     return "".join(parts)
 
 
@@ -1010,8 +1012,19 @@ def _health_row(dash, snap):
         # printer tile already says what to fix.
         tiles.append(("Checks passed", "#status-advanced"))
     return ('<div class="dash-health">' + "".join(
-        f'<div class="stat"><a href="{_esc(href)}">{_esc(label)}</a></div>'
+        f'<div class="stat"{" data-ok" if label == "Checks passed" else ""}>'
+        f'<a href="{_esc(href)}">{_esc(label)}</a></div>'
         for label, href in tiles) + "</div>")
+
+
+def _phone_fold(title, body):
+    """A card that is open on a desktop and starts closed on a phone (#1765).
+
+    The page script closes it on a narrow screen; without JavaScript it
+    stays open, so nothing is ever out of reach.
+    """
+    return ('<details class="card phone-fold" data-phone-fold open>'
+            f"<summary><h2>{_esc(title)}</h2></summary>{body}</details>")
 
 
 def _recent(dash, now):
@@ -1030,8 +1043,7 @@ def _recent(dash, now):
             f'<span class="badge {kind}">{mark}</span> {_esc(row["title"])}'
             f'<div class="muted">{_esc(meta)}</div></div>'
             f'<div class="muted">{_esc(right)}</div></div>')
-    return ('<section class="card"><h2>Recent prints</h2>'
-            + "".join(rows) + "</section>")
+    return _phone_fold("Recent prints", "".join(rows))
 
 
 def _timelapse(dash, now):
@@ -1051,18 +1063,18 @@ def _insults(dash, now):
     rows = dash.get("insults") or []
     if not rows:
         return ""
-    parts = ['<section class="card"><h2>Latest insults</h2>']
+    parts = []
     for row in rows:
         meta = " · ".join(bit for bit in (row["title"], _age(row["when"], now)) if bit)
         parts.append(
             '<div class="recent-row"><div>'
             f'<p class="job-line">{_esc(row["line"])}</p>'
             f'<div class="muted">{_esc(meta)}</div></div></div>')
-    parts.append("</section>")
-    return "".join(parts)
+    return _phone_fold("Latest insults", "".join(parts))
 
 
-# The dashboard's one script: refresh each camera and printer screen
+# The dashboard's one script: fold the long lists on a phone (#1765),
+# refresh each camera and printer screen
 # still in place (the screen page's backoff pattern) and wire the
 # E-stop buttons to the existing control route. The E-stop asks first
 # (a plain confirm dialog), then posts the route's own
@@ -1072,6 +1084,8 @@ def _insults(dash, now):
 # button does nothing: no control is ever sent by the page itself.
 _SCRIPT = (
     "<script>"
+    "if(window.matchMedia('(max-width: 40rem)').matches){"
+    "document.querySelectorAll('details[data-phone-fold]').forEach(function(d){d.open=false;});}"
     "document.querySelectorAll('img[data-dash-cam],img[data-dash-screen]').forEach(function(img){"
     "var note=img.parentElement.querySelector('.dash-cam-note,.dash-screen-note');"
     "var base=img.src.split('?')[0];var failures=0;"
@@ -1105,19 +1119,27 @@ _SCRIPT = (
     "</script>")
 
 
-def render_dashboard(dash, snap, *, now=None, form_token=""):
+def render_dashboard(dash, snap, *, now=None, form_token="", head=""):
     """The dashboard sections as HTML, for the Status page body.
+
+    One column on a phone, in document order: ``head`` (the caller's
+    headline card) and the health tiles, the printer cards, then the
+    history. A desktop puts the printer cards in a left column and the
+    rest in a right one (``.status-grid`` in the shell stylesheet).
 
     ``form_token`` is the request's ``_csrf`` value; the E-stop button
     posts it to ``/dashboard/estop/<id>`` (a session+csrf route), since a
     browser cannot send the API's ``X-WebUI-Token`` header."""
     now = time.time() if now is None else now
-    parts = [_health_row(dash, snap),
-             f'<input type="hidden" id="dash-csrf" value="{_esc(form_token)}">']
+    parts = [f'<input type="hidden" id="dash-csrf" value="{_esc(form_token)}">',
+             f'<div class="status-grid"><div class="status-head">{head}{_health_row(dash, snap)}</div>',
+             '<div class="status-cards">']
     parts.extend(_card(card) for card in dash["cards"])
+    parts.append('</div><div class="status-side">')
     parts.append(_timelapse(dash, now))
     parts.append(_insults(dash, now))
     parts.append(_recent(dash, now))
+    parts.append("</div></div>")
     parts.append(_SCRIPT)
     return "".join(parts)
 

@@ -110,9 +110,11 @@ AMBIENT_GLOBALS_PROBE = r"""(() => {
 EXPECTED_AMBIENT_GLOBALS = set()
 
 
-@unittest.skipUnless(BROWSER_SMOKE, GATE_REASON)
-class WebUIBrowserSmokeTests(unittest.TestCase):
-    """The gated smoke set. Each test gets a fresh server + browser page."""
+class BrowserCase(unittest.TestCase):
+    """A fresh seeded server and a real browser page for each test."""
+
+    # Lines a subclass appends to the settings file the server loads.
+    extra_settings = ""
 
     @classmethod
     def setUpClass(cls):
@@ -143,7 +145,7 @@ class WebUIBrowserSmokeTests(unittest.TestCase):
         self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, True))
         local = self.tmp / "local.yaml"
         local.write_text(f"paths:\n  state_home: {self.tmp}/hermes\n"
-                         "webui:\n  enabled: true\n  port: 8765\n")
+                         "webui:\n  enabled: true\n  port: 8765\n" + self.extra_settings)
         self.environ = {"PRINT_HANDY_CONFIG": str(local), "WEBUI_ACCESS_TOKEN": TOKEN}
         data = settings.load(local=local, environ=self.environ)
         from tests.fixtures.webui_seeded import SeededWebUI
@@ -196,14 +198,18 @@ class WebUIBrowserSmokeTests(unittest.TestCase):
         self.page.click('button[type="submit"], input[type="submit"]')
         self.page.wait_for_load_state("load")
 
-    # -- the smoke set ---------------------------------------------------
+
+@unittest.skipUnless(BROWSER_SMOKE, GATE_REASON)
+class WebUIBrowserSmokeTests(BrowserCase):
+    """The gated smoke set."""
 
     def test_seeded_layout_audit(self):
         from unittest.mock import patch
 
         from print_handy import firmware_update, settings
         from print_handy.webui import firmware_page, screen, server, upload, walkthrough
-        from tests.webui_layout_audit import PAGE_ROUTES, PAGE_SELECTORS, VIEWPORTS, measure_layout
+        from tests.webui_layout_audit import (
+            PAGE_ROUTES, PAGE_SELECTORS, VIEWPORTS, content_problems, measure_layout)
 
         self.login()
         data = self.httpd.settings_data
@@ -284,6 +290,7 @@ class WebUIBrowserSmokeTests(unittest.TestCase):
                         self.assertLessEqual(audit["docWidth"], width + 2, f"document overflow {pattern}")
                         self.assertEqual(audit["overflow"], [], f"element overflow {pattern}")
                         self.assertEqual(audit["oneChar"], [], f"one-character line {pattern}")
+                        self.assertEqual(content_problems(self.page), {}, f"unreadable content {pattern}")
                         if width == 375:
                             self.assertEqual(audit["smallTargets"], [], f"target below 44px {pattern}")
                         if pattern == "/":

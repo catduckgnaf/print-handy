@@ -226,6 +226,7 @@ input, select, textarea {
   border: 1px solid var(--color-line); border-radius: var(--radius-card);
 }
 input[type="checkbox"] { width: 1.25rem; height: 1.25rem; min-height: 1.25rem; accent-color: var(--color-accent); vertical-align: middle; }
+input[type="radio"] { width: 1.25rem; height: 1.25rem; accent-color: var(--color-accent); vertical-align: middle; }
 input:disabled, select:disabled, textarea:disabled { opacity: 0.55; }
 button, .button {
   display: inline-block; padding: 0.5rem 1rem; font: inherit; font-weight: 500;
@@ -372,6 +373,10 @@ button.danger[data-estop]:hover, button.danger[data-estop]:focus-visible { backg
 .disc.square { border-radius: 2px; box-shadow: 0 0 0 1px var(--color-text); }
 .disc.empty { border-style: dashed; }
 .shelf-row { display: flex; align-items: center; gap: 0.5rem; margin: 0.25rem 0; }
+.status-grid { display: grid; grid-template-columns: minmax(0, 1fr); }
+.phone-fold > summary { cursor: pointer; }
+.phone-fold > summary > h2 { display: inline; }
+.readiness-command { overflow-wrap: anywhere; }
 .recent-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.5rem 1rem; padding: 0.5rem 0; border-bottom: 1px solid var(--color-line); }
 .recent-row:last-child { border-bottom: none; }
 ol.steps { display: flex; flex-wrap: wrap; gap: 0.5rem; list-style: none; margin: 1rem 0; padding: 0; font-size: 0.875rem; }
@@ -482,6 +487,31 @@ img { max-width: 100%; }
   .firmware-help code { overflow-wrap: anywhere; }
   .slot-link { min-height: 10rem; }
   .slot-link .slot-action { white-space: normal; }
+  /* Status on a phone (#1765): each filament slot is one row with room for
+     a long name, and the row itself is the link. */
+  .status-grid .card { margin: var(--space-2) 0; padding: var(--space-3) var(--space-4); }
+  .status-grid .dash-health:has(> [data-ok]) { display: none; }
+  .status-grid .slots { flex-direction: column; gap: var(--space-1); margin: var(--space-2) 0; }
+  .status-grid .slot {
+    display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto;
+    column-gap: var(--space-2); align-items: center; width: 100%;
+    min-height: 2.75rem; padding: var(--space-1) 0; text-align: left; font-size: var(--text-sm);
+  }
+  .status-grid .slot > .disc { grid-row: 1 / 3; width: 1.75rem; height: 1.75rem; margin: 0; }
+  .status-grid .slot > :nth-child(2) { grid-column: 2 / 4; }
+  .status-grid .slot > :nth-child(3) { grid-column: 2; }
+  .status-grid .slot > .slot-action { display: none; }
+  .status-grid .slot-link::after { content: "→"; grid-area: 1 / 4 / 3 / 5; color: var(--color-accent); }
+  .status-grid .ring-wrap { width: 6rem; height: 6rem; }
+  .status-grid .ring-center { font-size: var(--text-xs); }
+  .status-grid .ring-center .pct { font-size: 1.25rem; }
+  .status-grid .temps { gap: var(--space-2); margin-top: var(--space-2); }
+  .status-grid .temp-box { padding: var(--space-1) var(--space-3); }
+  .status-grid .temp-box .v { font-size: var(--text-lg); }
+  .phone-fold > summary { display: flex; align-items: center; }
+  .phone-fold > summary::before { content: "▸"; margin-right: var(--space-2); }
+  .phone-fold[open] > summary::before { content: "▾"; }
+  .firmware-report { white-space: pre-wrap; overflow-wrap: break-word; }
   nav.pills { width: 100%; }
   header.site nav.pills { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: thin; }
   header.site nav.pills a { flex: 0 0 auto; white-space: nowrap; }
@@ -521,6 +551,14 @@ img { max-width: 100%; }
   .wrap.wide { max-width: var(--content-wide); }
   .two-col { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: start; }
   .dash-top { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr); align-items: start; }
+  .status-grid {
+    grid-template: "cards head" auto "cards side" 1fr / minmax(0, 1.4fr) minmax(0, 1fr);
+    column-gap: var(--space-4);
+  }
+  .status-head { grid-area: head; }
+  .status-cards { grid-area: cards; }
+  .status-side { grid-area: side; }
+  .status-grid .dash-top { grid-template-columns: minmax(0, 1fr); }
   .config-layout { display: grid; grid-template-columns: 14rem minmax(0, 1fr); align-items: start; gap: 1.5rem; }
   .restock-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

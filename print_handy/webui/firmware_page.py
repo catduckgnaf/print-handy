@@ -265,7 +265,7 @@ def _printer_section(row, feed, *, checked, transport_for, controls=False,
         report, status = installed_report_and_status(printer_id, entry,
                                                      transport_for, cfg)
         parts.append("<h3>Installed versions</h3>"
-                     f"<pre>{_esc(report)}</pre>")
+                     f'<pre class="firmware-report">{_esc(report)}</pre>')
         if status is not None:
             if observe is not None:
                 observe(printer_id, name, status, entry)
@@ -280,7 +280,7 @@ def _printer_section(row, feed, *, checked, transport_for, controls=False,
                      "Check installed versions</a> reads this printer's update "
                      "state now. Nothing is changed on the printer.</p>")
     elif entry is not None:
-        parts.append(f"<pre>{_esc(fw.guidance_text(entry))}</pre>")
+        parts.append(f'<pre class="firmware-report">{_esc(fw.guidance_text(entry))}</pre>')
     return "".join(parts)
 
 

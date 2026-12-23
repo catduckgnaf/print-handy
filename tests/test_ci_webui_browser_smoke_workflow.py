@@ -17,6 +17,7 @@ def test_real_browser_job_is_a_blocking_pr_check():
     test = steps["Run real-browser tests and record machine-readable results"]
     assert test["env"]["PRINT_HANDY_BROWSER_SMOKE"] == "1"
     assert "tests/test_webui_browser_smoke.py" in test["run"]
+    assert "tests/test_webui_viewport_audit.py" in test["run"]
     assert "--junitxml=browser-smoke.xml" in test["run"]
     assert test["env"]["PRINT_HANDY_SCREENSHOT_DIR"] == "webui-browser-artifacts"
     upload = [step for step in job["steps"]

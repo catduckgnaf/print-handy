@@ -300,8 +300,8 @@ def render_status_html(snap, form_token="", *, theme=shell.DEFAULT_THEME,
                    'were retired and could not be moved to the one endpoint automatically.'
                    '</span><a class="button" href="/config?section=ai">Open AI settings</a></div>')
     body = ((f'<p class="error">{esc(error)}</p>' if error else "")
-            + overall
-            + (dashboard_module.render_dashboard(dashboard, snap, form_token=form_token) if dashboard else "")
+            + (dashboard_module.render_dashboard(dashboard, snap, form_token=form_token, head=overall)
+               if dashboard else overall)
             + roster_table
             # Doctor, model failures, the connection readout and debug
             # log mode are one Advanced disclosure (#1765). A failing or
