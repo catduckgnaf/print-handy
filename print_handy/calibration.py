@@ -2111,13 +2111,22 @@ _ZOFFSET_NATIVE_GUIDE = [
 ]
 
 
-def _native_load_zoffset_line(variables) -> str:
+# The models whose native screen ZMod 1.7.8 can save a web adjustment to (wiki
+# Global.md, LOAD_ZOFFSET, at tag 1.7.8). The Creator 5 pair is excluded there.
+_SCREEN_SAVE_MODELS = frozenset({"flashforge.ad5x", "flashforge.ad5m", "flashforge.ad5m_pro"})
+
+
+def _native_load_zoffset_line(entry, variables) -> str:
     """What the saved LOAD_ZOFFSET says about web adjustments with the screen on.
 
     ZMod 1.7.8 saves an in-print adjustment from its own interfaces to the
-    native screen only with LOAD_ZOFFSET=1 (wiki Global.md at tag 1.7.8). A
-    value that is neither 0 nor 1 is reported as unreadable, never guessed.
+    native screen only with LOAD_ZOFFSET=1, and only on the AD5 models; the
+    parameter does not exist on the Creator 5 pair. A value that is neither
+    0 nor 1 is reported as unreadable, never guessed.
     """
+    if entry.key not in _SCREEN_SAVE_MODELS:
+        return ("- ZMod cannot save a web adjustment to this model's screen; with the "
+                "native screen on, adjust the Z offset on the screen itself.")
     value = variables.get("load_zoffset") if isinstance(variables, dict) else None
     if value is None:
         return ("- LOAD_ZOFFSET could not be read from the printer, so Print Handy "
@@ -2203,7 +2212,7 @@ def zoffset_report(transport, entry, facts=None) -> str:
         else:
             lines.append("- The screenless saved offset is a separate store and is "
                          "not used while the native screen is in charge.")
-        lines.append(_native_load_zoffset_line(facts.variables))
+        lines.append(_native_load_zoffset_line(entry, facts.variables))
         lines += ["", *_ZOFFSET_NATIVE_GUIDE, "", _ZOFFSET_SYNCED_NOTE]
     elif mode == "screenless":
         value = saved

@@ -783,6 +783,24 @@ def test_zoffset_native_reports_load_zoffset_and_never_guesses_it():
         assert "LOAD_ZOFFSET is 1" not in report and "LOAD_ZOFFSET is 0" not in report, bad
 
 
+def test_zoffset_native_creator_models_never_promise_a_screen_save():
+    """LOAD_ZOFFSET does not exist on the Creator 5 pair and ZMod cannot save to
+    their screen over the network (wiki Global.md at tag 1.7.8), so whatever
+    the saved variables hold, the report must not say it can."""
+    for key in ("flashforge.creator5", "flashforge.creator5_pro"):
+        for value in (0, 1, None):
+            transport = FakeTransport(variables=dict(NATIVE_VARIABLES, load_zoffset=value))
+            report = cal.zoffset_report(transport, entry(key), cal.fetch_facts(transport))
+            assert "cannot save a web adjustment to this model's screen" in report, (key, value)
+            assert "- LOAD_ZOFFSET" not in report, (key, value)
+            assert transport.posts == []
+    for key in ("flashforge.ad5x", "flashforge.ad5m", "flashforge.ad5m_pro"):
+        transport = FakeTransport(variables=dict(NATIVE_VARIABLES, load_zoffset=1))
+        report = cal.zoffset_report(transport, entry(key), cal.fetch_facts(transport))
+        assert "- LOAD_ZOFFSET is 1" in report, key
+        assert "this model's screen" not in report, key
+
+
 def test_zoffset_screenless_report_has_no_native_web_save_line():
     transport = FakeTransport()
     report = cal.zoffset_report(transport, AD5X, cal.fetch_facts(transport))
