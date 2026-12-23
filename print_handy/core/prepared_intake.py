@@ -1989,11 +1989,17 @@ def _safe_preupload_refusal(tail):
 
 def _refusal_text(tail):
     """Return plain user-facing guidance; raw internals remain in the receipt and job log."""
+    from .printer_state import UNREACHABLE_PROBLEM
     raw = _raw_preupload_refusal(tail)
     if raw.startswith(('REFUSED: printer is offline/unreachable.',
-                       'REFUSED: fresh printer check failed: printer is offline/unreachable.')):
+                       'REFUSED: fresh printer check failed: printer is offline/unreachable.')) \
+            or (raw.startswith('REFUSED: fresh printer check failed:')
+                and UNREACHABLE_PROBLEM in raw):  # a routed printer's check words it this way
         return ("Didn't start: the printer is unreachable. Nothing was uploaded or started. "
                 "Check that the printer is on and connected, then press Retry.")
+    if raw.startswith('REFUSED: stale color artifact:'):
+        return ("Didn't start: the sliced file no longer matches this printer's nozzle, profiles or settings, "
+                "so nothing was uploaded or started. Send the model link or file again to slice it fresh.")
     if raw.startswith('REFUSED: fresh printer check failed: internal error'):
         return ("Didn't start: Print Handy hit an internal error while checking the printer, so nothing was "
                 "uploaded or started. There is nothing to fix on the printer; ask whoever runs Print Handy "
@@ -2110,6 +2116,8 @@ def plain_start_failure(tail):
 def _restart_helps(tail):
     """A stale heater target, stuck screen or leftover job: a force restart clears these."""
     text = str(tail or '').casefold()
+    if 'stale color artifact' in text:
+        return False  # the file is out of date, not the printer: only a new slice clears it
     return 'refused' in text and any(w in text for w in (
         'idle guard', 'targettemp', 'paused', 'cancelled', 'canceled', 'shutdown', 'klippy',
         'stale', 'retained job', 'not idle', 'state is error'))
@@ -6101,6 +6109,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 retry = 0  # a fix was applied: fall through to the re-slice below
                 break
             if retry == 0 and refusal is not None and refusal.fix and not ai_fixed:
+                approved_job = slice_binding(json.loads(jp.read_text()), decisions['source_sha256']) == binding
                 try:
                     await owned_worker.in_thread(slice_refusal.apply_fix, refusal.fix)
                 except Exception as fix_error:
@@ -6133,6 +6142,12 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                                        content='That confirmation could not be saved, so nothing was sliced, '
                                                f'uploaded or started. {remedy}')
                     return {'action': 'skip', 'reason': 'slice refusal fix failed'}
+                if approved_job:
+                    # The fix just approved is itself a recipe input (the nozzle, a slot's color), so the
+                    # retry is bound to the recipe with it. A job that had already changed keeps its old
+                    # binding and is refused below.
+                    binding = slice_binding(json.loads(jp.read_text()), decisions['source_sha256'])
+                    recipe_sha = binding_sha256(binding)
             if retry != 0:
                 receipt.update(status='CANCELLED', sliced=False, uploaded=False, started=False)
                 receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
@@ -7231,7 +7246,8 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
             # with nothing configured. The text names the exact setup gap,
             # so keep it — the generic wording would hide the remedy.
             content = (f'That model could not be prepared: this printer {exc}. '
-                       'Nothing was sliced, uploaded or started.')
+                       'Nothing was sliced, uploaded or started. Record the loaded spools with '
+                       '`/spool change <slot> <spool#>` or on the Web UI Spools page, then send it again.')
         else:
             # #590 / #817: a recognized cause (a missing site token, a damaged 3MF, ...) is named
             # with its stage and remedy; only a failure nothing recognizes keeps the generic lead.

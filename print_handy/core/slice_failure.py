@@ -91,6 +91,10 @@ def guard_reason(exc):
 BUNDLE = 'Run `/print-handy bundle` and attach the diagnostics bundle to a bug report.'
 
 
+# How the printer guards word a heater line above the printer's published maximum.
+_TOO_HOT = re.compile(r'\b(?:target [\d.]+ C|S[\d.]+) exceeds the .+? limit of [\d.]+ C')
+
+
 def explain(exc):
     """A cause and useful next step, with retry only when it may help.
 
@@ -136,6 +140,9 @@ def explain(exc):
                            'Prepare the saved model again with fewer copies. ' + BUNDLE)
     if kind == 'guard':
         reason = guard_reason(exc)
+        if reason and _TOO_HOT.search(reason):
+            return Explanation(f'The chosen filament needs more heat than this printer allows: {reason}',
+                               'Send the model again and choose a spool of another material.')
         return Explanation('A safety check rejected the slicing settings or generated G-code'
                            + (f': {reason}' if reason else '.'),
                            BUNDLE + ' Review the reported guard failure before trying again; do not bypass it.')

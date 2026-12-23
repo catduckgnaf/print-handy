@@ -1463,6 +1463,10 @@ def _check_spoolman(st, warnings, facts):
                         "printing can continue")
 
 
+# check()'s problem when a Moonraker printer does not answer; chat words the refusal from it.
+UNREACHABLE_PROBLEM = "the printer could not be reached — check it is on and on the network, then try again"
+
+
 def check(st=None, printer_id=None, adapter=None, *, live=True):
     """Return (ok, problems, facts). Never raises on network errors; reports them.
 
@@ -1598,7 +1602,7 @@ def check(st=None, printer_id=None, adapter=None, *, live=True):
                 "This is the probe trigger, not the user offset; do not copy it into gcode_offsets.z or zProbeOffset"
             )
     except Exception as e:
-        probs.append("the printer could not be reached — check it is on and on the network, then try again")
+        probs.append(UNREACHABLE_PROBLEM)
     if "klipper_nozzle" in facts and abs(facts["klipper_nozzle"] - st["nozzle"]["diameter_mm"]) > 1e-3:
         probs.append(f"Klipper nozzle_diameter {facts['klipper_nozzle']} != state {st['nozzle']['diameter_mm']}")
     try:
@@ -1669,8 +1673,11 @@ def summary(st, calibration_owner="unknown", calibration_valid=None):
     # says so instead of crashing on the absent spool fields.
     spool_summary = (f"Spoolman #{spool['spoolman_id']} {spool['name']} ({material})"
                      if spool.get("spoolman_id") is not None else "no spool recorded")
+    # A nozzle size read from the printer (record_nozzle_from_printer) has no type: a printer cannot report one.
+    nozzle_summary = " ".join(str(part) for part in (f"{st['nozzle']['diameter_mm']} mm", st["nozzle"].get("type"),
+                                                     "nozzle") if part)
     if not printers.current().has_native_screen:
-        return (f"{st['nozzle']['diameter_mm']} mm {st['nozzle']['type']} nozzle, "
+        return (f"{nozzle_summary}, "
                 f"{spool_summary}, "
                 f"{temp_summary}")
     if calibration_owner == "native":
@@ -1686,7 +1693,7 @@ def summary(st, calibration_owner="unknown", calibration_valid=None):
     # inputs must not synthesize a failure from absent gcode_offsets/native data.
     if calibration_valid is False:
         calibration += "; strict calibration validation failed"
-    return (f"{st['nozzle']['diameter_mm']} mm {st['nozzle']['type']} nozzle, "
+    return (f"{nozzle_summary}, "
             f"probe z_offset {((st.get('calibration_baseline') or {}).get('probe_z_offset', st.get('z_offset_mm')))}, "
             f"{calibration}, "
             f"{spool_summary}, "

@@ -327,6 +327,13 @@ _DIRECT_LINK_CAUSES = (
 _DIRECT_HTTP_RE = re.compile(r"answered with http (\d{3})")
 
 
+#: A slot or toolhead record that names no material or color (jobs/filament.py), and a material
+#: with no temperatures (core/printer_state.py). Only the slot number and a plain material name
+#: are read out of the text.
+_SLOT_FACT_RE = re.compile(r"^filament (material|color) is required for slot (\d+)$", re.I)
+_UNSUPPORTED_MATERIAL_RE = re.compile(r"\bunsupported filament material '([\w +-]{1,24})';", re.I)
+
+
 def known_cause(exc: BaseException) -> KnownCause | None:
     """The recognised operator-fixable cause of ``exc``, or None.
 
@@ -414,6 +421,21 @@ def known_cause(exc: BaseException) -> KnownCause | None:
             "This 3MF uses a length unit Print Handy cannot convert exactly.",
             "Re-export the model in millimeters (or inches, centimeters, meters, feet or microns "
             "in the main model) and send it again.")
+    missing = _SLOT_FACT_RE.match(text.strip())
+    if missing is not None:
+        fact, slot = missing.group(1).lower(), missing.group(2)
+        return KnownCause(
+            Category.CONFIGURATION,
+            f"The spool recorded in position {slot} of this printer has no {fact}.",
+            f"Set the spool's {fact} in Spoolman and record it again with `/spool change {slot} <spool#>`, "
+            "then send the model again.")
+    unsupported = _UNSUPPORTED_MATERIAL_RE.search(text)
+    if unsupported is not None:
+        return KnownCause(
+            Category.CONFIGURATION,
+            f"Print Handy has no temperatures for {unsupported.group(1)} filament, and it does not guess them.",
+            "Send the model again and choose a spool of another material. If the spool's material is "
+            "recorded wrong, correct it in Spoolman and record it again with `/spool change`.")
     if any(cue in low for cue in _COLOR_PLATE_CUES):
         # Color plate export (#716): the multicolor exporters refuse a
         # source layout they cannot split into single-color plates. Name it

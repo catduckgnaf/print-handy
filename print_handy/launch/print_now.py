@@ -392,6 +392,22 @@ def filament_need_by_slot(text, mapping=None, slot=None):
     return need
 
 
+def _toolhead_positions(adapter, st, text):
+    """{file tool: toolhead position} where every tool prints with its own toolhead and spool, else None.
+
+    A Snapmaker U1's filament comes from the toolhead that prints it, so the printer-wide active
+    spool says nothing about it. None (the active spool decides, as before) for a printer whose
+    map only the printer knows (OpenCreator's AFC), and for a used toolhead with no spool record.
+    """
+    if getattr(adapter, 'multi_tool', False) is not True or callable(getattr(adapter, 'tool_head_map', None)):
+        return None
+    slots = (st or {}).get('filament_slots') or {}
+    tools = _gcode_tools(text)
+    if not tools or any(not isinstance(slots.get(str(tool + 1)), dict) for tool in tools):
+        return None
+    return {tool: tool + 1 for tool in sorted(tools)}
+
+
 def check_filament_amount(st, need):
     """Each used slot's spool against what this print needs: a shortage warns, never blocks.
 
@@ -2332,7 +2348,7 @@ def _rerecord_selected_slot(job, selection):
     if not isinstance(recipe, dict) or recipe_sha256(recipe) != stored.get('sha256'):
         return
     recipe = {**recipe, 'filament': {**(recipe.get('filament') or {}), 'selected_slot': selection.get('slot')}}
-    job['slice_recipe'] = record(recipe)
+    job['slice_recipe'] = record(recipe, printer_scope=bool(stored.get('printer_scope')))
     binding = job.get('artifact_binding')
     if isinstance(binding, dict) and binding.get('recipe_sha256') == stored['sha256']:
         binding['recipe_sha256'] = job['slice_recipe']['sha256']
@@ -3858,7 +3874,8 @@ def _print_now_locked(target, wait_s=25, accept_default_z_offset=False, reprint=
         chosen = selection.get('filament_selection', selection) if isinstance(selection, dict) else None
         single_slot = chosen.get('slot') if isinstance(chosen, dict) else None
     if single_slot is not None or not adapter.multi_slot:
-        _gate("filament amount", check_filament_amount, st, filament_need_by_slot(gcode_text, slot=single_slot))
+        _gate("filament amount", check_filament_amount, st, filament_need_by_slot(
+            gcode_text, _toolhead_positions(adapter, st, gcode_text), slot=single_slot))
     sha=hashlib.sha256(gcode_raw).hexdigest(); remote=remote_name(g, sha, job)
     text=gcode_text  # the strict decode succeeded, so errors="ignore" would give the same text
     if mesh.get('display_off') in (0, 1):

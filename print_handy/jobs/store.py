@@ -273,14 +273,21 @@ def _recipe_changed(job, latest, printer_id=None):
     slice_job did when it recorded the recipe: a secondary printer whose
     nozzle or filament slots differ from the default printer's must not
     read as a changed recipe, and reslicing must be able to clear the
-    mismatch.
+    mismatch. It also reads the settings slicing read: print-now runs a routed
+    start inside that printer's settings scope, whose [layout] and [prime_tower]
+    are the model's own, while a chat slice used the operator's. Recomputed in
+    the launch's scope, a job sliced with any operator layout setting could
+    never start on a non-default printer (#2230).
     """
     from ..core.slice_recipe import recipe_sha256, slice_recipe
     sliced = job['slice_recipe']['recipe']
     if printer_id is None:
         printer_id = _recorded_printer_id(job) or _job_printer_id(latest)
     state = printer_state.load(printer_id)
-    current = slice_recipe(latest, sliced['source_sha256'], state, **sliced['overrides'])
+    scope = (settings.printer_scope(printer_id) if job['slice_recipe'].get('printer_scope')
+             else settings.outside_printer_scope())
+    with scope:
+        current = slice_recipe(latest, sliced['source_sha256'], state, **sliced['overrides'])
     return recipe_sha256(current) != job['slice_recipe']['sha256']
 
 

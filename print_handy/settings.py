@@ -2906,6 +2906,21 @@ def printer_scope(printer_id):
         _scoped.reset(token)
 
 
+def in_printer_scope():
+    """Whether current() is a printer_scope's view here, not this process's own settings."""
+    return _scoped.get() is not None
+
+
+@contextmanager
+def outside_printer_scope():
+    """Inside the block, current() is what it is with no printer_scope open; the open one comes back after."""
+    token = _scoped.set(None)
+    try:
+        yield
+    finally:
+        _scoped.reset(token)
+
+
 def set_override(data):
     """Install `data` as this process's settings, replacing current().
 

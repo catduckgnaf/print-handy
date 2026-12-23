@@ -47,7 +47,7 @@ def validate_filament_selection(selection, spool_optional=False, limit=None):
         raise ValueError(f"filament slot must be an integer from 1 through {limit}")
     for key in ("color", "material"):
         if not isinstance(selection.get(key), str) or not selection[key].strip():
-            raise ValueError(f"filament {key} is required")
+            raise ValueError(f"filament {key} is required for slot {slot}")
     spool_id = selection.get("spoolman_id")
     if not (spool_id is None and spool_optional) and (
             not isinstance(spool_id, int) or isinstance(spool_id, bool) or spool_id <= 0):

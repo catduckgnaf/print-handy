@@ -490,7 +490,8 @@ class BackgroundSlice:
         recipe = stored.get('recipe') if isinstance(stored, dict) else None
         if isinstance(recipe, dict):
             new_recipe = {**recipe, 'supports_brim': {**(recipe.get('supports_brim') or {}), 'support_decision': True}}
-            sup_job['slice_recipe'] = slice_recipe.record(new_recipe)
+            sup_job['slice_recipe'] = slice_recipe.record(
+                new_recipe, printer_scope=bool(stored.get('printer_scope')))
             binding = sup_job.get('artifact_binding')
             if isinstance(binding, dict) and binding.get('recipe_sha256') == stored.get('sha256'):
                 binding['recipe_sha256'] = sup_job['slice_recipe']['sha256']

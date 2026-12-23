@@ -118,9 +118,20 @@ def slice_recipe(job, source_sha256, state=None, *, copies=None, scale=None, bri
     }
 
 
-def record(recipe):
-    """What JOB.json keeps next to the artifact: the version, the hash and the recipe itself."""
-    return {'version': RECIPE_VERSION, 'sha256': recipe_sha256(recipe), 'recipe': recipe}
+def record(recipe, *, printer_scope=None):
+    """What JOB.json keeps next to the artifact: the version, the hash and the recipe itself.
+
+    ``printer_scope`` is kept beside them when the slice read its settings inside a
+    settings.printer_scope (the CLI's slice of a routed job does, a chat slice does not), so
+    a later check recomputes the recipe from the same settings. It is not part of the hash.
+    Left out, it is whether a scope is open now; a caller that rewrites a stored record
+    passes that record's own value.
+    """
+    if printer_scope is None:
+        from .. import settings
+        printer_scope = settings.in_printer_scope()
+    return {'version': RECIPE_VERSION, 'sha256': recipe_sha256(recipe), 'recipe': recipe,
+            **({'printer_scope': True} if printer_scope else {})}
 
 
 def require_recorded(job, binding):
