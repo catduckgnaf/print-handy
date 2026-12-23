@@ -325,6 +325,10 @@ def _validate_project(project: dict) -> None:
     repeated = sorted({str(value) for value in ids if ids.count(value) > 1})
     if repeated:
         raise ValueError("the project manifest uses a component id twice: " + ", ".join(repeated))
+    for component in project.get("components") or []:
+        if not isinstance(component.get("required", True), bool):
+            raise ValueError(f"required must be true or false for {component.get('name')}; "
+                             f"got {component['required']!r}")
 
 
 # ---------------------------------------------------------------- checks
@@ -1093,6 +1097,9 @@ def review(stl_paths: Iterable[Path | str], *, bed_mm: Iterable[float], rack_uni
         match = [i for i, p in enumerate(paths) if str(p) == str(key) or p.name == str(key)]
         if not match:
             raise ValueError(f"a declaration names {key}, which is not one of the reviewed files")
+        if len({str(paths[i]) for i in match}) > 1:
+            raise ValueError(f"a declaration names {key}, which is the name of several files; "
+                             "use the path")
         for i in match:
             declared[i] = declaration
     parts: list[PartReport] = []

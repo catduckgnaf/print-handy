@@ -375,6 +375,14 @@ def test_a_manifest_that_cannot_be_trusted_is_refused(tmp_path):
             ac.review(paths, bed_mm=BED, project=dict(manifest(paths), schema=schema))
     with pytest.raises(ValueError, match="names c.stl, which is not one of the reviewed files"):
         ac.review(paths, bed_mm=BED, declarations={"c.stl": {"role": "coupon"}})
+    with pytest.raises(ValueError, match="required must be true or false for b.stl; got 'no'"):
+        ac.review(paths, bed_mm=BED, project=manifest(paths, b={"required": "no"}))
+    (tmp_path / "other").mkdir()
+    twin, = write(tmp_path / "other", a=box(50, 50, 5))
+    with pytest.raises(ValueError, match="names a.stl, which is the name of several files"):
+        ac.review([*paths, twin], bed_mm=BED, declarations={"a.stl": placed()})
+    by_path = ac.review([*paths, twin], bed_mm=BED, declarations={str(twin): placed()})
+    assert verdicts(by_path) == [("warn", "assembly_placement_partial", None)]
 
 
 def test_a_manifest_from_before_declarations_is_reviewed_as_undeclared(tmp_path):
