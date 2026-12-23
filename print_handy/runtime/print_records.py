@@ -400,6 +400,26 @@ def _resolved_title(filename):
         return None
 
 
+def printer_identity(printer_id: Any = None) -> dict[str, Any]:
+    """``printer_id`` and ``printer`` (its display name) for a print's record, or {} on one printer.
+
+    With several printers every record names its own: the cost, the per-printer statistics, the
+    "last job" on a printer's card and a stop reason are all matched on it. No id means the
+    printer this process serves (a listener's own). A one-printer install names none, as before.
+    """
+    from .. import instance, printers, settings
+    pid = str(printer_id or instance.printer_id() or "")
+    try:
+        if not pid or len(settings.printers()) < 2:
+            return {}
+        entry = settings.by_id(pid)
+        return {"printer_id": pid, "printer": printers.get(entry["model"], settings.view_for(pid)).display_name}
+    except settings.SettingsError as exc:
+        # Removed from the roster since the start: the record keeps the id it ran on.
+        logger.warning("print record: no roster entry for its printer: %s", exc)
+        return {"printer_id": pid} if pid else {}
+
+
 def build_record_data(
     filename: str,
     stats: Mapping[str, Any] | None = None,
@@ -486,7 +506,8 @@ def build_record_data(
         "source_platform": context.get("source_platform"),
         "selected_option": selected_option,
         "selection_confirmation": context.get("selection_confirmation") if selected_option else None,
-        "printer": context.get("printer") or context.get("printer") or "Klipper 3D Printer",
+        "printer": context.get("printer") or "Klipper 3D Printer",
+        "printer_id": context.get("printer_id"),
         "printer_profile": _first(context, "printer_profile") or _first(metadata, "printer_profile", "printer_model"),
         "gcode_file": filename,
         "filament_vendor": spool_fields.get("filament_vendor"),
@@ -605,7 +626,7 @@ def attach_stop_reason(filename: str, reason: str, capture_path: str, captured_a
 # with jq or grep alone — no index or external app required.
 _RECORD_FIELDS = (
     "print_number", "title", "status", "success", "started_at", "completed_at",
-    "printer", "printer_profile", "gcode_file", "job_key", "source_platform",
+    "printer", "printer_id", "printer_profile", "gcode_file", "job_key", "source_platform",
     "source_url", "selected_option", "selection_confirmation", "hardware",
     "estimated_time", "estimated_filament_g", "filament_vendor",
     "filament_material", "filament_color", "spoolman_spool_id",
@@ -617,7 +638,7 @@ _RECORD_FIELDS = (
     "project_plate_id", "project_plate_suffix", "project_plate_ref",
     "project_source_kind", "project_component_ids", "project_part_keys",
     "print_attempt_id", "moonraker_state", "stopped_before_print",
-    "discord_chat_id", "started_by", "watch_mode", "watch_risk", "stop_reason", "stop_capture",
+    "discord_chat_id", "started_by", "watch_mode", "watch_risk", "stop_reason", "stop_capture", "cost",
     "print_number_was",
 )
 
@@ -651,7 +672,9 @@ def _record_path_for(data: Mapping[str, Any], digest: str) -> Path:
         return PRINTS_DIR / f"print-{number:04d}.json"
     stamp = str(data.get("started_at") or data.get("completed_at") or utc_now())
     slug = _safe_slug(Path(str(data.get("gcode_file") or "print")).stem)
-    return PRINTS_DIR / f"{stamp.replace(':', '').replace('-', '')[:15]}-{slug}-{digest}.json"
+    # The id is the file and its start: with several printers, two can share both.
+    owner = f"-{data['printer_id']}" if data.get("printer_id") else ""
+    return PRINTS_DIR / f"{stamp.replace(':', '').replace('-', '')[:15]}-{slug}{owner}-{digest}.json"
 
 
 def _read_json_record(path: Path) -> dict[str, Any] | None:
@@ -1156,6 +1179,25 @@ def plan_is_complete(plan_id: str) -> bool:
     return isinstance(payload, dict) and _all_parts_completed(payload)
 
 
+def _record_printer_id(record: Mapping[str, Any]) -> str | None:
+    """The printer a start record belongs to, or None when nothing proves it.
+
+    A record from before records named their printer is placed by its archived job:
+    the job's own printer, or the default one for a job that names none.
+    """
+    if record.get("printer_id"):
+        return str(record["printer_id"])
+    settings = record.get("slicer_settings")
+    local = settings.get("local_gcode") if isinstance(settings, Mapping) else None
+    job_path = next((parent / "JOB.json" for parent in Path(str(local)).parents
+                     if (parent / "JOB.json").is_file()), None) if local else None
+    job = _read_json_record(job_path) if job_path else None
+    if job is None:
+        return None
+    from . import print_next
+    return print_next.job_printer_id(job)
+
+
 def _start_record_for_completion(data: Mapping[str, Any]) -> tuple[Path, dict[str, Any]] | None:
     """Find one proven record for a contextless completion, including a retry (#1758).
 
@@ -1172,6 +1214,7 @@ def _start_record_for_completion(data: Mapping[str, Any]) -> tuple[Path, dict[st
     job = print_file_name(str(data.get("job_key") or ""))
     number = _valid_print_number(data.get("print_number"))
     printer = str(data.get("printer") or "").strip()
+    printer_id = str(data.get("printer_id") or "")
     unknown_printers = {"", "unknown", "Klipper 3D Printer"}
     completed = _timestamp(data.get("completed_at"))
     requested_path = data.get("record_path")
@@ -1196,6 +1239,8 @@ def _start_record_for_completion(data: Mapping[str, Any]) -> tuple[Path, dict[st
             continue
         other_printer = str(record.get("printer") or "").strip()
         if printer not in unknown_printers and other_printer not in unknown_printers and printer != other_printer:
+            continue
+        if printer_id and _record_printer_id(record) != printer_id:
             continue
         other_started = _timestamp(record.get("started_at"))
         if other_started is None or abs(other_started - started) > 600.0:

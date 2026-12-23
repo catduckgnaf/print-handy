@@ -48,8 +48,9 @@ mocked Moonraker responses in `tests/test_firmware_update.py`.
   release to the USB drive, so the drive must be in, and in before
   power on without the native screen) or a manual install. It then
   checks the OS and ZMod version pairing (System, Distribution) and
-  closes with `UPDATE_MCU FORCE=13` only if the report shows a
-  Klipper 13 MCU out of step. It names no `ZFLASH2` / `ZFLASH3`
+  closes with `UPDATE_MCU FORCE=new` (`FORCE=13` on ZMod 1.7.6 or
+  older) only if the report shows the MCU out of step on an AD5X, AD5M
+  or AD5M Pro. It names no `ZFLASH2` / `ZFLASH3`
   macros: ZMod's sources at 1.7.6 name only `ZFLASH`.
 
 There is no automatic applying and no background updater. Availability
@@ -376,7 +377,7 @@ against ZMod's own update instructions and the 1.7.6 release):
 
 - **Covered, in Print Handy:** reporting the state the printer
   exposes (every Update Manager component, the OS ↔ `zmod` pairing,
-  Klipper 13 MCU currency), and applying one Moonraker component
+  host and MCU Klipper versions in step), and applying one Moonraker component
   update at a time behind a confirmation, guarded as below.
 - **Not covered: a ZMod update itself.** ZMod updates from the
   Software Update section in Fluidd or Mainsail, with no USB drive,
@@ -449,23 +450,32 @@ unreadable data is simply not reported, never presented as a mismatch.
 - **OS ↔ `zmod` pairing**, from `GET /machine/system_info` (the OS
   distribution version) against the `zmod` component in the update
   status, per the pairing rule above.
-- **Klipper 13 MCU currency**, comparing Klipper's `mcu` object
-  (`mcu_version`, the firmware build running on the MCU) against the
-  klipper host component's version. Only a Klipper 13 host (0.13.x) is
-  judged, and only when both versions parse: differing release triples
-  are reported with ZMod's `UPDATE_MCU` step named. This judgement is
+- **Klipper MCU currency (AD5X, AD5M, AD5M Pro)**, comparing Klipper's
+  `mcu` object (`mcu_version`, the firmware build running on the MCU)
+  against the klipper host component's version. Only a Klipper that ZMod
+  ships itself is judged (0.13.x up to ZMod 1.7.6, 0.14.x since 1.7.7,
+  and anything later), and only when both versions parse: differing
+  release triples are reported with ZMod's `UPDATE_MCU` step named. The
+  native Klipper 11 and 12 hosts are not judged. This judgement is
   Print Handy's conservative reading of the documented fields, not a
   Klipper protocol guarantee. Print Handy never runs `UPDATE_MCU`
   itself. It is a printer-side step (ZMod's script also stops the
   native firmware service while it works), so after a `klipper`
   component update the sequence is: apply the component, re-run
   `/print-firmware`, and if the MCU reads out of step, run
-  `UPDATE_MCU FORCE=13` at the printer, in that order. Name the
+  `UPDATE_MCU FORCE=new` at the printer, in that order. ZMod 1.7.6 and
+  older ship Klipper 13 and know only `UPDATE_MCU FORCE=13`; the report
+  names the form that fits the host version it read. Always name the
   version: ZMod's `UPDATE_MCU` without `FORCE` switches the MCU to
-  the *other* firmware (on a Klipper 13 install, back to the native
+  the *other* firmware (on ZMod's own Klipper, back to the native
   Klipper build), which is the step ZMod's wiki gives before removing
-  the mod or updating the stock firmware, not after a Klipper 13
+  the mod or updating the stock firmware, not after a Klipper
   update.
+
+  **Creator 5 and Creator 5 Pro are never judged.** ZMod's `KLIPPER_C5`
+  changes only the host Klipper there. The MCU keeps its own firmware by
+  design and `UPDATE_MCU` refuses to run, so differing versions are
+  normal on those models. Printers without ZMod are not judged either.
 
 Not covered by any check: the ZMod base itself and the stock firmware
 underneath it. The report on a ZMod printer says so and names the two
@@ -475,7 +485,7 @@ guides.
 
 | Family (registry keys) | What Print Handy can report | Apply? | How the update is actually done |
 |---|---|---|---|
-| **ZMod, AD5X, AD5M, AD5M Pro, Creator 5, Creator 5 Pro** (`flashforge.*`, Moonraker) | Every non-bundled Update Manager component (`zmod`, HelixScreen, plugins incl. Print Handy's own); Klipper, Moonraker, Fluidd and Mainsail are bundled with ZMod and hidden unless `[firmware] hide_bundled_updates` is `false`, plus the OS↔`zmod` pairing check and Klipper 13 MCU currency | **Yes, non-bundled components only**, guarded as above | Components: `/print-firmware update <component>`. Update channels: `/print-firmware channel <component> <channel>`. ZMod itself: Software Update in Fluidd/Mainsail, no USB, unless ZMod shows "Update Z-Mod via USB"; then the `ZFLASH` macro (downloads the release to the USB drive, verifies MD5, installs on reboot) or a manual USB install, `guide zmod`. Stock firmware underneath: touchscreen / USB, `guide stock` |
+| **ZMod, AD5X, AD5M, AD5M Pro, Creator 5, Creator 5 Pro** (`flashforge.*`, Moonraker) | Every non-bundled Update Manager component (`zmod`, HelixScreen, plugins incl. Print Handy's own); Klipper, Moonraker, Fluidd and Mainsail are bundled with ZMod and hidden unless `[firmware] hide_bundled_updates` is `false`, plus the OS↔`zmod` pairing check and, on the AD5 models, whether the host and MCU Klipper versions are in step | **Yes, non-bundled components only**, guarded as above | Components: `/print-firmware update <component>`. Update channels: `/print-firmware channel <component> <channel>`. ZMod itself: Software Update in Fluidd/Mainsail, no USB, unless ZMod shows "Update Z-Mod via USB"; then the `ZFLASH` macro (downloads the release to the USB drive, verifies MD5, installs on reboot) or a manual USB install, `guide zmod`. Stock firmware underneath: touchscreen / USB, `guide stock` |
 | **Generic Klipper + Sovol Klipper family** (`klipper.generic`, `sovol.*` over Moonraker) | Every Update Manager component, as the operator configured it in `moonraker.conf` | **Yes**, same guarded path, minus the ZMod layers | `/print-firmware update <component>`; what it updates is the operator's own Update Manager configuration. Update channels: `/print-firmware channel <component> <channel>`. Component updates also alert in chat (see Component update alerts above) |
 | **Elegoo Neptune 4 family** (`elegoo.neptune4*`, Moonraker, vendor fork) | The fork's component versions, information only | **No, hard excluded** | Elegoo's `ELEGOO_UPDATE_DIR` USB package via the touchscreen; touchscreen firmware separately via TF card. Elegoo warns that updating to official Klipper/Moonraker/Fluidd "will make the machine not work properly" |
 | **Creality Klipper, K1 family, Ender-3 V3 family** (`creality.*`, vendor fork) | The fork's component versions, information only | **No, hard excluded** | Creality touchscreen OTA / Creality Cloud, or Creality's USB package |
