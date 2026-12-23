@@ -132,8 +132,8 @@ def measure_content(page):
     * ``brokenWords``: a word of up to 24 letters, digits or underscores is
       split over two lines. Longer runs, code and ids may break;
     * ``hiddenCells``: a table cell a phone hides without the shared cue;
-    * ``strayHelp``: a field's help is not nearer to its own control than to
-      whatever follows the field.
+    * ``strayHelp``: a field's help is not nearer to its own control (or
+      that control's note) than to whatever follows the field.
 
     ``counts`` says how much was looked at, so a pass cannot be an empty page.
     """
@@ -209,7 +209,10 @@ def measure_content(page):
         if (!help || !shown(help) || !controls.length) continue;
         counts.helps += 1;
         const box = help.getBoundingClientRect();
-        const own = box.top - Math.max(...controls.map(c => c.getBoundingClientRect().bottom));
+        // A note between the control and the help belongs to the same field.
+        const before = [...controls, ...[...field.children].filter(e => e !== help && shown(e))]
+          .map(e => e.getBoundingClientRect().bottom).filter(bottom => bottom <= box.top + 1);
+        const own = before.length ? box.top - Math.max(...before) : -Infinity;
         let next = field.nextElementSibling;
         while (next && !shown(next)) next = next.nextElementSibling;
         const away = next ? next.getBoundingClientRect().top - box.bottom : Infinity;

@@ -182,7 +182,7 @@ def render_sources_page(*, theme=shell.DEFAULT_THEME, nav=None, form_token: str 
             "Discord, Telegram or Matrix instead.</p>")
     body = [
         (_esc(label), _esc(kind), _esc(status),
-         (_esc(hosts), 'class="wrap-anywhere"'), _esc(note))
+         _esc(hosts), _esc(note))
         for label, hosts, kind, status, note in sources_rows()
     ]
     parts.append(shell.render_table(

@@ -376,8 +376,11 @@ button.danger[data-estop]:hover, button.danger[data-estop]:focus-visible { backg
 .status-grid { display: grid; grid-template-columns: minmax(0, 1fr); }
 .phone-fold > summary { cursor: pointer; }
 .phone-fold > summary > h2 { display: inline; }
+.firmware-report { white-space: pre-wrap; overflow-wrap: break-word; }
 .readiness-command { overflow-wrap: anywhere; }
-.recent-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.5rem 1rem; padding: 0.5rem 0; border-bottom: 1px solid var(--color-line); }
+.recent-row { display: flex; justify-content: space-between; gap: 0.5rem 1rem; padding: 0.5rem 0; border-bottom: 1px solid var(--color-line); }
+.recent-row > :first-child { min-width: 0; }
+.recent-row > .muted:last-child { flex: none; }
 .recent-row:last-child { border-bottom: none; }
 ol.steps { display: flex; flex-wrap: wrap; gap: 0.5rem; list-style: none; margin: 1rem 0; padding: 0; font-size: 0.875rem; }
 ol.steps li { padding: 0.3rem 0.75rem; border-radius: var(--radius-card); background: var(--color-surface); color: var(--color-muted); border: 1px solid var(--color-line); }
@@ -511,7 +514,6 @@ img { max-width: 100%; }
   .phone-fold > summary { display: flex; align-items: center; }
   .phone-fold > summary::before { content: "▸"; margin-right: var(--space-2); }
   .phone-fold[open] > summary::before { content: "▾"; }
-  .firmware-report { white-space: pre-wrap; overflow-wrap: break-word; }
   nav.pills { width: 100%; }
   header.site nav.pills { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: thin; }
   header.site nav.pills a { flex: 0 0 auto; white-space: nowrap; }

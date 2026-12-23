@@ -192,6 +192,29 @@ class BrowserCase(unittest.TestCase):
 
     # -- helpers -------------------------------------------------------
 
+    def _is_expected_refusal(self, url):
+        return self._expected_settings_refusal and url == self.base + "/config/field"
+
+    def _record_console_error(self, message):
+        if message.type == "error":
+            text = message.text
+            if "status of 400" in text and self._is_expected_refusal(message.location.get("url")):
+                return
+            self.console_errors.append(text)
+
+    def _record_ambient_global(self, source, prop, how, caller):
+        path = urlsplit(source["frame"].url).path
+        if (path, prop, how) in EXPECTED_AMBIENT_GLOBALS:
+            self.ambient_expected_fired.add((path, prop, how))
+        else:
+            self.ambient_globals.append((path, prop, how, caller))
+
+    def _record_response_error(self, response):
+        expected = (self._is_expected_refusal(response.url) and response.status == 400
+                    and response.request.method == "POST")
+        if response.status >= 400 and not expected:
+            self.console_errors.append(f"HTTP {response.status}: {response.url}")
+
     def login(self):
         self.page.goto(self.base + "/login")
         self.page.fill('input[name="token"]', TOKEN)
@@ -557,29 +580,6 @@ class WebUIBrowserSmokeTests(BrowserCase):
         self.assertTrue(restart.is_visible())
         self.page.goto(self.base + "/config?section=camera")
         self.assertFalse(restart.is_visible())
-
-    def _is_expected_refusal(self, url):
-        return self._expected_settings_refusal and url == self.base + "/config/field"
-
-    def _record_console_error(self, message):
-        if message.type == "error":
-            text = message.text
-            if "status of 400" in text and self._is_expected_refusal(message.location.get("url")):
-                return
-            self.console_errors.append(text)
-
-    def _record_ambient_global(self, source, prop, how, caller):
-        path = urlsplit(source["frame"].url).path
-        if (path, prop, how) in EXPECTED_AMBIENT_GLOBALS:
-            self.ambient_expected_fired.add((path, prop, how))
-        else:
-            self.ambient_globals.append((path, prop, how, caller))
-
-    def _record_response_error(self, response):
-        expected = (self._is_expected_refusal(response.url) and response.status == 400
-                    and response.request.method == "POST")
-        if response.status >= 400 and not expected:
-            self.console_errors.append(f"HTTP {response.status}: {response.url}")
 
     def test_settings_autosave_writes_a_change_and_shows_a_refusal_in_place(self):
         self.login()
@@ -999,7 +999,6 @@ class WebUIBrowserSmokeTests(BrowserCase):
         text = f"Reply to {sent}"
         reply(text, sent)
         page.locator("body", has_text=text).wait_for(timeout=20000)
-
 
     def test_spools_page_has_no_horizontal_overflow_across_phone_and_tablet_widths(self):
         """#1762: Spools page passes layout audit at 375 / 390 / 430 / 768 and formats weights in whole grams."""
