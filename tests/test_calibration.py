@@ -740,6 +740,74 @@ def test_zoffset_native_reports_the_screen_store_as_the_owner():
     assert transport.posts == []
 
 
+def _native_zoffset_report(load_zoffset=...):
+    variables = dict(NATIVE_VARIABLES)
+    if load_zoffset is ...:
+        del variables["load_zoffset"]
+    else:
+        variables["load_zoffset"] = load_zoffset
+    transport = FakeTransport(variables=variables)
+    report = cal.zoffset_report(transport, AD5X, cal.fetch_facts(transport))
+    assert transport.posts == []
+    return report
+
+
+def test_zoffset_native_guide_states_the_zmod_178_web_save_conditions():
+    """ZMod 1.7.8 saves an in-print web adjustment to the native screen under
+    stated conditions (#2263). The guide must name them, and must no longer
+    say a web adjustment is always overwritten."""
+    report = _native_zoffset_report(1)
+    flat = " ".join(report.split())
+    assert "ZMod 1.7.8 or newer (AD5M, AD5M Pro and AD5X)" in flat
+    for condition in ("during a print", "`LOAD_ZOFFSET=1`", '"Local network only"',
+                      "temporary automatic offset correction is zero"):
+        assert condition in flat, condition
+    assert "on any older ZMod, it applies to the current print only" in flat
+    assert "Do not adjust it from Fluidd/Mainsail" not in flat
+    assert "overwrites them at print start" not in flat
+    # The screen stays the owner Print Handy reports, whatever ZMod can save.
+    assert "zProbeOffset): -1.240" in report and "loads at every print start" in report
+
+
+def test_zoffset_native_reports_load_zoffset_and_never_guesses_it():
+    on = _native_zoffset_report(1)
+    assert "LOAD_ZOFFSET is 1: on ZMod 1.7.8 or newer" in on
+    off = _native_zoffset_report(0)
+    assert "LOAD_ZOFFSET is 0: ZMod does not save web adjustments to the screen" in off
+    assert "LOAD_ZOFFSET is 1" not in off
+    missing = _native_zoffset_report()
+    assert "LOAD_ZOFFSET could not be read" in missing
+    for bad in (2, "1", True, 1.5, -1):
+        report = _native_zoffset_report(bad)
+        assert f"LOAD_ZOFFSET holds an unexpected value ({bad!r})" in report, bad
+        assert "LOAD_ZOFFSET is 1" not in report and "LOAD_ZOFFSET is 0" not in report, bad
+
+
+def test_zoffset_native_creator_models_never_promise_a_screen_save():
+    """LOAD_ZOFFSET does not exist on the Creator 5 pair and ZMod cannot save to
+    their screen over the network (wiki Global.md at tag 1.7.8), so whatever
+    the saved variables hold, the report must not say it can."""
+    for key in ("flashforge.creator5", "flashforge.creator5_pro"):
+        for value in (0, 1, None):
+            transport = FakeTransport(variables=dict(NATIVE_VARIABLES, load_zoffset=value))
+            report = cal.zoffset_report(transport, entry(key), cal.fetch_facts(transport))
+            assert "cannot save a web adjustment to this model's screen" in report, (key, value)
+            assert "- LOAD_ZOFFSET" not in report, (key, value)
+            assert transport.posts == []
+    for key in ("flashforge.ad5x", "flashforge.ad5m", "flashforge.ad5m_pro"):
+        transport = FakeTransport(variables=dict(NATIVE_VARIABLES, load_zoffset=1))
+        report = cal.zoffset_report(transport, entry(key), cal.fetch_facts(transport))
+        assert "- LOAD_ZOFFSET is 1" in report, key
+        assert "this model's screen" not in report, key
+
+
+def test_zoffset_screenless_report_has_no_native_web_save_line():
+    transport = FakeTransport()
+    report = cal.zoffset_report(transport, AD5X, cal.fetch_facts(transport))
+    assert "ZMod 1.7.8" not in report
+    assert "LOAD_ZOFFSET=1 is armed" in report
+
+
 def test_zoffset_generic_klipper_is_the_probe_calibrate_guide():
     transport = FakeTransport(objects=KLIPPER_OBJECTS, settings_map=KLIPPER_SETTINGS,
                               variables={})

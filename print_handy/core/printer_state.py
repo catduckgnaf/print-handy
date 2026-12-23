@@ -630,7 +630,7 @@ def _is_active_spool(state, record):
 
 
 def multicolor_slot_temperatures(state, slots, fetch_filament=None, *, shared_heater=True, label="slot",
-                                 reference_material=None, printer_id=None, config=None):
+                                 reference_material=None, printer_id=None, config=None, positions=None):
     """Per-slot temperatures for one multicolor job, under the one rule every multi-filament printer follows.
 
     ``slots`` is the job's slot records (material, spoolman_id) in tool order. Rule: the job's spools
@@ -639,16 +639,27 @@ def multicolor_slot_temperatures(state, slots, fetch_filament=None, *, shared_he
     On a printer with one heater (``shared_heater``) the nozzle targets may differ by at most
     MULTICOLOR_TEMPERATURE_TOLERANCE_C; the bed is shared by every printer, so its targets must agree
     within the same bound. ``reference_material`` (the active spool) must be of that family too.
-    Returns [(temps_c, resolution)] in slot order; raises RuntimeError otherwise.
+    Returns [(temps_c, resolution)] in slot order; otherwise raises a SliceRefusal (a RuntimeError)
+    whose plain reason names each position (``positions``: the physical slot or toolhead number of
+    each record, default 1..n) with its material or temperature.
     """
     records = [dict(slot) for slot in slots]
     labels = [str(r.get("material") or "") for r in records]
     families = {material_family(m) for m in labels + ([str(reference_material)] if reference_material else [])}
     if len(families) > 1:
-        raise RuntimeError("mixed materials in one job: " +
-                           ", ".join(dict.fromkeys(labels + ([str(reference_material)] if reference_material else []))) +
-                           ". Only finishes of one material family (PLA with Silk PLA or PLA+) can share a "
-                           "job; slice each material separately")
+        from .slice_refusal import SliceRefusal
+        named = ", ".join(f"{label} {i} {display_material(m) if m else 'no material'}"
+                          for i, m in zip(positions or range(1, len(labels) + 1), labels))
+        raise SliceRefusal(
+            "mixed materials in one job: " +
+            ", ".join(dict.fromkeys(labels + ([str(reference_material)] if reference_material else []))) +
+            ". Only finishes of one material family (PLA with Silk PLA or PLA+) can share a "
+            "job; slice each material separately",
+            plain=(f"This job mixes materials that cannot print on one plate ({named}), so I stopped "
+                   "before slicing. One plate has one bed temperature, and only finishes of one "
+                   "material family (PLA with Silk PLA or PLA+) can share it."),
+            next_step=f"Pick spools of one material family for every {label} this job uses, "
+                      "or print each material as its own job.")
     spool = state.get("spool") or {}
     eff_printer_id = printer_id or state.get("printer_id")
     out = []
@@ -663,12 +674,20 @@ def multicolor_slot_temperatures(state, slots, fetch_filament=None, *, shared_he
             continue
         values = [float(temps[key]) for temps, _ in out]
         if max(values) - min(values) > MULTICOLOR_TEMPERATURE_TOLERANCE_C:
+            from .slice_refusal import SliceRefusal
             detail = ", ".join(f"{label} {i} {r.get('material')} {temps[key]:g} C"
                                for i, (r, (temps, _)) in enumerate(zip(records, out), 1))
-            raise RuntimeError(
+            shown = ", ".join(f"{label} {i} {r.get('material')} {temps[key]:g} °C" for i, (r, (temps, _))
+                              in zip(positions or range(1, len(records) + 1), zip(records, out)))
+            what = "one heater" if key == "nozzle" else "one bed"
+            raise SliceRefusal(
                 f"the {noun} temperatures of this job's spools differ by more than "
-                f"{MULTICOLOR_TEMPERATURE_TOLERANCE_C} C ({detail}); {'one heater' if key == 'nozzle' else 'one bed'} "
-                "cannot follow that safely. Use spools with closer temperatures, or slice them separately")
+                f"{MULTICOLOR_TEMPERATURE_TOLERANCE_C} C ({detail}); {what} "
+                "cannot follow that safely. Use spools with closer temperatures, or slice them separately",
+                plain=(f"The {noun} temperatures of this job's spools are more than "
+                       f"{MULTICOLOR_TEMPERATURE_TOLERANCE_C} °C apart ({shown}), and {what} cannot follow "
+                       "that safely, so I stopped before slicing."),
+                next_step="Pick spools whose temperatures are closer, or print them as separate jobs.")
     return out
 
 

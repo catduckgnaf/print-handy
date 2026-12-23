@@ -62,21 +62,37 @@ def test_printer_registry_matches_code_profiles(registry):
         assert (ROOT / entry.profile).is_file()
 
 
-def test_creator_models_state_the_zmod_176_klipper_13_position(registry):
-    """ZMod 1.7.6 documents one opt-in Klipper 13 piece on the Creator models,
-    KLIPPER_C5 (the Klipper 13 input shapers; wiki Global.md at tag 1.7.6).
-    The pre-1.7.6 sentence "ZMod documents no Klipper 13 support on the
-    Creator models" must not come back on any shipped surface (#1273)."""
-    old = "no Klipper 13 support"
+def test_creator_models_state_the_zmod_178_klipper_c5_position(registry):
+    """KLIPPER_C5 selects the host Klipper on the Creator models, and ZMod
+    documents 1 (Z-Mod Klipper C5, with the Klipper 14 input shapers) as the
+    default (wiki Global.md at tag 1.7.8, #2263). ZMod 1.7.6 documented it as
+    opt-in, default 0, for the input shapers alone; that wording, and the
+    older "ZMod documents no Klipper 13 support on the Creator models"
+    (#1273), must not come back on any shipped surface, however the
+    sentence is wrapped."""
+    stale = ("no Klipper 13 support", "opt-in KLIPPER_C5", "KLIPPER_C5=1, default 0",
+             "Klipper 13 input shapers", "default off")
     creators = {"flashforge.creator5", "flashforge.creator5_pro"}
     entries = {e.key: e for e in registry.printers if e.key in creators}
     assert set(entries) == creators
     for key, entry in entries.items():
-        assert old not in entry.notes, key
+        for old in stale:
+            assert old not in entry.notes, (key, old)
         assert "KLIPPER_C5" in entry.notes and "input shapers" in entry.notes, key
+        assert "default ZMod documents at 1.7.8" in entry.notes, key
+        assert "does not detect" in entry.notes, key
     for module in ("creator5.py", "creator5_pro.py"):
         text = (ROOT / "print_handy/printers/flashforge" / module).read_text(encoding="utf-8")
-        assert old not in text, module
+        flat = " ".join(text.split())
+        for old in stale:
+            assert old not in flat, (module, old)
+        assert "KLIPPER_C5" in flat, module
+    section = " ".join((ROOT / "docs/ZMOD.md").read_text(encoding="utf-8")
+                       .split("## How the models differ", 1)[1]
+                       .split("The filament system is where they part", 1)[0].split())
+    for old in stale:
+        assert old not in section, old
+    assert "`KLIPPER_C5`" in section and "default ZMod documents at 1.7.8" in section
     from print_handy.printers.flashforge import creator5_pro
     assert "KLIPPER_C5" in creator5_pro.__doc__
 

@@ -582,24 +582,62 @@ def head_nozzle_problems(text, adapter, recorded):
     return problems
 
 
-def approved_temperature_problems(text, adapter, beds, hotends):
+def recorded_head_temperatures(raw, count):
+    """``({head: (printing, first-layer)}, problems)`` from a slice's recorded per-toolhead hotend targets.
+
+    ``raw`` is the ``tool_temperatures`` a tool-based slice records: ``{"1": {"nozzle": 220,
+    "nozzle_initial_layer": 225}}``, keyed by tool index, with the targets Orca was given. ``None`` (a job
+    sliced before they were recorded, or a one-spool job) gives no per-head targets and no problem. Anything
+    else that is not that shape is a problem naming it: an unreadable record approves nothing.
+    """
+    if raw is None:
+        return {}, []
+    unreadable = ["the job's recorded per-toolhead temperatures are unreadable, so no head can be proven to "
+                  "reach its approved temperature; slice the job again"]
+    if not isinstance(raw, dict) or not raw:
+        return {}, unreadable
+    heads = {}
+    for key, entry in raw.items():
+        if isinstance(key, bool) or not re.fullmatch(r"\d+", str(key)) or not isinstance(entry, dict):
+            return {}, unreadable
+        head = int(key)
+        values = []
+        for name in ("nozzle", "nozzle_initial_layer"):
+            value = entry.get(name)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) \
+                    or value <= 0:
+                return {}, unreadable
+            values.append(float(value))
+        if head >= count or head in heads:
+            return {}, unreadable
+        heads[head] = tuple(values)
+    return heads, []
+
+
+def approved_temperature_problems(text, adapter, beds, hotends, per_head=None):
     """Problems proving a native U1 file heats to the approved bed and hotend temperatures; [] when not native.
 
     ``beds`` and ``hotends`` are the targets the job was sliced and approved at (its normal and first-layer
-    values; hotends already raised by the nozzle-type offset). native_problems holds each head to the file's own
-    profile; this ties that profile, and the heater commands, to the approved values:
+    values; hotends already raised by the nozzle-type offset). ``per_head`` (recorded_head_temperatures) names
+    the hotend targets each toolhead was sliced at: a head listed there is held to its own targets, since every
+    U1 head has its own heater and spool. A file whose job recorded any may use no other head; without them
+    every head is held to ``hotends``. native_problems holds each head to the file's own profile; this ties that
+    profile, and the heater commands, to the approved values:
 
     - every positive bed target is an approved bed temperature, and an M190 has waited for one before the first
       extrusion;
     - every head the file selects is sliced (nozzle_temperature and nozzle_temperature_initial_layer) at an
       approved hotend temperature, and an M109 has waited for an approved one before that head first extrudes.
 
-    A head sliced at another temperature (a multi-head job whose spools differ) is refused: one approved target
-    cannot prove it.
+    A head sliced at a temperature other than its approved one is refused: nothing approved proves it.
     """
     if not is_native(text):
         return []
     beds, hotends = [float(v) for v in beds], [float(v) for v in hotends]
+    per_head = {int(head): [float(v) for v in values] for head, values in (per_head or {}).items()}
+
+    def allowed_for(head):
+        return per_head.get(head, hotends)
 
     def approved(value, allowed):
         return any(math.isclose(value, want, abs_tol=1e-3) for want in allowed)
@@ -614,6 +652,11 @@ def approved_temperature_problems(text, adapter, beds, hotends):
     if not used:
         problems.append("no T<n> line selects a toolhead, so no hotend can be proven to reach the approved "
                         f"{shown(hotends)}")
+    unapproved = [head for head in used if per_head and head not in per_head]
+    if unapproved:
+        # Its spool was never part of this job, so no temperature is approved for it.
+        problems += [f"T{head} is used but the job recorded no approved temperature for it" for head in unapproved]
+        used = [head for head in used if head in per_head]
     normal = _tool_values(text, "nozzle_temperature", count)
     initial = _tool_values(text, "nozzle_temperature_initial_layer", count)
     if not (normal and initial):
@@ -622,9 +665,9 @@ def approved_temperature_problems(text, adapter, beds, hotends):
     else:
         for head in used:
             for label, values in (("printing", normal), ("first-layer", initial)):
-                if not approved(values[head], hotends):
+                if not approved(values[head], allowed_for(head)):
                     problems.append(f"T{head} is sliced at a {label} temperature of {values[head]:g} C, not the "
-                                    f"approved {shown(hotends)}")
+                                    f"approved {shown(allowed_for(head))}")
 
     selected, latest, waited, reached = None, {}, {}, set()
     bed_latest, bed_waited, bed_reached, first_extrusion, judged = None, False, False, False, set()
@@ -647,7 +690,7 @@ def approved_temperature_problems(text, adapter, beds, hotends):
             if value is None:
                 continue
             latest[tool], waited[tool] = value, line.startswith("M109")
-            if waited[tool] and approved(value, hotends):
+            if waited[tool] and approved(value, allowed_for(tool)):
                 reached.add(tool)
         elif _extrudes(line):
             if not first_extrusion:
@@ -657,12 +700,13 @@ def approved_temperature_problems(text, adapter, beds, hotends):
                                     "before the first extrusion")
             if selected in used and selected not in judged:
                 judged.add(selected)
-                if not (selected in latest and waited[selected] and approved(latest[selected], hotends)):
+                if not (selected in latest and waited[selected]
+                        and approved(latest[selected], allowed_for(selected))):
                     problems.append(f"T{selected} first extrudes before an M109 waits for the approved "
-                                    f"{shown(hotends)}")
+                                    f"{shown(allowed_for(selected))}")
     if not first_extrusion and not bed_reached:
         problems.append(f"no M190 waits for the approved bed {shown(beds)}")
     for head in used:
         if head not in judged and head not in reached:
-            problems.append(f"T{head} is never waited (M109) to the approved {shown(hotends)}")
+            problems.append(f"T{head} is never waited (M109) to the approved {shown(allowed_for(head))}")
     return problems

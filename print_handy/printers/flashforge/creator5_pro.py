@@ -3,10 +3,11 @@
 Same toolhead model and print geometry as the Creator 5; the Pro adds the enclosed
 frame, active chamber heating and air filtration, which the Orca template records
 (support_chamber_temp_control / support_air_filtration) without changing the tool
-model. On the Creator models ZMod 1.7.6 runs its stock-Klipper configuration;
-its one documented Klipper 13 piece there is the opt-in KLIPPER_C5 parameter
-(SAVE_ZMOD_DATA KLIPPER_C5=1, default 0), which uses the Klipper 13 input
-shapers. Print Handy does not detect it. Quirks and
+model. On the Creator models ZMod's KLIPPER_C5 parameter selects the host Klipper
+(SAVE_ZMOD_DATA KLIPPER_C5=1 or 0, then a reboot): 1 is Z-Mod Klipper C5, with the
+Klipper 14 input shapers and ZMod's fixes, and is the default ZMod documents at
+1.7.8; 0 is the stock Klipper. ZMod 1.7.6 introduced it as opt-in (default 0).
+Print Handy does not detect which Klipper is running. Quirks and
 templates as for the Creator 5 (see creator5.py); templates:
 templates/orca/flashforge_creator5_pro, derived from OrcaSlicer's upstream
 Flashforge Creator 5 Pro profile.
