@@ -992,8 +992,9 @@ def printer_destination(entry):
 
     Two entries with one destination are one machine under two ids, with two launch
     leases and two hardware records. The connection is part of the value, because one
-    host can serve an OctoPrint printer and a Moonraker printer. Names are compared as
-    written: a host name and its IP address do not match.
+    host can serve an OctoPrint printer and a Moonraker printer. The URL scheme is not:
+    one host and port is one listener, whichever scheme an entry names (without a port,
+    http and https already differ as 80 and 443). Names are compared as written: a host name and its IP address do not match.
     """
     try:
         connection = printer_registry.MODELS[_model_key(entry.get("model"))].vendor.connection

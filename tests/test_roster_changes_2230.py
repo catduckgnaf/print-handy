@@ -146,6 +146,15 @@ def test_an_edit_cannot_point_a_printer_at_another_ones_machine(tmp_path):
     assert yaml.safe_load(path.read_text())["printers"][1]["moonraker_url"] == "http://moved.test:7125"
 
 
+def test_one_port_is_one_machine_whatever_the_scheme():
+    """Two servers cannot listen on one host and port, so http and https there are one printer."""
+    first = _entry("p1", moonraker_url="http://p1.test:7125")
+    assert settings.shared_destination(_entry("p2", moonraker_url="https://p1.test:7125"), [first]) == "p1"
+    plain = _entry("p1", moonraker_url="http://p1.test")
+    assert settings.shared_destination(_entry("p2", moonraker_url="https://p1.test"), [plain]) is None
+    assert settings.shared_destination(_entry("p2", moonraker_url="https://p1.test:80"), [plain]) == "p1"
+
+
 def test_addresses_are_compared_per_connection():
     octo = {"id": "o", "model": "octoprint.marlin", "octoprint_url": "http://pi.test"}
     klipper = {"id": "k", "model": "klipper.generic", "moonraker_url": "http://pi.test"}
