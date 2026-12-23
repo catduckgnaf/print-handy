@@ -103,7 +103,7 @@ def test_a_moved_plate_needs_its_own_preparation_and_a_fresh_confirmation_while_
     assert code is None and json.loads(out)["started"] is True
     assert printer.checked[-1] == "u1-a"
     assert printer.sent()[-1] == ["print-now", _assigned()["plate3"]["artifact"]["gcode"],
-                                  "--bed-clear-sha256", new_sha]
+                                  "--bed-clear-sha256", new_sha, "--bed-clear-printer", "u1-a"]
     assert [row["approval"] for row in _assigned().values()] == ["approved"] * 3
 
 

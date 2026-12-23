@@ -234,10 +234,10 @@ def test_a_losing_racer_reports_stale_and_the_winner_keeps_its_answer(rig):
         approver = fake_discord.FakeUser(APPROVER, "approver")
         real = prompts.resolve_gateway_clarify
 
-        def lose(clarify_id, answer):
+        def lose(clarify_id, answer, **who):
             # another press wins between the open check and this resolve
-            real(clarify_id, "Cancel")
-            return real(clarify_id, answer)
+            assert real(clarify_id, "Cancel", user_id="winner", display_name="Winner")
+            return real(clarify_id, answer, **who)
 
         with mock.patch.object(prompts, "resolve_gateway_clarify", side_effect=lose):
             clicked = await discord.press(message, buttons["Print anyway"], user=approver)
@@ -245,6 +245,9 @@ def test_a_losing_racer_reports_stale_and_the_winner_keeps_its_answer(rig):
 
     cid, clicked = run(flow())
     assert prompts._prompts[cid].answer == "Cancel"  # the first answer stands
+    presser = prompts.Presser()
+    presser.note(cid)
+    assert presser.source(None).user_id == "winner"  # and so does who gave it
     assert "Nothing changed" in clicked.replies[-1]["content"]
 
 

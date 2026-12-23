@@ -173,9 +173,9 @@ def test_a_press_is_acknowledged_before_the_waiting_flow_wakes(cfg):
         order.append("ack")
         await real_defer(response, **kwargs)
 
-    def resolve(cid, answer):
+    def resolve(cid, answer, **who):
         order.append("resolve")
-        return real_resolve(cid, answer)
+        return real_resolve(cid, answer, **who)
 
     async def flow():
         task = asyncio.create_task(core.handle_message(discord.message("/print-stop")))
