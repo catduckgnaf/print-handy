@@ -17,7 +17,7 @@ async def firmware_dispatch(event, gateway, **kwargs):
     Bare form (stage 1) reports Moonraker's Update Manager state: one
     user-invoked check (a refresh, then the status read) through the spool
     client, rendered by print_handy.firmware_update with the ZMod pairing
-    and Klipper 13 MCU extras where the data exposes them. Printers whose
+    and host/MCU version extras where the data exposes them. Printers whose
     connection is not Moonraker have no Update Manager to read and get a
     plain explanation instead of an error. The report path is read-only.
 

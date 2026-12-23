@@ -183,6 +183,85 @@ twice) goes back to the model for a repair, like a Parts line without its
 selector. The declarations are stored on the project: each `project_v1`
 component carries its `role` and `assembly_transform`.
 
+### Fewer parts, fewer plates: comparing build options
+
+A multi-part design may draw more than one way to build the same assembly,
+for example two brackets as separate parts or as one joined part. The model
+is asked to do this when a joined part would still fit the bed. The parts of
+every option are on the Parts line, and header comments say which belong
+together and what must be kept:
+
+```
+// Parts: base, inner block, outer block, joined block
+// Option 1: parts=[1, 2, 3]; joints=2; hardware=4 M4 screws
+// Option 2: parts=[1, 4]; joints=1
+// Keep clear rear ports: [95, 10, 2] to [120, 30, 8]
+// Requires: load path, heat
+// Print 1: color=black; material=PETG; supports=none; brim=5
+// Print 2: after=[1]
+```
+
+Option 1 is the safe design. `Keep clear` is a box in the assembled position
+that no structural part may enter: a port, a vent, a strap slot, the way in
+for a screw. `Requires` names what a shape cannot show. `Print N` gives a
+part's color, material, supports (`none`, `slicer` or `designed`), brim width
+and the parts to print before it. All of it is optional, and a line that
+cannot be read goes back to the model.
+
+**Slice it** compares the options (at most 4) on their exported files and
+posts the result before the assembly review. It says separately how many
+printed parts, structural parts, different files, slicer objects and plates
+each option needs, its declared joints and hardware, its solid volume and its
+area of steep overhang (an indication of support, not a support estimate).
+The option with the fewest plates, then the fewest printed parts, is used
+only when all of this holds; otherwise Option 1 is kept and the reason is
+given:
+
+- its new parts are each one solid that fits the bed with its margin, brim
+  and tower, and its files pass the assembly review themselves;
+- it keeps every coupon, reference part, designed support, declared print
+  order, rack ear role, color and material (one part file cannot hold two
+  colors, so parts of different color are never joined);
+- its assembled outline is within 1 mm of Option 1's, and no part enters a
+  keep-clear zone;
+- it has at least 90 % of Option 1's material, every structural part has a
+  declared placement, and nothing is left that geometry cannot show. Any
+  `Requires` item, and any rack mount's load path, is such a thing.
+
+An option stopped only by the last point is yours to choose: say **"use
+option 2"** on the design before Slice it ("use option auto" clears it). That
+needs no model call. A chosen option that fails one of the other checks is
+not handed over and not swapped for another. A keep-clear zone blocked in the
+design itself also stops the handoff.
+
+The chosen option's own files, roles and placements then go through the
+assembly review below, so nothing reaches intake on the comparison alone. The
+whole comparison, with every measurement, plate position, turn and reason, is
+saved as `part-plan-turn-N.json` in the session folder.
+
+Limits:
+
+- **The comparison never makes geometry.** A joined part exists only when the
+  design model drew it. Print Handy does not fuse, cut or tip parts over; it
+  tries flat turns on the bed only.
+- **Plates are provisional.** They use part outlines (convex hulls), the
+  printer's margins, spacing and bed exclusion zones, and the declared brim,
+  colors (room for a prime tower) and slicer supports (a fixed 5 mm allowance).
+  Nothing has been sliced, so skirts, real supports and purge are unknown.
+  Intake arranges the parts again and the slicer decides; intake does not
+  read the declared color, material or print order, so choose and start them
+  as listed. The search is bounded, so it finds few plates, not provably the
+  fewest.
+- Joints, hardware and `Requires` items are the design's words. Strength,
+  heat and creep, fastener fit, airflow and slicer clearance are not measured
+  for any option, and the reply says so. Only keep-clear zones and the
+  outline are compared in place; mounting-hole alignment is not, unless a
+  zone covers the hole.
+- The preview shows all drawn parts side by side. There is no separate picture
+  of each option assembled.
+- An option over 60,000 faces is not compared, and Option 1 is kept if the
+  comparison passes 30 seconds.
+
 ### The assembly review before intake
 
 **Slice it** on a multi-part design runs the
@@ -384,7 +463,7 @@ A part file that is missing or is not a readable STL fails as its own finding, a
 
 Not checked (and said so in every summary): fastener fit, load and heat, and slicer toolpaths. Each review also carries one `not_checked` finding for each of: strength, heat and creep, slicer clearance (skirt, brim, purge tower, bed exclusion zones), plate packing, supports and print orientation, openings (holes, nut recesses, ports, air intakes), joints and fits, and materials. Nothing in a manifest removes one.
 
-**Who calls it.** The multi-part design handoff does ([The assembly review before intake](#the-assembly-review-before-intake)): `design.review_multipart_handoff` builds the `project_v1` manifest the exported part files will become and calls `review(paths, bed_mm=..., rack_units=..., project=manifest)` on them. It is the only production caller. Uploads, links and one-piece designs are not reviewed.
+**Who calls it.** The multi-part design handoff does ([The assembly review before intake](#the-assembly-review-before-intake)): `design.review_multipart_handoff` builds the `project_v1` manifest the exported part files will become and calls `review(paths, bed_mm=..., rack_units=..., project=manifest)` on them. The comparison of build options calls the same function on each alternative first. They are the only production callers. Uploads, links and one-piece designs are not reviewed.
 
 **Limits of the review as called.**
 
