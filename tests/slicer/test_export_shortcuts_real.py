@@ -6,7 +6,8 @@
   must match the one-plate-at-a-time loop, where every slice exports its own geometry.
 
 Both compare whole files line by line. The only lines left out are the ones Orca writes anew on every
-run (PER_RUN_LINE): nothing else may differ, so a new difference fails here and prints the lines.
+run (PER_RUN_LINE), and the Z-Mod checksum over the body those lines are part of, once it is proved to
+be the valid checksum of its own file. Nothing else may differ: a new difference fails and prints the lines.
 
 The model is the synthetic painted torus set of the large painted gate at its small size
 (tests/corpus/large_painted/make_model.py), sliced through ``jobs_slice.slice_job``, the call the
@@ -23,6 +24,7 @@ import pytest
 
 from print_handy import printers, settings
 from print_handy.core import model_job, orca_adapter, slice_route, source_colors
+from print_handy.gcode.verify import zmod_md5_valid
 from print_handy.jobs import filament as jobs_filament
 from print_handy.jobs import slice as jobs_slice
 from tests.corpus.large_painted import make_job, make_model
@@ -38,8 +40,15 @@ SUPPORT_EXTRUSION = re.compile(r"^;\s*(?:TYPE:|FEATURE: )Support\b", re.M)
 
 
 def stable_lines(path):
-    """The G-code's lines without Orca's per-run line. A file with no such line is not Orca's output."""
+    """The G-code's lines without Orca's per-run line. A file with no such line is not Orca's output.
+
+    A Z-Mod file starts with an MD5 of everything after it, the dated line included, so it differs too.
+    It is left out only when it matches this file: a wrong checksum is a defect, not a per-run line.
+    """
     lines = Path(path).read_text(errors="replace").splitlines()
+    if lines and lines[0].startswith("; MD5:"):
+        assert zmod_md5_valid(path), f"{Path(path).name}: the checksum does not match the file"
+        lines = lines[1:]
     kept = [line for line in lines if not PER_RUN_LINE.match(line)]
     assert len(lines) - len(kept) == 1, (
         f"{Path(path).name}: expected exactly one per-run header line, found {len(lines) - len(kept)}")
