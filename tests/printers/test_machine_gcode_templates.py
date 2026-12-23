@@ -105,3 +105,66 @@ def test_stock_ad5x_template_heats_waits_homes_and_shuts_down():
     # template passes stock_gcode_problems with no problems.
     assert template["gcode_flavor"] == "marlin2"
     assert "G92 E0" in template["layer_change_gcode"].splitlines()
+
+
+# ZMod 1.7.8 audit (#2263): the release removed SKIP_LEVELING from START_PRINT.
+# The parameters ZMod's wiki documents for START_PRINT at tag 1.7.8 (Main.md).
+ZMOD_178_START_PRINT_PARAMETERS = frozenset({
+    "EXTRUDER_TEMP", "BED_TEMP", "MESH", "FORCE_LEVELING", "FORCE_KAMP", "Z_OFFSET",
+    "INTERNAL", "EXTERNAL"})
+ZMOD_MODEL_KEYS = ("flashforge.ad5x", "flashforge.ad5m", "flashforge.ad5m_pro",
+                   "flashforge.creator5", "flashforge.creator5_pro")
+
+
+def start_print_parameters(text):
+    """The parameter names of the one START_PRINT line in a start sequence.
+
+    Fails on a sequence with no START_PRINT line, more than one, or a word after
+    the command that is not NAME=value, so a malformed line cannot pass unread.
+    """
+    lines = [line.split(";", 1)[0].split() for line in text.splitlines()]
+    starts = [words for words in lines if words and words[0] == "START_PRINT"]
+    assert len(starts) == 1, f"expected exactly one START_PRINT line, found {len(starts)}"
+    names = []
+    for word in starts[0][1:]:
+        name, sep, value = word.partition("=")
+        assert sep and name and value, f"START_PRINT word {word!r} is not NAME=value"
+        names.append(name)
+    assert len(names) == len(set(names)), f"START_PRINT repeats a parameter: {names}"
+    return set(names)
+
+
+@pytest.mark.parametrize("key", ZMOD_MODEL_KEYS)
+def test_zmod_start_print_passes_only_parameters_zmod_178_documents(key, tmp_path):
+    config = settings.load(local=False, environ={"PRINT_HANDY__PRINTER__MODEL": key,
+                                                 "PRINT_HANDY__PATHS__STATE_HOME": str(tmp_path)})
+    adapter = printers.get(key, config)
+    template_start = machine(printers.MODELS[key].templates)["machine_start_gcode"]
+    sliced_start = adapter.machine_start_gcode(template_start, "auto")
+    planned_start = "\n".join(adapter.start_plan(60, 215, mesh="auto"))
+    for label, text in (("template", template_start), ("sliced", sliced_start),
+                        ("start plan", planned_start)):
+        names = start_print_parameters(text)
+        assert names == {"BED_TEMP", "EXTRUDER_TEMP", "MESH"}, (key, label, names)
+        assert names <= ZMOD_178_START_PRINT_PARAMETERS, (key, label, names)
+        assert "SKIP_LEVELING" not in text, (key, label)
+
+
+def test_start_print_parameter_reader_refuses_malformed_lines():
+    assert start_print_parameters("G90\nSTART_PRINT BED_TEMP=60 MESH=auto ; note\n") == {
+        "BED_TEMP", "MESH"}
+    for bad in ("G90\nM83",                                  # no START_PRINT at all
+                "START_PRINT BED_TEMP=60\nSTART_PRINT MESH=a",  # two of them
+                "START_PRINT BED_TEMP=60 SKIP_LEVELING",      # a bare word
+                "START_PRINT BED_TEMP= MESH=auto",            # an empty value
+                "START_PRINT MESH=a MESH=b"):                 # a repeated parameter
+        with pytest.raises(AssertionError):
+            start_print_parameters(bad)
+
+
+def test_no_shipped_file_names_the_removed_skip_leveling_parameter():
+    package = settings.ROOT / "print_handy"
+    hits = [str(path.relative_to(package)) for path in sorted(package.rglob("*"))
+            if path.is_file() and path.suffix in (".py", ".json", ".toml", ".cfg", ".md", ".txt")
+            and "SKIP_LEVELING" in path.read_text(encoding="utf-8", errors="replace")]
+    assert hits == [], hits

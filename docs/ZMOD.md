@@ -17,30 +17,57 @@ No print started by Print Handy has been verified on ZMod hardware.
 
 ## Audited ZMod version
 
-Print Handy's ZMod contracts were last audited against **ZMod 1.7.7**
-(released 2026-12-01, #1979; following the 1.7.6 audit in
-[#1269](https://github.com/catduckgnaf/print-handy/issues/1269) and the
-1.7.5 audit in [#562](https://github.com/catduckgnaf/print-handy/issues/562)).
-The 1.7.7 audit checked the release changelog against Print Handy's ZMod
-contracts and found no change to the contracts Print Handy relies on:
-the `.gcode.3mf` package it delivers (the plate-name shape ZMod reads is
-unchanged), the `START_PRINT` start path, the `SAVE_ZMOD_DATA` parameters
-Print Handy names in its guidance (`LOAD_ZOFFSET`, `USE_TRASH_ON_PRINT`),
-the Moonraker objects it reads, the camera stream's endpoint shape, and
-the native `/detail` read. What 1.7.7 changes sits behind ZMod's own
-boundaries: AD5M, AD5M Pro and AD5X upgrade to Klipper 14 (`klipper13`
-migrates automatically to `klippernew`; Klipper 0.14 contracts were
-separately audited in [KLIPPER-014-AUDIT.md](KLIPPER-014-AUDIT.md)),
-stock firmware 5.2.0 (AD5M/AD5M Pro) and 2.0.1 (Creator 5/5 Pro) support
-lands, GuppyScreen 0.1.50 and Fluidd 1.38.1 update, Moonraker adds
-non-blocking file scanning, and experimental `TEST_PA` / `TEST_PA_EMPTY`
-auto-PA calibration is added without auto-applying results. Physical
-ZMod 1.7.7 behavior remains hardware-unverified.
+Print Handy's ZMod contracts were last audited against **ZMod 1.7.8**
+(released 2026-12-18, [#2263](https://github.com/catduckgnaf/print-handy/issues/2263);
+following the 1.7.7 audit in
+[#1979](https://github.com/catduckgnaf/print-handy/issues/1979), the
+1.7.6 audit in [#1269](https://github.com/catduckgnaf/print-handy/issues/1269)
+and the 1.7.5 audit in [#562](https://github.com/catduckgnaf/print-handy/issues/562)).
+The 1.7.8 audit read every changelog row and the wiki changes between
+the `1.7.7` and `1.7.8` tags against Print Handy's ZMod contracts. The
+contracts Print Handy relies on are unchanged: the `.gcode.3mf` package
+it delivers (the plate-name shape ZMod reads is unchanged), the
+`START_PRINT` start path with the three parameters Print Handy's
+templates pass (`BED_TEMP`, `EXTRUDER_TEMP`, `MESH`), the `SAVE_ZMOD_DATA`
+parameters Print Handy names in its guidance (`LOAD_ZOFFSET`,
+`USE_TRASH_ON_PRINT`), the Moonraker objects it reads, the `lane_data`
+record shape `orca_lanes` publishes, the camera stream's endpoint shape,
+and the native `/detail` read. Four rows changed what Print Handy says,
+and each is corrected in the same change as this baseline; the rest are
+recorded with a no-action verdict in the table below. The ZMod repository
+holds documentation only (the firmware ships in release archives), so
+this audit rests on the changelog and the wiki. Nothing in it was checked
+on a printer: physical ZMod 1.7.8 behavior remains hardware-unverified,
+and the rows that need a live printer to settle are marked.
+
+| ZMod 1.7.8 change | Print Handy surface | Verdict |
+| --- | --- | --- |
+| `SKIP_LEVELING` removed from `START_PRINT` | Start G-code of the five ZMod Orca templates | No action. No template or code path passes `SKIP_LEVELING`; a test now fails if one ever does. |
+| "Fixed bed mesh checks and `START_PRINT` parameter handling"; one universal start G-code example for screen and screenless, now selecting the first tool on multi-tool printers | The templates' `START_PRINT BED_TEMP=... EXTRUDER_TEMP=... MESH=auto` line | No action. All three parameters are still documented with the same meaning, and `MESH` is on the `START_PRINT` line as the wiki now requires. The first tool select is OrcaSlicer's own line after the start code. Needs a live printer: that a start with `MESH=auto` behaves as before. |
+| Z offset changed from a ZMod interface during a print is saved to the native screen (AD5M, AD5M Pro, AD5X; needs `LOAD_ZOFFSET=1`, "Local network only" and a zero temporary correction) | `/print-calibration zoffset` native-screen guidance, [CALIBRATION.md](CALIBRATION.md) | Changed. The guidance no longer says a web adjustment is always overwritten; it states the 1.7.8 conditions, reports `LOAD_ZOFFSET` on the three AD5 models, says the Creator screens cannot be saved to, and keeps the screen as the place to adjust. The offset authority Print Handy checks before a start is unchanged: the screen's store with the screen on, the saved store screenless. |
+| `KLIPPER_C5` now selects the host Klipper on Creator 5 / 5 Pro, and ZMod documents `1` (Z-Mod Klipper C5) as the default | Creator notes in the printer registry, the model docstrings, "How the models differ" below | Changed. The "opt-in, default 0" wording is replaced. Print Handy still does not detect which Klipper runs. |
+| `orca_lanes` sync is documented for OrcaSlicer's `Moonraker` printer agent only (the FlashForge type is no longer named) | The `orca_lanes` evaluation below | Changed (documentation). The published record shape and keys are the same, so the `lane_data` parser is untouched. |
+| With `AUTO_ASSIGN_COLORS=0` and no explicit mapping, tools are assigned to the loaded slots in sequence and empty slots are skipped | "As sent" prints, in the mapping section below | Changed (documentation). Print Handy's mapped launches pin every tool with their own `SET_ZCOLOR` and are not affected. |
+| `CANCEL` on the new Klipper: heaters off at once, temperature waits, print preparation and mesh calibration interrupted; the Fluidd, Mainsail and GuppyScreen cancel buttons use it | `/print-stop` and the paused alert's stop button (one Moonraker `/printer/print/cancel`, then a read-back of state and heater targets) | No action. Print Handy sends the same single request and reports what it reads back. While a start is pending and nothing prints yet, `/print-stop` still waits for the print to appear and cancels it then; it does not use the new early cancel, which exists only on the new Klipper. Needs a live printer: that the Moonraker cancel reaches the new mechanism. |
+| Long print startup steps run in the background after initial preparation; a pending start can be canceled | Start confirmation (the launch reads the printer's state back after its start request) | No action in code. The verdict does not depend on the start macro holding the queue: heater targets set after the request count as "preparing", no evidence at all stays "unconfirmed" and is never resent, and heaters back at 0 without a print (what a start canceled on the printer looks like) are reported as not started on the mapped route and unconfirmed on the direct one. Needs a live printer: when `print_stats` first reports `printing` on 1.7.8. |
+| Faster MD5 verification for G-code and 3MF, including reprints of an extracted 3MF | The package's MD5 sidecar, the `.gcode` checksum trailer | No action. Both are computed over the exact bytes delivered. Needs a live printer: one `.gcode.3mf` start with ZMod's verification on. |
+| Fast KAMP reads first-layer bounds from 3MF metadata or a `; ZMOD_BOUNDS` header line | `.gcode.3mf` package metadata, the templates' file header | No action. Print Handy's templates start with `MESH=auto` and do not request KAMP. Adding the bounds is a possible follow-up, not a contract. |
+| Reworked power-loss recovery (`ZRESTORE`) | None | No action. Print Handy never calls it; a recovered print is observed through the listener like any other. |
+| Spaghetti plugin: on-printer failure detection that pauses the print | The listener's paused alert; Print Handy's own camera watchdog | No action. A pause from the plugin is a printer-side pause and is posted like any other. Running it next to Print Handy's watchdog means two independent detectors can pause the same print. |
+| Z-Mod Printer Agent for OrcaSlicer, and the OrcaSlicer changes listed with it | None (slicer-direct, outside Print Handy) | No action. Like `ORCA_FF`, a print sent that way is only observed. |
+| `IFS_PURGE_TEST` (AD5X purge volume test) | Purge settings ([DEVICE-AD5X.md](DEVICE-AD5X.md)) | No action. An operator tool run from the console with the screen off; Print Handy does not call it. |
+| AFC and Spoolman: spools assignable to empty slots from Fluidd and GuppyScreen, exact spool colors for OrcaSlicer, multicolor spool colors in the panels | Spoolman accounting (one authority per printer), `lane_data` sync | No action. No new field Print Handy reads; the accounting rule is unchanged. |
+| Moonraker fixes (status subscription during Klipper startup, thumbnails on 3MF reprints, AD5M metadata while printing) | Moonraker status and metadata reads | No action. Fixes behind the same endpoints. |
+| uStreamer USB camera capture format fix | Camera stream and snapshot | No action. Endpoint shape unchanged. |
+| `_BEFORE_CANCEL_PRINT` plugin hook | The `PRINT_HANDY` ZMod plugin macro | No action. Not used. |
+| Klipper and GuppyScreen rows (`delayed_gcode` errors in the console, endstop release, TRSYNC, fan command merging, screen sleep, negative time remaining, light toggle) | None | No action. |
+| Creator 5 / 5 Pro: stock firmware 2.0.2 support, `M141` / `M191` chamber control with the screen off, `CALIBRATE_DOCK`, `EXPAND_EMMC`, custom palette colors, tool pickup resume | Creator templates, firmware update guidance | No action. The Creator 5 Pro template records chamber support but sets no chamber temperature, so Print Handy's slices ask for no chamber heating. `EXPAND_EMMC` repartitions the printer's storage and is never offered by Print Handy. |
+
 The 1.7.5 floor for `.gcode.3mf` delivery stands: Print Handy delivers
 that package by default on ZMod 1.7.5 or newer
 (`[printer] zmod_delivery_format`, see
 [DEVICE-AD5X.md](DEVICE-AD5X.md)); that path is not yet live-verified.
-The next ZMod release diffs against this 1.7.7 baseline, and the
+The next ZMod release diffs against this 1.7.8 baseline, and the
 weekly firmware watch (see [COMPONENTS.md](COMPONENTS.md)) opens an
 issue when one appears.
 
@@ -221,8 +248,10 @@ printing on a ZMod version, and this evaluation does not change that.
 
 **What it does.** ZMod publishes the IFS slots to the Moonraker
 database so OrcaSlicer's "Sync filament" button can pull filament
-color and type from the printer, whether the printer was added in
-OrcaSlicer as Octo/Klipper (Moonraker) or as FlashForge. It is on by
+color and type from the printer when it was added in OrcaSlicer as
+Octo/Klipper with the `Moonraker` printer agent (the wiki at 1.7.6 also
+named the FlashForge type; at 1.7.8 it names the Moonraker agent only).
+It is on by
 default; disable it with `[zmod_color] orca_lanes: False` in
 `mod_data/user.cfg`. ZMod documents it on the AD5X page (the upstream
 docs commit applied the same section to the Creator 5 Pro page too, but
@@ -626,11 +655,14 @@ each ships its own Orca machine/process/filament templates under
 profiles with the same adjustments the AD5X templates carry (ZMod start/end
 G-code, retraction tuning, corner-origin printable area).
 
-On the Creator models, ZMod 1.7.6 adds one opt-in piece of Klipper
-13: `KLIPPER_C5` (`SAVE_ZMOD_DATA KLIPPER_C5=1`, default off) uses
-the Klipper 13 input shapers. Everything else on the Creator models
-still runs the stock-Klipper ZMod configuration, not the Klipper 13
-one.
+On the Creator models, ZMod's `KLIPPER_C5` parameter selects the host
+Klipper (`SAVE_ZMOD_DATA KLIPPER_C5=1` or `0`, then a reboot; the MCU
+firmware is not changed). `1` is Z-Mod Klipper C5, which carries the
+Klipper 14 input shapers and ZMod's fixes, and is the default ZMod
+documents at 1.7.8; `0` is the stock Klipper. ZMod 1.7.6 introduced the
+parameter as opt-in (default `0`) for the input shapers alone. ZMod's
+new `CANCEL` command works only on Z-Mod Klipper C5. Print Handy does
+not detect which Klipper is running and does not depend on it.
 
 The filament system is where they part:
 
@@ -732,7 +764,11 @@ silently overrides another's explicit selection.
   because the operator explicitly chose "as sent". ZMod's own file scan
   (`SCAN_FILE_COLORS`; instant for `.gcode.3mf` via `slice_info.config`)
   and its `AUTO_ASSIGN_COLORS` setting then decide on the printer, which
-  on a screen-equipped install can mean ZMod's own color menu. That is
+  on a screen-equipped install can mean ZMod's own color menu. With
+  `AUTO_ASSIGN_COLORS=0` and no explicit mapping, ZMod (wiki at 1.7.8)
+  assigns the file's tools to the loaded slots in sequence and skips
+  empty slots, so `T0` need not print from slot 1: with only slots 2
+  and 4 loaded, `T0` prints from slot 2 and `T1` from slot 4. That is
   the documented yolo trade, not a Print Handy prompt.
 - **Slicer-direct over `ORCA_FF`.** The slicer's send dialog is the
   authority and the flow is entirely outside Print Handy (document-only,

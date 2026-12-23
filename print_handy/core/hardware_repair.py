@@ -335,17 +335,39 @@ def _valid_axis_limits(value):
     return True
 
 
-def printer_nozzle_diameter(nozzles):
+def _toolhead_name(extruder):
+    """``extruder2`` as the head an operator reads: ``toolhead 3 (T2)``."""
+    index = int(str(extruder)[len("extruder"):] or 0)
+    return f"toolhead {index + 1} (T{index})"
+
+
+def _tuned_sizes(adapter):
+    """The nozzle sizes this printer's model supports and has a tuned slicing profile for."""
+    from .nozzle import get_tuned_nozzle_profile
+    supported = getattr(getattr(adapter, "model", None), "supported_nozzle_sizes", None) or ()
+    return tuple(float(size) for size in supported if get_tuned_nozzle_profile(size) is not None)
+
+
+def printer_nozzle_diameter(nozzles, supported=None):
     """The one diameter every tool reports, or :class:`RepairError` naming the disagreement.
 
-    The record holds one diameter; tools fitted with different sizes need per-tool support (#2118),
-    so they are refused here rather than recorded as one of them.
+    The record holds one diameter, so tools fitted with different sizes are refused here rather
+    than recorded as one of them. ``supported`` is the sizes this printer has a tuned profile for
+    (omit it when the model is not known): a tool reporting any other size is named with its
+    size and the supported ones (P09, #2230), because no slice could use that head.
     """
     sizes = sorted(set(nozzles.values()))
     if len(sizes) != 1:
         detail = ", ".join(f"{name} {size:g} mm" for name, size in nozzles.items())
-        raise RepairError(f"the printer's tools report different nozzle sizes ({detail}); "
-                          "mixed sizes are not supported yet (#2118)")
+        message = f"the printer's tools report different nozzle sizes ({detail})"
+        known = sorted(float(size) for size in supported or ())
+        odd = [(name, size) for name, size in nozzles.items()
+               if known and not any(abs(float(size) - want) < 1e-9 for want in known)]
+        if odd:
+            named = ", ".join(f"{_toolhead_name(name)} has {size:g} mm" for name, size in odd)
+            message += (f"; {named}, and this printer has a tuned profile only for "
+                        f"{', '.join(f'{size:g} mm' for size in known)}")
+        raise RepairError(message + "; mixed sizes are not supported yet (#2118)")
     return sizes[0]
 
 
@@ -727,9 +749,9 @@ def record_nozzle_from_printer(printer_id, *, opener=None):
     from .. import printers, settings
     view = settings.view_for(printer_id)
     url = (view.get("services") or {}).get("moonraker_url") or settings.by_id(printer_id).get("moonraker_url")
-    diameter = printer_nozzle_diameter(read_printer_nozzles(url, opener=opener))
-    axis_limits = read_printer_axis_limits(url, opener=opener)
     adapter = printers.get(settings.by_id(printer_id)["model"], view)
+    diameter = printer_nozzle_diameter(read_printer_nozzles(url, opener=opener), _tuned_sizes(adapter))
+    axis_limits = read_printer_axis_limits(url, opener=opener)
     supplied = {"printer_nozzle_diameter_mm": diameter, "axis_limits_mm": axis_limits}
     preview = plan(printer_id, supplied, view=view, adapter=adapter)
     result = preview
@@ -821,7 +843,7 @@ def main(argv=None):
             url = (view.get("services") or {}).get("moonraker_url") or settings.by_id(pid).get("moonraker_url")
             nozzles = read_printer_nozzles(url)
             print("Printer reports: " + ", ".join(f"{k} {v:g} mm" for k, v in nozzles.items()))
-            supplied["printer_nozzle_diameter_mm"] = printer_nozzle_diameter(nozzles)
+            supplied["printer_nozzle_diameter_mm"] = printer_nozzle_diameter(nozzles, _tuned_sizes(adapter))
             supplied["axis_limits_mm"] = read_printer_axis_limits(url)
         result = apply(pid, supplied, **kwargs) if a.apply else plan(pid, supplied, **kwargs)
         print(format_plan(result))
