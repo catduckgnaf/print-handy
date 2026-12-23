@@ -1023,22 +1023,26 @@ def load(printer_id=None):
     from .filament_color import adopt_renamed_slots_key, fill_missing_slot_hexes
     adopt_renamed_slots_key(state)
     fill_missing_slot_hexes(state)
-    _fill_moonraker_url(state, printer_id)
+    _apply_moonraker_url(state, printer_id)
     return state
 
 
-def _fill_moonraker_url(state, printer_id):
-    """Give a record without a Moonraker URL the one its printer's settings name.
+def _apply_moonraker_url(state, printer_id):
+    """Give a record the Moonraker URL its printer's settings name.
 
     Every Moonraker reader (the pre-start idle check, print-now, the readiness
     check) reads ``state["moonraker_url"]``. Seeded records carry it, but a
     record written by hand or by an older tool may not, and the start then
     failed closed on a bare KeyError ('moonraker_url') that read as a printer
     problem (Snapmaker U1, 2026-12-17). The printer's address lives in
-    settings, so a missing or empty value is filled from there in memory; a
-    record that already names a URL is left exactly as it is.
+    settings, so the value is taken from there in memory. That includes a
+    record that names another URL (#2230): every record is seeded with the
+    address of the day, so after an address change in settings the upload and
+    start went to the old address while status, pause and cancel went to the
+    new one, and two printers that swapped addresses started each other's
+    jobs. The stored URL is used only when settings name none.
     """
-    if not isinstance(state, dict) or state.get("moonraker_url"):
+    if not isinstance(state, dict):
         return
     try:
         view = settings.view_for(printer_id) if printer_id else settings.current()

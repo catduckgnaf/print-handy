@@ -941,6 +941,11 @@ def _prepare_printer_entry(printer_id, changes, *, config_path, home, environ,
         return None
     if any(key in cleaned for key in settings.PRINTER_ENTRY_GEOMETRY_KEYS):
         _refuse_oversize_geometry(entry, entry.get("model"), "printers entry")
+    if "model" in cleaned or any(key in cleaned for key in settings._ADDRESS_KEYS.values()):
+        taken = settings.shared_destination(entry, candidate["printers"])
+        if taken is not None:
+            raise WebUIConfigError(f"printer {taken!r} already uses that address, so both entries would "
+                                   "control one machine; nothing was written")
     if not validate:
         return target, candidate, []
     text, tolerated = _validate_candidate(candidate, target, home=home, environ=environ)

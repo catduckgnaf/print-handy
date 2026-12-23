@@ -60,7 +60,7 @@ logger = logging.getLogger(__name__)
 # Every verb the service can route. ``capabilities()`` returns the subset a
 # printer's transport carries.
 VERBS = ("status", "pause", "resume", "cancel", "emergency_stop", "firmware_restart",
-         "server_restart", "reboot", "temperature", "gcode", "exclude")
+         "server_restart", "reboot", "purge", "temperature", "gcode", "exclude")
 MOONRAKER_VERBS = frozenset(VERBS)
 # The adapter-control families (family_control.FAMILY_CONNECTIONS) carry
 # status, pause, resume and cancel through their adapter's control().
@@ -143,6 +143,25 @@ class PrinterControl:
         if connection == "octoprint" and callable(getattr(adapter, "send_gcode", None)):
             verbs.add("gcode")
         return Capabilities(connection, frozenset(verbs))
+
+    def unsupported(self, verb: str) -> str | None:
+        """Why this printer's connection cannot carry ``verb``, or None when it can (#2230).
+
+        The Moonraker-only operations ask this before their driver runs: with no
+        Moonraker address the driver has nowhere to send, and it waited out its
+        read-back and then reported steps that were never sent. None as well when
+        the printer cannot be resolved, so the driver still runs, or still words
+        its own refusal, rather than a settings problem blocking an emergency stop.
+        """
+        try:
+            capabilities = self.capabilities()
+        except Exception:
+            logger.warning("capabilities unreadable for printer %s", self.printer_id, exc_info=True)
+            return None
+        if capabilities.supports(verb):
+            return None
+        return (f"{verb.replace('_', ' ')} is not supported for this printer "
+                f"({capabilities.connection or 'unknown'} connection); use the printer's own controls")
 
     def is_bambu_lan(self) -> bool:
         """Whether stop and pause go to this printer's Bambu LAN client (print_stop's rule)."""
@@ -274,15 +293,27 @@ class PrinterControl:
             return False
 
     def emergency_stop(self, **ladder) -> dict[str, Any]:
-        """The panic ladder (panic.force_restart): emergency stop, firmware restart, ready wait, REBOOT fallback."""
+        """The panic ladder (panic.force_restart): emergency stop, firmware restart, ready wait, REBOOT fallback.
+
+        Raises ValueError, sending nothing, for a connection that has no emergency stop.
+        """
+        reason = self.unsupported("emergency_stop")
+        if reason:
+            raise ValueError(reason)
         return _driver("panic").force_restart(printer_id=self.printer_id, **ladder)
 
     def clear_shutdown(self, *args, **kw) -> tuple[bool, str]:
         """One firmware restart to clear an emergency stop, then wait for ready."""
+        reason = self.unsupported("firmware_restart")
+        if reason:
+            return False, f"Refused: {reason}. Nothing sent."
         return _driver("print_alert_buttons").clear_shutdown(*args, **_kw(self.printer_id), **kw)
 
     def force_reboot(self, **kw) -> tuple[bool, str]:
         """The safe REBOOT flow (print_control.force_reboot); refused while printing."""
+        reason = self.unsupported("reboot")
+        if reason:
+            return False, f"Refused: {reason}. Nothing sent."
         return _driver("print_control").force_reboot(**_kw(self.printer_id), **kw)
 
     def server_restart(self) -> None:
@@ -299,6 +330,9 @@ class PrinterControl:
 
     def purge(self, **kw) -> dict[str, Any]:
         """The guarded toolhead purge (panic.purge) on this printer, held to its nozzle ceiling."""
+        reason = self.unsupported("purge")
+        if reason:
+            return {"ok": False, "error": f"Refused: {reason}. Nothing sent."}
         return _driver("panic").purge(**_kw(self.printer_id), **kw)
 
     # ------------------------------------------------- Web UI one-shot shape

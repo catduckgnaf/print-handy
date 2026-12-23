@@ -81,7 +81,9 @@ class RosterWriteError(RuntimeError):
 
     ``outcome`` tells the setup surfaces these apart: ``read_only`` (a layer
     Print Handy cannot rewrite), ``environment`` (a variable managed outside
-    the app), ``duplicate_id``, ``duplicate_name``, ``unpreserved`` (the
+    the app), ``duplicate_id``, ``duplicate_name``, ``duplicate_address``
+    (another printer already uses the address), ``leftover_state`` (a removed
+    printer's saved state is still kept under the id), ``unpreserved`` (the
     candidate would drop a printer that already exists). Other refusals use
     ``refused``.
     """
@@ -416,6 +418,38 @@ def _commit(target, candidate, user_path, user_candidate, stamp):
     return backup, user_backup
 
 
+def _has_saved_state(folder):
+    """Whether a printer's state folder holds anything but lock files.
+
+    A folder that cannot be listed counts as holding something: it cannot be shown empty.
+    """
+    try:
+        return any(not path.name.endswith(".lock") for path in folder.iterdir())
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
+
+
+def former_ids(data):
+    """Ids of printers no longer on the roster whose state folder is still kept.
+
+    Removing a printer leaves its hardware record, consumed approvals, held start,
+    calibration and maintenance history on disk, and its jobs still name the id. A
+    new printer must not get one of these ids, or it would silently inherit all of
+    it (#2230). Empty when the settings name no state folder.
+    """
+    if not (data.get("paths") or {}).get("state_home"):
+        return set()
+    roster = {entry["id"] for entry in data.get("printers") or []}
+    try:
+        folders = list((settings.state_dir(data) / "printers").iterdir())
+    except OSError:
+        return set()
+    return {folder.name for folder in folders
+            if folder.name not in roster and folder.is_dir() and _has_saved_state(folder)}
+
+
 def add_printer(new_entry, *, config_path=None, home=None, environ=None, timestamp=None,
                apply=True):
     """Append ``new_entry`` (a roster entry dict) to the settings file's roster.
@@ -424,8 +458,9 @@ def add_printer(new_entry, *, config_path=None, home=None, environ=None, timesta
     "user_backup", "before", "after"}``. ``user_path`` is set when legacy
     per-printer keys were removed from the operator's own settings file in
     the same apply. Raises :class:`RosterWriteError` — writing nothing — when
-    the target is TOML, missing, unroundtrippable, the id or display name is
-    already taken, a layer outside the file blocks the roster, or the
+    the target is TOML, missing, unroundtrippable, the id, display name or
+    address is already taken, a removed printer's state is still kept under
+    the id, a layer outside the file blocks the roster, or the
     candidate fails validation.
     """
     environ = os.environ if environ is None else environ
@@ -476,6 +511,18 @@ def add_printer(new_entry, *, config_path=None, home=None, environ=None, timesta
                                "channel the name is how prints are told apart, so each "
                                "printer needs its own",
                                outcome="duplicate_name")
+    taken = settings.shared_destination(new_entry, existing)
+    if taken is not None:
+        raise RosterWriteError(f"printer {taken!r} already uses that address, so both entries would "
+                               "control one machine. Nothing was written.", outcome="duplicate_address")
+    if new_id and settings.PRINTER_ID.fullmatch(new_id) \
+            and _has_saved_state(settings.printer_state_dir(new_id, current)):
+        raise RosterWriteError(
+            f"a printer with id {new_id!r} was on this install before, and its saved state (hardware "
+            "record, calibration, approvals and any start still waiting to be settled) is kept under "
+            "that id. A new printer does not take it over: choose another id. To bring the same "
+            "printer back with that state, add its entry to the settings file by hand. "
+            "Nothing was written.", outcome="leftover_state")
 
     candidate = copy.deepcopy(parsed)
     converted = False

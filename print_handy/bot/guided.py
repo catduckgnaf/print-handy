@@ -1344,6 +1344,7 @@ def _apply_onboarding(answers, *, verified_channel=None):
         raise RuntimeError("Print Handy could not verify that it can use that channel. "
                            "Choose shared or check the channel and the bot's permissions.")
     result = roster_write.add_printer(entry)
+    seeded = False
     try:
         view = settings.view_for(entry["id"], settings.load())
         seeded = printer_state.seed_hardware_record(entry["id"], view)
@@ -1355,6 +1356,10 @@ def _apply_onboarding(answers, *, verified_channel=None):
                 choice=choice)
     except Exception:
         _rollback_roster_write(result)
+        if seeded:
+            # The record this attempt created is not a former printer's: left behind, it
+            # would make the retry refuse its own id.
+            printer_state.state_path(entry["id"]).unlink(missing_ok=True)
         raise
     converted = (" Your existing single-printer settings were converted into "
                  "the roster's first entry on the way."
@@ -1572,7 +1577,7 @@ def _onboard_answer(session, raw, *, store, now, probe_runner=None):
     answers[key] = value
     if key == "name":
         answers["printer_id"] = _derive_printer_id(
-            value, session["ob_existing"]["ids"])
+            value, [*session["ob_existing"]["ids"], *session["ob_existing"].get("former", ())])
     session["updated_at"] = now
     _onboard_advance(session)
     store.save(session)
@@ -2165,6 +2170,8 @@ def _start_onboarding(key, store, now, config_loader, restarted=False):
                "ob_answers": {}, "ob_step": 0, "ob_keys": ["brand", "model", "name"],
                "ob_existing": {
                    "ids": [entry["id"] for entry in entries],
+                   # Removed printers whose state is still kept: their ids are not reused (#2230).
+                   "former": sorted(roster_write.former_ids(cfg)),
                    "names": [str(entry["name"]) for entry in entries],
                    "connections": [printers.MODELS[entry["model"]].vendor.connection
                                    for entry in entries]},

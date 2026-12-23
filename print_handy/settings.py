@@ -982,6 +982,40 @@ def _check_roster(raw):
     return stubs
 
 
+# The entry key each connection's commands are addressed by.
+_ADDRESS_KEYS = {"moonraker": "moonraker_url", "octoprint": "octoprint_url", "bambulab_lan": "lan_host",
+                 "prusalink": "link_host", "elegoo_sdcp": "host", "flashforge_stock": "host"}
+
+
+def printer_destination(entry):
+    """Where a roster entry's commands go, as a comparable value; None when it names no usable address.
+
+    Two entries with one destination are one machine under two ids, with two launch
+    leases and two hardware records. The connection is part of the value, because one
+    host can serve an OctoPrint printer and a Moonraker printer. Names are compared as
+    written: a host name and its IP address do not match.
+    """
+    try:
+        connection = printer_registry.MODELS[_model_key(entry.get("model"))].vendor.connection
+        address = str(entry.get(_ADDRESS_KEYS.get(connection)) or "").strip()
+        if not address:
+            return None
+        parts = urlsplit(address if "://" in address else "//" + address)
+        port = parts.port or {"http": 80, "https": 443}.get(parts.scheme)
+        return (connection, (parts.hostname or "").rstrip("."), port, parts.path.rstrip("/"))
+    except (SettingsError, ValueError):
+        return None  # an unknown model or malformed address is the loader's refusal to word
+
+
+def shared_destination(entry, entries):
+    """The id of another entry that already uses ``entry``'s address, or None."""
+    wanted = printer_destination(entry)
+    if wanted is None:
+        return None
+    return next((other["id"] for other in entries if isinstance(other, dict) and other.get("id")
+                 and other["id"] != entry.get("id") and printer_destination(other) == wanted), None)
+
+
 def _check_accessories(raw, model, label):
     """Validate one printer's accessories list (#1198) against its model; return it.
 
