@@ -44,6 +44,8 @@ import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from . import design_options
+
 logger = logging.getLogger(__name__)
 
 MAX_SCAD_BYTES = 64 * 1024  # a single-file part design never needs more source than this
@@ -777,12 +779,16 @@ def deterministic_param_edit(source, instruction):
     the parameter is set to the given value) and
     '<number> mm taller|wider|longer' (relative: the given amount is
     added to the parameter's current value, mapped to the
-    height/width/length parameter). Returns (new_source, [(name, old, new)]).
+    height/width/length parameter), and 'use option N' on a design that
+    declares build options. Returns (new_source, [(name, old, new)]).
     Anything else — an unknown or ambiguous parameter name — returns None
     and the caller runs a normal model turn.
     """
     if not source:
         return None
+    picked = design_options.choose_option(source, design_parts(source), instruction)
+    if picked is not None:
+        return picked
     params = scad_params(source)
     if not params:
         return None
@@ -855,6 +861,17 @@ _SYSTEM_PROMPT = (
     "test piece), reference (shown for fit, never printed) or rack_ear. Placed parts may "
     "touch but must not overlap. For a rack mount add '// Rack units: <U>'. Leave out "
     "what you do not know; never guess a placement.\n"
+    "- Prefer the fewest printed parts and plates that keep the design sound. When parts of a "
+    "multi-part design could also be joined into one part that still fits the bed, draw both: "
+    "list the joined part on the Parts line too, and add '// Option 1: parts=[1, 2, 3]; "
+    "joints=4; hardware=8 M4 screws' for the safe design and '// Option 2: parts=[1, 4]; "
+    "joints=2' for the alternative, with an Assembly line for every part. Never join parts "
+    "across a span longer than the bed, and never leave out a part, color or material to "
+    "lower the count. Say what every option must keep: '// Keep clear <name>: [x0, y0, z0] to "
+    "[x1, y1, z1]' (mm in the assembly, low corner to high corner) for each port, vent, strap "
+    "slot and screw access, and '// Requires: load path, heat' for what a shape alone cannot "
+    "show. Where a part needs it add '// Print N: color=black; material=PETG; "
+    "supports=none, slicer or designed; brim=5; after=[1]' (after: parts to print first).\n"
     "- You may NOT use import, include, use or surface statements: the file may not read "
     "other files.\n"
     "- Given current OpenSCAD and a change: return the complete updated file, change only "
@@ -1136,6 +1153,7 @@ def _parts_problem(source, names) -> str:
                 f"'{PART_SELECTOR} = 0;' choosing which part to render")
     try:
         design_assembly(source, names)
+        design_options.read_options(source, names)
     except ValueError as exc:
         return str(exc)
     return ""
@@ -1225,6 +1243,8 @@ def check_attempt(attempt, *, notes=None, cfg=None, declared=True) -> list:
         return check_design(attempt["info"], notes=notes, cfg=cfg, declared=declared)
     findings = []
     for part in parts:
+        if part.get("alternative"):
+            continue  # judged when the options are compared; it never spoils the safe design
         for level, text in check_design(part["info"], cfg=cfg, declared=False):
             findings.append((level, f"part {part['index']} ({part['name']}): {text}"))
     return findings
@@ -1542,7 +1562,7 @@ class DesignEngine:
             return None, error
         result = {"scad_path": scad_path, "stl_path": stl_path, "body_path": body_path,
                   "source": source, "authored": authored, "info": info, "hash": digest,
-                  "parts": []}
+                  "parts": [], "skipped": []}
         names = design_parts(source) if session.get("edit_mode") != "mesh" else []
         if names:
             # A declared multi-part design (#1204 item 4): the render above is
@@ -1552,14 +1572,23 @@ class DesignEngine:
             problem = _parts_problem(source, names)
             if problem:
                 return None, problem
+            safe = design_options.read_options(source, names)["options"][0]["parts"]
             for index, name in enumerate(names, 1):
                 part_source = _set_scad_param(source, PART_SELECTOR, index)
                 part_info, part_digest, part_error = self._render_file(
                     session, part_source, folder / f"{stem}.part{index}.scad",
                     folder / f"{stem}.part{index}.stl")
+                if part_info is None and index not in safe:
+                    # A part only another build option uses: that option is
+                    # refused when the options are compared, the design is not.
+                    logger.info("design session %s: alternative part %s did not render: %s",
+                                session["id"], index, part_error.splitlines()[-1:])
+                    result["skipped"].append({"index": index, "name": name})
+                    continue
                 if part_info is None:
                     return None, f"part {index} ({name}) did not render: {part_error}"
                 result["parts"].append({
+                    "alternative": index not in safe,
                     "index": index, "name": name, "info": part_info, "hash": part_digest,
                     "scad_path": folder / f"{stem}.part{index}.scad",
                     "stl_path": folder / f"{stem}.part{index}.stl"})
@@ -1619,6 +1648,8 @@ class DesignEngine:
             part["stl_path"].replace(part_stl)
             parts.append({"index": part["index"], "name": part["name"], "scad": part_scad.name,
                           "stl": part_stl.name, "hash": part["hash"], "geometry": part["info"]})
+            if part.get("alternative"):
+                parts[-1]["alternative"] = True
         for stale in folder.glob(f"turn-{turn}-try*"):
             stale.unlink(missing_ok=True)
         info = attempt["info"]
@@ -1643,6 +1674,7 @@ class DesignEngine:
         # The turn's printable parts: None for a single-part design, so a
         # session written before #1204 and a one-part turn read the same.
         session["parts"] = parts or None
+        session["skipped_parts"] = attempt.get("skipped") or None
         session["status"] = "active"
         history = list(session.get("history") or [])
         entry = {"turn": turn, "hash": attempt["hash"], "scad": scad_path.name,
@@ -2001,6 +2033,25 @@ class DesignEngine:
 _REPLY_PARAMS = 6  # key dimensions named in a reply; the .scad has the rest
 
 
+def _option_lines(scad) -> list:
+    """The build options a design declares, and how to pick one."""
+    names = design_parts(scad)
+    try:
+        declared = design_options.read_options(scad, names)
+    except ValueError:
+        return []
+    options = declared["options"]
+    if len(options) < 2:
+        return []
+    listed = "; ".join(f"option {o['number']}: " + ", ".join(names[i - 1] for i in o["parts"])
+                       for o in options)
+    now = (f"Option {declared['use']} is chosen; \"use option auto\" clears that."
+           if declared["use"] else
+           "Slice it compares them and keeps option 1 unless another one passes its checks with "
+           "fewer print jobs or parts. Say \"use option 2\" to choose one yourself.")
+    return [f"Ways to build it: {listed}. {now}"]
+
+
 def reply_lines(result) -> list:
     """The design reply, in the same words on every platform.
 
@@ -2017,7 +2068,8 @@ def reply_lines(result) -> list:
     if result.get("reverted_to"):
         title = f"Back to version {result['reverted_to']}: {title[0].lower() + title[1:]}"
     lines = [f"**Design turn {session['turns']}** — {title.rstrip('.')}."]
-    parts = result.get("parts") or []
+    drawn = result.get("parts") or []
+    parts = [p for p in drawn if not p.get("alternative")]
     if parts:
         # Each part prints on its own, so each one's measured size is what
         # matters; the layout's size is only the preview's.
@@ -2027,6 +2079,7 @@ def reply_lines(result) -> list:
                          or []) + " mm" for p in parts) + ".")
     else:
         lines.append(f"Measured: {summary_text(result)}.")
+    lines += _option_lines(result.get("scad"))
     assumptions = notes.get("assumptions") or []
     if assumptions:
         lines.append("Assumed: " + "; ".join(a.rstrip(".") for a in assumptions) + ".")
@@ -2089,15 +2142,43 @@ def multipart_handoff(root, session):
     # What the design declares about its assembly rides on the record, so
     # the project manifest intake builds carries the same roles and
     # placements the assembly review judged. Undeclared stays absent.
+    # Numbered as on the Parts line: an alternative part that did not render
+    # is absent from ``parts`` but keeps its number.
+    names = design_parts(source_text)
     try:
-        declared = design_assembly(source_text, [part["name"] for part in parts])
+        declared = design_assembly(source_text, names)
+        options = design_options.read_options(source_text, names)
     except ValueError as exc:
         raise DesignError(f"the design's assembly declarations are not valid: {exc}") from None
     for row in rows:
         row.update(declared["parts"].get(row["index"]) or {})
     if declared["rack_units"]:
         record["rack_units"] = declared["rack_units"]
+    # Build options and what they must keep: plan_multipart_handoff resolves
+    # these to one option's files, and the assembly review refuses a record
+    # on which they are still open.
+    if (len(options["options"]) > 1 or options["options"][0]["joints"] is not None
+            or options["options"][0]["hardware"] or options["print"] or options["keep_clear"]
+            or options["requires"]):
+        record["design_options"] = dict(options, missing=session.get("skipped_parts") or [])
     return paths, record
+
+
+def plan_multipart_handoff(root, session, paths, record, *, cfg) -> dict:
+    """Compare the design's build options and keep the one to hand over (#2230, G).
+
+    Runs between :func:`multipart_handoff` and
+    :func:`review_multipart_handoff`, which reviews the files this returns.
+    See ``design_options.minimize`` for the rules and the result. The full
+    comparison (every option, its measurements, placements and reasons) is
+    written to ``part-plan-turn-N.json`` in the session folder.
+    """
+    plan = design_options.minimize(
+        paths, record, cfg=cfg,
+        review=lambda files, rows: review_multipart_handoff(files, rows, cfg=cfg))
+    target = _session_path(Path(root), session["id"]) / f"part-plan-turn-{session['turns']}.json"
+    target.write_text(json.dumps(plan["plan"], indent=2, sort_keys=True), encoding="utf-8")
+    return plan
 
 
 # A passing assembly review is a statement about measured geometry and
@@ -2132,9 +2213,12 @@ def review_multipart_handoff(paths, record, *, cfg) -> dict:
     * ``findings``, ``project``, ``bed_mm``: the evidence, for the record.
 
     It never raises for a bad part file: a missing or unreadable STL is a
-    failing finding.
+    failing finding. It does raise for a record whose build options were not
+    resolved by :func:`plan_multipart_handoff`.
     """
     from . import assembly_check, projects
+    if record.get("design_options"):
+        raise DesignError("the design's build options were not compared")
     paths = [Path(p) for p in paths]
     volume = build_volume(cfg)
     extra = []
