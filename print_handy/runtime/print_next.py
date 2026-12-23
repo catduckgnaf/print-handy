@@ -71,8 +71,8 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def remaining_parts(plan: Mapping[str, Any]) -> list[tuple[dict[str, Any], int]]:
-    """Required parts with copies left, in plan order, each with its completed copy count."""
+def required_parts(plan: Mapping[str, Any]) -> list[tuple[dict[str, Any], int]]:
+    """Every required part in plan order, finished ones included, each with its completed copy count."""
     from .print_records import _plan_parts
 
     rows = []
@@ -82,10 +82,13 @@ def remaining_parts(plan: Mapping[str, Any]) -> list[tuple[dict[str, Any], int]]
         if part.get("alternative_group") and part.get("selected") is not True:
             continue
         quantity = part["quantity"]
-        done = quantity if part.get("status") == "completed" else part["completed_quantity"]
-        if done < quantity:
-            rows.append((part, done))
+        rows.append((part, quantity if part.get("status") == "completed" else part["completed_quantity"]))
     return rows
+
+
+def remaining_parts(plan: Mapping[str, Any]) -> list[tuple[dict[str, Any], int]]:
+    """Required parts with copies left, in plan order, each with its completed copy count."""
+    return [(part, done) for part, done in required_parts(plan) if done < part["quantity"]]
 
 
 def next_required_part(plan: Mapping[str, Any], part_id: str | None = None) -> tuple[dict[str, Any], int] | None:
@@ -917,7 +920,8 @@ def _take_claim(path: Path, target: Mapping[str, Any]) -> str | None:
                     f"Nothing uploaded or started. If that start really failed, check the printer, then delete {path} to allow one new try.")
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump({"claimed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "outcome": "pending",
-                       **{k: target[k] for k in ("plan_id", "part_id", "copy", "gcode", "gcode_sha256")}}, handle)
+                       **{k: target[k] for k in ("plan_id", "part_id", "copy", "gcode", "gcode_sha256")},
+                       **({"claim_id": target["claim_id"]} if target.get("claim_id") else {})}, handle)
             handle.flush()
             os.fsync(handle.fileno())
     return None

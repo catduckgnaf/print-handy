@@ -1,9 +1,12 @@
-"""Offline half of #2230 section 1, P13/P14: the U1 head-change reader and checks on fixture G-code.
+"""Offline half of #2230 section 1, P10/P11 and P13/P14: the U1 head-change reader and checks on fixture G-code.
 
 tests/slicer/test_u1_head_changes_real.py runs the same functions on what the pinned real Orca writes. Here
 they read Snapmaker's own Orca files (tests/printers/fixtures/u1_native), pass a correct file, and name what
 is wrong in a broken one, so a pass on the real slice is not an empty one.
 """
+import math
+import re
+
 import pytest
 
 from tests.slicer import u1_head_changes as u1
@@ -138,3 +141,90 @@ def test_a_value_the_reader_cannot_follow_is_an_error_not_a_pass(bad):
 def test_an_unreadable_wall_width_is_an_error(line):
     with pytest.raises(ValueError):
         u1.outer_wall_width(two_heads().replace("; outer_wall_line_width = 0\n", line))
+
+
+# --- P10/P11: what each head is given and really prints with ------------------------------------------------
+
+FILAMENTS = """; filament_type = PETG;"PETG Pro";PETG;PETG
+; filament_flow_ratio = 0.95,0.874,1,1
+; filament_density = 1.21,1.29,1.24,1.24
+; filament used [mm] = 100.00, 200.00, 0.00, 0.00
+; filament used [cm3] = 0.24, 0.48, 0.00, 0.00
+; filament used [g] = 0.29, 0.62, 0.00, 0.00
+"""
+
+
+def walls(name, x, flow):
+    """Two layers of a 20 mm square whose upper walls push the filament of a 0.42 x 0.2 mm line at this flow."""
+    line = 0.2 * (0.42 - 0.2 * (1 - math.pi / 4)) / (math.pi * 0.875 ** 2) * (20 - 0.42) * flow
+    return square(name, x, 10, 20, 20) + square(name, x, 10, 20, 20, z=0.4).replace(" E1", f" E{line:.5f}")
+
+
+def test_each_heads_settings_usage_targets_and_printed_flow_are_read_apart():
+    text = START + walls("A", 10, 0.95) + change(1, 225) + walls("B", 60, 0.874) + END + CONFIG + FILAMENTS
+    reading, found = u1.read(text), u1.head_settings(text)
+    assert found[0] == ("PETG", 220, 220, 0.95, 1.21) and found[1] == ("PETG Pro", 225, 225, 0.874, 1.29)
+    assert u1.printing_targets(reading) == {0: {220}, 1: {225}}
+    assert u1.filament_usage(text, reading)[1] == (200, 0.48, 0.62)
+    for head, flow in ((0, 0.95), (1, 0.874)):
+        assert u1.printed_flow(reading, head, wall_width=0.42, layer_height=0.2) == pytest.approx(flow, rel=1e-3)
+
+
+def test_a_wall_side_that_starts_after_a_macro_is_left_out_of_both_volume_and_length():
+    # As Orca writes it: the macro comes between the travel and the loop's first side.
+    text = START + walls("A", 10, 0.874).replace(";TYPE:", "SET_VELOCITY_LIMIT ACCEL=300\n;TYPE:") + END
+    assert u1.printed_flow(u1.read(text), 0, wall_width=0.42, layer_height=0.2) == pytest.approx(0.874, rel=1e-3)
+
+
+def test_a_wall_side_right_after_a_macro_is_not_measured_from_the_position_before_it():
+    # The first side pushes ten times its filament: measured from the old position it would change the flow.
+    text = START + walls("A", 10, 0.874) + END
+    upper = text.rindex(";TYPE:Outer wall\n")
+    first_side = re.sub(r" E(\S+)", lambda found: f" E{float(found[1]) * 10}", text[upper:], count=1)
+    text = text[:upper] + "SET_VELOCITY_LIMIT ACCEL=300\n" + first_side
+    assert u1.printed_flow(u1.read(text), 0, wall_width=0.42, layer_height=0.2) == pytest.approx(0.874, rel=1e-3)
+
+
+def test_a_wall_printed_with_arcs_is_not_measured():
+    text = START + walls("A", 10, 1).replace("G1 X29.79 Y29.79 E", "G3 X29.79 Y29.79 I0 J9 E") + END
+    with pytest.raises(ValueError, match="cannot be measured"):
+        u1.printed_flow(u1.read(text), 0, wall_width=0.42, layer_height=0.2)
+
+
+def test_a_head_printing_at_another_heads_temperature_is_seen():
+    assert u1.printing_targets(u1.read(two_heads(change(1, 220)))) == {0: {220}, 1: {220}}
+
+
+@pytest.mark.parametrize("changed", [change(1, 225).replace("M109", "M104"), "T1\n", change(1, 225) + "M104 S200 T1\n"])
+def test_a_head_that_prints_without_waiting_for_its_target_is_an_error(changed):
+    with pytest.raises(ValueError, match="T1 prints before an M109"):
+        u1.printing_targets(u1.read(two_heads(changed)))
+
+
+def test_one_reported_usage_belongs_to_the_only_printing_head():
+    text = START + square("A", 10, 10, 20, 20) + END + "".join(
+        f"; filament used [{unit}] = 1.5\n" for unit in ("mm", "cm3", "g"))
+    assert u1.filament_usage(text, u1.read(text)) == {0: (1.5, 1.5, 1.5), 1: (0, 0, 0), 2: (0, 0, 0), 3: (0, 0, 0)}
+
+
+@pytest.mark.parametrize("line,bad", [("; filament_flow_ratio = 0.95,0.874,1,1\n", "; filament_flow_ratio = 0.95,1\n"),
+                                      ("; filament_density = 1.21,1.29,1.24,1.24\n", ""),
+                                      ('PETG;"PETG Pro";PETG;PETG', "PETG;PETG")])
+def test_settings_that_do_not_cover_every_head_are_an_error(line, bad):
+    text = two_heads() + FILAMENTS
+    assert line in text and u1.head_settings(text)
+    with pytest.raises(ValueError, match="one value per head"):
+        u1.head_settings(text.replace(line, bad))
+
+
+@pytest.mark.parametrize("bad", ["", "; filament used [g] = 0.29, 0.62\n", "; filament used [g] = 0.91\n",
+                                 "; filament used [g] = 1, 1, 0, 0\n" * 2])
+def test_usage_that_does_not_cover_every_head_is_an_error(bad):
+    text = (two_heads() + FILAMENTS).replace("; filament used [g] = 0.29, 0.62, 0.00, 0.00\n", bad)
+    with pytest.raises(ValueError, match="filament used"):
+        u1.filament_usage(text, u1.read(text))
+
+
+def test_a_head_with_only_a_first_layer_has_no_measured_flow():
+    with pytest.raises(ValueError, match="no measurable outer wall above its first layer"):
+        u1.printed_flow(u1.read(two_heads()), 0, wall_width=0.42, layer_height=0.2)
