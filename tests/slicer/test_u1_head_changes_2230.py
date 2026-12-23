@@ -169,6 +169,18 @@ def test_each_heads_settings_usage_targets_and_printed_flow_are_read_apart():
         assert u1.printed_flow(reading, head, wall_width=0.42, layer_height=0.2) == pytest.approx(flow, rel=1e-3)
 
 
+def test_a_wall_side_that_starts_after_a_macro_is_left_out_of_both_volume_and_length():
+    # As Orca writes it: the macro comes between the travel and the loop's first side.
+    text = START + walls("A", 10, 0.874).replace(";TYPE:", "SET_VELOCITY_LIMIT ACCEL=300\n;TYPE:") + END
+    assert u1.printed_flow(u1.read(text), 0, wall_width=0.42, layer_height=0.2) == pytest.approx(0.874, rel=1e-3)
+
+
+def test_a_wall_printed_with_arcs_is_not_measured():
+    text = START + walls("A", 10, 1).replace("G1 X29.79 Y29.79 E", "G3 X29.79 Y29.79 I0 J9 E") + END
+    with pytest.raises(ValueError, match="cannot be measured"):
+        u1.printed_flow(u1.read(text), 0, wall_width=0.42, layer_height=0.2)
+
+
 def test_a_head_printing_at_another_heads_temperature_is_seen():
     assert u1.printing_targets(u1.read(two_heads(change(1, 220)))) == {0: {220}, 1: {220}}
 
@@ -204,5 +216,5 @@ def test_usage_that_does_not_cover_every_head_is_an_error(bad):
 
 
 def test_a_head_with_only_a_first_layer_has_no_measured_flow():
-    with pytest.raises(ValueError, match="no outer wall above its first layer"):
+    with pytest.raises(ValueError, match="no measurable outer wall above its first layer"):
         u1.printed_flow(u1.read(two_heads()), 0, wall_width=0.42, layer_height=0.2)

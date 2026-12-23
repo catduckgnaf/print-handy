@@ -387,6 +387,8 @@ def printed_flow(reading, head, *, wall_width, layer_height, diameter=1.75):
 
     The filament volume pushed, over the volume of a wall of that width and height as Orca models it (a
     rectangle with rounded sides). The first layer, which has its own width and height, is left out.
+    So is a move right after a firmware macro (Orca's SET_VELOCITY_LIMIT before a loop): this reader does not
+    follow the position across a macro, so the length of that one side is not known.
     """
     pushed = length = 0.0
     last, first_layer = None, None
@@ -396,15 +398,15 @@ def printed_flow(reading, head, *, wall_width, layer_height, diameter=1.75):
         start, last = last, command.at
         if command.head != head or command.feature != OUTER_WALL or command.part is None or not command.prints:
             continue
-        if command.name in _ARCS or start is None or None in start or None in last:
+        if command.name in _ARCS or None in last:
             raise ValueError(f"line {command.line}: {command.text!r} is a wall move whose length cannot be measured")
         first_layer = last[2] if first_layer is None else first_layer
-        if last[2] <= first_layer + 1e-6:
+        if last[2] <= first_layer + 1e-6 or start is None or None in start[:2]:
             continue
         pushed += command.pushed
         length += math.dist(start[:2], last[:2])
     if not length:
-        raise ValueError(f"T{head} prints no outer wall above its first layer")
+        raise ValueError(f"T{head} prints no measurable outer wall above its first layer")
     section = layer_height * (wall_width - layer_height * (1 - math.pi / 4))
     return pushed * math.pi * (diameter / 2) ** 2 / (length * section)
 
