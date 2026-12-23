@@ -15,7 +15,7 @@ from ..core import slice_warnings as _slice_warnings
 from ..core.filament_warnings import FilamentWarningPending
 from ..gcode.artifact import file_sha256
 from ..gcode.verify import _verify_routed, verify_gcode_offline
-from .common import ARCHIVE, BED_MM, FILAMENT_SLOTS, MAX_HEIGHT_MM
+from .common import ARCHIVE, BED_MM, MAX_HEIGHT_MM
 from .filament import (
     _saved_selection_drift, _validate_slot_selection, configured_slots, position_limit,
     resolve_filament_selection,
@@ -271,7 +271,7 @@ def filament_fallback_slot(state, limit=None):
     try:
         limit = int(limit if limit is not None else position_limit())
     except (TypeError, ValueError):
-        limit = FILAMENT_SLOTS
+        limit = position_limit()
     loaded = []
     for key, rec in (configured_slots(state) or {}).items():
         try:
@@ -345,7 +345,7 @@ def filament_fallbacks(manifest, decisions, selected_plates, state, limit=None, 
     try:
         limit = int(limit if limit is not None else position_limit())
     except (TypeError, ValueError):
-        limit = FILAMENT_SLOTS
+        limit = position_limit()
     sha = manifest.get('source_sha256')
     slot, how = filament_fallback_slot(state, limit)
     warnings, added = [], []
@@ -1191,7 +1191,20 @@ def _painted_tower_mm(state):
     return 0.0 if plan.zmod and plan.towerless else None
 
 
-def painted_plate_layout(src, view, object_ids, scale, tower_mm=None):
+def _painted_geometry(state):
+    """The build volume a painted-plate fit is measured in: the job printer's, or None when unknown.
+
+    ``state`` is the job printer's hardware record, the same one the slice places these plates with.
+    """
+    from ..core import split_fit
+    from ..core.printer_geometry import bed_xy
+    bed = (state or {}).get('bed_mm')
+    if not bed:
+        return None
+    return {'bed_mm': list(bed_xy(bed)), 'exclusions_mm': split_fit._declared_exclusions(state)}
+
+
+def painted_plate_layout(src, view, object_ids, scale, tower_mm=None, geometry=None):
     """Measured layout of one painted plate at ``scale``, or None when unmeasurable.
 
     Display only, for fit-refusal wording (#839): the parts' extent and the
@@ -1210,11 +1223,12 @@ def painted_plate_layout(src, view, object_ids, scale, tower_mm=None):
         # below, not from a placement that may not exist. Measured, not
         # written (#1246).
         with painted_geometry.decode_scope():
-            _, geometry = export_color_geometry(src, None, view,
-                                                object_ids=object_ids, scale=scale, tower_mm=0.0)
+            _, measured = export_color_geometry(src, None, view,
+                                                object_ids=object_ids, scale=scale, tower_mm=0.0,
+                                                **({'printer_geometry': geometry} if geometry else {}))
     except Exception:
         return None
-    bounds = geometry.get('build_bounds_mm') or []
+    bounds = measured.get('build_bounds_mm') or []
     if len(bounds) < 2:
         return None
     try:
@@ -1230,8 +1244,11 @@ def painted_plate_layout(src, view, object_ids, scale, tower_mm=None):
     return {'extent_mm': extent, 'tower_mm': tower, 'scale': float(scale)}
 
 
-def painted_fit(src, view, plates, ceiling=1.0, tower_mm=None):
+def painted_fit(src, view, plates, ceiling=1.0, tower_mm=None, geometry=None):
     """One shared scale for every authored plate of a painted source.
+
+    ``geometry`` is the job printer's build volume (_painted_geometry); without it the plates are
+    measured on the configured printer's bed.
 
     The whole fit runs in one decode scope and one inventory scope, so the
     source is read, inventoried and parsed once for every plate and step.
@@ -1239,13 +1256,13 @@ def painted_fit(src, view, plates, ceiling=1.0, tower_mm=None):
     from ..core import painted_geometry
     from ..core.source_colors import inventory_scope
     with painted_geometry.decode_scope(), inventory_scope():
-        return _painted_fit(src, view, plates, ceiling, tower_mm)
+        return _painted_fit(src, view, plates, ceiling, tower_mm, geometry)
 
 
 def _plate_hull_yaws(src, ids, usable):
     """Bed-plane turns for one plate, best first, with the full-size footprint ratio (#1648).
 
-    Reuses split_fit's mesh-hull yaw sweep (#221/#76). Returns
+    ``usable`` is the bed's (x, y) in mm. Reuses split_fit's mesh-hull yaw sweep (#221/#76). Returns
     [(ratio, degrees)] where ratio is the worst footprint/usable ratio at
     100%: the hull's extent equals the mesh's, so a turn whose ratio times
     the scale exceeds 1 cannot fit and is never measured. None when the
@@ -1261,7 +1278,7 @@ def _plate_hull_yaws(src, ids, usable):
         return None
     if not points:
         return None
-    return [(ratio, deg) for ratio, deg, _ in mesh_yaw_candidates(points, usable, usable)]
+    return [(ratio, deg) for ratio, deg, _ in mesh_yaw_candidates(points, *usable)]
 
 
 def _turns_for(candidates, scale):
@@ -1274,7 +1291,7 @@ def _turns_for(candidates, scale):
     return order
 
 
-def _plate_fit(src, view, ids, ceiling, tower_mm, usable=None):
+def _plate_fit(src, view, ids, ceiling, tower_mm, geometry=None):
     """Largest scale <= ceiling, and its turn, at which one painted plate fits (#1648).
 
     Every turn is tried at the ceiling before any shrinking, and the ladder
@@ -1286,19 +1303,20 @@ def _plate_fit(src, view, ids, ceiling, tower_mm, usable=None):
     from ..core.color_geometry import effective_tower_mm, export_color_geometry, selection_tool_map
     from ..core.orca_adapter import _yaw
     from ..core.source_colors import inventory_scope
-    usable = float(usable or BED_LIMIT_MM)
+    usable = [float(v) for v in geometry['bed_mm']] if geometry else [float(BED_LIMIT_MM)] * 2
+    bed_kw = {'printer_geometry': geometry} if geometry else {}
     candidates = _plate_hull_yaws(src, ids, usable)
     tower = tower_mm
 
     def measure(scale, yaw, tower):
         try:
-            mapping, geometry = export_color_geometry(src, None, view, object_ids=ids, scale=scale, tower_mm=tower,
-                                                      rotation=None if not yaw else _yaw(yaw))
+            mapping, placed = export_color_geometry(src, None, view, object_ids=ids, scale=scale, tower_mm=tower,
+                                                    rotation=None if not yaw else _yaw(yaw), **bed_kw)
         except RuntimeError:
             return None, None
-        bounds = [ax for row in geometry['parts'] for ax in row['bounds_mm'][:2]]
-        fits = all(0 <= ax[0] and ax[1] <= usable for ax in bounds)
-        return mapping, (geometry if fits else None)
+        fits = all(0 <= low and high <= limit for row in placed['parts']
+                   for (low, high), limit in zip(row['bounds_mm'][:2], usable))
+        return mapping, (placed if fits else None)
 
     def found(scale, yaw, geometry):
         bounds = geometry.get('build_bounds_mm') or []
@@ -1364,7 +1382,7 @@ def _plate_fit(src, view, ids, ceiling, tower_mm, usable=None):
     return None
 
 
-def _painted_fit(src, view, plates, ceiling, tower_mm):
+def _painted_fit(src, view, plates, ceiling, tower_mm, geometry=None):
     """Shared scale for every authored plate, with a per-plate bed turn (#1648).
 
     Parts of a multi-plate project usually assemble, so the plates keep one
@@ -1374,10 +1392,10 @@ def _painted_fit(src, view, plates, ceiling, tower_mm):
     scale, blocking, layouts = ceiling, None, {}
     for plate in plates:
         ids = {str(o) for o in plate['object_ids']}
-        fitted = _plate_fit(src, view, ids, scale, tower_mm)
+        fitted = _plate_fit(src, view, ids, scale, tower_mm, geometry)
         if fitted is None:
             result = {'scale': None, 'blocking_plate': plate['id'], 'plates': len(plates)}
-            layout = painted_plate_layout(src, view, ids, PAINTED_SCALE_STEPS[-1], tower_mm)
+            layout = painted_plate_layout(src, view, ids, PAINTED_SCALE_STEPS[-1], tower_mm, geometry)
             if layout is not None:
                 result['blocking_layout'] = layout
             return result
@@ -1390,7 +1408,7 @@ def _painted_fit(src, view, plates, ceiling, tower_mm):
             row = layouts[str(plate['id'])]
             if row['scale'] > scale:
                 layouts[str(plate['id'])] = _plate_fit(src, view, {str(o) for o in plate['object_ids']},
-                                                       scale, tower_mm) or row
+                                                       scale, tower_mm, geometry) or row
     return {'scale': scale, 'blocking_plate': blocking, 'plates': len(plates),
             'yaw_by_plate': {pid: row['yaw'] for pid, row in layouts.items()},
             'layouts': layouts}
@@ -1522,7 +1540,7 @@ def _painted_fit_for_job(src, decisions, state=None):
     except RuntimeError:
         plates = [{'id': 1, 'object_ids': sorted({str(p['object_id']) for p in manifest['parts']})}]
     plates = [p for p in plates if any(str(o) in {str(x['object_id']) for x in manifest['parts']} for o in p['object_ids'])]
-    return painted_fit(src, view, plates, tower_mm=_painted_tower_mm(state))
+    return painted_fit(src, view, plates, tower_mm=_painted_tower_mm(state), geometry=_painted_geometry(state))
 
 
 def _slice_painted_plates(job, job_path, src, manifest, decisions, view, plates, st, brim_override, work):
@@ -1542,7 +1560,8 @@ def _slice_painted_plates(job, job_path, src, manifest, decisions, view, plates,
     tower_mm = _painted_tower_mm(st)
     fit = _reusable_painted_fit(job, source_sha, decision_sha, requested_scale, tower_mm, plates)
     if fit is None:
-        fit = painted_fit(src, view, plates, requested_scale, tower_mm=tower_mm)
+        fit = painted_fit(src, view, plates, requested_scale, tower_mm=tower_mm,
+                          geometry=_painted_geometry({**st, 'printer_model': job.get('printer_model')}))
     scale = fit['scale']
     if scale is None:
         raise RuntimeError(f"painted plate {fit['blocking_plate']} does not fit the bed with a prime tower at 50% or larger; no slicing attempted")

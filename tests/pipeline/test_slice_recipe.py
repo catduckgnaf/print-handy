@@ -289,7 +289,7 @@ def test_remap_slot_keeps_a_bound_job_launchable_but_still_refuses_other_changes
     native = SimpleNamespace(normalize_mapping=lambda mapping, st: mapping, finalize=lambda *a: None,
                              used_tools=lambda text: {0})
     routed = SimpleNamespace(native=native)
-    setattr_bound(monkeypatch, jobs_filament, 'resolve_filament_selection', lambda st, request: selection)
+    setattr_bound(monkeypatch, jobs_filament, 'resolve_filament_selection', lambda st, request, adapter=None: selection)
     setattr_bound(monkeypatch, gcode_verify, '_verify_routed', lambda *a, **k: None)
     with monkeypatch.context() as scoped:
         # Only the remap itself runs against the stub adapter; the launch-time

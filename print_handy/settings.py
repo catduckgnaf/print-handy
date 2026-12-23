@@ -3068,16 +3068,22 @@ def view_for(printer_id, data=None):
         view["material_temps"] = copy.deepcopy(base_mt)
     model = printer_registry.MODELS[entry["model"]]
     defaults = model.defaults()
-    for section in ("printer", "layout", "prime_tower", "cold_pull"):
-        if section in defaults:
-            view[section] = copy.deepcopy(defaults[section])
-    # A [layout] key no model sets (max_merged_hours lives only in home.yaml and
-    # the operator's files) is an operator-wide limit, not a model value: keep
-    # the resolved one. Replacing the section wholesale dropped it, and a U1
-    # view then failed with KeyError: 'max_merged_hours' on 2026-12-20.
-    layout = view.setdefault("layout", {})
-    for key, value in (data.get("layout") or {}).items():
-        layout.setdefault(key, copy.deepcopy(value))
+    if "printer" in defaults:
+        view["printer"] = copy.deepcopy(defaults["printer"])
+    # [layout], [prime_tower] and [cold_pull] have no per-printer form: what the
+    # operator set there (part spacing, tower size) is for every printer. Only a
+    # value that is still the default printer's own model value gives way to this
+    # model's. A key no model sets (max_merged_hours) is the operator's too: a
+    # wholesale replacement dropped it, and a U1 view then failed with KeyError:
+    # 'max_merged_hours' on 2026-12-20.
+    default_defaults = printer_registry.MODELS[by_id(default_printer_id(data), data)["model"]].defaults()
+    for section in ("layout", "prime_tower", "cold_pull"):
+        inherited = default_defaults.get(section) or {}
+        own = copy.deepcopy(defaults.get(section) or {})
+        for key, value in (data.get(section) or {}).items():
+            if key not in own or key not in inherited or value != inherited[key]:
+                own[key] = copy.deepcopy(value)
+        view[section] = own
     _project_entry(view, dict(entry))
     _derive_service_urls(view["services"])
     if not view["timelapse"].get("mode_explicit"):

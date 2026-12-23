@@ -328,7 +328,7 @@ Things to know:
 
 ## Part spacing presets
 
-`layout.spacing` picks every part gap and margin at once. Every fit check, the automatic one-plate rearrangement, the multicolor merge (with its prime tower) and slicing use the same resolved values, so Print Handy only offers a layout the slicer will produce. A key set explicitly (in the YAML file or as its environment variable) wins over the preset; the others follow the preset.
+`layout.spacing` picks every part gap and margin at once. Every fit check, the automatic one-plate rearrangement, the multicolor merge (with its prime tower) and slicing use the same resolved values, so Print Handy only offers a layout the slicer will produce. A key set explicitly (in the YAML file or as its environment variable) wins over the preset; the others follow the preset. With several printers, the spacing and prime tower settings apply to every one of them.
 
 | Preset | arrange gap / edge | merge spacing / edge margin | tower to part / bed edge | tower slack |
 |---|---|---|---|---|

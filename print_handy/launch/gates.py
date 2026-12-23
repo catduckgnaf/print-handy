@@ -13,9 +13,9 @@ from ..core import launch_state, material_accept, printer_geometry
 from ..core.heater_ceiling import MACRO_BED_ARGS as _MACRO_BED_ARGS, MACRO_NOZZLE_ARGS as _MACRO_HOTEND_ARGS
 from ..gcode.artifact import file_sha256
 from ..gcode.bounds import NUMBER, cached_motion_bounds
-from ..jobs.common import FILAMENT_SLOTS, _mr, request_json
+from ..jobs.common import _mr, request_json
 from ..jobs.filament import (
-    FILAMENT_SENSOR_OBJECTS, _validate_slot_selection, apply_stock_presence, read_stock_detail,
+    FILAMENT_SENSOR_OBJECTS, _validate_slot_selection, apply_stock_presence, position_limit, read_stock_detail,
     read_stock_filament_slots_from_detail, resolve_filament_selection, telemetry_state,
     validate_filament_selection,
 )
@@ -31,8 +31,12 @@ def _native():
     return printers.current().has_native_screen
 
 
-def check_filament_readiness(state, status, selection=None, *, observed_at=None, now=None):
-    """Fail closed unless explicit, fresh telemetry agrees with the job's AD5X selection."""
+def check_filament_readiness(state, status, selection=None, *, observed_at=None, now=None, slots_available=None):
+    """Fail closed unless explicit, fresh telemetry agrees with the job's AD5X selection.
+
+    ``slots_available`` is the printer's own slot count; the current printer's when not given.
+    """
+    limit = int(slots_available or position_limit())
     problems = []
     now = time.time() if now is None else now
     if (not isinstance(now, (int, float)) or isinstance(now, bool) or
@@ -59,7 +63,7 @@ def check_filament_readiness(state, status, selection=None, *, observed_at=None,
         selection = selection.get("filament_selection")
     if isinstance(selection, dict):
         try:
-            selection = validate_filament_selection(selection)
+            selection = validate_filament_selection(selection, limit=limit)
         except ValueError as exc:
             problems.append(str(exc))
             return problems
@@ -72,16 +76,16 @@ def check_filament_readiness(state, status, selection=None, *, observed_at=None,
         problems.append("job has no explicit IFS slot/color selection")
         return problems
     try:
-        selection = validate_filament_selection(selection)
+        selection = validate_filament_selection(selection, limit=limit)
     except ValueError as exc:
         problems.append(str(exc))
         return problems
     slot_id = selection["slot"]
     def slot_id_of(item):
         raw = item.get("ID") if isinstance(item, dict) else None
-        if isinstance(raw, int) and not isinstance(raw, bool) and 1 <= raw <= FILAMENT_SLOTS:
+        if isinstance(raw, int) and not isinstance(raw, bool) and 1 <= raw <= limit:
             return raw
-        if isinstance(raw, str) and raw.isdigit() and 1 <= int(raw) <= FILAMENT_SLOTS:
+        if isinstance(raw, str) and raw.isdigit() and 1 <= int(raw) <= limit:
             return int(raw)
         return None
 

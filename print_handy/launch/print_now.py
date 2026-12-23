@@ -23,9 +23,9 @@ from ..gcode.verify import (
     _gcode_tools, _refuse_multicolor, _verify_lines, _verify_routed, _with_gcode_temperatures,
     verify_gcode_offline,
 )
-from ..jobs.common import FILAMENT_SLOTS, MOONRAKERCTL, TIMEZONE, _moonrakerctl_env, _mr, request_json
+from ..jobs.common import MOONRAKERCTL, TIMEZONE, _moonrakerctl_env, _mr, request_json
 from ..jobs.filament import (
-    read_filament_telemetry, read_stock_detail, read_stock_filament_slots,
+    position_limit, read_filament_telemetry, read_stock_detail, read_stock_filament_slots,
     read_stock_filament_slots_from_detail, resolve_filament_selection,
 )
 from ..jobs.store import (
@@ -2522,10 +2522,11 @@ def remap_slot(target, new_slot, tool=None, state=None):
                     "refusing to remap a plate the binding does not name")
 
     slot_int = int(new_slot)
-    if slot_int not in range(1, FILAMENT_SLOTS + 1):
-        raise ValueError(f"physical IFS slot must be an integer from 1 through {FILAMENT_SLOTS}")
+    slot_limit = position_limit(routed_adapter)
+    if slot_int not in range(1, slot_limit + 1):
+        raise ValueError(f"physical IFS slot must be an integer from 1 through {slot_limit}")
 
-    selection = resolve_filament_selection(st, {"slot": slot_int})
+    selection = resolve_filament_selection(st, {"slot": slot_int}, adapter=routed_adapter)
 
     raw_tools = {}
     used = set()

@@ -866,10 +866,8 @@ def _sanitize_imported_settings(path, templates, slot_count, filament_profiles=(
         if replacement != previous:
             settings[key] = replacement
             changed[key] = [previous, replacement]
-    slot_count = max(1, min(int(slot_count), FILAMENT_SLOTS))
-    # slot_limit bounded the retired "Hermes slot N" names (#1816); a project's filament IDs now pass only
-    # when they are exactly the job's own profile name.
-    del slot_limit
+    # slot_limit is the job printer's filament positions; without one, the configured printer's.
+    slot_count = max(1, min(int(slot_count), int(slot_limit or FILAMENT_SLOTS)))
     template_filament = json.loads(filament_template.read_text())
     _override = compat_registry.get_rule('imported-template-override').parameters
     per_slot_filament = tuple(key for key in template_filament if key.startswith(_override['per_slot_prefix']) and not key.endswith(_override['per_slot_exclude_suffix']))
@@ -3284,7 +3282,7 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
         used_materials = filament.get('filament_type') or [state.get('spool', {}).get('material')]
     gate = pre_slice(bounds=bounds_xy, bed=bed, profile=effective_profile,
                      before_profile=None, filaments=len(filament_paths),
-                     filament_slots=(int(printer.slot_count) if multi_tool else FILAMENT_SLOTS), tool_slots=tool_slots,
+                     filament_slots=int(printer.slot_count), tool_slots=tool_slots,
                      nozzle_type=nozzle_type, materials=used_materials,
                      nozzle_temp=gate_nozzle_temp, nozzle_temp_is_effective=True)
     if gate.status == 'blocked':
@@ -3314,7 +3312,7 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
         sanitized.update(sanitize_project_settings(
             input_path, templates=templates,
             slot_count=len(filament_paths) if mapped_profile else 1, filament_template=filament_template,
-            slot_limit=int(printer.slot_count) if multi_tool else FILAMENT_SLOTS, tower_width=tower_mm,
+            slot_limit=int(printer.slot_count), tower_width=tower_mm,
             filament_profiles=filament_paths if mapped_profile else ()))
         # Then the copy takes the job's own machine, process and filament values (#868): a derived
         # plate is a byte copy of a foreign project, and its settings must not reach Orca.
@@ -3635,7 +3633,7 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
     _sub['scan_s'] = time.monotonic() - _scan_started
     _t = time.monotonic()
     post_gate = post_slice(final_text, scan=gcode_scan, result_json=None if slicer != 'OrcaSlicer' else (result_path if result_path.is_file() else None),
-                           bed=bed, filament_slots=(int(printer.slot_count) if multi_tool else FILAMENT_SLOTS), tool_slots=tool_slots,
+                           bed=bed, filament_slots=int(printer.slot_count), tool_slots=tool_slots,
                            templates=templates, profile_paths=filament_paths,
                            envelope=printer.motion_envelope_mm)
     _sub['post_slice_s'] = time.monotonic() - _t

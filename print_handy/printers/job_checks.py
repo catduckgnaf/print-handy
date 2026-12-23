@@ -123,6 +123,32 @@ def nozzle_problems(text, state):
     return [] if bad is None else [f"G-code nozzle {bad:g} mm != installed {float(recorded):g} mm"]
 
 
+def head_nozzle_problems(raw, recorded, heads=None, *, installed="live"):
+    """The file's ``nozzle_diameter`` value must give every head it prints with the installed nozzle.
+
+    Orca writes one diameter per extruder of the printer it sliced for (``0.4,0.4,0.4,0.4`` for four
+    toolheads); a single value applies to every head. ``heads`` are the 0-based toolheads the file selects;
+    ``None`` or none selected checks every listed value. Anything that does not resolve to a number for each
+    checked head is refused.
+    """
+    try:
+        sizes = [float(piece) for piece in raw.strip().strip('"').split(",")]
+    except ValueError:
+        return [f"invalid nozzle_diameter {raw!r}"]
+    if not all(math.isfinite(size) for size in sizes):
+        return [f"invalid nozzle_diameter {raw!r}"]
+    if len(sizes) == 1:
+        return [] if math.isclose(sizes[0], float(recorded), abs_tol=1e-3) else [
+            f"G-code nozzle {sizes[0]:g} != {installed} {float(recorded):g}"]
+    problems = []
+    for head in heads or range(len(sizes)):
+        if head >= len(sizes):
+            problems.append(f"nozzle_diameter {raw!r} gives no diameter for T{head}")
+        elif not math.isclose(sizes[head], float(recorded), abs_tol=1e-3):
+            problems.append(f"G-code nozzle {sizes[head]:g} on T{head} != {installed} {float(recorded):g}")
+    return problems
+
+
 def material_problems(text, state):
     """The embedded filament_type must be the loaded material (any loaded spool's, for a multi-filament file)."""
     spool = (state.get("spool") or {}).get("material")

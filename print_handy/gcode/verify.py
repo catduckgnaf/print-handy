@@ -8,6 +8,7 @@ import hashlib, json, math, re, sys
 from .. import printers, settings
 from ..core import material_accept, printer_state, printer_geometry
 from ..jobs.common import _mr
+from ..printers import job_checks
 from . import tool_map
 from .artifact import GcodeArtifact
 from .bounds import BOUNDS_PARSER_VERSION, cached_motion_bounds
@@ -311,6 +312,78 @@ def _mismatch_own_temperatures(state, text, materials, adapter=None):
     return temps
 
 
+def _config_nozzle_problems(text, lines, adapter, recorded, installed='recorded'):
+    """``(problems, shown)`` for the file's nozzle_diameter against the installed nozzle.
+
+    Orca writes one diameter per extruder of the printer it sliced for: ``0.4`` on a one-extruder printer,
+    ``0.4,0.4,0.4,0.4`` on one with four toolheads. On a printer with toolheads every head the file selects
+    must have the installed nozzle; everywhere else every listed value must. ``shown`` is the one diameter
+    the file prints with, or its raw value when there is a problem.
+    """
+    raw = lines.config_value('nozzle_diameter')
+    if raw is None:
+        return ['missing embedded nozzle_diameter'], raw
+    heads = None
+    if getattr(adapter, 'tool_based', False):
+        heads = sorted(tool for tool in _gcode_tools(text) if tool < adapter.tool_count)
+    problems = job_checks.head_nozzle_problems(raw, recorded, heads, installed=installed)
+    return problems, raw if problems else f'{float(recorded):g}'
+
+
+def _macro_starts_at(lines, macro, bed_key, hotend_key, bed, hotend):
+    """True when the file's first ``macro`` line carries exactly these two targets."""
+    match = lines.search(rf'^{re.escape(macro)}\s+([^;]*)', macro)
+    args = dict(re.findall(r'([A-Z_]+)=([+-]?(?:\d+(?:\.\d*)?|\.\d+))', match.group(1))) if match else {}
+    try:
+        return (match is not None and
+                math.isclose(float(args.get(bed_key, 'nan')), float(bed), abs_tol=1e-3) and
+                math.isclose(float(args.get(hotend_key, 'nan')), float(hotend), abs_tol=1e-3))
+    except ValueError:
+        return False
+
+
+def _slicer_owned_start_end_problems(lines, bed, hotend):
+    """OctoPrint/Marlin: the slicer's own heat-up and shutdown lines are the start and end contract."""
+    problems = []
+    for command, target in (('M190', bed), ('M109', hotend)):
+        first = lines.search(rf'^{command}\s+S([\d.]+)', command)
+        if not first or not math.isclose(float(first.group(1)), float(target), abs_tol=1e-3):
+            problems.append(f'missing {command} matching target {target}')
+    # Validate the slicer-owned shutdown, never append a guessed end sequence.
+    if not all(lines.search(rf'^{cmd}\s+S0(?:\s|$)', cmd) for cmd in ('M104', 'M140')):
+        problems.append('Marlin slicer end G-code must turn off nozzle and bed (M104 S0, M140 S0)')
+    return problems
+
+
+def _start_macro_problems(text, lines, adapter, bed, hotend):
+    """A Klipper printer without a native screen: its own start macro, at the approved temperatures."""
+    macro = adapter.start_macro
+    if (_macro_starts_at(lines, macro, 'BED', 'HOTEND', bed, hotend)
+            or sovol_style_start_matches(text, bed, hotend, lines=lines)):
+        return []
+    return [f"missing {macro} matching bed {bed} and effective hotend {hotend}"
+            " (accepted starts: the configured macro with BED/HOTEND arguments,"
+            " START_PRINT with BED_TEMP/EXTRUDER_TEMP arguments, or a bare"
+            " START_PRINT whose M190/M109 heater lines match those temperatures)"]
+
+
+def _end_macro_problems(lines, adapter):
+    """A Klipper printer without a native screen: the end macro this printer defines."""
+    def ends_with(macro_name):
+        return lines.search(rf'^{re.escape(macro_name)}(?:\s|$)', macro_name)
+
+    end_macro = adapter.end_macro
+    default_end_macro = (adapter.model.defaults().get("printer") or {}).get("end_macro")
+    if end_macro != default_end_macro:
+        # A customized [printer] end_macro is the only safe end (P2-13): a file
+        # ending in a different macro would run a shutdown sequence this printer
+        # does not define, so PRINT_END/END_PRINT no longer substitute for it.
+        return [] if ends_with(end_macro) else [f"missing {end_macro} safe end sequence"]
+    if ends_with('PRINT_END') or ends_with('END_PRINT') or ends_with(end_macro):
+        return []
+    return ["missing END_PRINT/PRINT_END safe end sequence"]
+
+
 @GcodeArtifact.read_once
 def verify_gcode_offline(gcode_path, state, adapter=None, recorded_temps=None, slot=None):
     """Check startup, checksum, and bed bounds without contacting the printer.
@@ -365,20 +438,28 @@ def verify_gcode_offline(gcode_path, state, adapter=None, recorded_temps=None, s
     if raw.startswith(b'; MD5:') and not zmod_md5_valid(p):
         errors.append('invalid ZMod MD5 checksum')
     synthesis_problems = getattr(adapter, "start_synthesis_problems", None)
-    if callable(synthesis_problems):
-        # A firmware whose dispatcher synthesizes its print start from the
-        # file (OpenCreator, #1490): there is no start macro line or native
-        # heater prefix to demand, and print end is firmware-owned. Verify
-        # the start the firmware would synthesize, the nozzle, and bounds.
+    if callable(synthesis_problems) or adapter.native_or_none is None:
+        # Only a ZMod screen reads the native heater prefix checked below. Any
+        # other printer is held to its own start and end, as the live check
+        # holds it: the start a dispatcher synthesizes from the file
+        # (OpenCreator, #1490: no start macro line, firmware-owned end), the
+        # slicer's own lines (OctoPrint) or the printer's start/end macros.
         state = _with_gcode_temperatures(state, text, recorded_temps, lines=lines, adapter=adapter)
         from ..core.nozzle import effective_nozzle_temperature as _effective
         nozzle_type = printer_state.recorded_nozzle_type(state, adapter)
         hotend = _effective(nozzle_type, float(state['temps_c']['nozzle']))
         bed = state['temps_c']['bed']
-        errors += synthesis_problems(text, bed, hotend)
-        nozzle = lines.config_value('nozzle_diameter')
-        if nozzle is None or abs(float(nozzle) - state['nozzle']['diameter_mm']) > 1e-3:
-            errors.append(f"nozzle {nozzle} != recorded {state['nozzle']['diameter_mm']}")
+        if callable(synthesis_problems):
+            errors += synthesis_problems(text, bed, hotend)
+        else:
+            _refuse_multicolor(text, adapter)
+            if getattr(adapter, 'transport', None) == 'octoprint':
+                errors += _slicer_owned_start_end_problems(lines, bed, hotend)
+            else:
+                errors += _start_macro_problems(text, lines, adapter, bed, hotend)
+                errors += _end_macro_problems(lines, adapter)
+        nozzle_errors, nozzle = _config_nozzle_problems(text, lines, adapter, state['nozzle']['diameter_mm'])
+        errors += nozzle_errors
         bounds = cached_motion_bounds(raw, text)
         try:
             limits = printer_geometry.axis_limits_mm(state, (getattr(adapter, "config", {}) or {}).get("printer", {}))
@@ -418,9 +499,8 @@ def verify_gcode_offline(gcode_path, state, adapter=None, recorded_temps=None, s
         raise RuntimeError("offline G-code verification failed: invalid effective nozzle temperature: " + str(exc)) from exc
     if not native_heater_lines_valid(text, state['temps_c']['bed'], hotend, adapter):
         errors.append('startup heater prefix does not match the recorded bed and effective nozzle temperature')
-    nozzle = lines.config_value('nozzle_diameter')
-    if nozzle is None or abs(float(nozzle) - state['nozzle']['diameter_mm']) > 1e-3:
-        errors.append(f"nozzle {nozzle} != recorded {state['nozzle']['diameter_mm']}")
+    nozzle_errors, nozzle = _config_nozzle_problems(text, lines, adapter, state['nozzle']['diameter_mm'])
+    errors += nozzle_errors
     hotend, bed = effective_nozzle_temperature(nozzle_type, float(state['temps_c']['nozzle'])), state['temps_c']['bed']
     start_match = lines.search(r'^START_PRINT\s+([^;]*)', 'START_PRINT')
     start_args = dict(re.findall(r'([A-Z_]+)=([+-]?(?:\d+(?:\.\d*)?|\.\d+))', start_match.group(1))) if start_match else {}
@@ -544,28 +624,16 @@ def verify_gcode(gcode_path, adapter=None, state=None, printer_id=None, recorded
     elif mode != 1:
         errors.append(f"unknown display_off mode {mode!r}; refusing hardware-dependent G-code validation")
     config=lines.config_value
-    nozzle=config("nozzle_diameter")
-    nozzle_value=None
-    # The U1's four-head template carries one nozzle_diameter per head (`0.4,0.4,0.4,0.4`):
-    # every head the file selects must have the installed nozzle.
     u1 = getattr(adapter, 'key', None) == 'snapmaker.u1'
     if u1:
         from ..printers.snapmaker import startup as u1_startup
+        # Klipper's own reading of the tool lines, from the U1's cached command scan.
         nozzle_errors = u1_startup.head_nozzle_problems(text, adapter, st["nozzle"]["diameter_mm"])
-        errors += nozzle_errors
-        if not nozzle_errors:
-            nozzle_value = float(st["nozzle"]["diameter_mm"])
-            nozzle = f"{nozzle_value:g}"
-    elif nozzle is None:
-        errors.append("missing embedded nozzle_diameter")
+        nozzle = f'{float(st["nozzle"]["diameter_mm"]):g}'
     else:
-        try:
-            nozzle_value=float(nozzle)
-        except ValueError:
-            errors.append(f"invalid nozzle_diameter {nozzle!r}")
-        else:
-            if abs(nozzle_value-st["nozzle"]["diameter_mm"])>1e-3:
-                errors.append(f"G-code nozzle {nozzle} != live {st['nozzle']['diameter_mm']}")
+        nozzle_errors, nozzle = _config_nozzle_problems(text, lines, adapter, st["nozzle"]["diameter_mm"], 'live')
+    errors += nozzle_errors
+    nozzle_value = None if nozzle_errors else float(st["nozzle"]["diameter_mm"])
     material=config("filament_type")
     if native:
         validate_materials = adapter.native.validate_materials
@@ -595,24 +663,9 @@ def verify_gcode(gcode_path, adapter=None, state=None, printer_id=None, recorded
             # A warning the operator may accept at start, never a hard block (#1336).
             errors += material_accept.material_problem(material, spool_material)
     hotend,bed=effective_hotend,st["temps_c"]["bed"]
-    def numeric_macro_match(macro_name, bed_key, hotend_key):
-        match = lines.search(rf'^{re.escape(macro_name)}\s+([^;]*)', macro_name)
-        args = dict(re.findall(r'([A-Z_]+)=([+-]?(?:\d+(?:\.\d*)?|\.\d+))', match.group(1))) if match else {}
-        try:
-            return (match is not None and
-                    math.isclose(float(args.get(bed_key, 'nan')), float(bed), abs_tol=1e-3) and
-                    math.isclose(float(args.get(hotend_key, 'nan')), float(hotend), abs_tol=1e-3))
-        except ValueError:
-            return False
     octoprint = getattr(adapter, 'transport', None) == 'octoprint'
     if octoprint:
-        for command, target in (('M190', bed), ('M109', hotend)):
-            first = lines.search(rf'^{command}\s+S([\d.]+)', command)
-            if not first or not math.isclose(float(first.group(1)), float(target), abs_tol=1e-3):
-                errors.append(f'missing {command} matching target {target}')
-        # Validate the slicer-owned shutdown, never append a guessed end sequence.
-        if not all(lines.search(rf'^{cmd}\s+S0(?:\s|$)', cmd) for cmd in ('M104', 'M140')):
-            errors.append('Marlin slicer end G-code must turn off nozzle and bed (M104 S0, M140 S0)')
+        errors += _slicer_owned_start_end_problems(lines, bed, hotend)
     elif not native:
         synthesis_problems = getattr(adapter, "start_synthesis_problems", None)
         if u1 and u1_startup.is_native(text):
@@ -637,36 +690,18 @@ def verify_gcode(gcode_path, adapter=None, state=None, printer_id=None, recorded
             # match: verify the start the firmware would synthesize.
             errors += synthesis_problems(text, bed, hotend)
         else:
-            macro = adapter.start_macro
-            if not (numeric_macro_match(macro, 'BED', 'HOTEND') or
-                    sovol_style_start_matches(text, bed, hotend, lines=lines)):
-                errors.append(f"missing {macro} matching bed {bed} and effective hotend {hotend}"
-                              " (accepted starts: the configured macro with BED/HOTEND arguments,"
-                              " START_PRINT with BED_TEMP/EXTRUDER_TEMP arguments, or a bare"
-                              " START_PRINT whose M190/M109 heater lines match those temperatures)")
-    elif not (numeric_macro_match('PRINT_START', 'BED', 'HOTEND') or
-              numeric_macro_match('START_PRINT', 'BED_TEMP', 'EXTRUDER_TEMP')):
+            errors += _start_macro_problems(text, lines, adapter, bed, hotend)
+    elif not (_macro_starts_at(lines, 'PRINT_START', 'BED', 'HOTEND', bed, hotend) or
+              _macro_starts_at(lines, 'START_PRINT', 'BED_TEMP', 'EXTRUDER_TEMP', bed, hotend)):
         errors.append(f"missing START_PRINT/PRINT_START matching bed {bed} and effective hotend {hotend}")
-    def ends_with(macro_name):
-        return lines.search(rf'^{re.escape(macro_name)}(?:\s|$)', macro_name)
-    if getattr(adapter, "firmware_owned_end", False):
+    if getattr(adapter, "firmware_owned_end", False) or octoprint:
         pass  # Print end is firmware-owned (OpenCreator's dispatcher runs
-        # C5_PRINT_STOP itself): the file carries no end macro line to demand.
-    elif not octoprint:
-        if native:
-            if not (ends_with('PRINT_END') or ends_with('END_PRINT')):
-                errors.append("missing END_PRINT/PRINT_END safe end sequence")
-        else:
-            end_macro = adapter.end_macro
-            default_end_macro = (adapter.model.defaults().get("printer") or {}).get("end_macro")
-            if end_macro != default_end_macro:
-                # A customized [printer] end_macro is the only safe end (P2-13): a file
-                # ending in a different macro would run a shutdown sequence this printer
-                # does not define, so PRINT_END/END_PRINT no longer substitute for it.
-                if not ends_with(end_macro):
-                    errors.append(f"missing {end_macro} safe end sequence")
-            elif not (ends_with('PRINT_END') or ends_with('END_PRINT') or ends_with(end_macro)):
-                errors.append("missing END_PRINT/PRINT_END safe end sequence")
+        # C5_PRINT_STOP itself), or was checked above (OctoPrint).
+    elif native:
+        if not any(lines.search(rf'^{name}(?:\s|$)', name) for name in ('PRINT_END', 'END_PRINT')):
+            errors.append("missing END_PRINT/PRINT_END safe end sequence")
+    else:
+        errors += _end_macro_problems(lines, adapter)
     try:
         bounds=cached_motion_bounds(raw, text)
     except RuntimeError as exc:

@@ -557,31 +557,12 @@ def used_heads(text, count):
 
 
 def head_nozzle_problems(text, adapter, recorded):
-    """The file's nozzle_diameter must give every head it selects the installed nozzle.
-
-    Orca writes one diameter per extruder on the four-head template (``0.4,0.4,0.4,0.4``); a single value
-    applies to every head. Anything that does not resolve to a number for each used head is refused.
-    """
+    """The file's nozzle_diameter must give every head it selects the installed nozzle (job_checks' rule)."""
     raw = job_checks._config(text, "nozzle_diameter")
     if raw is None:
         return ["missing embedded nozzle_diameter"]
-    try:
-        sizes = [float(piece) for piece in raw.strip().strip('"').split(",")]
-    except ValueError:
-        return [f"invalid nozzle_diameter {raw!r}"]
-    if not sizes or not all(math.isfinite(size) for size in sizes):
-        return [f"invalid nozzle_diameter {raw!r}"]
     count = adapter.tool_count
-    if len(sizes) == 1:
-        sizes = sizes * count
-    heads = used_heads(text, count) or list(range(count))
-    problems = []
-    for head in heads:
-        if head >= len(sizes):
-            problems.append(f"nozzle_diameter {raw!r} gives no diameter for T{head}")
-        elif not math.isclose(sizes[head], float(recorded), abs_tol=1e-3):
-            problems.append(f"G-code nozzle {sizes[head]:g} on T{head} != live {float(recorded):g}")
-    return problems
+    return job_checks.head_nozzle_problems(raw, recorded, used_heads(text, count) or list(range(count)))
 
 
 def recorded_head_temperatures(raw, count):

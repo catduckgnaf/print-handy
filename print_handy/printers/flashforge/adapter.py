@@ -67,7 +67,8 @@ class ZmodAdapter(PrinterAdapter):
 
     def readiness_problems(self, state, status, selection=None, **kw):
         from ...launch import gates as launch_gates
-        return list(launch_gates.check_filament_readiness(state, status, selection, **kw))
+        return list(launch_gates.check_filament_readiness(
+            state, status, selection, **{"slots_available": self.slot_count, **kw}))
 
     def screen_command(self, slot, material, hex_code):
         return self.native.screen.screen_command(slot, material, hex_code)

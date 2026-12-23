@@ -15,16 +15,18 @@ FILAMENT_SENSOR_OBJECTS = ("filament_switch_sensor head_switch_sensor", "zmod_co
 
 
 def position_limit(adapter=None):
-    """Highest colour position a selection may name on the printer.
+    """Highest colour position a selection may name on ``adapter``'s printer (the current one by default).
 
-    An IFS printer bounds selections by [printer] filament_slots; a multi_tool
+    An IFS printer bounds selections by its own [printer] filament_slots; a multi_tool
     printer's positions are its toolheads (the adapter's slot_count) even
     though filament_slots stays 1 there, so the bound is whichever the printer
-    actually has. Every other printer keeps exactly the bound it has today.
+    actually has, never the first configured printer's.
     """
     limit = FILAMENT_SLOTS
     try:
-        limit = max(limit, int((adapter or printers.current()).slot_count or 1))
+        current = adapter or printers.current()
+        own = ((getattr(current, "config", None) or {}).get("printer") or {}).get("filament_slots")
+        limit = max(int(own or 1), int(current.slot_count or 1))
     except Exception as exc:
         # The configured bound stays the floor when the adapter cannot report its toolheads.
         logger.warning("could not read the printer's slot count; keeping filament_slots=%s: %s", limit, exc)
@@ -36,10 +38,10 @@ def validate_filament_selection(selection, spool_optional=False, limit=None):
 
     `spool_optional` admits a selection with no Spoolman ID; only a single-extruder printer's unbound spool
     gets it (resolve_filament_selection, #263). `limit` is the printer's colour-position bound
-    (position_limit); the default keeps the configured IFS bound.
+    (position_limit); the default is the current printer's.
     """
     if limit is None:
-        limit = FILAMENT_SLOTS
+        limit = position_limit()
     if not isinstance(selection, dict):
         raise ValueError("explicit filament selection is required (use 'filament-select' command)")
     slot = selection.get("slot")
