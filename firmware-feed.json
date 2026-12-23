@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generated_at": "2026-12-22T16:59:02Z",
+ "generated_at": "2026-12-23T01:34:26Z",
  "source": "https://github.com/catduckgnaf/print-handy",
  "firmware": [
   {
@@ -28,7 +28,7 @@
     "url": "https://github.com/ghzserg/zmod/releases/tag/1.7.8"
    },
    "latest_prerelease": null,
-   "audited": "1.7.7",
+   "audited": "1.7.8",
    "stale": false
   },
   {
@@ -303,7 +303,7 @@
     "url": "https://github.com/prusa3d/Prusa-Firmware-Buddy/releases/tag/v9.2.1-alpha",
     "track": "alpha"
    },
-   "audited": "8.0.3",
+   "audited": "9.2.0",
    "stale": false
   },
   {
@@ -337,7 +337,7 @@
     "url": "https://github.com/prusa3d/Prusa-Firmware-Buddy/releases/tag/v9.2.1-alpha",
     "track": "alpha"
    },
-   "audited": "8.0.3",
+   "audited": "9.2.0",
    "stale": false
   },
   {
@@ -371,7 +371,7 @@
     "url": "https://github.com/prusa3d/Prusa-Firmware-Buddy/releases/tag/v9.2.1-alpha",
     "track": "alpha"
    },
-   "audited": "8.0.3",
+   "audited": "9.2.0",
    "stale": false
   },
   {
@@ -399,7 +399,7 @@
     "url": "https://github.com/prusa3d/Prusa-Firmware-Buddy/releases/tag/v9.2.0"
    },
    "latest_prerelease": null,
-   "audited": "8.0.3",
+   "audited": "9.2.0",
    "stale": false
   },
   {
