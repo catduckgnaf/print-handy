@@ -284,8 +284,17 @@ def test_u1_template_tool_change_waits_for_the_next_head_and_passes_the_native_c
     from print_handy import settings
     path = settings.ROOT / "print_handy" / "templates" / "orca" / "snapmaker_u1" / "machine.json"
     change = json.loads(path.read_text())["change_filament_gcode"]
-    rendered = change.replace("{new_filament_temp}", "220").replace("{next_extruder}", "1")
-    assert rendered.splitlines() == ["M109 S220 T1", "T1", "M109 S220 T1"]
+    lift, commands = change.split("\n}\n")
+    # Snapmaker's order (OrcaSlicer's Snapmaker U1 profile): lift clear of the print, wait, select, prime.
+    assert "Snapmaker U1 (0.4 nozzle)" in lift and "dated 20260607" in lift
+    assert '"G91\\nG1 Z" + lift_z + " F600\\nG90\\n"' in lift.replace("\n", "\\n")
+    prime = "{if previous_extruder != next_extruder and initial_extruder != next_extruder}"
+    assert commands.count(prime) == 1 and commands.count("{endif}") == 1
+    rendered = "G91\nG1 Z1.5 F600\nG90\nG1 F7200\n" + (
+        commands.replace(prime, "").replace("{endif}", "")
+        .replace("{new_filament_temp}", "220").replace("{next_extruder}", "1"))
+    assert rendered.splitlines()[4:] == ["M109 S220 T1", "M400", "T1", "SM_PRINT_PREEXTRUDE_FILAMENT INDEX=1",
+                                         "G90", "M109 S220 T1"]
     # Orca preheats the next head before the change; without the template's waits this is refused.
     assert any("T1 extrudes after an M104" in p for p in native_problems(native_file(extra="M104 T1 S220\nT1\nG1 X20 Y20 E1\n")))
     assert native_problems(native_file(extra=f"M104 T1 S220\n{rendered}\nG1 X20 Y20 E1\n")) == []

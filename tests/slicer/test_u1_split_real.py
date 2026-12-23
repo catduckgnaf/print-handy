@@ -60,10 +60,13 @@ def slicer_work():
         yield Path(path)
 
 
-def _slice_approved_split(tmp_path, monkeypatch):
-    """Slice the approved seven-part U1 split with real Orca: (G-code paths, saved job, adapter)."""
+def _slice_approved_split(tmp_path, monkeypatch, sizes=None):
+    """Slice the approved seven-part U1 split with real Orca: (G-code paths, saved job, adapter).
+
+    sizes is {object id: (x, y, z)} for objects 1 to 7; the default is seven equal parts.
+    """
     source = tmp_path / "synthetic-coffee-clip.3mf"
-    test_plate_merge._source(source, {str(i): (100, 100, 12) for i in range(1, 8)},
+    test_plate_merge._source(source, sizes or {str(i): (100, 100, 12) for i in range(1, 8)},
                             [[str(i) for i in range(1, 8)]],
                             mesh_factory=test_plate_merge._closed_box)
     manifest = source_colors.inventory(source)

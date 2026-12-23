@@ -16,5 +16,5 @@
   "machine_start_gcode": "PRINT_START BED=[bed_temperature_initial_layer_single] HOTEND=[nozzle_temperature_initial_layer]",
   "machine_end_gcode": "PRINT_END",
   "single_extruder_multi_material": "0",
-  "change_filament_gcode": "M109 S{new_filament_temp} T{next_extruder}\nT{next_extruder}\nM109 S{new_filament_temp} T{next_extruder}"
+  "change_filament_gcode": "; head change: Snapmaker's order, OrcaSlicer profile Snapmaker U1 (0.4 nozzle), change dated 20260607\n{\nlocal lift_z = max(0.0, min(1.5, max_print_height - position[2]));\nposition[2] = position[2] + lift_z;\n\"G91\\nG1 Z\" + lift_z + \" F600\\nG90\\n\";\n\"G1 F\" + (min(travel_speed, 350.0) * 60);\n}\nM109 S{new_filament_temp} T{next_extruder}\nM400\nT{next_extruder}\n{if previous_extruder != next_extruder and initial_extruder != next_extruder}SM_PRINT_PREEXTRUDE_FILAMENT INDEX={next_extruder}\n{endif}G90\nM109 S{new_filament_temp} T{next_extruder}"
 }

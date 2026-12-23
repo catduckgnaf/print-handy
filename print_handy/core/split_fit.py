@@ -795,6 +795,18 @@ def per_part_fit(source, bed=None, height=None, exclusions=None, brim_policy=Non
     return rows
 
 
+def _footprints_meet(boxes):
+    """True when two parts' XY bounding rectangles overlap or touch.
+
+    An authored layout like that (parts saved on top of each other, or in their
+    assembled pose) would slice as one fused solid, so the plate uses the
+    packed placement instead. Bounding rectangles are stricter than the parts:
+    interlocked shapes that do clear each other are packed apart too.
+    """
+    return any(all(a[axis][0] <= b[axis][1] and b[axis][0] <= a[axis][1] for axis in range(2))
+               for index, a in enumerate(boxes) for b in boxes[index + 1:])
+
+
 def split_plan_100(source, bed=None, height=None, exclusions=None, brim_policy=None, state=None):
     """Return the fewest greedy full-size plates, or None if any object cannot fit.
 
@@ -1246,6 +1258,7 @@ def split_plan_100(source, bed=None, height=None, exclusions=None, brim_policy=N
                         and min_y >= single_edge
                         and max_y <= bed_y - single_edge
                         and abs(min_z) < 1e-3
+                        and not _footprints_meet([boxes[oid] for oid in bin_objects])
                     )
                     if fits_as_authored:
                         shifts_by_plate.append(None)
