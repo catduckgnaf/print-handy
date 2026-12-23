@@ -312,6 +312,7 @@ def test_measuring_a_fit_is_faster_than_writing_each_step(tmp_path, monkeypatch)
     # of these calls and comes round every few of them, so it can hit the same side round after round.
     # Collect first and keep it out of the timed calls.
     ratios = []
+    collecting = gc.isenabled()
     gc.collect()
     gc.disable()
     try:
@@ -327,7 +328,8 @@ def test_measuring_a_fit_is_faster_than_writing_each_step(tmp_path, monkeypatch)
                 durations[key] = time.perf_counter() - start
             ratios.append((durations['new'] / steps['new']) / (durations['old'] / steps['old']))
     finally:
-        gc.enable()
+        if collecting:
+            gc.enable()
     per_step_ratio = statistics.median(ratios)
     # Writing a 3MF at every step costs about 1.0 per step, so 0.8 still
     # rejects that regression while tolerating loaded-runner variation.
