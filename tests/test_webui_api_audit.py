@@ -386,12 +386,21 @@ NON_API_POLL_AND_JSON_ROUTES = (
     },
     {
         "method": "POST",
+        "pattern": "/config/save",
+        "doc_route": "/config/save",
+        "policy": routes.SESSION_CSRF,
+        "handler": "_settings_save",
+        "payload_tokens": ("200", "400", "409", '"ok": true', '"errors"', '"confirm"'),
+        "callers": ("webui/pages.py", "webui/printer_settings.py", "webui/walkthrough.py", "tests"),
+    },
+    {
+        "method": "POST",
         "pattern": "/config/field",
         "doc_route": "/config/field",
         "policy": routes.SESSION_CSRF,
         "handler": "_config_field_save",
         "payload_tokens": ("200", "400", "404", "409", '"ok": true', '"error"'),
-        "callers": ("webui/pages.py", "tests"),
+        "callers": ("Older clients", "tests"),
     },
     {
         "method": "POST",

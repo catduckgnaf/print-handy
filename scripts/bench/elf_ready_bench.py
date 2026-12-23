@@ -237,14 +237,16 @@ _COLOR_QUESTION = re.compile(r'\s*choose\b[^\n]*?\bcolou?r', re.I)
 class Recorder:
     """The fake chat: records every question and post with a monotonic time, answers by rule."""
 
-    def __init__(self, clock, copies, slot, color_word):
+    def __init__(self, clock, copies, slot, color_word, think_s=0.0):
         self.clock = clock
         self.copies = copies
         self.slot = slot
         self.color_word = color_word.lower()
         self.questions = []
         self.sent = []
+        self.think_s = think_s  # how long the person looks at the proposed colors before accepting them
         self.t_copies_answered = None
+        self.t_colors_accepted = None
         self.t_ready = None
         self.ready_text = None
         self.snapshot = None  # callable, set by run_bench: called when the Ready question arrives
@@ -307,7 +309,17 @@ class Recorder:
             raise
         if 'how many copies' in question.lower():
             self.t_copies_answered = self.clock()
-        core_prompts.resolve_gateway_clarify(kw['clarify_id'], choices[pick] if choices else '')
+        answer = choices[pick] if choices else ''
+        if answer == 'Use these colors':
+            def accept():
+                self.t_colors_accepted = self.clock()
+                core_prompts.resolve_gateway_clarify(kw['clarify_id'], answer)
+            if self.think_s:
+                asyncio.get_running_loop().call_later(self.think_s, accept)
+            else:
+                accept()
+            return S(success=True)
+        core_prompts.resolve_gateway_clarify(kw['clarify_id'], answer)
         return S(success=True)
 
     async def send(self, chat_id, content, reply_to=None, metadata=None):
@@ -315,7 +327,7 @@ class Recorder:
         return S(success=True)
 
 
-def run_bench(source, job_record, copies, workdir, timeout_s=1500):
+def run_bench(source, job_record, copies, workdir, timeout_s=1500, think_s=0.0):
     """One intake from link to the Ready question. Returns the report dict."""
     job = json.loads(Path(job_record).read_text())
     # The printer model must be set before print_handy.settings loads (the archived job's own model).
@@ -363,7 +375,7 @@ def run_bench(source, job_record, copies, workdir, timeout_s=1500):
     jobs_sources.maker_download = fake_download
 
     clock = time.monotonic
-    chat = Recorder(clock, copies, slot, color)
+    chat = Recorder(clock, copies, slot, color, think_s)
     event = S(source=S(chat_id='bench', thread_id=None, user_id='bench'), message_id='bench-1', text=job['url'])
     # Keep Orca's work off a Flatpak/other host command: use the configured one unchanged.
     started = clock()
@@ -451,6 +463,8 @@ def run_bench(source, job_record, copies, workdir, timeout_s=1500):
             variants['why_not_launched'] = {'unreadable_job_record': f'{type(exc).__name__}: {exc}'}
     if chat.t_copies_answered is not None and chat.t_ready is not None:
         copies_to_ready = round(chat.t_ready - chat.t_copies_answered, 3)
+    accepted_to_ready = (round(chat.t_ready - chat.t_colors_accepted, 3)
+                         if chat.t_colors_accepted is not None and chat.t_ready is not None else None)
     report = {
         'report_version': REPORT_VERSION,
         'source': str(source),
@@ -467,6 +481,8 @@ def run_bench(source, job_record, copies, workdir, timeout_s=1500):
         'unmatched': chat.unmatched,
         'reached_ready': chat.t_ready is not None,
         'copies_to_ready_s': copies_to_ready,
+        'think_s': think_s,
+        'colors_accepted_to_ready_s': accepted_to_ready,
         'link_to_ready_s': round(chat.t_ready - started, 3) if chat.t_ready is not None else None,
         'run_total_s': round(ended - started, 3),
         'slices': slices,
@@ -491,12 +507,14 @@ def main(argv=None):
     ap.add_argument('--workdir', help='scratch folder (default: a fresh temp dir, deleted afterwards)')
     ap.add_argument('--keep', action='store_true', help='keep the scratch folder')
     ap.add_argument('--timeout', type=int, default=1500)
+    ap.add_argument('--think', type=float, default=0.0,
+                    help='seconds before "Use these colors" is pressed (default 0: at once, as the gate runs it)')
     args = ap.parse_args(argv)
     _block_network()
     work = Path(args.workdir) if args.workdir else Path(tempfile.mkdtemp(prefix='elf-ready-bench-'))
     work.mkdir(parents=True, exist_ok=True)
     try:
-        report = run_bench(args.source, args.job_record, args.copies, work, args.timeout)
+        report = run_bench(args.source, args.job_record, args.copies, work, args.timeout, args.think)
     finally:
         if not args.workdir and not args.keep:
             shutil.rmtree(work, ignore_errors=True)

@@ -152,6 +152,7 @@ OPTIONAL_KEYS = {("printer", "nozzle_type"): str, ("printer", "tool_count"): int
                  ("webui", "port"): int, ("webui", "access_token_env"): str,
                  ("webui", "chat_llm_enabled"): bool,
                  ("webui", "chat_enabled"): bool,
+                 ("webui", "chat_retention_days"): int,
                  ("webui", "trusted_proxies"): str,
                  ("design", "enabled"): bool,
                  ("design", "model"): str,
@@ -982,6 +983,41 @@ def _check_roster(raw):
     return stubs
 
 
+# The entry key each connection's commands are addressed by.
+_ADDRESS_KEYS = {"moonraker": "moonraker_url", "octoprint": "octoprint_url", "bambulab_lan": "lan_host",
+                 "prusalink": "link_host", "elegoo_sdcp": "host", "flashforge_stock": "host"}
+
+
+def printer_destination(entry):
+    """Where a roster entry's commands go, as a comparable value; None when it names no usable address.
+
+    Two entries with one destination are one machine under two ids, with two launch
+    leases and two hardware records. The connection is part of the value, because one
+    host can serve an OctoPrint printer and a Moonraker printer. The URL scheme is not:
+    one host and port is one listener, whichever scheme an entry names (without a port,
+    http and https already differ as 80 and 443). Names are compared as written: a host name and its IP address do not match.
+    """
+    try:
+        connection = printer_registry.MODELS[_model_key(entry.get("model"))].vendor.connection
+        address = str(entry.get(_ADDRESS_KEYS.get(connection)) or "").strip()
+        if not address:
+            return None
+        parts = urlsplit(address if "://" in address else "//" + address)
+        port = parts.port or {"http": 80, "https": 443}.get(parts.scheme)
+        return (connection, (parts.hostname or "").rstrip("."), port, parts.path.rstrip("/"))
+    except (SettingsError, ValueError):
+        return None  # an unknown model or malformed address is the loader's refusal to word
+
+
+def shared_destination(entry, entries):
+    """The id of another entry that already uses ``entry``'s address, or None."""
+    wanted = printer_destination(entry)
+    if wanted is None:
+        return None
+    return next((other["id"] for other in entries if isinstance(other, dict) and other.get("id")
+                 and other["id"] != entry.get("id") and printer_destination(other) == wanted), None)
+
+
 def _check_accessories(raw, model, label):
     """Validate one printer's accessories list (#1198) against its model; return it.
 
@@ -1755,6 +1791,13 @@ def _validate_webui(data):
     chat_page = webui.setdefault("chat_enabled", True)
     if not isinstance(chat_page, bool):
         raise SettingsError(f"[webui] chat_enabled must be true or false, got {chat_page!r}")
+    # chat_retention_days (#1763): how long a saved web chat conversation
+    # is kept after its last message. 0 (the default, and a missing key)
+    # keeps it until it is cleared on the chat page.
+    keep_days = webui.setdefault("chat_retention_days", 0)
+    if isinstance(keep_days, bool) or not isinstance(keep_days, int) or keep_days < 0:
+        raise SettingsError("[webui] chat_retention_days must be a whole number of days, "
+                            f"0 or more, got {keep_days!r}")
     # trusted_proxies (#1145): the reverse proxies whose X-Forwarded-For
     # header names the client for the login throttle. IP addresses or
     # CIDR networks, comma- or space-separated; empty (the default)

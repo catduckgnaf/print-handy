@@ -157,6 +157,40 @@ def _moonraker_post(view, path, payload=None):
                                      headers={"Content-Type": "application/json"})
 
 
+def unsupported_reason(adapter, command):
+    """Why this printer's connection cannot carry ``command`` (default_send's shapes), or None.
+
+    Read from the adapter alone, so a route can refuse before it contacts the printer:
+    an operation Print Handy does not have for a family is not an unreachable printer.
+    """
+    connection = _connection(adapter)
+    who = f"{connection or 'this'} printers"
+    if connection == "moonraker":
+        return None
+    kind = command[0]
+    if kind == "control":
+        if connection == "offline" or not callable(getattr(adapter, "control", None)):
+            return f"print controls are not supported for {who}. Nothing sent."
+    elif kind == "power":
+        return (f"{command[1]} is not supported for {who}: only Moonraker printers "
+                "expose it in Print Handy. Nothing sent.")
+    elif kind == "gcode":
+        if connection != "octoprint":
+            return f"send-G-code is not supported for {who}. Nothing sent."
+        if not callable(getattr(adapter, "send_gcode", None)):
+            return "send-G-code is not supported for OctoPrint printers in this build. Nothing sent."
+    elif not callable(getattr(adapter, "set_target_temperature", None)):
+        return f"setting temperatures is not supported for {who}. Nothing sent."
+    return None
+
+
+def _require_supported(send, adapter, command):
+    """Refuse (501) what ``default_send`` cannot carry for this printer; another sender decides for itself."""
+    reason = unsupported_reason(adapter, command) if send is default_send else None
+    if reason is not None:
+        raise ControlError(501, reason)
+
+
 def default_send(adapter, view, command):
     """Send one command.
 
@@ -165,6 +199,7 @@ def default_send(adapter, view, command):
     ``("gcode", script)`` for raw G-code (which the exclude route also
     uses for its EXCLUDE_OBJECT script, on Moonraker only).
     """
+    _require_supported(default_send, adapter, command)
     connection = _connection(adapter)
     if command[0] == "control":
         action = command[1]
@@ -173,40 +208,20 @@ def default_send(adapter, view, command):
             replied = print_stop.post_print_command(
                 lambda path, **_kw: _moonraker_post(view, path), f"/printer/print/{action}")
             return None if replied else NO_REPLY
-        if connection == "offline" or not callable(getattr(adapter, "control", None)):
-            raise ControlError(501, f"print controls are not supported for "
-                                    f"{connection or 'this'} printers. Nothing sent.")
         return adapter.control(_FAMILY_ACTION[action])
     if command[0] == "power":
-        action = command[1]
-        if connection == "moonraker":
-            return _moonraker_post(view, POWER_ACTIONS[action])
-        raise ControlError(501, f"{action} is not supported for "
-                                f"{connection or 'this'} printers: only Moonraker printers "
-                                "expose it in Print Handy. Nothing sent.")
+        return _moonraker_post(view, POWER_ACTIONS[command[1]])
     if command[0] == "gcode":
         script = command[1]
         if connection == "moonraker":
             return _moonraker_post(view, "/printer/gcode/script", {"script": script})
-        if connection == "octoprint":
-            sender = getattr(adapter, "send_gcode", None)
-            if not callable(sender):
-                raise ControlError(501, "send-G-code is not supported for OctoPrint "
-                                        "printers in this build. Nothing sent.")
-            lines = [line.strip() for line in str(script).splitlines() if line.strip()]
-            return sender(lines)
-        raise ControlError(501, f"send-G-code is not supported for "
-                                f"{connection or 'this'} printers. Nothing sent.")
+        return adapter.send_gcode([line.strip() for line in str(script).splitlines() if line.strip()])
     _, heater, target = command
     if connection == "moonraker":
         word = "M104" if heater == "nozzle" else "M140"
         return _moonraker_post(view, "/printer/gcode/script",
                                {"script": f"{word} S{target:g}"})
-    setter = getattr(adapter, "set_target_temperature", None)
-    if not callable(setter):
-        raise ControlError(501, f"setting temperatures is not supported for "
-                                f"{connection or 'this'} printers. Nothing sent.")
-    return setter(heater, target)
+    return adapter.set_target_temperature(heater, target)
 
 
 def _resolve(data, printer_id):
@@ -294,6 +309,7 @@ def control(data, printer_id, action, body=None, *, adapter=None, read=None, sen
         if action == "cancel" and not (isinstance(body, dict) and body.get("confirm") is True):
             raise ControlError(400, 'cancel needs the JSON body {"confirm": true}. Nothing sent.')
         adapter = adapter or printers.get(entry["model"], view)
+        _require_supported(send, adapter, ("control", action))
         state = _live_state(adapter, view, read)
         if state not in _ALLOWED_FROM[action]:
             raise ControlError(409, f"cannot {action}: printer is {state}. Nothing sent.")
@@ -368,6 +384,7 @@ def set_temperature(data, printer_id, body=None, *, adapter=None, read=None, sen
         if not 0 <= target <= limit:
             raise ControlError(400, f"{heater} target {target:g}°C is outside 0..{limit:g}°C "
                                     "for this printer. Nothing sent.")
+        _require_supported(send, adapter, ("temperature", heater, float(target)))
         _live_state(adapter, view, read)
         service = printer_control.for_printer(printer_id, adapter=adapter, view=view)
         try:
@@ -421,6 +438,7 @@ def set_targets(data, printer_id, body=None, *, adapter=None, read=None, send=No
             if not 0 <= target <= limits[key]:
                 raise ControlError(400, f"{key} {target:g}°C is outside 0..{limits[key]:g}°C "
                                         "for this printer. Nothing sent.")
+        _require_supported(send, adapter, ("temperature", *wanted[0][1:]))
         _live_state(adapter, view, read)
         service = printer_control.for_printer(printer_id, adapter=adapter, view=view)
         for key, heater, target in wanted:
@@ -533,6 +551,7 @@ def power_action(data, printer_id, action, body=None, *, adapter=None, read=None
         entry, view = _resolve(data, printer_id)
         _require_confirm(body, action)
         adapter = adapter or printers.get(entry["model"], view)
+        _require_supported(send, adapter, ("power", action))
         service = printer_control.for_printer(printer_id, adapter=adapter, view=view)
         if action == "emergency_stop":
             return _emergency_stop(entry, service, send)
@@ -817,6 +836,7 @@ def send_gcode(data, printer_id, body=None, *, adapter=None, read=None, send=Non
                 raise ControlError(400, f"{word} sets the {label} to {target:g}°C, "
                                         f"outside 0..{limit:g}°C for this printer. "
                                         "Nothing sent.")
+        _require_supported(send, adapter, ("gcode", script))
         live = _live_status(adapter, view, read)
         state = str(live.get("state") or "unknown")
         if state.strip().lower() in _GCODE_REFUSED_STATES:

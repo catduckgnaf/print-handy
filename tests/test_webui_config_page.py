@@ -147,7 +147,7 @@ class ConfigPageTests(unittest.TestCase):
             self.assertIn(f'href="/config?section={name}"', body)
         self.assertIn('name="printer.model"', body)
         # A hidden section's fields are real controls inside it, not
-        # hidden inputs: autosave and the no-script form both see them.
+        # hidden inputs: staged edits and the no-script form both see them.
         self.assertNotIn('type="hidden" name="logging.level"', body)
         self.assertIn('id="row-logging.level"', body)
         for name, heading in (("printers", "Printers"),
@@ -474,16 +474,16 @@ class ConfigPageTests(unittest.TestCase):
             self.assertIn(("_section", "camera"), hidden_inputs(body))
 
     def test_switching_tabs_never_discards_edits(self):
-        # Every change saves as it is made and the tabs switch sections in
-        # the browser, so there is nothing for a tab switch to throw away
-        # and no unsaved-changes guard to answer.
+        # The tabs switch sections in the browser and every section is part
+        # of the one staged form, so an edit survives a tab switch.
         with tempfile.TemporaryDirectory() as tmp:
             port, _local, _environ = self.start(tmp)
             _code, body, _csrf = self.get_config(port)
-        self.assertNotIn("Unsaved changes", body)
-        self.assertIn("/config/field", body)
+        form = body.split('data-staged="changed"', 1)[1].split("</form>", 1)[0]
+        self.assertIn('data-section="printers"', form)
+        self.assertIn('data-section="camera"', form)
+        self.assertIn('class="staged-bar"', form)
         self.assertIn('class="pills config-tabs"', body)
-        self.assertIn('data-section="camera"', body)
 
     def test_revealed_platform_stays_revealed_after_a_validation_error(self):
         # ?setup= exists only on the GET: the form reposts it as _setup,
@@ -783,7 +783,7 @@ class ConfigPageTests(unittest.TestCase):
 
 
 class AutosaveFieldTests(unittest.TestCase):
-    """POST /config/field: the Settings page saves one setting as it changes."""
+    """POST /config/field: one setting on its own, kept for older clients."""
 
     start = ConfigPageTests.start
     request = ConfigPageTests.request

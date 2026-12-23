@@ -9,6 +9,8 @@ Read from a live U1 (firmware 2.1.2 paxx12 build, Moonraker ``configfile``, 2026
   act only on heads flagged in ``print_task_config['extruders_used']``. That flag is set by the
   printer's own print task. A job started straight through Moonraker was observed with every flag
   false, so a file cannot prove from its own bytes that those macros feed or preheat a head.
+  Snapmaker's published source (u1-klipper ec74215dee20, firmware 2.2.0) puts
+  ``SM_PRINT_FLOW_CALIBRATE`` and ``SM_PRINT_PREEXTRUDE_FILAMENT`` under the same flag.
 - ``SM_PRINT_START_LINE`` does nothing without ``TARGET_TEMP``. ``SM_PRINT_START_LINE_EXTRUDER_n``
   defaults ``TARGET_TEMP`` to 250 and waits for it with ``M109``, which is above a PLA target.
 - ``PRINT_END`` takes no parameters, lifts Z, parks, runs ``TURN_OFF_HEATERS`` and ``M84`` itself.

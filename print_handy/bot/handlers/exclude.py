@@ -42,12 +42,16 @@ async def exclude_dispatch(event, gateway, **kwargs):
     _seen[key] = time.monotonic()
     live_key = gateway._session_key_for_source(source)
     try:
+        from print_handy import printer_control
+        unsupported = printer_control.for_printer(pid).unsupported('exclude')
         live = functools.partial(exclude_chat.read_live, pid)
         try:
-            st = await asyncio.to_thread(live)
+            st = None if unsupported else await asyncio.to_thread(live)
         except Exception:
             st = None
-        if st is None:
+        if unsupported:
+            message = f'Refused: {unsupported}. Nothing sent.'
+        elif st is None:
             message = 'Could not check the printer, so no exclude was offered. Nothing sent.'
         elif st.get('state') not in print_stop.ACTIVE:
             message = f"Nothing to exclude: printer is {st.get('state')}. Nothing sent."
@@ -72,7 +76,6 @@ async def exclude_dispatch(event, gateway, **kwargs):
                 if answer != print_stop.STOP_LABEL:
                     message = 'Kept printing. Nothing sent.'
                 else:
-                    from print_handy import printer_control
                     _sent, message = await asyncio.to_thread(printer_control.for_printer(pid).cancel,
                                                              st.get('filename') or '')
             else:

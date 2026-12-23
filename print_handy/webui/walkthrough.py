@@ -40,7 +40,7 @@ settings model genuinely allows it (#813, second pass). A legacy
 install edits ``[printer] name`` — a catalog field since this pass, so
 /config gained it too. An install with a declared ``[[printers]]``
 roster edits the default entry's ``name`` key in place through
-``config.write_printer_name``: one key of one entry, the ``id``
+``config.write_printer_settings``: one key of one entry, the ``id``
 untouched (renaming is a display-name change only), and never a legacy
 section alongside the roster — the loader refuses that mixture, so the
 catalog field is not even parsed on a roster install. A name owned by
@@ -484,8 +484,10 @@ def _actions(index, step_id):
         if STEP_FIELDS[step_id]:
             parts.append('<button type="submit" name="action" value="skip" '
                          'class="secondary">Skip this step</button>')
+        # A step with settings saves them through the one save endpoint.
+        save = ' formaction="/config/save"' if STEP_FIELDS[step_id] else ""
         parts.append('<button type="submit" name="action" value="continue" '
-                     'class="accent">Continue</button>')
+                     f'class="accent"{save}>Continue</button>')
     parts.append("</div>")
     return "".join(parts)
 
@@ -503,6 +505,8 @@ def render_page(data, field_values, *, form_token, theme=shell.DEFAULT_THEME,
     parts.append('<form method="post" action="/walkthrough">'
                  f'<input type="hidden" name="{pages.CSRF_FIELD}" '
                  f'value="{_esc(form_token)}">'
+                 f'<input type="hidden" name="{pages.SURFACE_FIELD}" '
+                 f'value="{pages.SURFACE_WALKTHROUGH}">'
                  f'<input type="hidden" name="step" value="{_esc(step_id)}">')
     name_block = _name_block(data, environ, submitted) if step_id == "printer" else ""
     if name_block:
@@ -614,18 +618,17 @@ def apply_post(data, environ, form, field_values, *, form_token,
                 name_change = posted_name
             except config_api.WebUIConfigError as exc:
                 general = str(exc)
-    if not errors and not general and changes:
+    if not errors and not general and (changes or name_change is not None):
+        # One write, so the step is one backup and never half-saved.
+        by_id = {field.id: value for field, value in changes.items()}
         try:
-            config_api.write_changes(
-                {field.id: value for field, value in changes.items()}, environ=environ)
+            if name_change is None:
+                config_api.write_changes(by_id, environ=environ)
+            else:
+                config_api.write_printer_settings(
+                    name_state.printer_id, {"name": name_change}, by_id, environ=environ)
         except config_api.WebUIConfigError as exc:
             errors, general = pages.attribute_error(str(exc), changes, environ=environ)
-    if not errors and not general and name_change is not None:
-        try:
-            config_api.write_printer_name(name_state.printer_id, name_change,
-                                          environ=environ)
-        except config_api.WebUIConfigError as exc:
-            general = str(exc)
     if errors or general:
         if step_id == "printer" and form.get("printer_name"):
             submitted = {**submitted, "printer_name": form["printer_name"]}

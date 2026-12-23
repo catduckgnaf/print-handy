@@ -2,7 +2,7 @@
 
 [Documentation home](README.md) · [Printer profiles](PRINTER-PROFILES.md)
 
-The Snapmaker U1 works through **Moonraker**. It runs Klipper-based firmware and it is a tool changer: four toolheads, not a filament feeder. Support rests on the manufacturer's published specification, and no U1 has printed through Print Handy yet. The templates are generic files this project wrote; Snapmaker's own profiles and OrcaSlicer's profiles are not shipped.
+The Snapmaker U1 works through **Moonraker**. It runs Klipper-based firmware and it is a tool changer: four toolheads, not a filament feeder. Support rests on the manufacturer's published specification, and no U1 has printed through Print Handy yet. The templates are generic files this project wrote, except the start, end and head-change G-code, which follow OrcaSlicer's U1 profile ([source and differences](#start-end-and-head-change-g-code)).
 
 | Model | Key | Bed (mm) | Height | Tools |
 |---|---|---|---|---|
@@ -24,7 +24,7 @@ Published limits, used by the guard and not confirmed on a machine: 300 °C nozz
 
 A file that uses the U1's native start (a bare `PRINT_START` or any `SM_PRINT_*` line) gets extra offline checks, read from the macros of a live U1 (firmware 2.1.2): `PRINT_START` and `PRINT_END` take no arguments, so an argument that would carry a temperature is refused; the purge macros default to 250 C, so a purge that is not at the first-layer temperature is refused; an `SM_PRINT_EXTRUDER_PREHEAT` `TEMP` is held to its head's profile and the hotend ceiling like an `M104`; every heater command (an `S` or `R` target) is held to the selected head's profile temperature, and every head the file selects must have an `M109` wait at its first-layer or printing temperature as its latest target before it first extrudes (an `M104` alone only sets the target); tool indexes stay on T0 to T3; and `BED_MESH_CALIBRATE` is accepted in that file because the U1 firmware defines it. The homing order is checked too, because `PRINT_START` homes nothing on a U1: a move of X, Y or Z before a `G28` has homed Z is refused, as is a `T<n>` before a `G28` has homed X and Y, and a change to a different toolhead before a `G28` has homed Z. That is the order of Snapmaker's own start (`G28 X Y`, the printing head, `G28 Z`, the plate check, the bed mesh, then the first move across the bed); a file in the older shape, with no homing before its first toolchange, stopped on a U1 with "Must home Z axis first". A file with `START_PRINT` is refused as before. `SM_PRINT_AUTO_FEED`, `_EXTRUDER_PREHEAT` and `_CHECK_SWITCH_EXTRUDER` act only on heads flagged in the printer's `print_task_config.extruders_used`; a file cannot prove that flag, so the verifier reports it as unverified unless a live read is supplied. This is offline file checking, not a claim that a U1 has printed through Print Handy.
 
-A multi-color slice changes toolheads in the order of OrcaSlicer's own Snapmaker U1 (0.4 nozzle) profile (its change G-code dated 20260607): the head lifts up to 1.5 mm clear of the print (less near the 270 mm height limit), the next head is waited to its temperature, selected and primed with `SM_PRINT_PREEXTRUDE_FILAMENT`, and waited for again before it prints. A change back to the head the print started with is not primed again, as in that profile. Two differences from Snapmaker's own files remain: a head that is waiting its turn stays at printing temperature instead of cooling to an idle one, and the next head is not preheated ahead of the change. This was checked on real OrcaSlicer output in CI, not on a printer.
+A multi-color slice changes toolheads in the order of OrcaSlicer's own Snapmaker U1 (0.4 nozzle) profile (its change G-code dated 20260607): the head lifts up to 1.5 mm clear of the print (less near the 270 mm height limit), the next head is waited to its temperature, selected, sent `SM_PRINT_PREEXTRUDE_FILAMENT`, and waited for again before it prints. A change back to the head the print started with is not sent that macro again, as in that profile. **The macro may do nothing:** in Snapmaker's published firmware it primes only heads the printer's print task has flagged, and a print started through Print Handy flags none, so a head can start on the part unprimed ([details](#what-the-u1-firmware-does-with-it)). Two differences from Snapmaker's own files remain: a head that is waiting its turn stays at printing temperature instead of cooling to an idle one, and the next head is not preheated ahead of the change. This was checked on real OrcaSlicer output in CI, not on a printer.
 
 The launch check before an upload runs the same native checks and ties them to the job's approved temperatures: every positive bed target must be the approved bed temperature and an `M190` must wait for it before the first extrusion, and every head the file selects must be sliced at the approved hotend temperature and have an `M109` wait for it before it first extrudes. When a job's slice recorded a temperature for each toolhead it uses, each head is held to its own; a head the job recorded none for is refused, as is a record that cannot be read. A job sliced before those were recorded is held to its one approved temperature. Orca writes one `nozzle_diameter` per head for the U1 (`0.4,0.4,0.4,0.4`); every head the file selects must have the installed nozzle.
 
@@ -32,10 +32,51 @@ Before slicing, every installed nozzle is checked, not only the ones a job uses.
 
 The adapter has an unwired helper (`spool_remain_g`) that reads `filament_remaining_g` or `spool_remain_g` from a toolhead object in a status sample when one carries it. Nothing in the status, intake or low-filament paths calls it yet, so Print Handy does not currently report or act on U1 spool remain. A missing field would not be treated as an empty spool. Those field names are guesses and the U1's real object names have not been confirmed.
 
+## Start, end and head-change G-code
+
+The U1's start, end and head change follow OrcaSlicer's own profile, `Snapmaker U1 (0.4 nozzle)`:
+
+| | OrcaSlicer (followed) | Snapmaker's own slicer (compared only) |
+|---|---|---|
+| Repository | `OrcaSlicer/OrcaSlicer` | `Snapmaker/snapmaker-profiles`, used by `Snapmaker/OrcaSlicer` |
+| Release | v2.5.4 | v2.4.3 |
+| Commit | `74449c731fb5`, 2026-12-14 | `655b5b7f1711`, 2026-11-19 |
+| Path | `resources/profiles/Snapmaker/machine` | `Snapmaker/machine` |
+| G-code dates | start 20260128, end 20260605, head change 20260607 | start 20260128, end and head change 20261003 |
+| Nozzles with this G-code | 0.2, 0.4, 0.6, 0.8 mm, identical text | 0.2, 0.4, 0.6, 0.8 mm, identical text |
+
+Print Handy supports only the 0.4 mm nozzle on the U1. OrcaSlicer also lists a mixed `0.4+0.6` machine, which carries no start of its own and inherits a different one from its base profile. A verbatim copy of OrcaSlicer's text is kept with the tests, and CI fails if Print Handy's text, or the text the pinned OrcaSlicer ships, stops matching this list.
+
+### Differences from OrcaSlicer's profile
+
+| Part | OrcaSlicer | Print Handy | Status |
+|---|---|---|---|
+| Start | `SM_PRINT_CHECK_SWITCH_EXTRUDER`; `SM_PRINT_EXTRUDER_PREHEAT`, `SM_PRINT_AUTO_FEED` and `SM_PRINT_FLOW_CALIBRATE` for the heads; then `M104 S0` for all four | left out | Deliberate (#2203): the macros skip every head that is not flagged, and the resets only undo their 140 °C preheat |
+| Start | everything else | the same commands in the same order | Same |
+| End | a lift before `PRINT_END` when printing by object | left out | Print Handy does not ask for by-object printing |
+| End | `PRINT_END`, `TIMELAPSE_STOP` | the same | Same |
+| Head change | lifts 1.5 mm | lifts 1.5 mm, or less near the height limit | Deliberate (#2268) |
+| Head change | one `M109` before `T<n>` | the same, and a second one after the pre-extrusion | Deliberate (#2268): the launch check relies on it |
+| Head change | an absolute lift when printing by object | left out | As for the end |
+| Head change | `SET_VELOCITY_LIMIT ACCEL=3000` when changing to PVA | left out | Not decided |
+| Between layers | `G92 E0`, `TIMELAPSE_TAKE_FRAME`, `DEFECT_DETECTION_DETECT`, and the layer number in `SET_PRINT_STATS_INFO` | not set | Not decided: the U1 is not told the layer number, takes no timelapse frames and gets no per-layer defect check from the file |
+| Pause | `M600` | not set | Not decided |
+
+Snapmaker's own start differs from OrcaSlicer's, and so from Print Handy's: it retracts 2 mm after the pre-extrusion, cleans the nozzle a second time 60 °C below printing temperature, cools by 100 °C instead of 90 °C for filament printed at 265 °C or more, probes an 11 × 11 mesh of the whole bed instead of the print's area, adds the Graphic Effect Plate, takes the purifier mode from a setting only its slicer has, and does not have the two `SET_*` lines at the top.
+
+### What the U1 firmware does with it
+
+This was read from Snapmaker's published source, `Snapmaker/u1-klipper` at `ec74215dee20` (firmware 2.2.0) and `7ac453b50fe6` (2.1.0), and `Snapmaker/u1-moonraker` at `5c6acec79100` (2.2.0). It was not tried on a printer, and a modified firmware can differ.
+
+- Print Handy starts a job with Moonraker's `/printer/print/start`, which runs `SDCARD_PRINT_FILE`. That start does not flag any head in `print_task_config.extruders_used`; `SDCARD_PRINT_FILE_WITH_PARAMETERS`, which other start paths use, does.
+- `SM_PRINT_CHECK_SWITCH_EXTRUDER` picks each flagged head once, `SM_PRINT_EXTRUDER_PREHEAT` sets a flagged head's temperature, `SM_PRINT_AUTO_FEED` loads a flagged head's filament, and `SM_PRINT_FLOW_CALIBRATE` calibrates a flagged head if flow calibration is also on. With no head flagged each does nothing, so leaving them out changes nothing for a print started this way. Load the filament yourself before a print.
+- `SM_PRINT_PREEXTRUDE_FILAMENT` also returns without extruding when the head is not flagged. The start still lays its prime line, but **a head first used later in the print is not primed**. When it does run, it runs once per head and print.
+- `SET_PRINT_AUTO_BED_LEVELING` and `SET_TIME_LAPSE_CAMERA`, the first two lines of OrcaSlicer's start, are not commands in either of those firmware versions (1.2.0 still had them), and Klipper only reports an unknown command. `BED_MESH_CALIBRATE` returns without probing during a print unless bed leveling is on in the print task, so **such a print can run without a fresh bed mesh**. Check the printer's console for "configuration does not do auto-leveling".
+
 ## What is not supported
 
 - Snapmaker 2.0, Artisan, J1, and any machine that is not the U1.
-- Copying or generating Snapmaker Orca or Snapmaker Orca profiles. The shipped templates are generic.
+- Copying or generating complete Snapmaker Orca profiles. Only the G-code named under [Start, end and head-change G-code](#start-end-and-head-change-g-code) follows one.
 - Applying firmware updates. The U1 is a vendor fork; Print Handy does not drive its updater.
 - Any claim of a successful print on real hardware.
 

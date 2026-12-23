@@ -11,9 +11,11 @@ HEAD = 'a' * 40
 def _report(head, first_question, clearance_at=None):
     """source_checked at 1 s; the clearance step, when given, runs alone from there to 8 s."""
     questions = [{'t': clearance_at, 'question': 'Checking support clearance.'}] if clearance_at else []
+    questions.append({'t': 1.0 + first_question + 2.0, 'question': 'Slicing. Press Stop to cancel.'})
     return {'head': head, 'reached_ready': True, 'error': None, 'source_sha256': 'model', 'started_epoch': 1000.0,
             'questions': questions,
-            'timing_stages': [{'stage': 'source_checked', 't': 1001.0}, {'stage': 'inspection_done', 't': 1008.0},
+            'timing_stages': [{'stage': 'source_checked', 't': 1001.0},
+                              {'stage': 'audit_done', 't': 1001.0 + first_question - 0.5}, {'stage': 'inspection_done', 't': 1008.0},
                               {'stage': 'first_question_posted', 't': 1001.0 + first_question}]}
 
 
@@ -46,6 +48,14 @@ def test_a_faster_head_never_clears_the_bar_for_the_overlap(tmp_path):
     assert code == 0  # a valid shortfall, not an invalid bench
     assert '| 2 | 7.100 | 6.100 | 1.000 | 1.200 | False | 3.000 |' in text
     assert 'Acceptance bar not demonstrated.' in text
+
+
+def test_the_context_says_where_the_span_went_and_never_decides_the_bar(tmp_path):
+    _reports(tmp_path, after=6.1)
+    _code, text = _run(tmp_path)
+    assert 'Context, not judged:' in text and 'Acceptance bar not demonstrated.' in text
+    assert '| before-1 | 6.600 | 0.500 | 9.100 |' in text
+    assert '| after-1 | 5.600 | 0.500 | 8.100 |' in text
 
 
 @pytest.mark.parametrize('invalid', ['exit', 'revision', 'source', 'clearance', 'question'])

@@ -16,6 +16,7 @@ the Ready question is posted and is answered with its Cancel button.
   the hardware record and the color decision. The color decision slot must be an integer.
   Elf shorts: slot 3, red PLA, Spoolman spool 24.
 - `--copies` (default 2), `--out` (JSON report), `--workdir`, `--timeout`.
+- `--think` (default 0): seconds before the fake chat presses "Use these colors".
 
 ## Run it (the test host, never a workstation)
 
@@ -121,6 +122,18 @@ two pairs in reversed order on one runner. `compare_first_question.py` holds the
 `source_checked` -> `first_question_posted` to the parent's own support clearance time. The two judged
 revisions are frozen, so it runs on demand or when the comparison or this bench changes. The head
 column is context only: later work (#2168) shortened the same span.
+
+The report also says, for each leg, how long the audit took, how long the question came after it, and
+when slicing could start. Those rows are context and never decide the bar.
+
+### Colors accepted to Ready by think time (#2165)
+
+The early first slice runs while the color question is on screen, so what it saves is the time the
+person spends looking. The gate's own pair (`compare_choice.py`) presses "Use these colors" at once: the
+early slice then starts no sooner than a normal one, and one whole slice cannot be saved. The same
+workflow repeats the pair with `--think 0`, `10` and `40` and `compare_think_time.py` reports all three
+side by side. The bar of #2165 stays with the instant answer; the longer times show what a person gets.
+`colors_accepted_to_ready_s` counts from the press, so the time spent looking is never in it.
 
 ### Why the earlier gates missed #2147
 

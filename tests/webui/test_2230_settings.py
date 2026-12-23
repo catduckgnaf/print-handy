@@ -156,8 +156,10 @@ def test_printer_editor_text_is_the_catalog_fields_own():
             assert not CONFIG_SYNTAX.search(help_text), key
             continue
         assert (label, help_text) == (field.label, field.help), key
-    # The per-printer channel is the one entry key with no catalog field.
+    # The per-printer channel is the one entry key with no catalog field; its
+    # text is in the catalog too.
     assert entry_only == {"chat_id"}
+    assert printer_settings._ENTRY_LABELS["chat_id"] == catalog.PRINTER_ENTRY_TEXT["chat_id"]
 
 
 def test_printer_settings_page_serves_catalog_help_for_a_roster_printer(editor):

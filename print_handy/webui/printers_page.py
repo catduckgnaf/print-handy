@@ -35,8 +35,12 @@ _ADDRESS = {
 _esc = shell._esc
 
 
-def build_entry(form, roster):
-    """The roster entry a submitted Add form describes, or ``(None, error)``."""
+def build_entry(form, roster, *, former=()):
+    """The roster entry a submitted Add form describes, or ``(None, error)``.
+
+    ``former`` is roster_write.former_ids: ids of removed printers whose state is
+    still kept, which a new printer never gets.
+    """
     def one(name):
         return ((form.get(name) or [""])[0]).strip()
 
@@ -46,7 +50,7 @@ def build_entry(form, roster):
     if model_key not in printers.MODELS:
         return None, "Pick the printer model from the list."
     from ..bot.guided import _derive_printer_id
-    pid = _derive_printer_id(name, {entry["id"] for entry in roster})
+    pid = _derive_printer_id(name, {entry["id"] for entry in roster} | set(former))
     entry = {"id": pid, "model": model_key, "name": name}
     conn = printers.MODELS[model_key].vendor.connection
     if address and conn in _ADDRESS:
@@ -72,18 +76,19 @@ def _choice(form, name):
 
 def _routed_entry(form, roster, environ):
     """The entry plus the channel choice, or ``(None, error)``."""
+    from .. import roster_write
     from .. import second_printer
     from .. import settings
 
-    entry, error = build_entry(form, roster)
+    try:
+        current = settings.load(environ=environ)
+    except settings.SettingsError:
+        return None, "Could not load the current printer settings. Nothing was changed."
+    entry, error = build_entry(form, roster, former=roster_write.former_ids(current))
     if entry is None:
         return None, error or "Nothing to add."
     choice = _choice(form, "routing")
     channel = _choice(form, "channel")
-    try:
-        current = settings.load(environ=environ) if choice == "dedicated" else {}
-    except settings.SettingsError:
-        return None, "Could not load the current printer settings. Nothing was changed."
     routed, refusal = second_printer.route_from_settings(entry, choice, channel, current)
     if refusal:
         return None, refusal

@@ -262,6 +262,7 @@ GROUP_OF = {
     "webui.cookie_secure": "webui",
     "webui.chat_llm_enabled": "webui",
     "webui.chat_enabled": "webui",
+    "webui.chat_retention_days": "webui",
     "live_stream.enabled": "camera",
     "live_stream.voice_channel_id": "camera",
     "live_stream.auto_start_on_print": "camera",
@@ -1180,6 +1181,13 @@ CATALOG = (
            "own switch; Web chat AI replies above only governs the model "
            "lane.",
            validator="settings webui check", level="advanced"),
+    _field("webui", "chat_retention_days", "Web chat history", "number",
+           "Days a saved web chat conversation is kept after its last message. "
+           "0, the default, keeps conversations until they are cleared on the "
+           "chat page. Each conversation keeps its newest 200 messages either way.",
+           validator="settings webui check", minimum=0, level="advanced",
+           danger="Any number above 0 permanently deletes web chat conversations that "
+                  "have been idle for more than that many days, in every browser."),
     # Live camera in Discord (#311): the [live_stream] section. No secret
     # is a field here — the Discord client secret and the Activity
     # session secret live only in the environment, and the tunnel token
@@ -1241,6 +1249,22 @@ CATALOG = (
 )
 
 _FIELDS = {field.id: field for field in CATALOG}
+
+
+# (label, help) of what only the printer editor shows: keys of one printer's
+# own entry that are not a [section] key, so they have no Field above. They
+# live here so the catalog stays the only source of printer labels and help.
+PRINTER_ENTRY_TEXT = {
+    "chat_id": ("Chat channel",
+                "The channel or room this printer answers in, on the platform the bot runs "
+                "(Discord channel ID, Telegram chat ID, or Matrix room ID). Empty means the "
+                "platform's shared channel."),
+    "plate_temps": ("Plate temperatures (°C)",
+                    "Optional per-material bed temperatures for this printer's plate, overriding "
+                    "the built-in plate table. Leave blank to keep the default."),
+    "bed_mm_x": ("Bed width X (mm)", ""),
+    "bed_mm_y": ("Bed depth Y (mm)", ""),
+}
 
 
 def field_by_id(field_id):

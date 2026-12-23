@@ -118,9 +118,9 @@ class ViewportAuditTests(BrowserCase):
                 self.assertIn(heading, self.page.locator("main").inner_text())
                 self.assertGreater(
                     # A section with no Basic field (AI) shows its advanced fold instead.
-                    self.page.locator("main form input:visible, main form select:visible, "
-                                      "main form textarea:visible, main form a:visible, "
-                                      "main form details.advanced-settings > summary:visible").count(), 0,
+                    self.page.locator(".config-form").locator(
+                        "input:visible, select:visible, textarea:visible, a:visible, "
+                        "details.advanced-settings > summary:visible").count(), 0,
                     f"{section} shows nothing to set")
                 self.audit(f"settings-{section}", width)
                 self.open_folds()

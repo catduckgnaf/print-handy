@@ -71,8 +71,12 @@ async def print_reboot_dispatch(event, gateway, **kwargs):
         if _scoped is not None:
             live_key = _scoped(source, gateway, chosen)
     try:
-        st = await asyncio.to_thread(pc.status, **pkw)
-        if st.get('klippy') == 'shutdown' and st.get('state') != 'printing':
+        from print_handy import printer_control
+        unsupported = printer_control.for_printer(pkw.get('printer_id')).unsupported('reboot')
+        st = {} if unsupported else await asyncio.to_thread(pc.status, **pkw)
+        if unsupported:
+            message = f'Refused: {unsupported}. Nothing sent.'
+        elif st.get('klippy') == 'shutdown' and st.get('state') != 'printing':
             # Emergency stop: REBOOT is a G-code macro Klipper rejects while shut down.
             # One FIRMWARE_RESTART clears it; no motion, no heat. Still needs the confirm button.
             from print_handy.runtime import print_alert_buttons as pab
@@ -88,7 +92,6 @@ async def print_reboot_dispatch(event, gateway, **kwargs):
             else:
                 await adapter.send(chat_id=source.chat_id, metadata=metadata,
                                    content='Clearing the emergency stop now. Up to a minute.')
-                from print_handy import printer_control
                 _ok, message = await asyncio.to_thread(
                     printer_control.for_printer(pkw.get('printer_id')).clear_shutdown)
                 after = await asyncio.to_thread(pc.status, **pkw)
@@ -109,7 +112,6 @@ async def print_reboot_dispatch(event, gateway, **kwargs):
             else:
                 await adapter.send(chat_id=source.chat_id, metadata=metadata,
                                    content='Restarting the printer now. About two minutes.')
-                from print_handy import printer_control
                 _ok, message = await asyncio.to_thread(
                     printer_control.for_printer(pkw.get('printer_id')).force_reboot)
     except Exception as exc:

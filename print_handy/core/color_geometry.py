@@ -1839,14 +1839,21 @@ _MODEL_CACHE_MAX = 8
 
 
 def _cached_model(archive, member, build):
+    """``build(structure, tables)`` of one model part, as ``mesh_fast.archive_tables`` reads it.
+
+    That reader keeps the mesh bodies out of ElementTree (#2230): on a large painted model the
+    element tree of every vertex and triangle was most of the merge plan's time. A member it
+    declines comes back whole with no tables, and ``build`` parses it as before.
+    """
+    from . import mesh_fast
     filename = getattr(archive, 'filename', None)
     if not filename:
-        return build(ET.fromstring(archive.read(member)))
+        return build(*mesh_fast.archive_tables(archive, member))
     info = archive.getinfo(member)
     key = (build.__name__, str(Path(filename).resolve()), member, info.CRC, info.file_size, info.compress_size)
     hit = _MODEL_CACHE.get(key)
     if hit is None:
-        hit = build(ET.fromstring(archive.read(member)))
+        hit = build(*mesh_fast.archive_tables(archive, member))
         while len(_MODEL_CACHE) >= _MODEL_CACHE_MAX:
             _MODEL_CACHE.pop(next(iter(_MODEL_CACHE)))
         _MODEL_CACHE[key] = hit
@@ -1860,23 +1867,32 @@ def _model_index(root):
     return objects, items
 
 
-def _model_vertices(root):
-    """Vertex list per object id of one model part."""
+def _structure_index(structure, _tables):
+    """``_model_index`` of one model part; the item walk never reads a mesh."""
+    return _model_index(ET.fromstring(structure))
+
+
+def _model_vertices(structure, tables):
+    """float64 (N, 3) vertices per object id of one model part."""
+    if tables is not None:
+        return {oid: table.vertices for oid, table in tables.items()}
     return {
-        o.get('id'): [(float(v.get('x')), float(v.get('y')), float(v.get('z')))
-                      for v in o.iter() if v.tag.split('}')[-1] == 'vertex']
-        for o in root.iter() if o.tag.split('}')[-1] == 'object'
+        o.get('id'): np.asarray([(float(v.get('x')), float(v.get('y')), float(v.get('z')))
+                                 for v in o.iter() if v.tag.split('}')[-1] == 'vertex'],
+                                dtype=np.float64).reshape((-1, 3))
+        for o in ET.fromstring(structure).iter() if o.tag.split('}')[-1] == 'object'
     }
 
 
-def _world_item_points(archive, object_ids, fit=None):
-    """World-space mesh vertices per selected build item, through the component chain.
+def _world_item_arrays(archive, object_ids, fit=None):
+    """World-space mesh vertices per selected build item, one float64 (N, 3) array each.
 
     fit (a fit_transform matrix) is applied after the item transform, so the
     points are those of the scaled/rotated group. Original transforms stay in
     the archive; callers use the points to measure or place the derived plate.
+    ``_transform_points`` is ``_apply`` over a column, bit for bit (#2152).
     """
-    objects, build_items = _cached_model(archive, '3D/3dmodel.model', _model_index)
+    objects, build_items = _cached_model(archive, '3D/3dmodel.model', _structure_index)
     model_object_points = {}
     items = []
     for item in build_items:
@@ -1892,11 +1908,11 @@ def _world_item_points(archive, object_ids, fit=None):
                     model_object_points['3D/3dmodel.model'] = _cached_model(archive, '3D/3dmodel.model', _model_vertices)
                 world = _compose(fit, _matrix(item)) if fit else _matrix(item)
                 for comp in comps:
-                    points = model_object_points['3D/3dmodel.model'].get(comp.get('objectid'), [])
-                    if not points:
+                    points = model_object_points['3D/3dmodel.model'].get(comp.get('objectid'), ())
+                    if not len(points):
                         raise RuntimeError('empty part geometry')
                     matrix = _compose(world, _matrix(comp))
-                    items.append([_apply(matrix, point) for point in points])
+                    items.append(_transform_points(points, matrix))
             continue
         if item.get('printable', '1') != '1':
             raise RuntimeError('nonprintable build item requires explicit selection')
@@ -1907,9 +1923,10 @@ def _world_item_points(archive, object_ids, fit=None):
             # Plain core 3MF (#716): the build item names a mesh object directly.
             if '3D/3dmodel.model' not in model_object_points:
                 model_object_points['3D/3dmodel.model'] = _cached_model(archive, '3D/3dmodel.model', _model_vertices)
-            points = model_object_points['3D/3dmodel.model'].get(item.get('objectid'), [])
+            points = model_object_points['3D/3dmodel.model'].get(item.get('objectid'), ())
             world = _compose(fit, _matrix(item)) if fit else _matrix(item)
-            item_points.extend([_apply(world, point) for point in points])
+            if len(points):
+                item_points.append(_transform_points(points, world))
         for component in components:
             path_attr = next((value for key, value in component.attrib.items() if key.split('}')[-1] == 'path'), None)
             # Same-file components (BambuStudio painted projects) carry no path.
@@ -1917,17 +1934,22 @@ def _world_item_points(archive, object_ids, fit=None):
             if path not in model_object_points:
                 model_object_points[path] = _cached_model(archive, path, _model_vertices)
             comp_obj_id = component.get('objectid')
-            points = model_object_points[path].get(comp_obj_id, [])
-            if points:
+            points = model_object_points[path].get(comp_obj_id, ())
+            if len(points):
                 world = _compose(fit, _matrix(item)) if fit else _matrix(item)
                 matrix = _compose(world, _matrix(component))
-                item_points.extend([_apply(matrix, point) for point in points])
+                item_points.append(_transform_points(points, matrix))
         if not item_points:
             raise RuntimeError('empty part geometry')
-        items.append(item_points)
+        items.append(np.concatenate(item_points) if len(item_points) > 1 else item_points[0])
     if len(items) != len(object_ids):
         raise RuntimeError('geometry and selection inventory disagree')
     return items
+
+
+def _world_item_points(archive, object_ids, fit=None):
+    """``_world_item_arrays`` as one list of ``(x, y, z)`` tuples per build item."""
+    return [list(map(tuple, points.tolist())) for points in _world_item_arrays(archive, object_ids, fit)]
 
 
 def _world_points(archive, object_ids, fit=None):
@@ -1965,9 +1987,8 @@ def _world_bounds(archive, object_ids, fit=None):
     bounds are those of the scaled/rotated group. Original transforms stay in
     the archive; the caller uses this to choose the derived plate placement.
     """
-    return [[(min(point[axis] for point in item_points), max(point[axis] for point in item_points))
-             for axis in range(3)]
-            for item_points in _world_item_points(archive, object_ids, fit)]
+    return [[_axis_extremes([points], axis) for axis in range(3)]
+            for points in _world_item_arrays(archive, object_ids, fit)]
 
 
 @painted_geometry.decode_scoped

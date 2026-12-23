@@ -199,30 +199,59 @@ def _launch_accounting(st, adapter=None, printer_id=None):
         return None
 
 
-def _charge_at_end_spool(st, resolution):
-    """The spool Print Handy charges at the end of a one-spool print, or None (#1570).
+def _charges_at_end(resolution):
+    """Whether Print Handy itself charges this print when it ends (#1570).
 
     Only when Print Handy is the accounting authority and the printer's
     Moonraker has no Spoolman link (Forge-X ships the component without a
-    [spoolman] section): nothing on the printer charges a spool then, so
-    the print's grams go to the spool Print Handy records as loaded. A
+    [spoolman] section): nothing on the printer charges a spool then. A
     linked Moonraker charges its active spool live, and the printer as
     the authority counts the print itself; both are left alone.
     """
-    if not isinstance(resolution, dict) or resolution.get('authority') != 'print_handy':
-        return None
-    if resolution.get('moonraker_linked'):
-        return None
-    sid = (st.get('spool') or {}).get('spoolman_id')
-    if not isinstance(sid, int) or isinstance(sid, bool) or sid <= 0:
+    return (isinstance(resolution, dict) and resolution.get('authority') == 'print_handy'
+            and not resolution.get('moonraker_linked'))
+
+
+def _recorded_spool_id(st, position=None):
+    """The spool recorded in a slot or toolhead position (None: the active spool), or None."""
+    record = (((st or {}).get('filament_slots') or {}).get(str(position)) if position is not None
+              else (st or {}).get('spool'))
+    sid = record.get('spoolman_id') if isinstance(record, dict) else None
+    return sid if isinstance(sid, int) and not isinstance(sid, bool) and sid > 0 else None
+
+
+def _charge_at_end_spool(st, position=None):
+    """The spool to charge at the end of a one-spool print, or None with a warning (#1570).
+
+    ``position`` is the slot or toolhead the job prints with; its own record
+    decides, never the active spool, which may be another position's (#2282).
+    None is a printer with one spool: the spool recorded as loaded.
+    """
+    sid = _recorded_spool_id(st, position)
+    if sid is None:
+        where = "" if position is None else f" in position {position}, which this print uses"
         print("WARNING: this printer has no Moonraker Spoolman link and no spool is recorded as "
-              "loaded, so Print Handy will not charge this print. Set the loaded spool with /spool.",
+              f"loaded{where}, so Print Handy will not charge this print. Set the loaded spool with /spool.",
               flush=True)
-        return None
     return sid
 
 
-def _record_usage_baseline(st, job, job_path, spool_id):
+def _job_positions(adapter, text, selected_slot=None):
+    """{file tool: slot or toolhead position} an unmapped file prints with, or None (#2282).
+
+    Where positions are tools, tool n is position n + 1, and a file that selects none prints
+    with the first (as in gcode.verify). A multi-slot printer prints from the job's selected slot.
+    None (the active spool decides) for a printer with one spool, and for one whose tool map only
+    the printer knows (OpenCreator's AFC).
+    """
+    if getattr(adapter, 'tool_based', False) is True:
+        if callable(getattr(adapter, 'tool_head_map', None)):
+            return None
+        return {tool: tool + 1 for tool in sorted(_gcode_tools(text) or {0})}
+    return {0: selected_slot} if selected_slot is not None else None
+
+
+def _record_usage_baseline(st, job, job_path, spool_id, positions=None):
     """Record the active spool's used weight before a single-slot start (#1374).
 
     Moonraker charges the active spool while the print runs; after a
@@ -241,6 +270,9 @@ def _record_usage_baseline(st, job, job_path, spool_id):
     link) and Print Handy is the authority, the job instead records the
     spool to charge once at the end (``spool_charge_at_end``, #1570); it
     carries no baseline, because there is no Moonraker charge to check.
+    ``positions`` ({file tool: slot or toolhead position}) names what the job
+    prints with, so that charge goes to those positions' spools; a job on two
+    or more records them as its ``toolhead_charge_plan`` instead (#2282).
     """
     if not isinstance(job, dict) or job_path is None:
         return
@@ -248,10 +280,31 @@ def _record_usage_baseline(st, job, job_path, spool_id):
         from ..runtime import multislot_usage
         resolution = _launch_accounting(st, printer_id=_recorded_printer_id(job))
         authority = (resolution or {}).get('authority')
-        charge_sid = _charge_at_end_spool(st, resolution) if spool_id is None else None
-        changed = False
+        at_end = spool_id is None and _charges_at_end(resolution)
+        used = sorted(set((positions or {}).values()))
+        if at_end and len(used) > 1:
+            plan = {str(tool): position for tool, position in positions.items()}
+            job['toolhead_charge_plan'] = plan
+            job['spool_accounting_authority'] = authority
+            job.pop('spool_charge_at_end', None)
+            job.pop('spool_usage_baseline', None)
+            write_job(Path(job_path).parent, job)
+            print(f"TOOLHEAD CHARGE PLAN: {plan} (file tool -> toolhead position; the printer has no "
+                  "Moonraker Spoolman link)", flush=True)
+            for position in used:
+                if _recorded_spool_id(st, position) is None:
+                    print(f"WARNING: no spool is recorded as loaded in position {position}, so Print Handy "
+                          "will not charge what this print uses there. Set the loaded spool with /spool.",
+                          flush=True)
+            return
+        position = used[0] if used else None
+        charge_sid = _charge_at_end_spool(st, position) if at_end else None
+        # An earlier launch's plan would charge toolheads this one does not use.
+        changed = job.pop('toolhead_charge_plan', None) is not None
         if charge_sid is not None:
             job['spool_charge_at_end'] = {'spool_id': charge_sid}
+            if position is not None:
+                job['spool_charge_at_end']['position'] = position
             job.pop('spool_usage_baseline', None)
             changed = True
             print(f"SPOOL CHARGE AT END: spool #{charge_sid} (the printer has no Moonraker Spoolman link)",
@@ -734,8 +787,8 @@ def _record_start_with_context(gcode_path, moonraker_name=None, started_at=None,
             mapped = native.embedded_mapping(text, st)
     head_plan = (job or {}).get('toolhead_charge_plan')
     if mapped is None and isinstance(head_plan, dict) and head_plan:
-        # OpenCreator multi-tool launch (#1490): the printer's AFC map at
-        # launch, file tool -> toolhead position. Each position's spool is
+        # Multi-tool launch: file tool -> toolhead position, from the printer's
+        # AFC map (OpenCreator, #1490) or the fixed tool order (#2282). Each position's spool is
         # charged its tool's grams when the print ends (multislot_usage).
         try:
             plan = {str(tool): int(position) for tool, position in head_plan.items()}
@@ -808,10 +861,11 @@ def _record_start_with_context(gcode_path, moonraker_name=None, started_at=None,
     charge = (job or {}).get('spool_charge_at_end')
     if (multislot_usage.slot_plan(ctx) is None and isinstance(charge, dict)
             and charge.get('spool_id') is not None
-            and charge.get('spool_id') == ctx['active_spool']['id']):
+            and charge.get('spool_id') == _recorded_spool_id(st, charge.get('position'))):
         # No Moonraker Spoolman link (#1570): Print Handy charges this
         # one-spool print at the end, to the spool the launch recorded and
-        # only while it is still the recorded spool. The planned length
+        # only while it is still recorded where the job prints from (#2282:
+        # its slot or toolhead, else the active spool). The planned length
         # scales a stopped print's charge, as for a multi-slot print.
         ctx['spool_charge_at_end'] = {'spool_id': charge['spool_id']}
         planned_mm = multislot_usage.planned_filament_mm(text)
@@ -3941,7 +3995,8 @@ def _print_now_locked(target, wait_s=25, accept_default_z_offset=False, reprint=
             # Moonraker charges its active spool while this print runs, like the
             # mapped one-slot route: record that spool's used weight first so
             # the listener can catch a runaway charge at the end (#1374).
-            _record_usage_baseline(st, job, job_path, _moonraker_active_spool(st))
+            _record_usage_baseline(st, job, job_path, _moonraker_active_spool(st),
+                                   _job_positions(adapter, text, single_slot))
         _announce_print_name(st, job, gcode=g)
         _publish_job_card(st, job, remote, text)
         _publish_cost_estimate_in_background(st, job, remote)  # never delays the send (#1643)

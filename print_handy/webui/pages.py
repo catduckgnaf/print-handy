@@ -18,11 +18,15 @@ Saving is two steps, and nothing is written by the first:
    and renders the exact ``old -> new`` list. Conversion and validation
    errors re-render the form with the error against the field — the
    settings validator's own message — and the file stays byte-identical.
-2. ``POST /config`` with ``confirm=yes`` (the preview page's form)
+2. ``POST /config/save`` with ``confirm=yes`` (the preview page's form)
    performs the write through the stage 1 write API: validated again,
    atomic, with the timestamped backup. The result page lists the keys
    that changed and states that a restart is required — settings are
    read once at process start, so no change here claims to be live.
+
+With scripts on, edits are staged in the page instead: a sticky bar counts
+them and offers Review, Discard and Save, and Save posts them together to
+the same ``POST /config/save``, which answers JSON.
 
 POST CSRF/auth (enforced by the server): the ``X-WebUI-Token`` header
 (stage 2's rule) or the per-server form token embedded in every form as
@@ -71,6 +75,13 @@ FIELDS_FIELD = "_fields"
 # The confirm form's "send my <service> key to <new host>" boxes (#1192):
 # one value per catalog field id whose stored key the save moves.
 REBIND_FIELD = "_rebind"
+# Hidden field naming which page a POST /config/save comes from.
+SURFACE_FIELD = "_surface"
+SURFACE_SETTINGS = "settings"
+SURFACE_PRINTER = "printer"
+SURFACE_WALKTHROUGH = "walkthrough"
+# The questions the operator said yes to, each repeated word for word.
+CONFIRMED_FIELD = "_confirmed"
 # Hidden field on the config form naming the section (sub-tab) the
 # submit came from, so a preview error re-render returns to the same
 # section instead of the first one.
@@ -333,59 +344,181 @@ def login_rows(submitted_username="", *, required):
 
 _CONFIG_SCRIPT = """<script>(function(){
 var form=document.querySelector('form.config-form');if(!form)return;
-var token=(form.querySelector('input[name="_csrf"]')||{}).value||'';
 var sectionInput=form.querySelector('input[name="_section"]');
 var tabs=document.querySelectorAll('.config-tabs a[data-section]');
+var picker=document.querySelector('.section-picker select');
 var restartSetup=document.querySelector('[data-restart-setup]');
 function show(name){
   form.querySelectorAll('.config-group[data-section]').forEach(function(g){g.hidden=g.dataset.section!==name;});
   tabs.forEach(function(t){if(t.dataset.section===name)t.setAttribute('aria-current','page');else t.removeAttribute('aria-current');});
+  if(picker)picker.value=name;
   if(sectionInput)sectionInput.value=name;
   if(restartSetup)restartSetup.hidden=name!=='printers';
+  history.replaceState(null,'','/config?section='+encodeURIComponent(name));
 }
 tabs.forEach(function(tab){tab.addEventListener('click',function(event){
   if(event.metaKey||event.ctrlKey||event.shiftKey||event.button)return;
   event.preventDefault();show(tab.dataset.section);
-  history.replaceState(null,'','/config?section='+encodeURIComponent(tab.dataset.section));
 });});
-var banner=document.querySelector('.restart-needed');
+if(picker)picker.addEventListener('change',function(){show(picker.value);});
+form.addEventListener('show-section',function(event){show(event.detail);});
+})();</script>"""
+
+
+# Staged edits, shared by the Settings page and the printer editor: a form
+# marked data-staged writes nothing until Save. "changed" posts only the
+# edited fields (named in _fields), "all" posts the whole form. Everything
+# goes to the one save endpoint, which answers JSON here: refusals land on
+# their own rows, and a question (409) is asked before it is posted again.
+_STAGED_SCRIPT = """<script>(function(){
+var form=document.querySelector('form[data-staged]');if(!form)return;
+var bar=form.querySelector('.staged-bar'),count=bar.querySelector('.staged-count');
+var list=bar.querySelector('.staged-review'),actions=bar.querySelector('.staged-actions');
+var banner=document.querySelector('.restart-needed'),saved=new Map();
+function controls(){return Array.prototype.filter.call(form.elements,function(el){
+  return el.name&&el.name.charAt(0)!=='_'&&el.type!=='hidden'&&el.tagName!=='BUTTON'&&!el.disabled;});}
+function options(el){return Array.prototype.slice.call(el.selectedOptions);}
+function values(el){
+  if(el.type==='checkbox')return el.checked?[el.value]:[];
+  if(el.tagName==='SELECT')return options(el).map(function(o){return o.value;});
+  return [el.value];
+}
+function shown(el){
+  if(el.type==='checkbox')return el.checked?'On':'Off';
+  if(el.tagName==='SELECT')return options(el).map(function(o){return o.textContent;}).join(', ')||'(empty)';
+  return el.value||'(empty)';
+}
+function remember(el){saved.set(el,{key:JSON.stringify(values(el)),values:values(el),shown:shown(el)});}
+function isStaged(el){return saved.has(el)&&JSON.stringify(values(el))!==saved.get(el).key;}
+function staged(){return controls().filter(isStaged);}
+function restore(el){
+  var old=saved.get(el).values;
+  if(el.type==='checkbox')el.checked=old.length>0;
+  else if(el.tagName==='SELECT'){
+    if(!el.multiple&&!old.length)el.selectedIndex=-1;
+    Array.prototype.forEach.call(el.options,function(o){o.selected=old.indexOf(o.value)>=0;});
+  }else el.value=old[0];
+}
 function rowOf(el){return el.closest('.field')||el.parentNode;}
+function labelOf(el){
+  if(el.getAttribute('aria-label'))return el.getAttribute('aria-label');
+  var label=el.labels&&el.labels[0];if(!label)return el.name;
+  label=label.cloneNode(true);label.querySelectorAll('.badge').forEach(function(b){b.remove();});
+  return label.textContent.trim();
+}
 function status(row,text,kind){
   var s=row.querySelector(':scope > .save-state');
   if(!s){s=document.createElement('span');s.className='save-state';s.setAttribute('role','status');row.appendChild(s);}
   s.textContent=text;s.dataset.kind=kind||'';
 }
-function valuesOf(name,body){
-  form.querySelectorAll('[name]').forEach(function(i){
-    if(i.name!==name||i.disabled)return;
-    if((i.type==='checkbox'||i.type==='radio')&&!i.checked)return;
-    if(i.tagName==='SELECT'&&i.multiple){Array.prototype.forEach.call(i.selectedOptions,function(o){body.append(name,o.value);});return;}
-    body.append(name,i.value);
+function review(edits){
+  list.textContent='';
+  edits.forEach(function(el){
+    var item=document.createElement('li'),danger=rowOf(el).querySelector('.danger');
+    item.textContent=labelOf(el)+': '+saved.get(el).shown+' \u2192 '+shown(el);
+    if(danger){var p=document.createElement('p');p.className='danger';p.textContent=danger.textContent;item.appendChild(p);}
+    list.appendChild(item);
   });
 }
-function save(name,row,confirmed){
-  var body=new URLSearchParams();body.append('_csrf',token);body.append('_field',name);
-  valuesOf(name,body);if(confirmed)body.append('_confirmed','yes');
-  status(row,'Saving…','busy');
-  fetch('/config/field',{method:'POST',body:body,credentials:'same-origin'})
-  .then(function(r){return r.json().then(function(j){return [r.status,j];});})
-  .then(function(x){var code=x[0],j=x[1];
-    if(code===409&&j.confirm){if(window.confirm(j.confirm))return save(name,row,true);status(row,'Not saved','error');return;}
-    if(!j.ok){status(row,j.error||'Not saved','error');return;}
-    if(!j.changed){status(row,'','');return;}
-    status(row,(j.warnings&&j.warnings.length)?'Saved. '+j.warnings.join(' '):'Saved','ok');
-    if(banner)banner.hidden=false;
-  })
-  .catch(function(){status(row,'Not saved: the Web UI did not answer. Try again.','error');});
+function refresh(message,kind){
+  var edits=staged(),n=edits.length;
+  count.textContent=[message||'',n?n+(n===1?' unsaved change':' unsaved changes'):''].filter(Boolean).join(' ');
+  count.dataset.kind=kind||'';
+  bar.hidden=!n&&!message;actions.hidden=!n;
+  if(!n)toggleReview(false);
+  review(edits);
 }
-form.addEventListener('change',function(event){
-  var t=event.target;if(!t.name||t.name.charAt(0)==='_')return;save(t.name,rowOf(t),false);
+function toggleReview(open){
+  list.hidden=!open;bar.querySelector('[data-staged-action="review"]').setAttribute('aria-expanded',String(open));
+}
+function reveal(row){
+  var group=row.closest('.config-group[data-section]'),fold=row.closest('details');
+  if(group&&group.hidden)form.dispatchEvent(new CustomEvent('show-section',{detail:group.dataset.section}));
+  if(fold)fold.open=true;
+  row.hidden=false;row.scrollIntoView({block:'center'});
+}
+function requestBody(edits,confirmed){
+  var body=new URLSearchParams();
+  if(form.dataset.staged==='all')new FormData(form).forEach(function(value,key){body.append(key,value);});
+  else{
+    ['_csrf','_surface'].forEach(function(key){body.append(key,form.elements[key].value);});
+    body.append('_fields',edits.map(function(el){return el.name;}).join(','));
+    edits.forEach(function(el){values(el).forEach(function(value){body.append(el.name,value);});});
+  }
+  confirmed.forEach(function(question){body.append('_confirmed',question);});
+  return body;
+}
+function refused(edits,answer){
+  var errors=answer.errors||{},first=null,rest=[];
+  Object.keys(errors).forEach(function(id){
+    var row=document.getElementById('row-'+id);
+    if(!row){rest.push(errors[id]);return;}
+    status(row,errors[id],'error');first=first||row;
+  });
+  if(answer.error||answer.reason)rest.push(answer.error||answer.reason);
+  if(first)reveal(first);
+  refresh(['Nothing was saved.'].concat(rest).join(' '),'error');
+}
+function save(confirmed){
+  var edits=staged();if(!edits.length||form.inert)return;
+  var body=requestBody(edits,confirmed);
+  edits.forEach(function(el){status(rowOf(el),'Unsaved','');});
+  form.inert=true;refresh('Saving\u2026','busy');
+  fetch('/config/save',{method:'POST',body:body,credentials:'same-origin',headers:{Accept:'application/json'}})
+  .then(function(r){return r.json().then(function(j){return j;},function(){
+    return {error:'The Web UI refused the save ('+r.status+'). Sign in again or reload the page; a reload drops these edits.'};});})
+  .then(function(j){
+    form.inert=false;
+    if(j.confirm){
+      if(window.confirm(j.confirm.join('\\n\\n')+'\\n\\nSave anyway?'))save(j.confirm);
+      else refresh('Nothing was saved.','');
+      return;
+    }
+    if(!j.ok){refused(edits,j);return;}
+    edits.forEach(function(el){remember(el);status(rowOf(el),'Saved','ok');});
+    refresh((j.changed?'Saved. Restart Print Handy to apply your changes.':'Nothing to save: these values are already set.')
+      +(j.warnings||[]).map(function(w){return ' '+w;}).join(''),'ok');
+    if(j.changed&&banner)banner.hidden=false;
+  })
+  .catch(function(){form.inert=false;refresh('Not saved: the Web UI did not answer. Try again.','error');});
+}
+function edited(event){
+  var el=event.target;if(!saved.has(el))return;
+  status(rowOf(el),isStaged(el)?'Unsaved':'','');refresh();
+}
+controls().forEach(remember);
+form.addEventListener('input',edited);form.addEventListener('change',edited);
+form.addEventListener('submit',function(event){event.preventDefault();save([]);});
+bar.addEventListener('click',function(event){
+  var button=event.target.closest('[data-staged-action]');if(!button)return;
+  var action=button.dataset.stagedAction;
+  if(action==='save')save([]);
+  if(action==='review')toggleReview(list.hidden);
+  if(action==='discard'){staged().forEach(function(el){restore(el);status(rowOf(el),'','');});refresh();}
 });
-form.addEventListener('submit',function(event){
-  event.preventDefault();var a=document.activeElement;
-  if(a&&a.form===form&&a.name&&a.name.charAt(0)!=='_')save(a.name,rowOf(a),false);
-});
+window.addEventListener('beforeunload',function(event){if(staged().length)event.preventDefault();});
 })();</script>"""
+
+
+def staged_bar(no_script_button):
+    """The sticky save bar of a staged form, plus its submit button for a
+    browser without scripts. Goes last inside the form."""
+    def button(label, action, kind, attrs=""):
+        return shell.render_button(label, kind=kind, type="button",
+                                   attrs=f'data-staged-action="{action}"{attrs}')
+    return ('<div class="staged-bar" role="region" aria-label="Unsaved changes" hidden>'
+            '<ul class="staged-review" id="staged-review" hidden></ul>'
+            '<p class="staged-count" role="status"></p>'
+            '<div class="staged-actions">'
+            + button("Review", "review", "secondary",
+                     ' aria-expanded="false" aria-controls="staged-review"')
+            + button("Discard", "discard", "secondary")
+            + button("Save", "save", "accent")
+            + f'</div></div><noscript><div class="staged-bar">{no_script_button}</div></noscript>')
+
+
+RESTART_NOTICE = ('<p class="notice restart-needed" hidden>Saved. Restart Print Handy to '
+                  'apply your changes.</p>')
 
 
 def _section_key(name):
@@ -418,13 +551,12 @@ def render_config_page(field_values, *, data, form_token, errors=None,
         by_group.setdefault(_section_key(field_value.field.group),
                             []).append(field_value)
     parts = [
-        '<p class="config-intro">Changes save as you make them, after the same '
-        'checks Print Handy runs at startup. They take effect after a '
+        '<p class="config-intro">Nothing is written until you save. A save runs '
+        'the same checks Print Handy runs at startup, and takes effect after a '
         '<strong>restart</strong> of Print Handy (or the container). Settings '
         'live in the settings file; comments in a hand-edited file may not '
         'survive a save.</p>',
-        '<p class="notice restart-needed" hidden>Saved. Restart Print Handy to '
-        'apply your changes.</p>',
+        RESTART_NOTICE,
     ]
     if notice:
         parts.append(f'<p class="notice">{_esc(notice)}</p>')
@@ -463,19 +595,31 @@ def render_config_page(field_values, *, data, form_token, errors=None,
     # Sub-tabs: one link per section, each a server-side selection
     # (/config?section=<name>) the walkthrough and error pages can
     # target; the shown section also keeps its group-<name> anchor id.
-    parts.insert(0, '<div class="config-layout">')
-    parts.insert(1, '<label class="field" for="field-search">Search settings '
+    # A narrow screen shows the same choice as one select instead of the list
+    # (shell.CSS shows exactly one of the two).
+    parts.insert(0, '<div class="config-layout"><div class="config-side">'
+                 '<label class="field" for="field-search">Search settings '
                  '<input id="field-search" type="search" autocomplete="off"></label>'
-                 '<nav class="pills config-tabs" data-horizontal-scroll="1" '
-                 'aria-label="Settings sections">'
+                 '<form method="get" action="/config" class="section-picker">'
+                 '<label for="section-picker">Section</label>'
+                 '<select id="section-picker" name="section" autocomplete="off">'
+                 + "".join(
+                     f'<option value="{_esc(name)}"'
+                     + (" selected" if name == selected else "")
+                     + f'>{_esc(heading)}</option>'
+                     for name, heading, _rows in sections)
+                 + '</select><noscript><button type="submit">Show</button></noscript></form>'
+                 '<nav class="pills config-tabs" aria-label="Settings sections">'
                  + "".join(
                      f'<a href="/config?section={quote(name, safe="")}" '
                      f'data-section="{_esc(name)}"'
                      + (' aria-current="page"' if name == selected else "")
                      + f'>{_esc(heading)}</a>'
                      for name, heading, _rows in sections)
-                 + '</nav>')
-    parts.append(f'<form method="post" action="/config/preview" class="config-form">'
+                 + '</nav></div><div class="config-main">')
+    parts.append('<form method="post" action="/config/preview" class="config-form" '
+                 'data-staged="changed" autocomplete="off">'
+                 f'<input type="hidden" name="{SURFACE_FIELD}" value="{SURFACE_SETTINGS}">'
                  f'<input type="hidden" name="{CSRF_FIELD}" value="{_esc(form_token)}">'
                  f'<input type="hidden" name="{SECTION_FIELD}" '
                  f'value="{_esc(selected or "")}">'
@@ -545,11 +689,10 @@ def render_config_page(field_values, *, data, form_token, errors=None,
         if note:
             parts.append(f'<p class="file-only-note">{_esc(note)}</p>')
         parts.append("</section>")
-    # Without scripts the page cannot autosave, so it keeps the reviewed
-    # whole-form save: preview, then confirm.
-    parts.append('<div class="config-save"><noscript><p>'
-                 + shell.render_button('Review and save changes', kind='accent')
-                 + '</p></noscript></div></form></div>')
+    # Without scripts nothing can be staged in the page, so it keeps the
+    # reviewed whole-form save: preview, then confirm.
+    parts.append(staged_bar(shell.render_button('Review and save changes', kind='accent'))
+                 + '</form></div></div>')
     # Restart setup lives under Printers only (#1718): the block is
     # rendered once, hidden unless the Printers section is the selected
     # one, and the config script above unhides it only for that section.
@@ -562,7 +705,7 @@ def render_config_page(field_values, *, data, form_token, errors=None,
         '<p>Run the guided setup again from the first step. Nothing is reset: '
         'every step starts from the current settings.</p>'
         + shell.render_button('Restart setup', kind='secondary') + '</form></div>')
-    parts.append(_CONFIG_SCRIPT)
+    parts.append(_CONFIG_SCRIPT + _STAGED_SCRIPT)
     parts.append(
         '<script>(function(){var q=document.getElementById("field-search");'
         'if(!q){return;}q.addEventListener("input",function(){'
@@ -608,6 +751,7 @@ def render_preview_page(entries, submitted, *, form_token, theme=shell.DEFAULT_T
         for field, old, new in entries
     ]
     hidden = [f'<input type="hidden" name="{CSRF_FIELD}" value="{_esc(form_token)}">',
+              f'<input type="hidden" name="{SURFACE_FIELD}" value="{SURFACE_SETTINGS}">',
               f'<input type="hidden" name="{CONFIRM_FIELD}" value="yes">',
               f'<input type="hidden" name="{FIELDS_FIELD}" '
               f'value="{_esc(",".join((submitted or {}).keys()))}">']
@@ -644,7 +788,7 @@ def render_preview_page(entries, submitted, *, form_token, theme=shell.DEFAULT_T
           + "".join(f'<li>{_esc(field.label)}: {_esc(field.danger)}</li>'
                     for field, _old, _new in entries if getattr(field, "danger", ""))
           + "</ul>") if any(getattr(field, "danger", "") for field, _o, _n in entries) else ""),
-        '<form method="post" action="/config">', "".join(hidden),
+        '<form method="post" action="/config/save">', "".join(hidden),
         "".join(
             f'<p class="notice">This change moves the {_esc(move.service)} address from '
             f'{_esc(move.old_host)} to {_esc(move.new_host)}. Your stored '
@@ -835,7 +979,7 @@ def attribute_error(message, changes, *, environ=None):
 
 
 __all__ = [
-    "CONFIRM_FIELD", "CSRF_FIELD", "FIELDS_FIELD", "REBIND_FIELD", "REVEAL_FIELD",
+    "CONFIRMED_FIELD", "CONFIRM_FIELD", "CSRF_FIELD", "FIELDS_FIELD", "REBIND_FIELD", "REVEAL_FIELD",
     "SECTION_FIELD",
     "GROUPS",
     "LOGIN_REMEMBER_FIELD", "LOGIN_TOKEN_FIELD", "LOGIN_USER_FIELD",

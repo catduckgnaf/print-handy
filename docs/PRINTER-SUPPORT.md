@@ -24,6 +24,8 @@ Where this comes from:
 
 ## How extensively is this tested?
 
+The [capability matrix](CAPABILITY-MATRIX.md) lists it operation by operation: what a named test shows against a simulated printer, what was observed on a real one, and what is untested.
+
 Extensively at the code level, and the depth is deliberate. The automated suite carries more than 5,800 tests, including dedicated per-family suites with recorded fixtures and golden slicer inputs for the ZMod Flashforge line (the AD5X above all), stock Flashforge, Klipper in general and the Klipper vendor lines (Sovol, Elegoo, Creality, Qidi, Anycubic, Snapmaker), Marlin behind OctoPrint, Bambu Lab LAN, PrusaLink and Elegoo SDCP. A shared adapter contract runs against every registered model, and registry parity tests fail if a model's documented facts drift from its code profile, so coverage grows with each printer added instead of being re-earned per model.
 
 Live evidence is narrower and is recorded where it exists: the AD5X on ZMod is the author's own daily printer, with a written tested baseline ([AD5X best practices](DEVICE-AD5X.md#tested-baseline)), and a Bambu Lab A1 run on 26 Oct 2026 was sliced, uploaded over FTPS, started, and reported printing by the printer ([A1 walkthrough](BAMBU-A1-DOCKER.md), section 8). A hardware report is what moves a printer from the second level above to the third, and the printer's guide is then updated by hand.

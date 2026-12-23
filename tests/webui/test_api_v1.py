@@ -14,7 +14,8 @@ from pathlib import Path
 import pytest
 
 from print_handy import settings
-from print_handy.webui import api_v1, routes, status
+from print_handy.webui import api_v1, status
+from print_handy.webui import routes
 from print_handy.webui import server as webui_server
 
 TOKEN = "test-v1-access-token-31337"

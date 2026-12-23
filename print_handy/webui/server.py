@@ -94,7 +94,7 @@ chrome, and the dark-only theme.
 
 Unknown GET paths are 404. Writes go only through the POST routes
 ``do_POST`` names: the config page (``POST /config/preview`` renders the
-diff and writes nothing; ``POST /config`` with the confirm field
+diff and writes nothing; ``POST /config/save`` with the confirm field
 performs the validated write), the walkthrough's ``POST /walkthrough``
 (the same validated path), ``POST /printers`` (one roster printer),
 ``POST /spools/<id>``, ``POST /debug`` (debug log mode), the web chat
@@ -1058,6 +1058,12 @@ class _Handler(BaseHTTPRequestHandler):
     def _chat_conversations_post(self, form):
         return chat_handlers_module.chat_conversations_post(self, form)
 
+    def _chat_clear_page(self):
+        return chat_handlers_module.chat_clear_page(self)
+
+    def _chat_clear_post(self, form):
+        return chat_handlers_module.chat_clear_post(self, form)
+
     def _upload_page(self):
         return upload_handlers_module.upload_page(self)
 
@@ -1467,6 +1473,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _config_save(self, form):
         return config_handlers_module.config_save(self, form)
+
+    def _settings_save(self, form):
+        return config_handlers_module.settings_save(self, form)
 
     def _config_field_save(self, form):
         return config_handlers_module.config_field_save(self, form)

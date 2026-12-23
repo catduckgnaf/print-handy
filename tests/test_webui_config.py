@@ -51,6 +51,7 @@ class WebUISettingsTests(unittest.TestCase):
                                          "cookie_secure": False,
                                          "chat_llm_enabled": False,
                                          "chat_enabled": True,
+                                         "chat_retention_days": 0,
                                          "trusted_proxies": ""})
 
     def test_section_values_and_env_override_load(self):

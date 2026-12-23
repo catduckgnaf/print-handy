@@ -45,11 +45,19 @@ def test_record_without_url_gets_its_own_printers_url():
     assert "moonraker_url" not in json.loads(path.read_text())
 
 
-def test_empty_url_is_filled_but_a_stored_url_is_kept():
+def test_settings_name_the_address_and_a_stored_url_is_only_the_fallback(monkeypatch):
     _write(U1, {"printer": "Snapmaker U1", "moonraker_url": ""})
     assert printer_state.load(U1)["moonraker_url"] == U1_URL
-    _write(U1, {"printer": "Snapmaker U1", "moonraker_url": "http://kept.test:7125"})
-    assert printer_state.load(U1)["moonraker_url"] == "http://kept.test:7125"
+    # #2230: a stored URL used to win, so after an address change in settings the
+    # upload and start went to the old address and everything else to the new one.
+    path = _write(U1, {"printer": "Snapmaker U1", "moonraker_url": "http://old.test:7125"})
+    assert printer_state.load(U1)["moonraker_url"] == U1_URL
+    assert json.loads(path.read_text())["moonraker_url"] == "http://old.test:7125"
+    # Settings that name no address leave the record as stored.
+    view = settings.view_for(U1)
+    view["services"]["moonraker_url"] = ""
+    monkeypatch.setattr(settings, "view_for", lambda *_a, **_k: view)
+    assert printer_state.load(U1)["moonraker_url"] == "http://old.test:7125"
 
 
 def test_default_printer_record_uses_the_default_printers_url():

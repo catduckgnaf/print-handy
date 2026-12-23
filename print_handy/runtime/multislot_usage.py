@@ -50,7 +50,8 @@ retried, so one charge can never land twice.
 A single-slot print on a printer whose Moonraker has no Spoolman link
 (Forge-X ships the component without a ``[spoolman]`` section, #1570) is
 charged by nothing on the printer. When Print Handy is the accounting
-authority, the launch records the loaded spool in ``spool_charge_at_end``
+authority, the launch records the spool of the slot or toolhead the job
+prints with (#2282) in ``spool_charge_at_end``
 and this module charges it once at the end, as a one-row plan
 (``single_spool_plan``) through the same ledger and the same stopped-print
 scaling as a multi-slot print.

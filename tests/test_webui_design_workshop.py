@@ -42,7 +42,7 @@ THICKER = GOOD.replace("plate_z = 3", "plate_z = 5")
 def test_availability_states():
     off = {"design": {"enabled": False}}
     ready, reason = designs_module.design_availability(off)
-    assert not ready and "design.enabled is false" in reason
+    assert not ready and "Design is turned off" in reason
 
     enabled_no_model = {"design": {"enabled": True, "model": ""},
                         "llm": {"chat_url": "", "model": ""}}

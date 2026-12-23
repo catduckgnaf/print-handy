@@ -34,7 +34,7 @@ from .. import credential_binding, printers, settings
 from ..core import build_plate
 from . import config as config_api
 from . import pages, shell
-from .catalog import (PRINTER_URL_BY_CONNECTION, choices_for, field_by_id)
+from .catalog import (PRINTER_ENTRY_TEXT, PRINTER_URL_BY_CONNECTION, choices_for, field_by_id)
 
 _esc = pages._esc
 _show = pages._show
@@ -94,12 +94,7 @@ _ENTRY_CATALOG_TEXT = ("name", "model", "build_plate", "nozzle_type", "nozzle_di
 _ENTRY_LABELS = {key: _catalog_text(f"printer.{key}") for key in _ENTRY_CATALOG_TEXT}
 # A printer's own channel has no catalog field: the catalog holds one
 # channel per platform, and this key is the per-printer override of it.
-_ENTRY_LABELS["chat_id"] = (
-    "Chat channel",
-    "The channel or room this printer answers in, on the "
-    "platform the bot runs (Discord channel ID, Telegram "
-    "chat ID, or Matrix room ID). Empty means the "
-    "platform's shared channel.")
+_ENTRY_LABELS["chat_id"] = PRINTER_ENTRY_TEXT["chat_id"]
 
 _SOURCE_LABELS = pages.PROVENANCE_LABELS
 
@@ -239,15 +234,15 @@ def _hardware_rows(data, printer_id, *, model, view, entry_state, all_values, is
         if model.color_system == "multi_tool":
             rows.append(_catalog_row(all_values["printer.tool_count"], view))
         else:
-            rows.append(Row(name="", label="Toolhead count", kind="static",
+            rows.append(Row(name="", label=_ENTRY_LABELS["tool_count"][0], kind="static",
                             value="1 (single-tool model)"))
         cur_bed = (view.get("printer") or {}).get("bed_mm") or model_bed or ["", ""]
-        rows.append(Row(name=f"{prefix}.bed_mm_x", label="Bed width X (mm)", kind="text",
+        rows.append(Row(name=f"{prefix}.bed_mm_x", label=PRINTER_ENTRY_TEXT["bed_mm_x"][0], kind="text",
                         value=f"{float(cur_bed[0]):g}" if cur_bed[0] != "" else "",
-                        help=bed_hint))
-        rows.append(Row(name=f"{prefix}.bed_mm_y", label="Bed depth Y (mm)", kind="text",
+                        note=bed_hint))
+        rows.append(Row(name=f"{prefix}.bed_mm_y", label=PRINTER_ENTRY_TEXT["bed_mm_y"][0], kind="text",
                         value=f"{float(cur_bed[1]):g}" if cur_bed[1] != "" else "",
-                        help=bed_hint))
+                        note=bed_hint))
         height_row = _catalog_row(all_values["printer.max_print_height_mm"], view)
         height_row.note = h_hint
         rows.append(height_row)
@@ -260,18 +255,18 @@ def _hardware_rows(data, printer_id, *, model, view, entry_state, all_values, is
         if model.color_system == "multi_tool":
             rows.append(_entry_row("tool_count", entry_state, model=model, writable_shape=writable))
         else:
-            rows.append(Row(name="", label="Toolhead count", kind="static",
+            rows.append(Row(name="", label=_ENTRY_LABELS["tool_count"][0], kind="static",
                             value="1 (single-tool model)"))
         bed_state = entry_state.keys["bed_mm"]
         bed_vals = bed_state.value if isinstance(bed_state.value, list) and len(bed_state.value) == 2 else (model_bed or ["", ""])
         bed_locked = bed_state.env_overridden or not writable
-        rows.append(Row(name=f"{prefix}.bed_mm_x", label="Bed width X (mm)", kind="text",
+        rows.append(Row(name=f"{prefix}.bed_mm_x", label=PRINTER_ENTRY_TEXT["bed_mm_x"][0], kind="text",
                         value=f"{float(bed_vals[0]):g}" if bed_vals[0] != "" else "",
-                        help=bed_hint, source=_SOURCE_LABELS.get(bed_state.source, bed_state.source),
+                        note=bed_hint, source=_SOURCE_LABELS.get(bed_state.source, bed_state.source),
                         locked=bed_locked))
-        rows.append(Row(name=f"{prefix}.bed_mm_y", label="Bed depth Y (mm)", kind="text",
+        rows.append(Row(name=f"{prefix}.bed_mm_y", label=PRINTER_ENTRY_TEXT["bed_mm_y"][0], kind="text",
                         value=f"{float(bed_vals[1]):g}" if bed_vals[1] != "" else "",
-                        help=bed_hint, source=_SOURCE_LABELS.get(bed_state.source, bed_state.source),
+                        note=bed_hint, source=_SOURCE_LABELS.get(bed_state.source, bed_state.source),
                         locked=bed_locked))
         height_row = _entry_row("max_print_height_mm", entry_state, model=model, writable_shape=writable)
         height_row.note = h_hint
@@ -298,9 +293,9 @@ def _hardware_rows(data, printer_id, *, model, view, entry_state, all_values, is
         pt_state = entry_state.keys["plate_temps"]
         pt_locked = pt_state.env_overridden or not writable
         pt_source = _SOURCE_LABELS.get(pt_state.source, pt_state.source)
+    label, help_text = PRINTER_ENTRY_TEXT["plate_temps"]
     rows.append(Row(
-        name=f"{prefix}.plate_temps", label="Plate temperatures (°C)", kind="plate_temps",
-        help="Optional per-material bed temperatures for this printer's plate, overriding the built-in plate table. Leave blank to keep the default.",
+        name=f"{prefix}.plate_temps", label=label, kind="plate_temps", help=help_text,
         value=table_rows, source=pt_source, locked=pt_locked,
     ))
     return rows
@@ -333,7 +328,7 @@ def build_model(data, printer_id, *, environ=None):
     if entry_state.shape == "legacy":
         identity = [_catalog_row(all_values[fid], view) for fid in _NAME_MODEL]
         identity.append(Row(
-            name="", label="Chat channel", kind="static",
+            name="", label=PRINTER_ENTRY_TEXT["chat_id"][0], kind="static",
             help="",
             value="This printer answers in the bot platform's channel; a "
                   "single-printer install has no per-printer channel. "
@@ -382,12 +377,12 @@ def build_model(data, printer_id, *, environ=None):
             slicing.append(_catalog_row(all_values["printer.zmod_delivery_format"], view))
     else:
         slicing.append(Row(
-            name="", label="Slicer", kind="static",
+            name="", label=_catalog_text("printer.slicer")[0], kind="static",
             value=str(view["printer"].get("slicer") or ""),
             note="Set by this printer's model; not a per-printer setting."))
         if model.vendor.key == "flashforge":
             slicing.append(Row(
-                name="", label="ZMod delivery format", kind="static",
+                name="", label=_catalog_text("printer.zmod_delivery_format")[0], kind="static",
                 value=str(view["printer"].get("zmod_delivery_format") or ""),
                 note="Follows the default printer's setting on a roster "
                      "install; edit it on the default printer."))
@@ -537,14 +532,18 @@ def render_page(model, *, form_token, theme=shell.DEFAULT_THEME, nav=None,
             f'<label><input type="checkbox" form="printer-settings-form" '
             f'name="{pages.REBIND_FIELD}" value="{_esc(move.setting)}"> '
             f'{_esc(move.confirmation)}</label></p>')
-    parts.append(f'<form method="post" action="/printer-settings" id="printer-settings-form">'
+    parts.append(pages.RESTART_NOTICE)
+    parts.append('<form method="post" action="/config/save" id="printer-settings-form" '
+                 'data-staged="all" autocomplete="off">'
+                 f'<input type="hidden" name="{pages.SURFACE_FIELD}" value="{pages.SURFACE_PRINTER}">'
                  f'<input type="hidden" name="{pages.CSRF_FIELD}" value="{_esc(form_token)}">'
                  f'<input type="hidden" name="printer" value="{_esc(model.printer_id)}">')
     for heading, rows in model.sections:
         parts.append(f"<section><h2>{_esc(heading)}</h2>")
         parts.extend(_row_html(row, submitted=submitted, errors=errors) for row in rows)
         parts.append("</section>")
-    parts.append('<p><button type="submit">Save changes</button></p></form>')
+    parts.append(pages.staged_bar('<button type="submit">Save changes</button>') + '</form>'
+                 + pages._STAGED_SCRIPT)
     # No nav tab of its own (#1625): the page opens from each printer's
     # card on the Printers page, so the Printers tab stays highlighted.
     parts.insert(0, '<p><a href="/printers">&larr; All printers</a></p>')

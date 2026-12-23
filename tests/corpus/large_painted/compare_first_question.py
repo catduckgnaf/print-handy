@@ -47,6 +47,25 @@ def clearance_s(report):
     return round(done - started - asked, 3)
 
 
+def _asked(report, prompt):
+    asked = next((q['t'] for q in report['questions'] if q['question'].lower().startswith(prompt)), None)
+    if _number(asked) is None:
+        raise ValueError(f'no {prompt!r} prompt')
+    return asked
+
+
+def context(report):
+    """(audit, audit -> first question, source_checked -> "Slicing."): where the span goes. Never judged.
+
+    The overlapped steps share the runner's CPUs with the audit, so the time they take off the end of the
+    span can come back as a slower audit. The slice starts at "Slicing.", once the fit check, which the
+    overlap also moved, is done.
+    """
+    checked = _number(_stage_t(report, 'source_checked')) - _number(report['started_epoch'])
+    return (_span(report, 'source_checked', 'audit_done'), _span(report, 'audit_done', 'first_question_posted'),
+            round(_asked(report, 'slicing.') - checked, 3))
+
+
 def _read(root, name, revision):
     report = json.loads((root / f'{name}.json').read_text())
     bench_exit = int((root / f'{name}.exit').read_text())
@@ -82,6 +101,8 @@ def main(argv=None):
     status = 0
     try:
         rows = compare(args.reports, args.head)
+        parts = [(f'{leg}-{n}', context(json.loads((args.reports / f'{leg}-{n}.json').read_text())))
+                 for n in PAIRS for leg in ('before', 'after', 'head')]
     except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
         lines.append(f'Invalid evidence: {exc}')
         status = 1
@@ -91,7 +112,11 @@ def main(argv=None):
         for n, old, new, drop, clearance, current, passed in rows:
             lines.append(f'| {n} | {old:.3f} | {new:.3f} | {drop:.3f} | {clearance:.3f} | {passed} | {current:.3f} |')
         lines += ['', 'Both pairs cleared the bar.' if all(row[-1] for row in rows) else
-                  'Acceptance bar not demonstrated.']
+                  'Acceptance bar not demonstrated.', '', 'Context, not judged:', '',
+                  '| Leg | Audit (s) | Audit to first question (s) | Source checked to "Slicing." (s) |',
+                  '| --- | ---: | ---: | ---: |']
+        for name, values in parts:
+            lines.append(f'| {name} | ' + ' | '.join(f'{value:.3f}' for value in values) + ' |')
     output = '\n'.join(lines) + '\n'
     print(output)
     (args.reports / 'first-question.md').write_text(output)

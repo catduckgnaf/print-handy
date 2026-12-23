@@ -491,13 +491,24 @@ def lease_printer(printer_id):
                      "with that id left a launch database. Nothing changed.")
 
 
+def _held_rows(printer):
+    """One printer's lease rows for a listing of several printers.
+
+    A database that cannot be read becomes one ``unreadable`` row naming its printer
+    (#2230): raising would hide every other printer's held start, and skipping it would
+    read as "nothing pending" there.
+    """
+    try:
+        with transaction(printer) as con:
+            return [dict(r) for r in con.execute("SELECT * FROM leases").fetchall()]
+    except sqlite3.DatabaseError as exc:
+        logger.warning("launch database of printer %s could not be read: %s", printer, exc)
+        return [{"printer": printer, "phase": "unreadable", "remote": None, "detail": str(exc)}]
+
+
 def pending_removed():
     """Held leases of printers removed from the roster, each marked removed_from_roster."""
-    found = []
-    for printer in removed_printers():
-        with transaction(printer) as con:
-            found += [dict(r, removed_from_roster=True) for r in con.execute("SELECT * FROM leases").fetchall()]
-    return found
+    return [dict(row, removed_from_roster=True) for printer in removed_printers() for row in _held_rows(printer)]
 
 
 def pending(printer=None):
@@ -514,8 +525,7 @@ def pending(printer=None):
         path = settings.printer_state_dir(entry["id"]) / "jobs.db"
         if not path.is_file():
             continue  # a printer that never launched has no database yet; reading must not create one
-        with transaction(entry["id"]) as con:
-            found += [dict(r) for r in con.execute("SELECT * FROM leases").fetchall()]
+        found += _held_rows(entry["id"])
     return found + pending_removed()
 
 

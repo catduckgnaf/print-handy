@@ -422,8 +422,8 @@ is not a second design pipeline: it submits through web chat, so the
 same `/print-design` dispatch, engine, intake hand-off and confirmations
 run as in Discord, Telegram or Matrix, and it needs web chat on
 (`webui.chat_enabled`). While `[design]` is switched off, or no design
-model is configured, the page says why, in the same terms the chat
-handler uses, and shows no message box.
+model is configured, the page says why, names the Settings section to
+open, and shows no message box.
 
 To edit a part you already have, use the workshop's **Upload a part to
 edit** form (.stl, .3mf or .scad, with an optional change): the file is

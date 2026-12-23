@@ -166,8 +166,28 @@ def _conversation_list(conversations, form_token):
             f'<input type="hidden" name="_csrf" value="{_esc(form_token)}">'
             f'<button type="submit" name="conv" value="{_esc(conv)}"{current}>'
             f'{_esc(title)}</button></form>')
+    bits.append('<a class="button secondary" href="/chat/clear">Clear chat history</a>')
     bits.append("</nav>")
     return "".join(bits)
+
+
+def render_clear_history_page(conversations, *, form_token, error=None,
+                              theme=shell.DEFAULT_THEME, nav=None):
+    """The GET /chat/clear page: what goes, what stays, and one Delete button."""
+    titles = "".join(f"<li>{_esc(row.get('title') or 'Chat')}</li>" for row in conversations)
+    body = ((f'<p class="error">{_esc(error)}</p>' if error else "")
+            + "<p>This deletes every message in these conversations from this browser's "
+              "chat. It cannot be undone.</p>"
+            + f"<ul>{titles}</ul>"
+            + "<p>Designs, print history, sliced files, uploads and other browsers' chats "
+              "stay. Print posts that every browser sees stay until Print Handy restarts.</p>"
+              '<form method="post" action="/chat/clear" class="inline">'
+              f'<input type="hidden" name="_csrf" value="{_esc(form_token)}">'
+              '<input type="hidden" name="confirm" value="yes">'
+              '<button type="submit" class="danger">Delete chat history</button></form> '
+              '<a class="button secondary" href="/chat">Keep it</a>')
+    return shell.page("chat", body, path="/chat", theme=theme,
+                      heading="Clear chat history", nav=nav)
 
 
 def render_chat_page(service, *, form_token, notice=None, error=None,
@@ -249,4 +269,4 @@ def render_chat_page(service, *, form_token, notice=None, error=None,
 
 
 __all__ = ["REFRESH_SECONDS", "chat_state", "poll_script", "render_chat_disabled_page",
-           "render_chat_page", "render_live_region"]
+           "render_chat_page", "render_clear_history_page", "render_live_region"]
