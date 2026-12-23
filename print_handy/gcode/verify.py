@@ -601,8 +601,13 @@ def verify_gcode(gcode_path, adapter=None, state=None, printer_id=None, recorded
             temps = st["temps_c"]
             hotends = (hotend, _effective(nozzle_type, float(temps.get("nozzle_initial_layer", temps["nozzle"]))))
             beds = (bed, temps.get("bed_initial_layer", bed))
-            errors += list(dict.fromkeys(u1_guard.gcode_problems(text, adapter)
-                                         + u1_startup.approved_temperature_problems(text, adapter, beds, hotends)))
+            # Each head a tool-based slice used was sliced at its own spool's targets (recorded in the
+            # job's provenance): hold that head to them, not to the one job-wide target (#2230).
+            per_head, head_errors = u1_startup.recorded_head_temperatures(
+                (recorded_temps or {}).get("tool_temperatures"), adapter.tool_count)
+            errors += list(dict.fromkeys(
+                head_errors + u1_guard.gcode_problems(text, adapter)
+                + u1_startup.approved_temperature_problems(text, adapter, beds, hotends, per_head)))
         elif callable(synthesis_problems):
             # A firmware whose dispatcher synthesizes its print start from
             # the file (OpenCreator, #1490) has no start macro line to
@@ -748,6 +753,9 @@ def _recorded_temperatures(job, gcode_path):
                 result['nozzle_initial_layer'] = nozzle
             if bed is not None:
                 result['bed_initial_layer'] = bed
+        if 'tool_temperatures' in provenance:
+            # A tool-based slice's per-toolhead hotend targets; the launch check validates their shape.
+            result['tool_temperatures'] = provenance['tool_temperatures']
         return result
 
 

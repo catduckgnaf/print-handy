@@ -454,17 +454,35 @@ VENDOR_LAYER_SKIP = frozenset({
 })
 
 
+_STANDARD_VARIANT = "Direct Drive Standard"
+
+
+def _standard_variant(raw: Any, variants: Any) -> Any:
+    """``raw`` for the standard nozzle when it lists one value per extruder variant, else ``raw`` as it is.
+
+    Snapmaker's U1 profiles give a standard and a high-flow value (``["10", "12"]``). Print Handy's templates
+    describe standard nozzles and carry no variant list, so the pair would reach Orca with nothing saying
+    which value is which.
+    """
+    if (isinstance(raw, list) and isinstance(variants, list) and len(variants) > 1 and len(raw) == len(variants)
+            and _STANDARD_VARIANT in variants):
+        return [raw[variants.index(_STANDARD_VARIANT)]]
+    return raw
+
+
 def vendor_layer(template: Mapping[str, Any], resolution: Resolution) -> dict[str, Any]:
     """The values ``resolution``'s profile sets for the printer template's own keys, minus ``VENDOR_LAYER_SKIP``.
 
     Only keys the template already has are taken, so the profile keeps the template's shape, and a ``nil``
-    vendor value (inherit) leaves the template's value in place.
+    vendor value (inherit) leaves the template's value in place. A value listed per extruder variant is
+    taken for the standard nozzle.
     """
+    variants = resolution.values.get("filament_extruder_variant")
     out = {}
     for key in template:
         if key in VENDOR_LAYER_SKIP or key not in resolution.values or value(resolution.values, key) is None:
             continue
-        raw = resolution.values[key]
+        raw = _standard_variant(resolution.values[key], variants)
         out[key] = list(raw) if isinstance(raw, list) else raw
     return out
 

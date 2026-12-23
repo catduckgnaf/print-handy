@@ -20,6 +20,7 @@ from __future__ import annotations
 from typing import Any
 
 from . import filament_color
+from .nozzle import UntunedNozzleError
 
 
 class SliceRefusal(RuntimeError):
@@ -180,6 +181,43 @@ def missing_nozzle(message: str, *, printer_label: str, printer_id: str | None =
                         next_step=("Read the nozzle size from the printer and record it? "
                                    f"(Or run {command}.)"),
                         fix=fix, fix_label="Yes, read it from the printer: slice")
+
+
+class UntunedNozzleRefusal(SliceRefusal, UntunedNozzleError):
+    """An installed nozzle with no tuned profile on this printer, refused with the head and the sizes."""
+
+
+def _sizes(sizes) -> str:
+    listed = [f"{float(size):g} mm" for size in sizes]
+    return listed[0] if len(listed) == 1 else ", ".join(listed[:-1]) + " or " + listed[-1]
+
+
+def untuned_nozzle(message: str, *, printer_label: str, heads, supported, tool_based: bool) -> SliceRefusal:
+    """Installed nozzle sizes that have no tuned profile on this printer (P09, #2230).
+
+    ``heads`` is ``[(toolhead index, diameter_mm)]`` for every head whose size is not in
+    ``supported`` (the sizes this printer has a tuned profile for). The reason names each such
+    head, its size and the supported sizes. There is no one-tap fix: a profile is never invented
+    for a size nobody tuned, so the operator fits a supported nozzle or corrects the record.
+    """
+    can = _sizes(supported) if supported else None
+    if tool_based:
+        named = ", ".join(f"toolhead {int(index) + 1} (T{int(index)}) has a {float(size):g} mm nozzle"
+                          for index, size in heads)
+        where = "that toolhead" if len(heads) == 1 else "those toolheads"
+    else:
+        named = f"it has a {float(heads[0][1]):g} mm nozzle"
+        where = "it"
+    if can:
+        plain = (f"The {printer_label} has a tuned slicing profile only for {can}, and {named}, "
+                 "so I stopped before slicing.")
+        step = (f"Fit a {can} nozzle on {where}, or correct the recorded size if it is wrong, "
+                "then prepare the model again.")
+    else:
+        plain = (f"The {printer_label} has no tuned slicing profile for any nozzle size, and {named}, "
+                 "so I stopped before slicing.")
+        step = "This printer cannot be sliced until a tuned profile exists for its nozzle."
+    return UntunedNozzleRefusal(message, plain=plain, next_step=step)
 
 
 def printer_id_for_moonraker(moonraker_url: str | None) -> str | None:
