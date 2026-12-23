@@ -1165,6 +1165,25 @@ def plan_is_complete(plan_id: str) -> bool:
     return bool(parts) and all(part.get("status") == "completed" for part in parts)
 
 
+def _record_printer_id(record: Mapping[str, Any]) -> str | None:
+    """The printer a start record belongs to, or None when nothing proves it.
+
+    A record from before records named their printer is placed by its archived job:
+    the job's own printer, or the default one for a job that names none.
+    """
+    if record.get("printer_id"):
+        return str(record["printer_id"])
+    settings = record.get("slicer_settings")
+    local = settings.get("local_gcode") if isinstance(settings, Mapping) else None
+    job_path = next((parent / "JOB.json" for parent in Path(str(local)).parents
+                     if (parent / "JOB.json").is_file()), None) if local else None
+    job = _read_json_record(job_path) if job_path else None
+    if job is None:
+        return None
+    from . import print_next
+    return print_next.job_printer_id(job)
+
+
 def _start_record_for_completion(data: Mapping[str, Any]) -> tuple[Path, dict[str, Any]] | None:
     """Find one proven record for a contextless completion, including a retry (#1758).
 
@@ -1207,7 +1226,7 @@ def _start_record_for_completion(data: Mapping[str, Any]) -> tuple[Path, dict[st
         other_printer = str(record.get("printer") or "").strip()
         if printer not in unknown_printers and other_printer not in unknown_printers and printer != other_printer:
             continue
-        if printer_id and record.get("printer_id") and printer_id != str(record["printer_id"]):
+        if printer_id and _record_printer_id(record) != printer_id:
             continue
         other_started = _timestamp(record.get("started_at"))
         if other_started is None or abs(other_started - started) > 600.0:

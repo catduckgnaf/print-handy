@@ -126,6 +126,32 @@ def test_a_stop_reason_is_filed_on_the_stopped_printers_record(two, hit, other, 
     assert "stop_reason" not in _records(other)[0]
 
 
+@pytest.mark.parametrize("job_kept", [True, False], ids=["job-kept", "job-gone"])
+@both_ways
+def test_a_start_recorded_before_records_named_printers_is_finished_only_by_its_own(
+        two, hit, other, job_kept, capsys):
+    """An upgrade lands mid-print; the other printer finishes a file of the same name."""
+    name = _print(two, hit)
+    path, = print_records.PRINTS_DIR.glob("*.json")
+    old = json.loads(path.read_text())
+    del old["printer_id"], old["printer"]
+    path.write_text(json.dumps(old))
+    (two.state / "context.json").unlink()
+    if not job_kept:
+        (two.archive / f"job-{hit}" / "JOB.json").unlink()
+    two.fleet.begin(other, name, at=time.time() - 1)
+    for pid in (other, hit):
+        _listen(two, pid, capsys)
+        two.fleet.end(pid, at=time.time())
+        _listen(two, pid, capsys)
+        if pid == other:
+            assert json.loads(path.read_text()) == old  # still the first printer's running print
+    assert [row["status"] for row in _records(other)] == ["completed"]
+    finished, = _records(hit)
+    assert finished["status"] == "completed"
+    assert (finished["print_number"] == old["print_number"]) is job_kept
+
+
 def test_records_of_a_one_printer_install_are_unchanged(two):
     two.data["printers"] = two.data["printers"][:1]
     _print(two, AD5X)
