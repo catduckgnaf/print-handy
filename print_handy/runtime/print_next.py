@@ -71,8 +71,8 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def remaining_parts(plan: Mapping[str, Any]) -> list[tuple[dict[str, Any], int]]:
-    """Required parts with copies left, in plan order, each with its completed copy count."""
+def required_parts(plan: Mapping[str, Any]) -> list[tuple[dict[str, Any], int]]:
+    """Every required part in plan order, finished ones included, each with its completed copy count."""
     from .print_records import _plan_parts
 
     rows = []
@@ -82,10 +82,13 @@ def remaining_parts(plan: Mapping[str, Any]) -> list[tuple[dict[str, Any], int]]
         if part.get("alternative_group") and part.get("selected") is not True:
             continue
         quantity = part["quantity"]
-        done = quantity if part.get("status") == "completed" else part["completed_quantity"]
-        if done < quantity:
-            rows.append((part, done))
+        rows.append((part, quantity if part.get("status") == "completed" else part["completed_quantity"]))
     return rows
+
+
+def remaining_parts(plan: Mapping[str, Any]) -> list[tuple[dict[str, Any], int]]:
+    """Required parts with copies left, in plan order, each with its completed copy count."""
+    return [(part, done) for part, done in required_parts(plan) if done < part["quantity"]]
 
 
 def next_required_part(plan: Mapping[str, Any], part_id: str | None = None) -> tuple[dict[str, Any], int] | None:

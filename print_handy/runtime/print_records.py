@@ -998,7 +998,9 @@ def update_multipart_plan(data: Mapping[str, Any]) -> tuple[str | None, bool]:
     # A cancelled/failed/unknown physical outcome is never a completed
     # component. Real print records carry success=True/False/None.
     if "success" in data and data.get("success") is not True:
-        if data.get("multipart_plan_id") and data.get("part_id"):
+        # Only a print known to have failed or been cancelled frees its plate for a new start: one that
+        # ended in an unknown state (success None) may have finished, and stays with the operator.
+        if data.get("success") is False and data.get("multipart_plan_id") and data.get("part_id"):
             _note_distribution_print_failed(json_path, str(data["part_id"]), data)
         return plan_id, plan_is_complete(plan_id)
     if is_reprint_run(data.get("project_run_id")):
@@ -1089,7 +1091,20 @@ def _credit_multipart_plan(plan_id: str, json_path: Path, data: Mapping[str, Any
     if isinstance(existing, dict) and isinstance(existing.get("distribution"), dict):
         payload["distribution"] = existing["distribution"]
     _atomic_write(json_path, json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
-    return plan_id, bool(parts) and all(part.get("status") == "completed" for part in parts)
+    return plan_id, _all_parts_completed(payload)
+
+
+def _all_parts_completed(plan: Mapping[str, Any]) -> bool:
+    """Whether every part is completed and, for a distributed plan, is still the part and copies it owed."""
+    parts = plan.get("parts")
+    if not parts or not all(part.get("status") == "completed" for part in parts):
+        return False
+    block = plan.get("distribution")
+    if not isinstance(block, dict) or "manifest" not in block:
+        return True
+    from . import plan_distribution
+
+    return not plan_distribution.manifest_problems(plan, block)
 
 
 def _credit_plan_part(part: dict, data: Mapping[str, Any], completed_units: int) -> None:
@@ -1138,8 +1153,7 @@ def plan_is_complete(plan_id: str) -> bool:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (FileNotFoundError, OSError, json.JSONDecodeError):
         return False
-    parts = payload.get("parts") if isinstance(payload, dict) else None
-    return bool(parts) and all(part.get("status") == "completed" for part in parts)
+    return isinstance(payload, dict) and _all_parts_completed(payload)
 
 
 def _start_record_for_completion(data: Mapping[str, Any]) -> tuple[Path, dict[str, Any]] | None:

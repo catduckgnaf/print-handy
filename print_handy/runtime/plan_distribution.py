@@ -28,8 +28,10 @@ never moved.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
+from collections import Counter
 from pathlib import Path
 from typing import Any, Callable, Mapping
 from urllib.error import URLError
@@ -39,6 +41,7 @@ from ..core import delivery, distribution_plan, printer_state
 from . import print_next, print_records, state_file
 
 RECORD_SCHEMA = "plan_distribution_record_v1"
+MANIFEST_SCHEMA = "distribution_manifest_v1"
 ASSIGNMENT_KEY = "distribution_assignment"
 FIT_RULE = "destination_bed_holds_source_bed"
 # How the recorded view words each start state (runtime.distribution_start).
@@ -149,9 +152,102 @@ def plan_plates(plan: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str]:
                        "scale": round(scale * 100, 4), "material": selection.get("material"),
                        "color": selection.get("color"), "estimated_seconds": seconds,
                        "source_printer_id": job.get("printer_id") or settings.default_printer_id()})
+    _check_split_is_whole(plan, jobs)
     kind = "full_size_split" if kinds and all(k == "full_size_split" for k in kinds) else next(
         (k for k in kinds if k != "full_size_split"), "")
     return plates, kind
+
+
+def _check_split_is_whole(plan: Mapping[str, Any], jobs: Mapping[str, Mapping[str, Any]]) -> None:
+    """Refuse a plan whose plates do not hold every part of their full-size split exactly once.
+
+    Finished plates count too. Without this a plate missing from the plan would be left out of
+    the proposal, and the project would read as complete without it.
+    """
+    for job_json, job in jobs.items():
+        split = job.get("full_size_split_plan")
+        plates = split.get("plates") if isinstance(split, dict) else None
+        if not plates:
+            continue
+        expected = Counter(str(key) for group in plates for key in group)
+        held = Counter(str(key) for part in plan.get("parts") or () if isinstance(part, dict)
+                       and part.get("job_json") == job_json
+                       for key in part.get("component_keys") or _derived_keys(job, part.get("gcode_path")))
+        problems = [f"{label} {', '.join(sorted(keys))}" for label, keys in (
+            ("missing", expected - held), ("repeated or unknown", held - expected)) if keys]
+        if problems:
+            raise DistributionError("the plan does not hold every part of its split exactly once "
+                                    f"({'; '.join(problems)})")
+
+
+def build_manifest(plan: Mapping[str, Any], plates: list[Mapping[str, Any]]) -> dict[str, Any]:
+    """The parts and copies the proposed plates owe, fixed when the proposal is recorded."""
+    parts = {str(part.get("id")): part for part in plan.get("parts") or () if isinstance(part, dict)}
+    rows = []
+    for plate in plates:
+        copies = _copies(parts[plate["id"]])
+        if copies is None:
+            raise DistributionError(f"{plate['id']} does not record a whole number of copies above zero")
+        rows.append({"plate_id": plate["id"], "part_keys": list(plate["part_keys"]), "copies": copies})
+    return {"schema": MANIFEST_SCHEMA, "plates": rows, "sha256": _manifest_digest(rows)}
+
+
+def manifest_problems(plan: Mapping[str, Any], block: Mapping[str, Any]) -> list[str]:
+    """How the plan differs from the parts and copies recorded with its proposal, in words.
+
+    A proposal recorded before manifests were kept has none, and nothing to compare.
+    """
+    if "manifest" not in block:
+        return []
+    kept = block["manifest"]
+    rows = kept.get("plates") if isinstance(kept, dict) and kept.get("schema") == MANIFEST_SCHEMA else None
+    if not isinstance(rows, list) or not rows or kept.get("sha256") != _manifest_digest(rows):
+        return ["the recorded list of expected parts and copies was changed or cannot be read"]
+    proposed = {p.get("id"): p.get("part_keys") for p in block.get("plates") or () if isinstance(p, dict)}
+    required = {str(part["id"]) for part, _done in print_next.required_parts(plan)}
+    problems = []
+    for row in rows:
+        pid = row["plate_id"]
+        own = [p for p in plan.get("parts") or () if isinstance(p, dict) and str(p.get("id")) == pid]
+        if len(own) != 1:
+            problems.append(f"{pid} is on the plan {len(own)} times, not once")
+            continue
+        if pid not in required:
+            problems.append(f"{pid} is no longer a required plate")
+        if _copies(own[0]) != row["copies"]:
+            problems.append(f"{pid} asks for {own[0].get('quantity')} copies, not the {row['copies']} recorded")
+        for keys in ([str(k) for k in own[0].get("component_keys") or row["part_keys"]], proposed.get(pid)):
+            if keys != row["part_keys"]:
+                problems.append(f"{pid} holds parts {keys}, not the recorded {row['part_keys']}")
+    return problems
+
+
+def progress(plan: Mapping[str, Any], block: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The recorded manifest against what finished: per plate its parts, copies owed and copies completed.
+
+    Only a completed print record adds to ``completed``. ``state`` says what the next copy is
+    waiting for: a print that failed or was canceled, or a start whose result is not known.
+    """
+    if "manifest" not in block or manifest_problems(plan, block):
+        return []
+    done = {str(part["id"]): count for part, count in print_next.required_parts(plan)}
+    kept = {str(p.get("id")): p.get(ASSIGNMENT_KEY) or {} for p in plan.get("parts") or () if isinstance(p, dict)}
+    rows = []
+    for row in block["manifest"]["plates"]:
+        pid, completed = row["plate_id"], done[row["plate_id"]]
+        state = kept.get(pid, {}).get("state")
+        rows.append({**row, "completed": completed,
+                     "state": "completed" if completed >= row["copies"] else state or "unassigned"})
+    return rows
+
+
+def _manifest_digest(rows: list[Any]) -> str:
+    return hashlib.sha256(json.dumps(rows, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _copies(part: Mapping[str, Any]) -> int | None:
+    copies = part.get("quantity", part.get("required_quantity", 1))
+    return copies if type(copies) is int and copies >= 1 else None
 
 
 def fits(plate: Mapping[str, Any], printer: Mapping[str, Any]) -> bool | str:
@@ -223,7 +319,8 @@ def record(plan_id: str, fresh: Mapping[str, Any]) -> dict[str, Any]:
         left = {str(part.get("id")) for part, _done in print_next.remaining_parts(plan)}
         if proposed != left:
             raise DistributionError(_changed(plan_id, proposed, left))
-        from .distribution_start import started_plates
+        manifest = build_manifest(plan, fresh["plates"])
+        from .distribution_start import release_failed_claim, started_plates
         sent = started_plates(plan)
         if sent:
             # A new proposal would drop their start records and could send them to a second printer.
@@ -232,6 +329,9 @@ def record(plan_id: str, fresh: Mapping[str, Any]) -> dict[str, Any]:
         for part in plan.get("parts") or []:
             if not isinstance(part, dict):
                 continue
+            failed = _failure(part.get(ASSIGNMENT_KEY))
+            if str(part.get("id")) in left:
+                release_failed_claim(plan, part)
             part.pop(ASSIGNMENT_KEY, None)
             row = rows.get(str(part.get("id")))
             if row:
@@ -239,13 +339,22 @@ def record(plan_id: str, fresh: Mapping[str, Any]) -> dict[str, Any]:
                     **{key: row.get(key) for key in ("printer_id", "printer_model", "profile", "material",
                                                      "color", "tool", "scale", "part_keys")},
                     "approval": "pending", "state": "proposed",
-                    "assignment_digest": proposal["assignment_digest"]}
+                    "assignment_digest": proposal["assignment_digest"], **failed}
         plan["distribution"] = {
             "schema": RECORD_SCHEMA, "status": "proposed", "requested": "operator",
             "recorded_at": print_records.utc_now(), "fit_rule": FIT_RULE,
-            "plates": fresh["plates"], "proposal": proposal}
+            "plates": fresh["plates"], "manifest": manifest, "proposal": proposal}
         print_records._atomic_write(path, json.dumps(plan, ensure_ascii=False, indent=2) + "\n")
     return plan
+
+
+def _failure(kept: Any) -> dict[str, Any]:
+    """What a new assignment keeps of the plate's failed print.
+
+    Its bed-clear approval was used, so a later start of the same G-code must say it is a
+    reprint (print_next.retry_reprint_needed), and its start is not mistaken for a later one.
+    """
+    return {key: kept[key] for key in ("print_failure", "failed_start") if key in kept} if isinstance(kept, dict) else {}
 
 
 def assigns_plates(proposal: Mapping[str, Any]) -> bool:
@@ -318,6 +427,8 @@ def reassign(plan_id: str, plate_id: str, read: Callable[[str], Mapping[str, Any
             if not isinstance(kept, dict):
                 continue
             if pid == plate_id:
+                from .distribution_start import release_failed_claim
+                release_failed_claim(latest, part)
                 row = rows[pid]
                 part[ASSIGNMENT_KEY] = {
                     **{key: row.get(key) for key in ("printer_id", "printer_model", "profile", "material",
@@ -325,7 +436,7 @@ def reassign(plan_id: str, plate_id: str, read: Callable[[str], Mapping[str, Any
                     "approval": "fresh_required", "state": "proposed", "assignment_digest": digest,
                     "reassigned_from": row.get("reassigned_from"), "reassigned_at": stamp,
                     "replaced": {key: kept[key] for key in ("printer_id", "state", "failure", "print_failure")
-                                 if kept.get(key)}}
+                                 if kept.get(key)}, **_failure(kept)}
                 continue
             # Its printer and tool are unchanged, so its preparation and start record carry over to the new revision.
             carried = {**kept, "assignment_digest": digest}
@@ -411,6 +522,7 @@ def recorded(plan: Mapping[str, Any]) -> tuple[dict[str, Any] | None, list[str]]
         kept, row = part.get(ASSIGNMENT_KEY), rows.get(str(part.get("id")))
         if (kept or {}).get("printer_id") != (row or {}).get("printer_id"):
             problems.append(f"{part.get('id')}'s recorded printer does not match the proposal")
+    problems += manifest_problems(plan, block)
     return block, problems
 
 
@@ -426,7 +538,7 @@ def command(plan_id: str, *, keep: bool = False, show_recorded: bool = False, as
             raise DistributionError(f"plan {plan_id} has no recorded distribution proposal")
         if as_json:
             return json.dumps({"plan_id": plan.get("plan_id"), "recorded": True, "problems": problems,
-                               "distribution": block}, indent=2)
+                               "distribution": block, "progress": progress(plan, block)}, indent=2)
         return describe(plan, block, problems=problems)
     fresh = propose(plan)
     if keep:
@@ -479,11 +591,16 @@ def describe(plan: Mapping[str, Any], block: Mapping[str, Any], problems: list[s
                 lines.append(f"  Prepared: {Path(str(artifact.get('gcode'))).name}, {how} "
                              f"{names.get(row.get('printer_id'), row.get('printer_id'))}. "
                              f"Start it with --start {a['plate_id']} --bed-clear-sha256 "
-                             f"{artifact.get('gcode_sha256')} once its bed is clear.")
+                             f"{artifact.get('gcode_sha256')} --bed-clear-printer {artifact.get('printer_id')} "
+                             "once its bed is clear.")
                 last = row.get("last_start") or {}
                 if last.get("outcome") == "copy_completed":
                     lines.append(f"  Copy {last.get('copy')} of {(parts_by_id.get(a['plate_id']) or {}).get('quantity') or '?'} "
                                  "completed; the next copy needs its own bed-clear confirmation.")
+                elif last.get("outcome") == "failed":
+                    lines.append("  Its last print was settled as failed and is not counted.")
+                elif last.get("outcome") == "not-started":
+                    lines.append("  The last start was settled as never started.")
                 elif last:
                     lines.append(f"  Last start refused, nothing uploaded or started: {last.get('detail')}")
             elif row.get("state") == "failed":
@@ -505,6 +622,10 @@ def describe(plan: Mapping[str, Any], block: Mapping[str, Any], problems: list[s
                   if c["plate_id"] == plate_id and c["ok"]]
             lines.append(f"- {_plate_name(plate_id, plate)}: "
                          + ("can go to " + ", ".join(ok) if ok else "no available printer can take it") + ".")
+    counted = progress(plan, block) if block.get("recorded_at") else []
+    if counted:
+        lines.append(f"Copies finished: {sum(row['completed'] for row in counted)} of "
+                     f"{sum(row['copies'] for row in counted)}.")
     if block.get("recorded_at") and assigns_plates(proposal):
         waiting = {str(part.get("id")) for part, _done in print_next.remaining_parts(plan)}
         for row in proposal.get("needs_attention") or ():

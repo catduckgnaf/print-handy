@@ -224,6 +224,7 @@ def _main():
     dp_answer.add_argument("--not-started", action="store_true", help="with --settle: record that the operator saw the printer never start the plate; release only its start claim")
     dp_answer.add_argument("--failed", action="store_true", help="with --settle: record that a started plate failed or its print record never arrived; release only its start claim so it can be re-prepared or moved")
     dp.add_argument("--bed-clear-sha256",help="with --start: the operator's bed-clear confirmation, the SHA256 of the plate's prepared G-code")
+    dp.add_argument("--bed-clear-printer",metavar="PRINTER_ID",help="with --start: the printer whose bed was confirmed clear; a plate since moved to another printer is refused")
     dp.add_argument("--json",dest="as_json",action="store_true",help="print the proposal as JSON")
     r=sub.add_parser("record-start",help="after a confirmed print start: write the JSON print record"); r.add_argument("gcode"); r.add_argument("--moonraker-name"); r.add_argument("--started-at",help="ISO UTC, default now")
     prep = sub.add_parser("prepare-first-layer", help="offline: generate and slice a one-layer test; never upload or start")
@@ -304,6 +305,8 @@ def _main():
         if a.failed and not a.settle:
             raise SystemExit("REFUSED: --failed requires --settle. Nothing changed.")
         if a.settle:
+            if a.bed_clear_printer is not None:
+                raise SystemExit("REFUSED: --bed-clear-printer only goes with --start. Nothing changed.")
             if a.bed_clear_sha256:
                 raise SystemExit("REFUSED: --bed-clear-sha256 only goes with --start. Nothing changed.")
             from ..runtime import distribution_settle
@@ -314,6 +317,8 @@ def _main():
             except plan_distribution.DistributionError as exc:
                 raise SystemExit(f"REFUSED: {exc}. Nothing was started or uploaded.")
             return
+        if a.bed_clear_printer is not None and not a.start:
+            raise SystemExit("REFUSED: --bed-clear-printer only goes with --start. Nothing recorded, uploaded or started.")
         if a.bed_clear_sha256 and not a.start:
             raise SystemExit("REFUSED: --bed-clear-sha256 only goes with --start. Nothing recorded, uploaded or started.")
         if a.reassign:
@@ -328,7 +333,8 @@ def _main():
                 raise SystemExit("REFUSED: --start needs --bed-clear-sha256, the operator's bed-clear confirmation "
                                  "for that plate's prepared G-code. Nothing recorded, uploaded or started.")
             try:
-                ok, text = distribution_start.command(a.plan_id, a.start, a.bed_clear_sha256, as_json=a.as_json)
+                ok, text = distribution_start.command(a.plan_id, a.start, a.bed_clear_sha256, as_json=a.as_json,
+                                                     bed_clear_printer=a.bed_clear_printer)
             except plan_distribution.DistributionError as exc:
                 raise SystemExit(f"REFUSED: {exc}. Nothing recorded on the plan, uploaded or started.")
             print(text)

@@ -210,7 +210,10 @@ on its own:
 
 1. `model_job distribution-plan <plan id> --record` keeps a proposal of
    which printer takes each plate. One-plate plans are never spread, and
-   every plate stays pending approval.
+   every plate stays pending approval. The record also fixes the parts and
+   copies each plate owes. A plan that no longer holds every part of its
+   split exactly once is refused, and so is every later step when a plate,
+   its parts or its copies no longer match the record.
 2. `model_job distribution-plan <plan id> --prepare` checks each plate
    against its printer's build volume and slices it with that printer's
    profile, on disk only. A plate that fails its printer is marked failed
@@ -220,10 +223,13 @@ on its own:
    re-sliced. `/print-next` and the next-plate picker start a plate kept on
    its own printer only once `--prepare` has passed for it, and not again
    after its print fails until `--prepare` passes again.
-3. `model_job distribution-plan <plan id> --start <plate> --bed-clear-sha256 <sha>`
+3. `model_job distribution-plan <plan id> --start <plate> --bed-clear-sha256 <sha> --bed-clear-printer <printer id>`
    starts one prepared plate on its own printer. The SHA256 is that
    plate's bed-clear confirmation, shown on the `--recorded` view; a
-   confirmation for another plate or another file is refused. Each
+   confirmation for another plate or another file is refused. The printer
+   is the one whose bed you checked: when the plate has been moved since,
+   nothing starts. Without it the confirmation is for the printer the plate
+   is prepared for at that moment. Each
    printer gets its own confirmation, and approving one plate approves
    nothing else.
 
@@ -239,7 +245,11 @@ the outcome, the plate shows as uncertain and is left for the operator to
 check on the printer. A refused start goes back to pending, and a failed
 print needs `--prepare` and a new confirmation before it can start again.
 A finished plate credits only its own plate on the plan, even when every
-split plate's G-code is named `plate_1.gcode`.
+split plate's G-code is named `plate_1.gcode`. `--recorded` counts the
+finished copies against the recorded ones: a failed or canceled print adds
+nothing, and neither does a print that ended in an unknown state, which
+stays started until you settle it. A late failure never reopens a finished
+plate.
 
 If the process crashes during a start or `print-now` returns an uncertain
 outcome, check the destination printer before deciding. Show the recorded
@@ -267,7 +277,9 @@ confirmation do not carry over: it needs `--prepare` again and its own
 `--start` with a fresh bed-clear confirmation for the new printer. Every
 other plate keeps its printer, its prepared G-code and its start record, so
 plates already printing are not touched. A plate already sent to start is
-never moved, and Print Handy never moves a plate on its own. When another
+never moved, and Print Handy never moves a plate on its own. Moving a plate
+whose print failed, or recording a new proposal for it, releases that
+start's own claim, so the plate can start again after its new confirmation. When another
 plate is still on a printer that cannot take it, `--recorded` names it so
 it can be moved the same way.
 
