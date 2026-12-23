@@ -184,7 +184,7 @@ def _model_settings(faces, plates=1):
         lines += [
             f'  <object id="{2 * n + 2}">',
             f'    <metadata key="name" value="{name}"/>', '    <metadata key="extruder" value="1"/>',
-            f'    <metadata face_count="{faces}"/>', '    <part id="1" subtype="normal_part">',
+            f'    <metadata face_count="{faces}"/>', f'    <part id="{2 * n + 1}" subtype="normal_part">',
             f'      <metadata key="name" value="{name}"/>',
             '      <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>',
             '      <metadata key="source_file" value="painted_torus_set.3mf"/>',

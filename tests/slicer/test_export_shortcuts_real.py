@@ -110,6 +110,14 @@ def write_job(folder, state, *, source=None, floating_bar=False, plates=1, **ext
     return path
 
 
+def slice_one(job_path):
+    """Slice a job that makes one G-code file and return its path."""
+    result = jobs_slice.slice_job(job_path)
+    paths = [Path(p) for p in result] if isinstance(result, (list, tuple)) else [Path(result)]
+    assert len(paths) == 1 and paths[0].is_file(), paths
+    return paths[0]
+
+
 def timing(job_path):
     path = Path(job_path).parent / "TIMING.jsonl"
     return [json.loads(line) for line in path.read_text().splitlines()]
@@ -128,13 +136,13 @@ def test_supports_preview_on_the_reused_export_matches_a_fresh_export(slicer_wor
     monkeypatch.setattr(slice_route, "export_per_part", counted)
 
     job_path = write_job(slicer_work / "job", state, floating_bar=True)
-    first = jobs_slice.slice_job(job_path)
-    assert len(first) == 1 and len(exports) == 1, exports
+    first = slice_one(job_path)
+    assert len(exports) == 1, exports
     first_job = json.loads(job_path.read_text())
     # The job is flagged the way the intake reads it: Orca itself reports the unsupported bar.
     warnings = first_job["provenance"]["slice_warnings"]
     assert warnings["support_needed"] is True, warnings
-    first_text = Path(first[0]).read_text(errors="replace")
+    first_text = first.read_text(errors="replace")
     assert not SUPPORT_EXTRUSION.search(first_text), "the first slice keeps the designer's supports off"
     cache = job_path.parent / ".geometry_cache"
     assert cache.is_dir() and list(cache.rglob("geometry.3mf"))
@@ -146,21 +154,19 @@ def test_supports_preview_on_the_reused_export_matches_a_fresh_export(slicer_wor
     variant_job = {**json.loads(job_path.read_text()),
                    "support_decision": {"supports": True, "by": "speculative_intake"}}
     variant_path.write_text(json.dumps(variant_job, indent=2) + "\n")
-    reused = jobs_slice.slice_job(variant_path)
-    assert len(reused) == 1
+    reused = slice_one(variant_path)
     assert len(exports) == 1, f"the with-supports preview exported again: {exports}"
 
     # The same job in its own folder has no export to reuse, so its with-supports slice exports afresh.
     fresh_path = write_job(slicer_work / "fresh", state, source=first_job["downloaded_file"],
                            support_decision={"supports": True, "by": "speculative_intake"})
-    fresh = jobs_slice.slice_job(fresh_path)
-    assert len(fresh) == 1
+    fresh = slice_one(fresh_path)
     assert len(exports) == 2, exports
 
-    reused_text = Path(reused[0]).read_text(errors="replace")
+    reused_text = reused.read_text(errors="replace")
     assert SUPPORT_EXTRUSION.search(reused_text), "the with-supports preview printed no support"
     assert reused_text != first_text
-    assert_same_gcode(reused[0], fresh[0], "with-supports preview on the reused export against a fresh export")
+    assert_same_gcode(reused, fresh, "with-supports preview on the reused export against a fresh export")
 
 
 def test_overlapped_plate_exports_leave_each_painted_plate_gcode_unchanged(slicer_work, state, monkeypatch):
