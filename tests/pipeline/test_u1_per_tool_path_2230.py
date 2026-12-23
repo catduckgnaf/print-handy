@@ -249,13 +249,16 @@ def test_with_no_pick_an_unconfirmed_toolhead_record_is_not_trusted(u1, monkeypa
     assert u1.calls == []
 
 
-def test_the_convert_page_material_choice_prints_with_that_toolhead(u1, tmp_path):
+@pytest.mark.parametrize('slot,material', [(1, 'PLA'), (3, 'PETG')])
+def test_the_convert_page_material_choice_prints_with_that_toolhead(u1, tmp_path, slot, material):
     # The convert page passes the chosen material's position alone (webui/convert.run_slice).
     from print_handy.webui.convert import run_slice
-    state = u1_state(('PLA', 'PLA', 'PETG', 'PLA'), active=1)
+    state = u1_state(('PLA', 'PLA', 'PETG', 'PLA'), active=2)
     out, provenance, _configs = run_slice(ONE_PART, tmp_path / 'slice', state, adapter=u1.adapter,
-                                          preserve_layout=True, edits=None, filament_slot=3)
-    assert _gcode_tools(Path(out).read_text()) == {2} and provenance['tool_mapping'] == {'2': 3}
+                                          preserve_layout=True, edits=None, filament_slot=slot)
+    assert _gcode_tools(Path(out).read_text()) == {slot - 1}
+    assert provenance['tool_mapping'] == {str(slot - 1): slot}
+    assert u1.calls[0].filaments[slot - 1]['filament_type'] == [material]
 
 
 def test_a_requested_toolhead_that_contradicts_the_pick_is_refused(u1, tmp_path):

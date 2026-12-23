@@ -1660,8 +1660,8 @@ def implied_tool_decisions(source, state, printer, filament_slot=None):
     The plain slice path has no tool channel: it prints with the first toolhead whatever spool the
     job is for. The spool names the toolhead instead: ``filament_slot`` when the caller gives one,
     else the one toolhead whose record holds the active spool, else, with no active spool, the only
-    toolhead with a filament recorded. Returns ``None`` when that is the first toolhead holding the
-    active spool, which the plain path already prints with. When nothing names exactly one toolhead
+    toolhead with a filament recorded. Returns ``None`` for the first toolhead when the caller named
+    it or it holds the active spool: the plain path already prints with it and that spool. When nothing names exactly one toolhead
     the slice is refused; it never starts on the first one by default.
     """
     from ..jobs.filament import position_limit
@@ -1684,6 +1684,8 @@ def implied_tool_decisions(source, state, printer, filament_slot=None):
         if record is None:
             require_tool_filaments(printer, state, [filament_slot - 1])
         slot = filament_slot
+        if slot == 1:
+            return None
     elif len(holding) == 1:
         slot = holding[0]
         if slot == 1:
@@ -2007,7 +2009,8 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
             # What the printer carries is asked first: a record with no nozzle has its own refusal.
             _resolve_slice_nozzle_diameter(state, printer, view=printer_view, printer_id=printer_id)
             color_decisions = implied_tool_decisions(source, state, printer, filament_slot)
-        filament_slot = None  # the decisions carry the toolhead from here
+        if color_decisions:
+            filament_slot = None  # the decisions carry the toolhead from here
     if scale is not None:
         scale = float(scale)
         if not scale > 0:
