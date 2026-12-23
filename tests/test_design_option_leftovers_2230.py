@@ -104,7 +104,7 @@ def profile(cfg, folder, **settings):
 
 SKIRT = {"skirt_loops": "10", "skirt_distance": "5", "initial_layer_line_width": "0.5"}
 
-WIDE = (("front half", (100, 205, 10)), ("back half", (100, 205, 10)))
+WIDE = (("front half", (95, 190, 10)), ("back half", (95, 190, 10)))
 
 
 def test_a_skirt_in_the_printers_profile_takes_room_on_the_plate(design_env, tmp_path):  # noqa: F811
