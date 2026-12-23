@@ -46,6 +46,34 @@ def test_a_run_with_no_variant_rows_has_only_the_first_slice():
     assert set(bench.slice_rows([r for r in _rows() if 'variant' not in r])) == {'first'}
 
 
+def _serial_rows():
+    """The rows of a host that slices the two previews in turn: no variant key on the second slice (#2230)."""
+    rows = [{k: v for k, v in r.items() if k != 'variant'} for r in _rows()]
+    for r in rows[len(rows) // 2:]:
+        r['t'] += 200.0
+    return rows + [{'stage': 'preview_support_coverage_done', 't': 600.0, 'elapsed_s': 1.5, 'checked': True}]
+
+
+def test_a_supports_preview_sliced_in_turn_is_its_own_slice():
+    """#2230: on a one-slicer host the second slice's rows used to overwrite the first slice's numbers."""
+    tagged = bench.name_serial_supports(_serial_rows())
+    out = bench.slice_rows(tagged)
+    assert set(out) == {'first', 'supports'}
+    assert (out['first']['slicer_s'], out['first']['python_s'], out['first']['wall_s']) == (70.0, 56.0, 105.0)
+    assert (out['supports']['slicer_s'], out['supports']['python_s'], out['supports']['wall_s']) == (72.5, 50.0, 105.0)
+    assert 'variant' not in tagged[-1]  # the coverage row is not part of the slice
+
+
+def test_a_second_slice_with_no_coverage_check_is_not_called_the_supports_preview():
+    rows = _serial_rows()[:-1]
+    assert bench.name_serial_supports(rows) == rows
+
+
+def test_rows_already_tagged_by_a_parallel_preview_are_left_alone():
+    rows = _rows() + [{'stage': 'preview_support_coverage_done', 't': 600.0, 'elapsed_s': 1.5, 'checked': True}]
+    assert bench.name_serial_supports(rows) == rows
+
+
 def test_a_merged_slice_reports_its_plan_geometry_guard_and_verify_steps():
     """#2147: the merged multi-plate path's own stages become per-step seconds."""
     rows = [

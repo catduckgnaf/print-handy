@@ -29,6 +29,7 @@ import re
 from pathlib import Path
 from typing import NamedTuple
 
+from print_handy.core.orca_config import split_config_list
 from print_handy.printers import job_checks
 from print_handy.printers.snapmaker import adapter, startup
 
@@ -310,6 +311,105 @@ def sliced_temperatures(text, count=4):
         raise ValueError("the file's nozzle_temperature and nozzle_temperature_initial_layer do not give one "
                          "value per head")
     return {head: {normal[head], initial[head]} for head in range(count)}
+
+
+class HeadSettings(NamedTuple):
+    """What the file's config block gives one head."""
+    material: str
+    nozzle: float
+    nozzle_initial_layer: float
+    flow_ratio: float
+    density: float
+
+
+def head_settings(text, count=4):
+    """{head: HeadSettings} from the config block; ValueError when a setting does not give one value per head."""
+    materials = split_config_list(job_checks._config(text, "filament_type"))
+    columns = [materials * count if len(materials) == 1 else materials]
+    columns += [startup._tool_values(text, key, count) for key in (
+        "nozzle_temperature", "nozzle_temperature_initial_layer", "filament_flow_ratio", "filament_density")]
+    if any(len(column) != count for column in columns):
+        raise ValueError("the file's filament settings do not give one value per head")
+    return {head: HeadSettings(*(column[head] for column in columns)) for head in range(count)}
+
+
+def printing_targets(reading):
+    """{head: the nozzle targets it prints at}: the target in force at every printed move of that head.
+
+    A head that prints with no target set, or before an M109 has waited for the target in force, raises
+    ValueError: its printing temperature is then not known from the file.
+    """
+    held, found = {}, {}
+    for command in reading.commands:
+        heat = heater(command)
+        if heat is not None:
+            head, target, waits = heat
+            known = held.get(head)
+            held[head] = (target, waits or (known is not None and known[0] == target and known[1]))
+        if not command.prints:
+            continue
+        target, waited = held.get(command.head, (None, False))
+        if not waited:
+            raise ValueError(f"line {command.line}: T{command.head} prints before an M109 has waited for its target "
+                             f"({target} C)")
+        found.setdefault(command.head, set()).add(target)
+    return found
+
+
+class Usage(NamedTuple):
+    """The filament Orca reports for one head."""
+    mm: float
+    cm3: float
+    grams: float
+
+
+def filament_usage(text, reading, count=4):
+    """{head: Usage} from Orca's "filament used" lines. One value is the only printing head's.
+
+    ValueError when a line is missing, repeated or not one value per head.
+    """
+    columns = []
+    for unit in ("mm", "cm3", "g"):
+        lines = re.findall(rf"^; filament used \[{unit}\] = (.+)$", text, re.M)
+        if len(lines) != 1:
+            raise ValueError(f"expected one 'filament used [{unit}]' line, found {len(lines)}")
+        values = [float(value) for value in lines[0].split(",")]
+        if len(values) == 1 and len(reading.printing_heads) == 1:
+            values = [values[0] if head in reading.printing_heads else 0.0 for head in range(count)]
+        if len(values) != count:
+            raise ValueError(f"'filament used [{unit}]' lists {len(values)} values for {count} heads")
+        columns.append(values)
+    return {head: Usage(*(column[head] for column in columns)) for head in range(count)}
+
+
+def printed_flow(reading, head, *, wall_width, layer_height, diameter=1.75):
+    """The flow ratio a head's outer walls are really printed with, measured from the moves themselves.
+
+    The filament volume pushed, over the volume of a wall of that width and height as Orca models it (a
+    rectangle with rounded sides). The first layer, which has its own width and height, is left out.
+    So is a move whose start is not known: one right after a command that is not a move, such as Orca's
+    SET_VELOCITY_LIMIT before a loop, which this reader does not follow the position across.
+    """
+    pushed = length = 0.0
+    last, first_layer = None, None
+    for command in reading.commands:
+        if command.at is None:
+            last = None  # a macro or a head change may have moved the carriage: the next start is not known
+            continue
+        start, last = last, command.at
+        if command.head != head or command.feature != OUTER_WALL or command.part is None or not command.prints:
+            continue
+        if command.name in _ARCS or None in last:
+            raise ValueError(f"line {command.line}: {command.text!r} is a wall move whose length cannot be measured")
+        first_layer = last[2] if first_layer is None else first_layer
+        if last[2] <= first_layer + 1e-6 or start is None or None in start[:2]:
+            continue
+        pushed += command.pushed
+        length += math.dist(start[:2], last[:2])
+    if not length:
+        raise ValueError(f"T{head} prints no measurable outer wall above its first layer")
+    section = layer_height * (wall_width - layer_height * (1 - math.pi / 4))
+    return pushed * math.pi * (diameter / 2) ** 2 / (length * section)
 
 
 def _is(value, allowed):

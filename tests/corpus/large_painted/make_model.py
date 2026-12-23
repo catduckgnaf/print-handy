@@ -23,10 +23,19 @@ The mesh is four disjoint closed tori with an elliptical tube (2 x 2 grid, 70 x 
 so it fits a 220 mm AD5X bed and a 270 mm U1 bed. ``--size full`` is 800,000 triangles;
 ``--size small`` (5,120) is for unit tests; an integer N uses N major segments.
 
+Two options, both off by default (the default file is byte for byte what it always was):
+
+- ``--floating-bar`` adds one unpainted closed bar (16 x 3 x 3 mm) to the mesh, in the free space
+  between the four tori, with its underside 10 mm above the bed. Nothing holds it up, so the
+  slicer reports a floating region and the intake treats the job as flagged: the with-supports
+  preview and the support coverage check then run (#2166, #2230).
+- ``--plates N`` writes N authored plates, each with its own copy of the mesh, the shape of a
+  multi-plate painted project (#2170).
+
 Stdlib only and deterministic: fixed ZIP timestamps, sorted members, ZIP_DEFLATED. The file is
 generated at test or CI time and never committed.
 
-    python -m tests.corpus.large_painted.make_model OUT.3mf [--size full|small|N]
+    python -m tests.corpus.large_painted.make_model OUT.3mf [--size full|small|N] [--floating-bar] [--plates N]
 """
 from __future__ import annotations
 
@@ -48,6 +57,12 @@ PAINT_CODES = ('4', '8', '0C', '1C')  # states 1, 2, 3, 4 (one per height band, 
 PAINTED_FRACTION = 0.6
 PALETTE = ('#FFFFFF', '#000000', '#FF0000', '#0000FF')  # source filaments 1..4
 BED_CENTER = 128.0  # the authored printer's (256 mm) bed center
+# The floating bar: x and y range around the grid's center (every corner is 2.3 mm or more from a torus),
+# then the height of its underside and top above the bed.
+BAR_X, BAR_Y, BAR_Z = (-8.0, 8.0), (-1.5, 1.5), (10.0, 13.0)
+BAR_FACES = ((0, 2, 1), (0, 3, 2), (4, 5, 6), (4, 6, 7), (0, 1, 5), (0, 5, 4),
+             (1, 2, 6), (1, 6, 5), (2, 3, 7), (2, 7, 6), (3, 0, 4), (3, 4, 7))  # outward normals
+PLATE_STRIDE = 307.2  # Bambu Studio lays plate N+1 out 1.2 beds to the right of plate N
 
 
 def segments(size):
@@ -74,9 +89,16 @@ def _join(lines):
     return ''.join(line + _newline(n) for n, line in enumerate(lines)).encode('utf-8')
 
 
-def model_xml(size):
+def _plates(plates):
+    if isinstance(plates, bool) or not isinstance(plates, int) or plates < 1:
+        raise ValueError(f'plates must be an integer >= 1, got {plates!r}')
+    return plates
+
+
+def model_xml(size, floating_bar=False, plates=1):
     """3D/3dmodel.model bytes and stats for one size."""
     major, minor = segments(size)
+    plates = _plates(plates)
     tau = 2 * math.pi
     cos_v = [math.cos(tau * j / minor) for j in range(minor)]
     sin_v = [math.sin(tau * j / minor) for j in range(minor)]
@@ -100,10 +122,8 @@ def model_xml(size):
         ' <metadata name="ModificationDate">2026-01-01</metadata>',
         f' <metadata name="Title">{TITLE}</metadata>',
         ' <resources>',
-        '  <object id="1" type="model">',
-        '   <mesh>',
-        '    <vertices>',
     ]
+    header, lines = lines, ['   <mesh>', '    <vertices>']
     for cx, cy in CENTERS:
         for i in range(major):
             u = tau * i / major
@@ -111,6 +131,10 @@ def model_xml(size):
             for j in range(minor):
                 r = MAJOR_R + TUBE_A * cos_v[j]
                 lines.append(f'     <vertex x="{cx + r * cu:.9g}" y="{cy + r * su:.9g}" z="{TUBE_B * sin_v[j]:.9g}" />')
+    if floating_bar:
+        for z in BAR_Z:
+            for x, y in ((BAR_X[0], BAR_Y[0]), (BAR_X[1], BAR_Y[0]), (BAR_X[1], BAR_Y[1]), (BAR_X[0], BAR_Y[1])):
+                lines.append(f'     <vertex x="{x:.9g}" y="{y:.9g}" z="{z - TUBE_B:.9g}" />')
     lines += ['    </vertices>', '    <triangles>']
     painted = 0
     for k in range(len(CENTERS)):
@@ -125,44 +149,64 @@ def model_xml(size):
                 lines.append(f'     <triangle v1="{a}" v2="{c}" v3="{d}"{attr} />')
                 if attr:
                     painted += 2
-    lines += ['    </triangles>', '   </mesh>', '  </object>',
-              '  <object id="2" type="model">', '   <components>',
-              '    <component objectid="1" transform="1 0 0 0 1 0 0 0 1 0 0 0" />',
-              '   </components>', '  </object>', ' </resources>', ' <build>',
-              f'  <item objectid="2" transform="1 0 0 0 1 0 0 0 1 {BED_CENTER:g} {BED_CENTER:g} {TUBE_B:g}"'
-              ' printable="1" />',
-              ' </build>', '</model>']
-    total = triangle_count(size)
+    if floating_bar:
+        base = len(CENTERS) * major * minor
+        for a, b, c in BAR_FACES:
+            lines.append(f'     <triangle v1="{base + a}" v2="{base + b}" v3="{base + c}" />')
+    mesh = lines + ['    </triangles>', '   </mesh>']
+    # Plate n (from 0) holds mesh object 2n+1 inside wrapper object 2n+2: one plate is objects 1 and 2.
+    lines = header
+    for n in range(plates):
+        lines += [f'  <object id="{2 * n + 1}" type="model">', *mesh, '  </object>',
+                  f'  <object id="{2 * n + 2}" type="model">', '   <components>',
+                  f'    <component objectid="{2 * n + 1}" transform="1 0 0 0 1 0 0 0 1 0 0 0" />',
+                  '   </components>', '  </object>']
+    lines += [' </resources>', ' <build>']
+    for n in range(plates):
+        lines += [f'  <item objectid="{2 * n + 2}" transform="1 0 0 0 1 0 0 0 1 {BED_CENTER + n * PLATE_STRIDE:g}'
+                  f' {BED_CENTER:g} {TUBE_B:g}" printable="1" />']
+    lines += [' </build>', '</model>']
+    total = triangle_count(size) + (len(BAR_FACES) if floating_bar else 0)
     extent = 2 * (abs(CENTERS[0][0]) + MAJOR_R + TUBE_A)
     stats = {'triangles': total, 'painted': painted, 'painted_share': round(painted / total, 4),
              'codes': list(PAINT_CODES), 'size_mm': [extent, extent, 2 * TUBE_B]}
+    if floating_bar:
+        stats['floating_bar_mm'] = {'x': list(BAR_X), 'y': list(BAR_Y), 'z_above_bed': list(BAR_Z)}
+    if plates > 1:
+        stats['plates'] = plates
     return _join(lines), stats
 
 
-def _model_settings(faces):
+def _model_settings(faces, plates=1):
     name = TITLE
-    return '\n'.join([
-        '<?xml version="1.0" encoding="UTF-8"?>', '<config>', '  <object id="2">',
-        f'    <metadata key="name" value="{name}"/>', '    <metadata key="extruder" value="1"/>',
-        f'    <metadata face_count="{faces}"/>', '    <part id="1" subtype="normal_part">',
-        f'      <metadata key="name" value="{name}"/>',
-        '      <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>',
-        '      <metadata key="source_file" value="painted_torus_set.3mf"/>',
-        '      <metadata key="source_object_id" value="0"/>', '      <metadata key="source_volume_id" value="0"/>',
-        '      <metadata key="source_offset_x" value="0"/>', '      <metadata key="source_offset_y" value="0"/>',
-        f'      <metadata key="source_offset_z" value="{TUBE_B:g}"/>',
-        f'      <mesh_stat face_count="{faces}" edges_fixed="0" degenerate_facets="0" facets_removed="0"'
-        ' facets_reversed="0" backwards_edges="0"/>',
-        '    </part>', '  </object>', '  <plate>', '    <metadata key="plater_id" value="1"/>',
-        '    <metadata key="plater_name" value=""/>', '    <metadata key="locked" value="false"/>',
-        '    <metadata key="filament_map_mode" value="Auto For Flush"/>',
-        '    <metadata key="filament_maps" value="1 1 1 1"/>', '    <model_instance>',
-        '      <metadata key="object_id" value="2"/>', '      <metadata key="instance_id" value="0"/>',
-        '      <metadata key="identify_id" value="100"/>', '    </model_instance>', '  </plate>',
-        '  <assemble>',
-        f'   <assemble_item object_id="2" instance_id="0" transform="1 0 0 0 1 0 0 0 1 0 0 {TUBE_B:g}"'
-        ' offset="0 0 0" />',
-        '  </assemble>', '</config>', ''])
+    lines = ['<?xml version="1.0" encoding="UTF-8"?>', '<config>']
+    for n in range(plates):
+        lines += [
+            f'  <object id="{2 * n + 2}">',
+            f'    <metadata key="name" value="{name}"/>', '    <metadata key="extruder" value="1"/>',
+            f'    <metadata face_count="{faces}"/>', f'    <part id="{2 * n + 1}" subtype="normal_part">',
+            f'      <metadata key="name" value="{name}"/>',
+            '      <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>',
+            '      <metadata key="source_file" value="painted_torus_set.3mf"/>',
+            '      <metadata key="source_object_id" value="0"/>', '      <metadata key="source_volume_id" value="0"/>',
+            '      <metadata key="source_offset_x" value="0"/>', '      <metadata key="source_offset_y" value="0"/>',
+            f'      <metadata key="source_offset_z" value="{TUBE_B:g}"/>',
+            f'      <mesh_stat face_count="{faces}" edges_fixed="0" degenerate_facets="0" facets_removed="0"'
+            ' facets_reversed="0" backwards_edges="0"/>',
+            '    </part>', '  </object>']
+    for n in range(plates):
+        lines += [
+            '  <plate>', f'    <metadata key="plater_id" value="{n + 1}"/>',
+            '    <metadata key="plater_name" value=""/>', '    <metadata key="locked" value="false"/>',
+            '    <metadata key="filament_map_mode" value="Auto For Flush"/>',
+            '    <metadata key="filament_maps" value="1 1 1 1"/>', '    <model_instance>',
+            f'      <metadata key="object_id" value="{2 * n + 2}"/>', '      <metadata key="instance_id" value="0"/>',
+            f'      <metadata key="identify_id" value="{100 + n}"/>', '    </model_instance>', '  </plate>']
+    lines += ['  <assemble>']
+    for n in range(plates):
+        lines += [f'   <assemble_item object_id="{2 * n + 2}" instance_id="0" transform="1 0 0 0 1 0 0 0 1'
+                  f' {n * PLATE_STRIDE:g} 0 {TUBE_B:g}" offset="0 0 0" />']
+    return '\n'.join(lines + ['  </assemble>', '</config>', ''])
 
 
 def _project_settings():
@@ -179,15 +223,20 @@ def _project_settings():
     }, indent=4)
 
 
-def members(size):
+def members(size, floating_bar=False, plates=1):
     """{member name: bytes} of the package, and the stats."""
-    model, stats = model_xml(size)
+    plates = _plates(plates)
+    model, stats = model_xml(size, floating_bar=floating_bar, plates=plates)
     half = stats['size_mm'][0] / 2
-    bbox = [BED_CENTER - half, BED_CENTER - half, BED_CENTER + half, BED_CENTER + half]
-    plate = {'bbox_all': bbox, 'bbox_objects': [{'area': round((2 * half) ** 2, 1), 'bbox': bbox, 'id': 100,
-                                                 'layer_height': 0.2, 'name': TITLE}],
-             'bed_type': 'textured_plate', 'filament_colors': list(PALETTE), 'filament_ids': [],
-             'first_extruder': 1, 'is_seq_print': False, 'nozzle_diameter': 0.4, 'version': 2}
+    bbox = [BED_CENTER - half, BED_CENTER - half, BED_CENTER + half, BED_CENTER + half]  # plate-local
+
+    def plate(n):
+        return {'bbox_all': bbox, 'bbox_objects': [{'area': round((2 * half) ** 2, 1), 'bbox': bbox, 'id': 100 + n,
+                                                    'layer_height': 0.2, 'name': TITLE}],
+                'bed_type': 'textured_plate', 'filament_colors': list(PALETTE), 'filament_ids': [],
+                'first_extruder': 1, 'is_seq_print': False, 'nozzle_diameter': 0.4, 'version': 2}
+    sequence = {f'plate_{n + 1}': {'nozzle_sequence': [], 'optimal_assignment': [], 'sequence': []}
+                for n in range(plates)}
     out = {
         '[Content_Types].xml': '\n'.join([
             '<?xml version="1.0" encoding="UTF-8"?>',
@@ -203,25 +252,26 @@ def members(size):
             ' Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel" />',
             '</Relationships>', '']).encode(),
         '3D/3dmodel.model': model,
-        'Metadata/model_settings.config': _model_settings(stats['triangles']).encode(),
+        'Metadata/model_settings.config': _model_settings(stats['triangles'], plates).encode(),
         'Metadata/project_settings.config': _project_settings().encode(),
         'Metadata/slice_info.config': '\n'.join([
             '<?xml version="1.0" encoding="UTF-8"?>', '<config>', '  <header>',
             '    <header_item key="X-BBL-Client-Type" value="slicer"/>',
             '    <header_item key="X-BBL-Client-Version" value="02.07.01.62"/>', '  </header>', '</config>',
             '']).encode(),
-        'Metadata/filament_sequence.json': b'{"plate_1":{"nozzle_sequence":[],"optimal_assignment":[],"sequence":[]}}',
-        'Metadata/plate_1.json': json.dumps(plate, separators=(',', ':')).encode(),
+        'Metadata/filament_sequence.json': json.dumps(sequence, separators=(',', ':')).encode(),
     }
+    for n in range(plates):
+        out[f'Metadata/plate_{n + 1}.json'] = json.dumps(plate(n), separators=(',', ':')).encode()
     return out, stats
 
 
-def build(path, size='full'):
+def build(path, size='full', floating_bar=False, plates=1):
     """Write the 3MF to path; return its stats (triangles, painted share, codes, size_mm, bytes, seconds)."""
     started = time.monotonic()
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    data, stats = members(size)
+    data, stats = members(size, floating_bar=floating_bar, plates=plates)
     with zipfile.ZipFile(target, 'w') as archive:
         for name in sorted(data):
             info = zipfile.ZipInfo(name, STAMP)
@@ -238,8 +288,11 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('out', help='3MF to write')
     ap.add_argument('--size', default='full', help='full (800k triangles), small (5,120) or an integer major count')
+    ap.add_argument('--floating-bar', action='store_true',
+                    help='add an unsupported bar 10 mm above the bed, so the slicer flags the job for supports')
+    ap.add_argument('--plates', type=int, default=1, help='authored plates, each with its own copy of the mesh')
     args = ap.parse_args(argv)
-    stats = build(args.out, args.size)
+    stats = build(args.out, args.size, floating_bar=args.floating_bar, plates=args.plates)
     print(json.dumps(stats))
     return 0
 

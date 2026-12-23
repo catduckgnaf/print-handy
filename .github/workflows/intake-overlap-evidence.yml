@@ -1,0 +1,125 @@
+name: Intake overlap evidence
+
+# #2167 / #2230: does the first question come sooner by at least the support clearance time? Both judged
+# revisions are frozen (tests/corpus/large_painted/compare_first_question.py), so this is not part of every
+# CI run: it runs when the comparison itself changes, or on demand. Same bench, model, Orca pin and native
+# kernel build as the large-painted-slice-budget job in ci.yml. Offline; no printer is contacted.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/intake-overlap-evidence.yml'
+      - 'scripts/bench/elf_ready_bench.py'
+      - 'tests/corpus/large_painted/compare_first_question.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: intake-overlap-evidence-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  first-question:
+    name: Source checked to first question (real Orca, U1)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      ORCA_FLATPAK_APP_ID: com.orcaslicer.OrcaSlicer
+      PYTHONPATH: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: python -m pip install -c constraints.txt ".[test]" "maturin==1.16.0"
+      - name: Read the OrcaSlicer pins from ci.yml, their one place
+        run: |
+          python - >> "$GITHUB_ENV" <<'PY'
+          import yaml
+          with open('.github/workflows/ci.yml') as workflow:
+              pins = yaml.safe_load(workflow)['env']
+          for name in ('ORCA_BUNDLE_VERSION', 'ORCA_BUNDLE_SHA256', 'ORCA_RUNTIME_REF', 'ORCA_RUNTIME_COMMIT'):
+              print(f'{name}={pins[name]}')
+          PY
+      - name: Install flatpak and xvfb
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q flatpak xvfb
+      - name: Cache the pinned OrcaSlicer bundle and runtime
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            ~/.cache/orcaslicer-v${{ env.ORCA_BUNDLE_VERSION }}.flatpak
+            ~/.local/share/flatpak
+          key: orcaslicer-flatpak-v${{ env.ORCA_BUNDLE_VERSION }}-${{ env.ORCA_RUNTIME_COMMIT }}-${{ runner.os }}-x86_64
+      - name: Install the pinned OrcaSlicer bundle and GNOME runtime
+        run: sh scripts/install-orca-flatpak.sh
+      - name: Install the pinned Rust toolchain
+        run: sh scripts/ci_install_rust.sh
+      - name: Check out each revision with its own native kernel
+        run: |
+          revision() { python -c "from tests.corpus.large_painted import compare_first_question as c; print(c.$1)"; }
+          before=$(revision BEFORE)
+          after=$(revision AFTER)
+          git fetch --no-tags --depth=1 origin "$before" "$after"
+          git worktree add --detach "$RUNNER_TEMP/before" "$before"
+          git worktree add --detach "$RUNNER_TEMP/after" "$after"
+          git worktree add --detach "$RUNNER_TEMP/head" HEAD
+          for leg in before after head; do
+            (
+              cd "$RUNNER_TEMP/$leg"
+              mkdir -p native/bounds/print_handy/core
+              cp print_handy/__init__.py native/bounds/print_handy/__init__.py
+              cp print_handy/core/__init__.py native/bounds/print_handy/core/__init__.py
+              (cd native/bounds && maturin build --release --locked)
+              unzip -jo native/bounds/target/wheels/*.whl 'print_handy/core/_bounds_native*.so' -d print_handy/core
+              PYTHONPATH="$PWD" python -c "from print_handy.core import _bounds_native as m; print('$leg kernel', m.__file__)"
+            )
+          done
+      - name: Bench both pairs (real Orca, U1, one copy)
+        run: |
+          reports="$GITHUB_WORKSPACE/first-question"
+          mkdir -p "$reports" "$GITHUB_WORKSPACE/.slicer-work"
+          python -m tests.corpus.large_painted.make_model "$reports/model.3mf" --size full | tee "$reports/model.json"
+          python -m tests.corpus.large_painted.make_job u1 "$reports/JOB_u1.json"
+          bench() {
+            local leg="$1" label="$1-$2" scratch rc=0
+            # Fresh state and cache per leg: a remembered audit or clearance report would skip the measured work.
+            scratch=$(mktemp -d "$GITHUB_WORKSPACE/.slicer-work/$label-XXXXXX")
+            mkdir -p "$scratch/tmp"
+            (
+              cd "$RUNNER_TEMP/$leg"
+              export BENCH_HEAD="$(git rev-parse HEAD)" PYTHONPATH="$PWD" TMPDIR="$scratch/tmp"
+              export PRINT_HANDY__PATHS__STATE_HOME="$scratch/home" PRINT_HANDY__PATHS__CACHE="$scratch/cache"
+              export PRINT_HANDY__PATHS__ARCHIVE="$scratch/archive"
+              xvfb-run -a python "$GITHUB_WORKSPACE/scripts/bench/elf_ready_bench.py" --source "$reports/model.3mf" \
+                --job-record "$reports/JOB_u1.json" --out "$reports/$label.json" --copies 1 --timeout 1200 \
+                --workdir "$scratch"
+            ) || rc=$?
+            printf '%s\n' "$rc" > "$reports/$label.exit"
+            echo "$label bench exit $rc"
+          }
+          # Predeclared order, reversed on pair 2 to balance runner drift.
+          bench before 1; bench after 1; bench head 1
+          bench head 2; bench after 2; bench before 2
+      - name: Compare the pairs
+        run: |
+          python -m tests.corpus.large_painted.compare_first_question first-question --head "$(git rev-parse HEAD)" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --summary "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: intake-overlap-evidence
+          path: |
+            first-question/
+            !first-question/*.3mf

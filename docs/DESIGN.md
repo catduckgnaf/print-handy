@@ -194,14 +194,17 @@ the declarations above. The result is posted in the chat:
 - **Any failure stops the handoff.** Nothing reaches intake, nothing is
   sliced or started, and the design waits for a change that fixes it. A
   part that does not fit the bed, an open or missing part file, a rack ear
-  over its panel clearance, a left/right pair that does not match, placed
-  parts that overlap, or fewer than two structural printed parts each stop
-  it. Test coupons and reference geometry do not count as structural parts.
+  over its panel clearance, a left/right pair that does not match or is the
+  same part twice, one part file holding loose bodies that do not touch,
+  coordinates too far from the origin to be exact, placed parts that
+  overlap, or fewer than two structural printed parts each stop it. Test coupons and reference geometry do not count as structural parts.
 - **Warnings and what was not checked are listed, not hidden.** A bed
   margin under 5 mm, a rack ear declared with no rack size, a placement
   declared for only some parts, and a build height the printer's settings
   do not give are warnings. Parts with no declared placement are named as
-  not checked for collisions.
+  not checked for collisions. Every reply also lists what no check measures
+  (strength, heat and creep, brim and purge tower clearance, plate packing,
+  supports, blocked openings, joints, materials), so it stays unproven.
 - **Reference geometry is reviewed but never handed over**, so it cannot
   be sliced.
 - **It is a geometry check only.** The reply says so every time: a clean
@@ -366,11 +369,12 @@ sessions even while `[design]` is switched off.
 
 `print_handy/core/assembly_check.py` measures a multi-part project's exported STLs and judges them against stated rules, never against a model's own claims. Every finding carries its measured evidence:
 
-- **Each part:** watertight, manifold, consistent winding, one shell, positive volume, measured extents.
+- **Each part:** watertight, manifold, consistent winding, one shell, positive volume, measured extents. A file holding bodies that cannot touch each other is not one printed part and fails (a closed cavity is only a warning). A mesh turned inside out is a warning. Coordinates of 131,072 mm or more fail, because the file can no longer resolve 0.01 mm there.
 - **Bed fit on the real printer:** both flat orientations are tried. An edge margin under 5 mm is a *warning*: it is unproven until a real slice shows the skirt, brim, purge and bed exclusion zones fit.
-- **Rack ears:** checked against the EIA-310 panel clearance, not just the unit pitch. A 2U ear may be 88.106 mm, not 88.9 mm.
-- **Mirrored left/right pairs** must match.
-- **Project shape:** at least two structural printable parts. Test coupons and geometry marked not-for-printing never count.
+- **Rack ears:** checked against the EIA-310 panel clearance, not just the unit pitch. A 2U ear may be 88.106 mm, not 88.9 mm. An ear with a declared placement is measured as installed, so one exported lying down for printing is still judged on its real rack height; without a placement it is measured as exported.
+- **Mirrored left/right pairs** must match in extents and volume and be mirror images. The same handed part under both names fails; a pair that is neither the same nor mirrored is a warning. Pairs are found by name, and numbers tell several pairs apart.
+- **Project shape:** at least two structural printable parts. Test coupons, geometry marked not-for-printing and components the manifest marks `required: false` never count, and one file listed twice counts once.
+- **The manifest itself:** a schema other than `project_v1`, a repeated component id, or a declaration for a file that is not reviewed is refused. A listed component with no exported file is a warning.
 - **Declared roles:** a part's role no longer has to be guessed from its file name. A `project_v1` component may declare `role` (`structural`, `coupon`, `reference`, or `rack_ear`), and `assembly_check.review` takes the manifest (or the same declarations directly) and lets the declaration win, labeled `declared` in the project-shape evidence; undeclared parts keep the file-name inference, labeled `inferred`. A part declared `rack_ear` gets the panel-clearance check because it was declared, at any height, and a declared non-ear is no longer ear-checked by the height heuristic. A declared ear reviewed without a rack size is a warning, not a pass.
 - **Assembly transforms and collisions:** a component may also declare its placement as `assembly_transform` (`translate_mm` and `rotate_deg`, degrees about X, then Y, then Z; for example the reference tray's +10 mm Z offset, which loose STLs cannot carry). Placed parts are reported with their placed bounds and checked pairwise: disjoint placed bounds prove no collision; overlapping bounds get an exact interpenetration test, where flush contact is not a collision. Parts without a declared placement are named as unchecked: a review where only some parts are placed says so, and a review where none are placed still states transforms and collisions as not checked.
 
@@ -378,7 +382,7 @@ Against the reference design (the fixture in `tests/corpus/design/mac_mini_rack_
 
 A part file that is missing or is not a readable STL fails as its own finding, and the other parts are still measured.
 
-Not checked (and said so in every summary): fastener fit, load and heat, and slicer toolpaths.
+Not checked (and said so in every summary): fastener fit, load and heat, and slicer toolpaths. Each review also carries one `not_checked` finding for each of: strength, heat and creep, slicer clearance (skirt, brim, purge tower, bed exclusion zones), plate packing, supports and print orientation, openings (holes, nut recesses, ports, air intakes), joints and fits, and materials. Nothing in a manifest removes one.
 
 **Who calls it.** The multi-part design handoff does ([The assembly review before intake](#the-assembly-review-before-intake)): `design.review_multipart_handoff` builds the `project_v1` manifest the exported part files will become and calls `review(paths, bed_mm=..., rack_units=..., project=manifest)` on them. It is the only production caller. Uploads, links and one-piece designs are not reviewed.
 
@@ -387,8 +391,9 @@ Not checked (and said so in every summary): fastener fit, load and heat, and sli
 - Roles and placements are whatever the design declared. An undeclared part's role is inferred from its exported file name (the part's name), labeled `inferred`; an undeclared placement means that part is not checked for collisions. The review does not work out how parts should go together, and a wrong declared placement is judged as declared.
 - Bed fit compares each part's bounding box with the configured `bed_mm` and `max_print_height_mm` of the target printer, flat, in either 90-degree orientation. It knows nothing of skirts, brims, purge towers, supports, bed exclusion zones or several parts sharing a plate; that is the slicer's and intake's job.
 - The collision test is exact for closed meshes but has a 0.01 mm contact resolution: an overlap no deeper than that is reported as unchecked, not as clearance. Clearance between parts that do not touch is not measured.
-- Mirrored pairs are found by `left` and `right` in the part names and compared by extents and volume only.
+- Mirrored pairs are found by `left` and `right` in the part names and compared by extents, volume and how the volume is distributed (moments up to the third order). Individual holes and mating faces are not compared.
 - The rack check is a height against EIA-310 panel clearance. Mounting-hole positions, flange width and rail depth are not checked.
 - It runs when Slice it is pressed, not on every design turn, so a design can be shown and revised before its assembly is reviewed.
-- The collision test is plain Python with no time limit of its own; very dense meshes whose placed bounds overlap take longer to review.
+- The review is bounded. A part file over 200 MiB fails unread. Pairwise tests skip a part over 100,000 triangles, and all pairs of one review share a fixed amount of work (tens of seconds at most on ordinary hardware). A pair past either limit is reported as unchecked, never as clear. The work is counted, not timed, so the same files always get the same verdict.
+- Wall thickness is not measured: a hair-thin bridge between two bodies still counts as one body.
 - Nothing here is evidence of strength, creep or heat behavior, fastener fit, slicer clearance or print success.
