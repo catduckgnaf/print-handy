@@ -202,30 +202,36 @@ def _loaded_spool_ids(state: dict[str, Any]) -> set[int]:
     return ids
 
 
+class SpoolBusy(SpoolError):
+    """Another printer's change holds the spool."""
+
+
 def _printers_dir(target: Path) -> Path:
     """The folder of per-printer records a hardware record belongs with (spool_loaded_elsewhere)."""
     return target.parent.parent if target.parent.parent.name == "printers" else target.parent / "printers"
 
 
 @contextlib.contextmanager
-def _spool_claims(*spool_ids: Any, state_path: Path | None = None, printer_id: str | None = None):
+def _spool_claims(*spool_ids: Any, state_path: Path | None = None, printer_id: str | None = None,
+                  timeout: float = 30.0):
     """Hold these spools against every other printer of this install, from the check to the save (#2230).
 
     A hardware record's lock covers one printer. Two printers loading the
     same spool at once each held their own, both found it loaded nowhere
     else, and both recorded it. The lock is one file per spool, so printers
     changing different spools never wait for each other. Several spools are
-    taken in id order. Raises SpoolError when another change keeps a spool.
+    taken in id order. Raises SpoolBusy when another change keeps a spool
+    longer than ``timeout`` seconds.
     """
     from ..core import printer_state
     folder = _printers_dir(_hardware_path(state_path, printer_id)).parent / "spool-claims"
     with contextlib.ExitStack() as held:
         for spool_id in sorted({int(sid) for sid in spool_ids if sid is not None}):
             try:
-                held.enter_context(printer_state.hardware_lock(path=folder / str(spool_id)))
+                held.enter_context(printer_state.hardware_lock(path=folder / str(spool_id), timeout=timeout))
             except TimeoutError:
-                raise SpoolError(f"spool #{spool_id} is being changed for another printer right now. "
-                                 "Nothing changed; try again in a minute") from None
+                raise SpoolBusy(f"spool #{spool_id} is being changed for another printer right now. "
+                                "Nothing changed; try again in a minute") from None
         yield
 
 
@@ -2184,30 +2190,14 @@ def _reconcile_locked(pid: str, result: dict[str, Any], *, client: Client, mr: C
 
     # Spoolman first, with no record lock held.
     ensure_ph_slot_field(client)
-    try:
-        rows = _call_client(client, "GET", "/api/v1/spool?allow_archived=true", None)
-    except Exception:
-        rows = None
-    if not isinstance(rows, list):
-        result["error"] = ("Spool reconcile: Spoolman did not answer, so the local slot "
-                           "record was left unchanged")
-        return result
-    spools = [row for row in rows if isinstance(row, dict) and row.get("id") is not None]
-    by_id = {int(row["id"]): row for row in spools}
-    deferred_clears: list[int] = []
     from ..state_layout import StrandedStateError
+    seen: dict[int, tuple] = {}  # other printers' records seen loading a listed spool, before this read
     try:
-        try:
-            with record_lock():
-                assignments = _reconcile_record(pid, result, spools=spools, by_id=by_id,
-                                                state_path=state_path, deferred_clears=deferred_clears)
-        except _LoadedElsewhere:
-            # Another printer loaded a spool this list gives to this one. It writes its claim
-            # before its record, so a list read now says whose the spool is (#2230).
+        for _read in range(RECONCILE_READS):
             try:
                 rows = _call_client(client, "GET", "/api/v1/spool?allow_archived=true", None)
             except Exception as exc:
-                logging.getLogger(__name__).warning("Could not read Spoolman's list again for %s: %s", pid, exc)
+                logging.getLogger(__name__).warning("Spool reconcile for %s: Spoolman did not answer: %s", pid, exc)
                 rows = None
             if not isinstance(rows, list):
                 result["error"] = ("Spool reconcile: Spoolman did not answer, so the local slot "
@@ -2215,10 +2205,18 @@ def _reconcile_locked(pid: str, result: dict[str, Any], *, client: Client, mr: C
                 return result
             spools = [row for row in rows if isinstance(row, dict) and row.get("id") is not None]
             by_id = {int(row["id"]): row for row in spools}
-            with record_lock():
-                assignments = _reconcile_record(pid, result, spools=spools, by_id=by_id,
-                                                state_path=state_path, deferred_clears=deferred_clears,
-                                                reread=True)
+            deferred_clears: list[int] = []
+            try:
+                with record_lock():
+                    assignments = _reconcile_record(pid, result, spools=spools, by_id=by_id, seen=seen,
+                                                    state_path=state_path, deferred_clears=deferred_clears)
+                break
+            except _ListOutdated as exc:
+                seen = exc.holders
+                with _spool_claims(*exc.spools, state_path=state_path, printer_id=pid):
+                    pass  # an unfinished change is waited out here, with this printer's record free
+        else:
+            raise SpoolBusy("another printer kept changing the same spools; run the sync again")
     except StrandedStateError as exc:
         result["error"] = f"Spool reconcile: nothing was changed. {exc}"
         return result
@@ -2247,20 +2245,45 @@ def _reconcile_locked(pid: str, result: dict[str, Any], *, client: Client, mr: C
                              state_path=state_path, pending_path=pending_path)
 
 
-class _LoadedElsewhere(Exception):
-    """A listed claim gives this printer a spool that another printer's record already loads."""
+RECONCILE_READS = 4  # Spoolman list reads in one reconcile while another printer changes the same spools
+
+
+class _ListOutdated(Exception):
+    """Spoolman must be listed again: another printer holds, or loaded, a spool the list gives this one.
+
+    ``holders`` is each such spool's record as it was seen. A bind writes its claim before its
+    record, so a list read after that decides whose the spool is (#2230).
+    """
+
+    def __init__(self, spools: list[int], holders: dict[int, tuple]):
+        super().__init__(spools)
+        self.spools, self.holders = spools, holders
+
+
+def _holder(spool_id: int, state_path: Path | None, printer_id: str) -> tuple | None:
+    """The other printer whose record loads this spool, with that record file's identity; or None."""
+    name = spool_loaded_elsewhere(spool_id, state_path=state_path, printer_id=printer_id)
+    if name is None:
+        return None
+    try:
+        stat = (_printers_dir(_hardware_path(state_path, printer_id)) / name / "printer_hardware.json").stat()
+    except OSError:
+        return (name,)
+    return (name, stat.st_ino, stat.st_mtime_ns)
 
 
 def _reconcile_record(pid: str, result: dict[str, Any], *, spools: list[dict[str, Any]],
                       by_id: dict[int, dict[str, Any]], state_path: Path | None,
-                      deferred_clears: list[int], reread: bool = False) -> dict[int, int] | None:
+                      deferred_clears: list[int], seen: dict[int, tuple]) -> dict[int, int] | None:
     """Read the record and rebuild it from Spoolman's claims, under the hardware lock; no network.
 
     Returns the assignments, or None when Spoolman holds no claim for this
     printer and the cache names spools to seed it with (the cache is left in
-    ``result["_old_slots"]`` for _reconcile_seed). Raises _LoadedElsewhere,
-    with nothing changed, when a claim would newly load a spool another
-    printer's record holds, unless ``reread`` says the list was read after that.
+    ``result["_old_slots"]`` for _reconcile_seed). A spool newly
+    loaded here is held (_spool_claims) from the check of the other
+    printers' records to the save. Raises _ListOutdated, with nothing
+    changed, when another printer is changing it now, or loads it in a
+    record that is not in ``seen`` (seen before the list was read).
     """
     state = load_state(state_path, printer_id=pid)
     if not isinstance(state, dict):
@@ -2287,15 +2310,19 @@ def _reconcile_record(pid: str, result: dict[str, Any], *, spools: list[dict[str
     if not claims and any(rec.get("spoolman_id") is not None for rec in old_slots.values()):
         result["_old_slots"] = old_slots
         return None
-    if not reread:
-        held = _loaded_spool_ids({"filament_slots": old_slots})
-        for row in (row for rows in claims.values() for row in rows):
-            if int(row["id"]) not in held and not row.get("archived") \
-                    and spool_loaded_elsewhere(int(row["id"]), state_path=state_path, printer_id=pid):
-                raise _LoadedElsewhere
-    return _reconcile_rebuild(pid, result, state=state, old_slots=old_slots,
-                              claims=claims, by_id=by_id, state_path=state_path,
-                              deferred_clears=deferred_clears)
+    held = _loaded_spool_ids({"filament_slots": old_slots})
+    new = sorted({int(row["id"]) for rows in claims.values() for row in rows if not row.get("archived")} - held)
+    try:
+        # Never waits: this printer's record is locked, and a launch may need it (#1147).
+        with _spool_claims(*new, state_path=state_path, printer_id=pid, timeout=0):
+            holders = {sid: found for sid in new if (found := _holder(sid, state_path, pid))}
+            if any(seen.get(sid) != found for sid, found in holders.items()):
+                raise _ListOutdated(new, holders)
+            return _reconcile_rebuild(pid, result, state=state, old_slots=old_slots,
+                                      claims=claims, by_id=by_id, state_path=state_path,
+                                      deferred_clears=deferred_clears)
+    except SpoolBusy:
+        raise _ListOutdated(new, {}) from None
 
 
 def _reconcile_finish(pid: str, result: dict[str, Any], assignments: dict[int, int], *,

@@ -254,3 +254,57 @@ def test_a_sync_that_cannot_read_the_list_again_changes_nothing(shop):
     result = _sync(shop, U1)
     assert result["ok"] is False and "Spoolman did not answer" in result["error"]
     assert printer_state.load(U1) == before and _loaded(AD5X) == {4: 3}
+
+
+@pytest.mark.parametrize("syncing,changing", [(U1, AD5X), (AD5X, U1)])
+def test_a_spool_loaded_just_after_a_sync_looked_goes_to_one_printer(shop, monkeypatch, syncing, changing):
+    """The other printer's bind begins between the sync's check of the records and its save."""
+    _bind(shop, syncing, 1, 1)
+    shop("PATCH", "/api/v1/spool/3", {"extra": {"ph_slot": json.dumps(f"{syncing}:2")}})
+    look, outcomes = spool_sync.spool_loaded_elsewhere, []
+
+    def bind():
+        try:
+            outcomes.append(_bind(shop, changing, 4, 3))
+        except spool_sync.SpoolError as exc:
+            outcomes.append(exc)
+    binder = threading.Thread(target=bind, daemon=True)
+
+    def look_then_bind(spool_id, *, state_path=None, printer_id=None):
+        found = look(spool_id, state_path=state_path, printer_id=printer_id)
+        if printer_id == syncing and binder.ident is None:
+            binder.start()
+            binder.join(1)  # unguarded, the bind is done by now; guarded, it waits for the sync
+        return found
+    monkeypatch.setattr(spool_sync, "spool_loaded_elsewhere", look_then_bind)
+    assert _sync(shop, syncing)["assignments"] == {1: 1, 2: 3}
+    binder.join(WAIT_S)
+    assert f"already loaded on {syncing}" in str(outcomes[0])
+    assert _isolated(shop) == {syncing: {1: 1, 2: 3}, changing: {}}
+
+
+@pytest.mark.parametrize("syncing,changing", [(U1, AD5X), (AD5X, U1)])
+def test_a_sync_waits_for_the_other_printers_unfinished_bind(shop, syncing, changing):
+    """The bind has claimed the spool in Spoolman and not yet saved its record; the sync's list is older."""
+    _bind(shop, syncing, 1, 1)
+    shop("PATCH", "/api/v1/spool/3", {"extra": {"ph_slot": json.dumps(f"{syncing}:2")}})
+    claimed, listed_again = threading.Event(), threading.Event()
+    lists = []
+
+    def hold(method, path):
+        if threading.current_thread() is binder:
+            if method == "PATCH" and shop.claims().get(3) == f"{changing}:4" and not claimed.is_set():
+                claimed.set()
+                assert not listed_again.wait(1), "the sync read on before the bind was done"
+        elif path == "/api/v1/spool?allow_archived=true":
+            lists.append(path)
+            if len(lists) == 1:
+                binder.start()
+                assert claimed.wait(WAIT_S)
+            else:
+                listed_again.set()
+    binder = threading.Thread(target=_bind, args=(shop, changing, 4, 3), daemon=True)
+    shop.after = hold
+    assert _sync(shop, syncing)["assignments"] == {1: 1}
+    binder.join(WAIT_S)
+    assert _isolated(shop) == {syncing: {1: 1}, changing: {4: 3}}
