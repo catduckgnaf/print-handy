@@ -29,7 +29,7 @@ def record(materials, *, diameter=0.4, nozzle_type="stainless_steel"):
     """A U1 hardware record with one spool per head (spool ids 11 to 14); head 1's spool is the active one."""
     slots = {str(i): {"color": color, "name": f"{color} {material}", "material": material, "spoolman_id": 10 + i,
                       "hex": code, "physical_color_verified": True}
-             for i, (material, (color, code)) in enumerate(zip(materials, COLORS), 1)}
+             for i, (material, (color, code)) in enumerate(zip(materials, COLORS, strict=True), 1)}
     nozzle = {"type": nozzle_type}
     if diameter is not None:
         nozzle["diameter_mm"] = diameter
@@ -40,7 +40,7 @@ def record(materials, *, diameter=0.4, nozzle_type="stainless_steel"):
 def decisions(state, picks):
     manifest = source_colors.inventory(SOURCE)
     choices = {}
-    for row, slot in zip(source_colors.canonical_prompts(manifest), picks):
+    for row, slot in zip(source_colors.canonical_prompts(manifest), picks, strict=True):
         spool = state["filament_slots"][str(slot)]
         choices[row["key"]] = {"slot": slot, "color": spool["color"], "material": spool["material"],
                                "spoolman_id": spool["spoolman_id"]}
