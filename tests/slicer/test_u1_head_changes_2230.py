@@ -5,6 +5,7 @@ they read Snapmaker's own Orca files (tests/printers/fixtures/u1_native), pass a
 is wrong in a broken one, so a pass on the real slice is not an empty one.
 """
 import math
+import re
 
 import pytest
 
@@ -172,6 +173,15 @@ def test_each_heads_settings_usage_targets_and_printed_flow_are_read_apart():
 def test_a_wall_side_that_starts_after_a_macro_is_left_out_of_both_volume_and_length():
     # As Orca writes it: the macro comes between the travel and the loop's first side.
     text = START + walls("A", 10, 0.874).replace(";TYPE:", "SET_VELOCITY_LIMIT ACCEL=300\n;TYPE:") + END
+    assert u1.printed_flow(u1.read(text), 0, wall_width=0.42, layer_height=0.2) == pytest.approx(0.874, rel=1e-3)
+
+
+def test_a_wall_side_right_after_a_macro_is_not_measured_from_the_position_before_it():
+    # The first side pushes ten times its filament: measured from the old position it would change the flow.
+    text = START + walls("A", 10, 0.874) + END
+    upper = text.rindex(";TYPE:Outer wall\n")
+    first_side = re.sub(r" E(\S+)", lambda found: f" E{float(found[1]) * 10}", text[upper:], count=1)
+    text = text[:upper] + "SET_VELOCITY_LIMIT ACCEL=300\n" + first_side
     assert u1.printed_flow(u1.read(text), 0, wall_width=0.42, layer_height=0.2) == pytest.approx(0.874, rel=1e-3)
 
 

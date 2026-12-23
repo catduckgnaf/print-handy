@@ -387,13 +387,14 @@ def printed_flow(reading, head, *, wall_width, layer_height, diameter=1.75):
 
     The filament volume pushed, over the volume of a wall of that width and height as Orca models it (a
     rectangle with rounded sides). The first layer, which has its own width and height, is left out.
-    So is a move right after a firmware macro (Orca's SET_VELOCITY_LIMIT before a loop): this reader does not
-    follow the position across a macro, so the length of that one side is not known.
+    So is a move whose start is not known: one right after a command that is not a move, such as Orca's
+    SET_VELOCITY_LIMIT before a loop, which this reader does not follow the position across.
     """
     pushed = length = 0.0
     last, first_layer = None, None
     for command in reading.commands:
         if command.at is None:
+            last = None  # a macro or a head change may have moved the carriage: the next start is not known
             continue
         start, last = last, command.at
         if command.head != head or command.feature != OUTER_WALL or command.part is None or not command.prints:
