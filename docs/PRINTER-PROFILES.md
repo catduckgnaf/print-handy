@@ -479,6 +479,7 @@ Every Sovol, OctoPrint and generic Klipper template moves by OrcaSlicer's own pr
 
 - OrcaSlicer has no profile for the Sovol SV03, SV04 and M1D. They use its generic Marlin profile, which is slow on purpose.
 - `klipper.generic` uses OrcaSlicer's generic Klipper profile: 5,000 mm/s² printing and 7,000 mm/s² travel. Klipper follows the accelerations in the file even above `max_accel` in printer.cfg, so lower them in your own `[orca] templates` folder if your printer cannot take them.
+- The Z hop type is always Normal Lift, whatever OrcaSlicer's profile says. Print Handy refuses a file with any other type, because the others move sideways as they lift.
 - A templates folder without `motion.json`, such as your own `[orca] templates`, is used exactly as it stands.
 
 A new vendor is a package with an `__init__.py` defining `VENDOR = VendorProfile(key="<package name>", ...)`. `VendorProfile` checks its own consistency. An offline vendor cannot offer `printer`, and only Bambu start code can offer `bambu_handoff`.

@@ -135,6 +135,43 @@ class OrcaRealSliceTests(unittest.TestCase):
         self.assertNotEqual(r.status, "blocked", r.blocked)
 
 
+def _own_motion():
+    """(printer, nozzle) for every shipped printer that moves by OrcaSlicer's own profile, per size it has one for."""
+    from print_handy import printers
+    from print_handy.core import orca_motion
+    root = Path(__file__).resolve().parents[2] / "print_handy" / "templates" / "orca"
+    return [(key, float(size)) for key, model in sorted(printers.MODELS.items()) if not model.generated_templates
+            for size in (orca_motion.load(root / model.templates) or {"nozzles": {}})["nozzles"]
+            if float(size) in model.supported_nozzle_sizes]
+
+
+@pytest.mark.skipif(not REAL, reason="set PRINT_HANDY_REAL_SLICER=1 to slice with the real Orca CLI")
+@pytest.mark.parametrize("printer_key,size", _own_motion())
+def test_real_slicer_accepts_each_printers_own_motion(printer_key, size):
+    """slice_model raises when the guard blocks what Orca wrote, as it did for OrcaSlicer's own hop types."""
+    from print_handy import printers
+    from print_handy.core import orca_adapter
+
+    WORK.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=WORK) as tmp_dir:
+        work = Path(tmp_dir)
+        out = work / "out"
+        out.mkdir()
+        state = {
+            "nozzle": {"diameter_mm": size, "type": "hardened_steel"},
+            "spool": {"spoolman_id": 1, "material": "PLA", "density": 1.24},
+            "temps_c": {"nozzle": 220, "bed": 60},
+            "calibration_baseline": {"native_mesh": "auto"},
+            "filament_slots": {"1": {"slot": 1, "spoolman_id": 1, "material": "PLA",
+                                     "physical_color_verified": True, "hex": "FFFFFF"}},
+        }
+        gcode, _provenance, _configs = orca_adapter.slice_model(
+            write_cube(work / "cube.stl", 15), out, state, adapter=printers.get(printer_key, settings.current()))
+        content = gcode.read_text(errors="replace")
+        assert f"; nozzle_diameter = {size:g}" in content
+        assert "; z_hop_types = Normal Lift" in content
+
+
 @pytest.mark.skipif(not REAL, reason="set PRINT_HANDY_REAL_SLICER=1 to slice with the real Orca CLI")
 # The A1 (0.4 mm only) slices from profiles generated from the installed OrcaSlicer: test_orca_real_bambu_a1.py.
 @pytest.mark.parametrize("printer_key,size", [("flashforge.ad5x", 0.25), ("flashforge.ad5x", 0.4), ("flashforge.ad5x", 0.6), ("flashforge.ad5x", 0.8), ("sovol.sv06", 0.2)])

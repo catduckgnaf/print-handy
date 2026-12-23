@@ -19,9 +19,10 @@ from typing import Any
 FILE = "motion.json"
 _PROCESS = re.compile(r"(_speed|_speed_classic|_acceleration|_jerk)$|^accel_to_decel_")
 _MACHINE = re.compile(r"^(machine_max_|machine_min_(extruding|travel)_rate$|retract_|retraction_(length|speed|minimum_travel)$"
-                      r"|deretraction_speed$|wipe$|wipe_distance$|z_hop$|z_hop_types$)")
-# Only a multi-material change uses these; they say nothing about how the printer moves.
-_NOT_MOTION = frozenset({"retract_length_toolchange", "retract_restart_extra_toolchange"})
+                      r"|deretraction_speed$|wipe$|wipe_distance$|z_hop$)")
+# Not taken from OrcaSlicer's profile. Only a multi-material change uses the first two. The hop type stays the
+# template's Normal Lift, the only one the slice guard permits: the others sweep sideways near clips and edges.
+_NOT_MOTION = frozenset({"retract_length_toolchange", "retract_restart_extra_toolchange", "z_hop_types"})
 
 
 class OrcaMotionError(RuntimeError):

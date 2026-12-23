@@ -213,7 +213,7 @@
     "0.4"
   ],
   "z_hop_types": [
-    "Spiral Lift"
+    "Normal Lift"
   ],
   "z_offset": "0",
   "machine_max_junction_deviation": [

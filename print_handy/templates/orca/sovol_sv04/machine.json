@@ -206,5 +206,8 @@
   ],
   "upward_compatible_machine": [],
   "use_firmware_retraction": "0",
-  "z_offset": "0"
+  "z_offset": "0",
+  "z_hop_types": [
+    "Normal Lift"
+  ]
 }

@@ -103,9 +103,6 @@
     ],
     "z_hop": [
      "0.2"
-    ],
-    "z_hop_types": [
-     "Auto Lift"
     ]
    },
    "process": {
@@ -241,9 +238,6 @@
     ],
     "z_hop": [
      "0.4"
-    ],
-    "z_hop_types": [
-     "Auto Lift"
     ]
    },
    "process": {
@@ -379,9 +373,6 @@
     ],
     "z_hop": [
      "0.6"
-    ],
-    "z_hop_types": [
-     "Auto Lift"
     ]
    },
    "process": {
@@ -517,9 +508,6 @@
     ],
     "z_hop": [
      "0.8"
-    ],
-    "z_hop_types": [
-     "Auto Lift"
     ]
    },
    "process": {

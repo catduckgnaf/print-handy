@@ -103,9 +103,6 @@
     ],
     "z_hop": [
      "0.4"
-    ],
-    "z_hop_types": [
-     "Spiral Lift"
     ]
    },
    "process": {
@@ -236,9 +233,6 @@
     ],
     "z_hop": [
      "0.4"
-    ],
-    "z_hop_types": [
-     "Spiral Lift"
     ]
    },
    "process": {
@@ -369,9 +363,6 @@
     ],
     "z_hop": [
      "0.4"
-    ],
-    "z_hop_types": [
-     "Spiral Lift"
     ]
    },
    "process": {
@@ -502,9 +493,6 @@
     ],
     "z_hop": [
      "0.4"
-    ],
-    "z_hop_types": [
-     "Spiral Lift"
     ]
    },
    "process": {

@@ -155,7 +155,7 @@
   "thumbnails": "140x110/PNG",
   "use_relative_e_distances": "1",
   "z_hop_types": [
-    "Auto Lift"
+    "Normal Lift"
   ],
   "wipe_distance": [
     "1"

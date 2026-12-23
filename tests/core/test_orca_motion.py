@@ -62,6 +62,14 @@ def test_the_tuned_printers_are_left_alone(model):
     assert orca_motion.apply(machine, process, _folder(model), 0.6) == (machine, process, None)
 
 
+@pytest.mark.parametrize("model", [k for k, m in printers.MODELS.items() if not m.generated_templates])
+def test_every_printer_hops_straight_up(model):
+    """The slice guard refuses any other hop type, and OrcaSlicer's own default when none is set is Slope Lift."""
+    assert set(_template(model, "machine")["z_hop_types"]) == {"Normal Lift"}
+    data = orca_motion.load(_folder(model)) or {"nozzles": {}}
+    assert not [size for size, row in data["nozzles"].items() if "z_hop_types" in row["machine"]]
+
+
 def test_a_setting_orcaslicer_leaves_out_is_dropped_not_kept():
     process = {"small_perimeter_speed": "50%", "outer_wall_speed": "200", "wall_loops": "2"}
     assert orca_motion.overlay(process, "process", {"outer_wall_speed": "40"}) == {
@@ -114,6 +122,7 @@ def _slice(monkeypatch, tmp_path, model, nozzle, templates=None):
 def test_a_slice_moves_by_its_own_printers_profile(model, nozzle, retraction, travel, inner, tmp_path, monkeypatch):
     machine, process = _slice(monkeypatch, tmp_path, model, nozzle)
     assert machine["retraction_length"][0] == retraction
+    assert set(machine["z_hop_types"]) == {"Normal Lift"}
     assert process["travel_speed"] == travel
     if inner is not None:
         assert process["inner_wall_speed"] == inner
