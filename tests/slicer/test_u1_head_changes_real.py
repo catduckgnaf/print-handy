@@ -52,16 +52,17 @@ def _spool(material, name, vendor, density, nozzle):
             "settings_extruder_temp": nozzle, "settings_bed_temp": 80}
 
 
-# head: its spool, and what its G-code must carry. The U1's stainless nozzles add 5 C and scale the vendor
-# flow by 0.95: Generic PETG 1, PolyLite PETG 0.92, Snapmaker PETG HF 0.95, Generic PETG 1.
+# head: its spool, and what its G-code must carry. The stainless nozzles scale the vendor flow by 0.95; their
+# temperature offset is 0 in this suite (tests/conftest.py). Vendor flows, head 1 to 4: Generic PETG 1,
+# PolyLite PETG 0.92, Snapmaker PETG HF 0.95, Generic PETG 1.
 SPOOLS = {0: _spool("PETG", "Black", "Overture", 1.21, 235),
           1: _spool("PET", "Clear", "Polymaker", 1.29, 245),
           2: _spool("PETG", "PETG HF Red", "Snapmaker", 1.37, 255),
           3: _spool("PETG Pro", "Blue", "Overture", 1.45, 265)}
-SLICED = {0: u1.HeadSettings("PETG", 240, 240, 0.95, 1.21),
-          1: u1.HeadSettings("PET", 250, 250, 0.874, 1.29),
-          2: u1.HeadSettings("PETG", 260, 260, 0.9025, 1.37),
-          3: u1.HeadSettings("PETG Pro", 270, 270, 0.95, 1.45)}
+SLICED = {0: u1.HeadSettings("PETG", 235, 235, 0.95, 1.21),
+          1: u1.HeadSettings("PET", 245, 245, 0.874, 1.29),
+          2: u1.HeadSettings("PETG", 255, 255, 0.9025, 1.37),
+          3: u1.HeadSettings("PETG Pro", 265, 265, 0.95, 1.45)}
 
 
 @pytest.fixture
