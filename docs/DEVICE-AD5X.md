@@ -62,7 +62,8 @@ row still says `unknown`, everything version-gated takes the conservative
 path (see [3MF delivery]).
 
 ZMod's saved variable `klipper13` can read `0` while the host runs Klipper
-13. In that state ZMod's MCU/host mismatch warning is off. Confirm with ZMod
+13. ZMod 1.7.7 renamed it to `klippernew` when it moved to Klipper 14.
+While it reads `0`, ZMod's MCU/host mismatch warning is off. Confirm with ZMod
 what that means for your install before relying on the warning.
 
 ## Z offset
