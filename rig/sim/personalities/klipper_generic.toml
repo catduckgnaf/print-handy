@@ -1,0 +1,82 @@
+# A plain Voron-style Klipper printer: one hotend, PRINT_START and PRINT_END, one runout switch.
+#
+# Not a recording of anyone's printer. It follows stock Klipper and Moonraker and Print Handy's
+# klipper.generic model (220 x 220 x 250), and it shows how little a new personality needs.
+
+title = "Generic Klipper"
+
+[printer_info]
+hostname = "voron"
+software_version = "v0.13.0-1-gsimulated"
+klipper_path = "/home/pi/klipper"
+python_path = "/home/pi/klippy-env/bin/python"
+log_file = "/home/pi/printer_data/logs/klippy.log"
+config_file = "/home/pi/printer_data/config/printer.cfg"
+
+[server_info]
+components = ["file_manager", "klippy_apis", "database", "history", "data_store", "job_queue", "webcam", "spoolman"]
+registered_directories = ["config", "logs", "gcodes"]
+
+[machine]
+gcodes_root = "/home/pi/printer_data/gcodes"
+spoolman = true
+enforce_limits = true
+
+[filament]
+sensors = ["filament_switch_sensor runout"]
+
+[objects.toolhead]
+homed_axes = ""
+position = [0.0, 0.0, 0.0, 0.0]
+axis_minimum = [0.0, 0.0, -5.0, 0.0]
+axis_maximum = [220.0, 220.0, 250.0, 0.0]
+
+[objects."filament_switch_sensor runout"]
+enabled = true
+filament_detected = true
+
+[objects.bed_mesh]
+profile_name = ""
+profiles = { default = {} }
+
+[objects.configfile.settings]
+extruder = { nozzle_diameter = 0.4, filament_diameter = 1.75, pressure_advance = 0.04 }
+
+[objects.configfile.config]
+stepper_x = { position_min = "0", position_max = "220" }
+stepper_y = { position_min = "0", position_max = "220" }
+stepper_z = { position_min = "-5", position_max = "250" }
+
+[macros.PRINT_START]
+gcode = """
+M140 S{BED|60}
+G28
+M190 S{BED|60}
+BED_MESH_PROFILE LOAD=default
+M109 S{HOTEND|210}
+"""
+
+[macros.PRINT_END]
+gcode = """
+TURN_OFF_HEATERS
+M107
+G28 X Y
+M84
+"""
+
+[macros.CANCEL_PRINT]
+gcode = """
+TURN_OFF_HEATERS
+CANCEL_PRINT
+"""
+
+[config]
+"printer.cfg" = """
+[extruder]
+nozzle_diameter: 0.400
+filament_diameter: 1.750
+"""
+
+[demo]
+start = "PRINT_START BED=60 HOTEND=210"
+end = "PRINT_END"
