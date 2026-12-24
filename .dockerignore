@@ -13,6 +13,8 @@
 data
 tests
 docs
+# The test rig (simulators, journeys) runs beside the product, never inside the image.
+rig
 !docs/COMPONENTS.md
 .claude
 config/local.yaml
