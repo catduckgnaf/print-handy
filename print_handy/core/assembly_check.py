@@ -101,8 +101,9 @@ NOT_CHECKED = {
     "slicer_clearance": "skirt, brim, purge tower and bed exclusion zones",
     "plate_packing": "whether several parts fit on one plate together",
     "print_orientation": "supports, and what the print orientation does to holes",
-    "openings": "whether holes, nut recesses, ports and air intakes are intended to be open "
-                "(undeclared openings covered by a neighbor are only warned)",
+    "openings": "whether holes, nut recesses, ports and air intakes stay open, apart from any "
+                "keep-clear zone the part plan shows clear (undeclared openings covered by a "
+                "neighbor are only warned)",
     "joints": "whether touching parts are joined, and how tight fits are",
     "materials": "colors, materials and purge",
 }
