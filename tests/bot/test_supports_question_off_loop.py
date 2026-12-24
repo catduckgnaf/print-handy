@@ -91,19 +91,74 @@ def _big_model(path):
 
 def test_the_support_name_scan_never_parses_a_large_model_in_one_call(tmp_path, monkeypatch):
     """One parser call over the whole member holds the interpreter lock to its end, so the loop
-    stalls although the scan runs in a thread. The pieces read are the pieces parsed."""
+    stalls although the scan runs in a thread."""
     source = _big_model(tmp_path / "big.3mf")
-    pieces = []
-    real = zipfile.ZipExtFile.read
+    fed = []
+    real = ET.XMLParser
 
-    def read(self, *args):
-        data = real(self, *args)
-        pieces.append(len(data))
-        return data
-    monkeypatch.setattr(zipfile.ZipExtFile, "read", read)
+    class CountingParser:  # ET.fromstring and ET.parse feed their parser through this too
+        def __init__(self, **kwargs):
+            self._parser = real(**kwargs)
+
+        def feed(self, data):
+            fed.append(len(data))
+            self._parser.feed(data)
+
+        def close(self):
+            return self._parser.close()
+    monkeypatch.setattr(ET, "XMLParser", CountingParser)
     assert modeled_supports.objects(source) == [("2", "Hülle"), ("1", "Body")]
-    assert sum(pieces) > 2 * PIECE_LIMIT
-    assert max(pieces) <= PIECE_LIMIT, f"{max(pieces)} bytes of the model were parsed in one call"
+    assert sum(fed) > 2 * PIECE_LIMIT
+    assert max(fed) <= PIECE_LIMIT, f"{max(fed)} bytes of the model were parsed in one call"
+
+
+MODEL = ('<model><resources><object id="1" name="Hülle"/><object id="2" name="Supports"/></resources>'
+         '<build><item objectid="2"/><item objectid="1"/></build></model>')
+
+
+def _outcome(call):
+    try:
+        return call()
+    except Exception as exc:
+        return type(exc), str(exc)
+
+
+@pytest.mark.parametrize("piece", [1, 7, 1 << 20])
+@pytest.mark.parametrize("data", [
+    MODEL.encode(), b"\xef\xbb\xbf" + MODEL.encode(), MODEL.encode("utf-16"),
+    b'<?xml version="1.0" encoding="iso-8859-1"?>' + MODEL.encode("iso-8859-1"),
+    b'<?xml version="1.0" encoding="windows-1252"?>' + MODEL.encode("cp1252"),
+    b'<?xml version="1.0" encoding="no-such"?>' + MODEL.encode(),
+    MODEL.encode("iso-8859-1"), MODEL.encode()[:-20], MODEL.encode() + b"<again/>",
+    MODEL.replace("<build>", "<build").encode(), b"", b"  ", b"not xml", None,
+], ids=["utf8", "bom", "utf16", "latin1", "cp1252", "unknown-encoding", "bad-bytes", "truncated",
+        "two-roots", "malformed", "empty", "blank", "not-xml", "missing-member"])
+def test_parsing_in_pieces_gives_the_result_or_error_of_one_call(tmp_path, monkeypatch, data, piece):
+    source = tmp_path / "model.3mf"
+    with zipfile.ZipFile(source, "w") as archive:
+        archive.writestr("other.txt", "x")
+        if data is not None:
+            archive.writestr("3D/3dmodel.model", data)
+
+    def in_one_call():
+        with zipfile.ZipFile(source) as archive:
+            root = ET.fromstring(archive.read("3D/3dmodel.model"))
+        names = {node.get("id"): node.get("name") for node in root.iter("object")}
+        return [(node.get("objectid"), names[node.get("objectid")]) for node in root.iter("item")]
+    monkeypatch.setattr(modeled_supports, "PARSE_PIECE", piece, raising=False)
+    assert _outcome(lambda: modeled_supports.objects(source)) == _outcome(in_one_call)
+
+
+@pytest.mark.parametrize("damage", ["crc", "cut"])
+def test_a_damaged_archive_is_refused_as_before(tmp_path, damage):
+    source = tmp_path / "damaged.3mf"
+    with zipfile.ZipFile(source, "w") as archive:
+        archive.writestr("3D/3dmodel.model", MODEL)
+    raw = source.read_bytes()
+    source.write_bytes(raw.replace(b"Supports", b"Supporta", 1) if damage == "crc" else raw[:-40])
+    with pytest.raises(zipfile.BadZipFile):
+        modeled_supports.objects(source)
+    assert modeled_supports.safe_describe(source) == []
 
 
 def test_an_unreadable_model_still_says_nothing(tmp_path):
