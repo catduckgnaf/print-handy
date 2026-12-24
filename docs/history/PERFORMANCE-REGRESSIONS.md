@@ -43,6 +43,13 @@ add an entry whenever a slowdown is reported or found (#1392).
 
 Newest first. "Guard" is what fails if it comes back; "none" is a known gap.
 
+### Unreleased: the bot stood still while a slice was hashed and a split plan was written
+- **Seen:** synthetic G-code on a developer PC, warm cache, a 5 ms ticker on the loop. From the slice's return to the start, eight 25 MB plates held the loop for up to 1.46 to 1.53 s in one piece (three runs); 0.17 to 0.24 s after the fix. Nearly all of it was the split plan. Hashing the plates alone held it for 120 to 128 ms (37 to 39 ms for one 57 MB plate), and 367 to 491 ms (111 to 148 ms) with the CPU's SHA instructions turned off, as on older processors; 5 to 13 ms after. The time to the start did not change, and one 57 MB plate keeps gaps of about 0.18 s from other reads in that window.
+- **Cause:** `write_split_plan` read every plate's G-code through `plate_estimates` inside the intake's coroutine. The hashes that bind a slice to its approval were computed there too, after the first slice, after each of the three re-slices and once more for the start target. The breakdown and estimate reads around them had moved to threads in #2193, these had not.
+- **Fix:** the estimates are read through `owned_worker.in_thread` and handed to `write_split_plan`, which still writes the plan and JOB.json in one go. The same hashes, in the same places and order, go through a thread too. None was dropped: the slicing worker has already hashed the same file for JOB.json, but the file can change before the intake reads it.
+- **Guard:** `tests/pipeline/test_gcode_hash_off_loop.py` (the thread, the order and the bound value for one plate, two plates and every re-slice; the same split plan as before; a cancel during the hashes or the plan's read; the same message again during a hash; a file replaced after the start hash).
+- **Lesson:** move the read off the loop, not the write. Nothing is recorded until the read returns, so a cancel in the new wait leaves no approval and no half-made plan.
+
 ### 2.3.9: Discord timing profile drift on EPYC 9V45 (cause unverified)
 - **Seen:** CI run 50535901060, `discord-timing` artifact, median of 5 on AMD EPYC 9V45. The per-CPU profile has 94 raised metrics across 81 cases versus the prior profile recorded for 2.3.4. The largest individual rise is 0.19 s; the default baseline and other CPU profiles are unchanged.
 - **Cause:** unverified; no case-specific runtime cause was isolated across the release-range changes. Each raised case retains `raised_from` and a fresh reason in `tests/corpus/timing_baseline.json` under `by_cpu["AMD EPYC 9V45 96-Core Processor"]`.

@@ -3473,6 +3473,11 @@ def _approval_plates(job, manifest=None):
     return None
 
 
+def _gcode_hashes(gcodes):
+    """The SHA256 of each sliced file as it is now, by path. Run in a thread: a large slice is hundreds of MB."""
+    return {g: delivery.sha256(g) for g in gcodes}
+
+
 async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, printer_id=None,
                         before_start=None, confirm_target=False, prefetch=None):
     from . import model_job as mj
@@ -6285,7 +6290,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
         sliced = json.loads(jp.read_text())
         # Deliveries are bound to these exact bytes; a file that changes afterwards is refused.
         receipt.update(status='SLICED', sliced=True, gcodes=gcodes,
-                       gcode_sha256={g: delivery.sha256(g) for g in gcodes})
+                       gcode_sha256=await owned_worker.in_thread(_gcode_hashes, gcodes))
         receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
 
         async def _coverage_result(gcode_list, *, allow_preview=False):
@@ -6490,7 +6495,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                     gcodes = [str(g) for g in (out if isinstance(out, list) else [out])]
                     sliced = json.loads(jp.read_text())
                     receipt.update(status='SLICED', sliced=True, gcodes=gcodes,
-                                   gcode_sha256={g: delivery.sha256(g) for g in gcodes})
+                                   gcode_sha256=await owned_worker.in_thread(_gcode_hashes, gcodes))
                     receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
                     cov_result = await _coverage_result(gcodes)
                     if cov_result is not None and cov_result.get('unverified'):
@@ -6543,7 +6548,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                     gcodes = [str(g) for g in (out if isinstance(out, list) else [out])]
                     sliced = json.loads(jp.read_text())
                     receipt.update(status='SLICED', sliced=True, gcodes=gcodes,
-                                   gcode_sha256={g: delivery.sha256(g) for g in gcodes})
+                                   gcode_sha256=await owned_worker.in_thread(_gcode_hashes, gcodes))
                     receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
                     cov_result = await _coverage_result(gcodes)
                     if cov_result is not None and cov_result.get('unverified'):
@@ -6692,7 +6697,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 gcodes = [str(g) for g in (out if isinstance(out, list) else [out])]
                 sliced = json.loads(jp.read_text())
                 receipt.update(status='SLICED', gcodes=gcodes,
-                               gcode_sha256={g: delivery.sha256(g) for g in gcodes})
+                               gcode_sha256=await owned_worker.in_thread(_gcode_hashes, gcodes))
                 cov_result = await _coverage_result(gcodes)
                 if cov_result is not None and cov_result.get('unverified'):
                     # Same receipt pattern as the first slice: the dict
@@ -6782,7 +6787,11 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 'channel_id': str(getattr(source, 'chat_id', '') or '').strip(),
                 'printer_id': str(sliced.get('printer_id') or '').strip(),
             }
-            plan = write_split_plan(jp, sliced, manifest, gcodes, plan_id,
+            # Off the loop: the estimates read every plate's G-code. Only the read: the plan and JOB.json are
+            # written after it in one go, so a cancel during the read leaves no plan behind.
+            estimates = await _with_stop(adapter, source, key, metadata, None,
+                                         owned_worker.in_thread(print_summary.plate_estimates, sliced), allow_stop=True)
+            plan = write_split_plan(jp, sliced, manifest, gcodes, plan_id, estimates=estimates,
                                     scope=scope_values if all(
                                         isinstance(value, str) and value.strip()
                                         for value in scope_values.values()) else None)
@@ -6840,9 +6849,13 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
             [str(parts[picked_plate]['plate'])] if split and parts[picked_plate].get('plate') is not None
             else (_approval_plates(exact_job, manifest) or [str(parts[picked_plate]['id']) if split else '1'])
         )
+        # The exact bytes this start is bound to, hashed off the loop as the last read before the target.
+        # A cancel typed before or during the read stops here.
+        first_sha256 = await _with_stop(adapter, source, key, metadata, None,
+                                        owned_worker.in_thread(gcode_artifact.file_sha256, first), allow_stop=True)
         target = {'stage': 'start', 'plan_id': plan_id, 'part_id': parts[picked_plate]['id'] if split else 'plate1',
                   'selected_plates': approved_plates, 'copy': 1,
-                  'gcode': str(first), 'gcode_sha256': gcode_artifact.file_sha256(first), 'reprint': False,
+                  'gcode': str(first), 'gcode_sha256': first_sha256, 'reprint': False,
                   'job_json': str(jp),
                   'printer_id': approved_printer}
         accepted = _preaccepted_shortage(choice, shown_shortages, jp)
