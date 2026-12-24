@@ -54,6 +54,7 @@ MIN_VOLUME_RATIO = 0.9      # less solid material than this needs the person's d
 # Slicer-made supports can reach outside a part's outline. This is a fixed
 # allowance for that, not a measurement; the plan stays provisional.
 SUPPORT_ALLOWANCE_MM = 5.0
+SUPPORT_TRIAL_ALLOWANCES_MM = (0.0, SUPPORT_ALLOWANCE_MM, 15.0)
 STEEP_OVERHANG_DEG = 45.0
 # Joining attempts per option, and the packer's search nodes per attempt. A plan
 # that runs out of attempts opens a new plate instead: more plates, never a wrong one.
@@ -428,20 +429,32 @@ def _bed(cfg):
             }, ""
 
 
-def _extra_mm(part):
-    """What prints outside the part's own outline: declared brim, support allowance."""
+def _hull_for(part, *, bare=False):
+    """The XY hull used for placement: measured printed hull when present, else bare mesh hull."""
+    if bare:
+        return part["hull"]
+    return part.get("measured_hull") or part["hull"]
+
+
+def _extra_mm(part, support_allowance=SUPPORT_ALLOWANCE_MM):
+    """What prints outside the part's own outline: declared brim, support allowance.
+
+    A part with a ``measured_hull`` already carries its printed supports and brim.
+    """
+    if part.get("measured_hull") is not None:
+        return 0.0
     return (float(part["print"].get("brim_mm") or 0.0)
-            + (SUPPORT_ALLOWANCE_MM if part["print"].get("supports") == "slicer" else 0.0))
+            + (float(support_allowance) if part["print"].get("supports") == "slicer" else 0.0))
 
 
-def _yaws(part):
+def _yaws(part, *, bare=False):
     from .split_fit import lay_flat_yaw
-    laid = lay_flat_yaw(part["hull"])
+    laid = lay_flat_yaw(_hull_for(part, bare=bare))
     extra = [laid[0], laid[0] + 90.0] if laid and laid[0] >= 0.01 else []
     return [0.0, 90.0, *extra]
 
 
-def _place(members, bed, *, edge, bare=False):
+def _place(members, bed, *, edge, bare=False, support_allowance=SUPPORT_ALLOWANCE_MM):
     """{part index: corner} for ``[(part, yaw)]`` on one bed, or None.
 
     ``bare`` asks only whether the outlines fit the bed clear of exclusions,
@@ -449,8 +462,8 @@ def _place(members, bed, *, edge, bare=False):
     """
     from .plate_merge import _polygon_area, pack_polygon
     from .split_fit import _rotate_hull_xy
-    hulls = {part["index"]: _rotate_hull_xy(part["hull"], yaw) for part, yaw in members}
-    feature = 0.0 if bare else max(_extra_mm(part) for part, _yaw in members)
+    hulls = {part["index"]: _rotate_hull_xy(_hull_for(part, bare=bare), yaw) for part, yaw in members}
+    feature = 0.0 if bare else max(_extra_mm(part, support_allowance) for part, _yaw in members)
     if not bare and any(len(part["print"].get("colors") or ()) > 1 for part, _yaw in members):
         grown = max(0.0, bed["tower_gap"] - bed["spacing"] - 2 * feature)
         side = bed["tower"] + 2 * grown
@@ -492,7 +505,7 @@ def _plate_key(part):
             tuple(sorted(c.casefold() for c in declared.get("colors") or ())))
 
 
-def plan_plates(parts, bed):
+def plan_plates(parts, bed, *, support_allowance=SUPPORT_ALLOWANCE_MM):
     """(plates, problem): the fewest plates a bounded first-fit search finds.
 
     Largest outline first, each part joins the first plate it fits in one of
@@ -506,7 +519,7 @@ def plan_plates(parts, bed):
     levels = _levels([p["index"] for p in parts], {p["index"]: p["print"] for p in parts})
     plates, tries = [], 0
     for part in sorted(parts, key=lambda p: (levels[p["index"]], _plate_key(p),
-                                             -_polygon_area(p["hull"]), p["index"])):
+                                             -_polygon_area(_hull_for(p)), p["index"])):
         if part["dims"][2] > bed["z"]:
             return None, f"{part['name']} is {part['dims'][2]:g} mm tall, over the build height"
         group = (levels[part["index"]], _plate_key(part))
@@ -514,12 +527,13 @@ def plan_plates(parts, bed):
             if plate["group"] != group or plate["tight"]:
                 continue
             corners = None
-            for yaw in _yaws(part):
+            for yaw in _yaws(part, bare=False):
                 if tries >= MAX_JOIN_TRIES:
                     break
                 tries += 1
                 members = [*plate["members"], (part, yaw)]
-                corners = _place(members, bed, edge=bed["edge"])
+                corners = _place(members, bed, edge=bed["edge"],
+                                 support_allowance=support_allowance)
                 if corners is not None:
                     plate["members"], plate["corners"] = members, corners
                     break
@@ -527,9 +541,10 @@ def plan_plates(parts, bed):
                 break
         else:
             solo = None
-            for tight, yaw in [(t, y) for t in (False, True) for y in _yaws(part)]:
+            for tight, yaw in [(t, y) for t in (False, True) for y in _yaws(part, bare=t)]:
                 corners = _place([(part, yaw)], bed, bare=tight,
-                                 edge=0.0 if tight else bed["single_edge"])
+                                 edge=0.0 if tight else bed["single_edge"],
+                                 support_allowance=support_allowance)
                 if corners is not None:
                     solo = (yaw, corners)
                     break
@@ -542,6 +557,38 @@ def plan_plates(parts, bed):
              "parts": [{"index": part["index"], "name": part["name"], "yaw_deg": yaw,
                         "corner_mm": [round(v, 3) for v in plate["corners"][part["index"]]]}
                        for part, yaw in plate["members"]]} for plate in plates], ""
+
+
+def _plate_signature(plates):
+    if plates is None:
+        return None
+    return tuple((bool(plate["tight"]), bool(plate["tower"]),
+                  tuple(sorted(part["index"] for part in plate["parts"])))
+                 for plate in plates)
+
+
+def _support_sensitive(printed, bed, plates_default):
+    """True when planning with 0, 5 and 15 mm of support room does not give identical plates."""
+    if not bed or not any(p["print"].get("supports") == "slicer" for p in printed):
+        return False
+    signatures = {_plate_signature(plates_default)}
+    for allowance in SUPPORT_TRIAL_ALLOWANCES_MM:
+        if allowance == SUPPORT_ALLOWANCE_MM:
+            continue
+        trial, _problem = plan_plates(printed, bed, support_allowance=allowance)
+        signatures.add(_plate_signature(trial))
+        if len(signatures) > 1:
+            return True
+    return False
+
+
+def _default_measure_part(part, *, cfg, state, timeout):
+    from . import orca_adapter
+    return orca_adapter.measure_support_footprint(
+        part["path"], cfg=cfg, state=state,
+        brim_mm=float(part["print"].get("brim_mm") or 0.0),
+        declared_material=part["print"].get("material"),
+        timeout=timeout)
 
 
 # ---------------------------------------------------------------- comparison
@@ -748,7 +795,8 @@ def _option_line(option):
     return f"{text}; " + ", ".join(details) + "."
 
 
-def _plate_lines(option, parts):
+def _plate_lines(option, parts, *, bed=None, support_mode="assumed", support_fallback=None,
+                 filament_source=None, filament_material=None):
     by_index = {p["index"]: p for p in parts}
     out = []
     for number, plate in enumerate(option["plates"] or [], 1):
@@ -762,14 +810,43 @@ def _plate_lines(option, parts):
                       if plate["tight"] else "") + ".")
     if any(p["print"].get("after") for p in parts):
         out.append("The plates are listed in the declared print order; start them in that order.")
-    supported = [p["name"] for p in parts if p["print"].get("supports") == "slicer"]
+    supported = [p for p in parts if p["print"].get("supports") == "slicer"]
     if supported:
-        out.append(f"Supports are counted as a fixed {SUPPORT_ALLOWANCE_MM:g} mm around "
-                   + ", ".join(supported) + ", not measured.")
+        measured_names = [p["name"] for p in supported if p.get("measured_hull") is not None]
+        assumed_names = [p["name"] for p in supported if p.get("measured_hull") is None]
+        if measured_names and support_mode == "measured":
+            mat_note = ""
+            if filament_source == "loaded" and filament_material:
+                mat_note = f" using loaded {filament_material}"
+            elif filament_source == "printer_default" and filament_material:
+                mat_note = f" using printer default {filament_material}"
+            out.append("Support and brim room was measured by slicing "
+                       + ", ".join(measured_names) + f" alone{mat_note}.")
+        if assumed_names:
+            if support_fallback == "timeout":
+                reason = " Support room is assumed because the time limit ran out; Option 1 is kept."
+            elif support_fallback == "failed":
+                reason = " Support room is assumed because the support slice failed; Option 1 is kept."
+            else:
+                reason = " Support room is assumed because 0, 5 and 15 mm give the same plates."
+            out.append(f"Supports are counted as a fixed {SUPPORT_ALLOWANCE_MM:g} mm around "
+                       + ", ".join(assumed_names) + ", not measured." + reason)
+    if any(plate["tower"] for plate in option.get("plates") or []) and bed is not None:
+        out.append(f"Prime tower room is assumed ({bed['tower']:g} mm configured square, "
+                   "not measured: a single-part slice has no color changes).")
+    if support_fallback is not None and not any(
+            p["print"].get("supports") == "slicer" for p in parts if p["role"] != "reference"):
+        if support_fallback == "timeout":
+            out.append("Support room is assumed at 5 mm because the time limit ran out; "
+                       "Option 1 is kept.")
+        elif support_fallback == "failed":
+            out.append("Support room is assumed at 5 mm because the support slice failed; "
+                       "Option 1 is kept.")
     return out
 
 
-def minimize(paths, record, *, cfg, review, clock=time.monotonic) -> dict:
+def minimize(paths, record, *, cfg, review, clock=time.monotonic, state=None,
+             measure_part=None) -> dict:
     """Compare a multi-part design's options and return the one to hand over.
 
     ``paths`` and ``record`` are ``design.multipart_handoff``'s;
@@ -781,6 +858,8 @@ def minimize(paths, record, *, cfg, review, clock=time.monotonic) -> dict:
     and ``blocked``, True when the choice may not be handed over. The final
     review of the chosen files is still the caller's to run.
     """
+    from .owned_worker import WorkerTimeout
+
     started = clock()
     declared = record.get("design_options") or {
         "options": [{"number": 1, "parts": [r["index"] for r in record["parts"]],
@@ -799,6 +878,8 @@ def minimize(paths, record, *, cfg, review, clock=time.monotonic) -> dict:
             unreadable[index] = f"{row['part']} could not be read as a mesh"
 
     results, late = [], False
+    described = []  # (option_spec, result, parts) for options that were measured
+    sensitive_parts = set()
     first = declared["options"][0]
     base_parts = [measured[i] for i in first["parts"] if i in measured]
     for option in declared["options"]:
@@ -818,6 +899,71 @@ def minimize(paths, record, *, cfg, review, clock=time.monotonic) -> dict:
         parts = [measured[i] for i in option["parts"]]
         result = _describe(option, parts, bed, bed_problem)
         results.append(result)
+        described.append((option, result, parts))
+        printed = [p for p in parts if p["role"] != "reference"]
+        if _support_sensitive(printed, bed, result["plates"]):
+            sensitive_parts.update(
+                p["index"] for p in printed if p["print"].get("supports") == "slicer")
+
+    support_mode = "assumed"
+    support_fallback = None
+    filament_source = None
+    filament_material = None
+    keep_option_1 = False
+    if sensitive_parts:
+        measure_fn = measure_part or _default_measure_part
+        measured_hulls = {}
+        for index in sorted(sensitive_parts):
+            remaining = TIME_LIMIT_S - (clock() - started)
+            if remaining <= 0:
+                support_fallback = "timeout"
+                late = True
+                break
+            try:
+                outcome = measure_fn(measured[index], cfg=cfg, state=state, timeout=remaining)
+            except (TimeoutError, WorkerTimeout):
+                support_fallback = "timeout"
+                late = True
+                break
+            except Exception as exc:
+                logger.info("support room slice failed for %s: %r",
+                            measured[index]["path"].name, exc)
+                support_fallback = "failed"
+                break
+            raw_hull = outcome.get("hull") if isinstance(outcome, dict) else None
+            valid_hull = None
+            if isinstance(raw_hull, (list, tuple)) and len(raw_hull) >= 3:
+                try:
+                    pts = [(float(p[0]), float(p[1])) for p in raw_hull]
+                    if all(math.isfinite(x) and math.isfinite(y) for x, y in pts):
+                        valid_hull = pts
+                except (TypeError, ValueError, IndexError):
+                    valid_hull = None
+            if valid_hull is None:
+                logger.info("support room slice returned an invalid hull for %s",
+                            measured[index]["path"].name)
+                support_fallback = "failed"
+                break
+            if clock() - started > TIME_LIMIT_S:
+                support_fallback = "timeout"
+                late = True
+                break
+            measured_hulls[index] = valid_hull
+            if filament_source is None:
+                filament_source = outcome.get("filament_source")
+                filament_material = outcome.get("filament_material")
+        if support_fallback is None and len(measured_hulls) == len(sensitive_parts):
+            for index, hull in measured_hulls.items():
+                measured[index]["measured_hull"] = hull
+            for _option, result, parts in described:
+                if any(p["index"] in measured_hulls for p in parts if p["role"] != "reference"):
+                    printed = [p for p in parts if p["role"] != "reference"]
+                    result["plates"], result["plate_problem"] = plan_plates(printed, bed)
+            support_mode = "measured"
+        else:
+            keep_option_1 = True
+
+    for option, result, parts in described:
         if option is first:
             zones = declared["keep_clear"]
             if zones and sum(p["faces"] for p in parts) > MAX_OPTION_FACES:
@@ -851,8 +997,8 @@ def minimize(paths, record, *, cfg, review, clock=time.monotonic) -> dict:
         why = ""
     else:
         for result in results[1:]:
-            if not late and not result["rejected"] and not result["needs_decision"] \
-                    and jobs(result) < jobs(chosen):
+            if not late and not keep_option_1 and not result["rejected"] \
+                    and not result["needs_decision"] and jobs(result) < jobs(chosen):
                 chosen = result
         why = (f"Option {chosen['number']} is used: it needs the fewest print jobs, then the "
                "fewest printed parts, of the options that passed."
@@ -862,8 +1008,11 @@ def minimize(paths, record, *, cfg, review, clock=time.monotonic) -> dict:
     # unreadable Option 1 goes on to the review, which names the bad file.
     blocked = blocked or (chosen is not results[0] and bool(chosen["rejected"]))
 
-    lines = ["Part and plate plan. Provisional: nothing is sliced yet, and intake and the slicer "
-             "decide the final plates."]
+    opening = ("Part and plate plan. Provisional: intake and the slicer decide the final plates."
+               if support_mode == "measured"
+               else "Part and plate plan. Provisional: nothing is sliced yet, and intake and the "
+                    "slicer decide the final plates.")
+    lines = [opening]
     for result in results:
         lines.append(_option_line(result))
         if result["rejected"]:
@@ -884,8 +1033,12 @@ def minimize(paths, record, *, cfg, review, clock=time.monotonic) -> dict:
     if why:
         lines.append(why)
     ids = [i for i in chosen["parts"] if i in files]
+    chosen_parts = [measured[i] for i in ids]
     if chosen.get("plates"):
-        lines += _plate_lines(chosen, [measured[i] for i in ids])
+        lines += _plate_lines(
+            chosen, chosen_parts, bed=bed, support_mode=support_mode,
+            support_fallback=support_fallback, filament_source=filament_source,
+            filament_material=filament_material)
         if bed["skirt"]:
             lines.append(f"Room is kept for the {bed['skirt']:g} mm skirt in the printer's slicer "
                          "profile.")
@@ -897,6 +1050,8 @@ def minimize(paths, record, *, cfg, review, clock=time.monotonic) -> dict:
         lines.append("Declared to be kept, not measured here: " + ", ".join(declared["requires"])
                      + ".")
     lines.append(NOT_MEASURED)
+    has_slicer_supports = any(
+        p["print"].get("supports") == "slicer" for p in chosen_parts if p["role"] != "reference")
     return {"paths": [files[i][0] for i in ids],
             "record": dict(clean, parts=[files[i][1] for i in ids]),
             "lines": lines, "blocked": blocked,
@@ -906,7 +1061,17 @@ def minimize(paths, record, *, cfg, review, clock=time.monotonic) -> dict:
                      "bed_mm": list(bed["xy"]) if bed else None,
                      "footprints": {
                          "skirt_mm": bed["skirt"] if bed and not bed["skirt_problem"] else None,
-                         "support_allowance_mm": SUPPORT_ALLOWANCE_MM, "sliced": False},
+                         "support_allowance_mm": SUPPORT_ALLOWANCE_MM,
+                         "supports": ("measured" if support_mode == "measured"
+                                      else "assumed" if has_slicer_supports
+                                      else "none"),
+                         "support_fallback": support_fallback,
+                         "filament_source": filament_source if support_mode == "measured" else None,
+                         "filament_material": (filament_material
+                                               if support_mode == "measured" else None),
+                         "prime_tower": "assumed",
+                         "prime_tower_mm": bed["tower"] if bed else None,
+                         "sliced": support_mode == "measured"},
                      "keep_clear": declared["keep_clear"], "requires": declared["requires"],
                      "options": results}}
 

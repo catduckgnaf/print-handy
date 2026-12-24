@@ -481,9 +481,34 @@ async def _design_handoff(event, gateway, adapter, session, stl_path):
         # printed on. The review reads the files the comparison chose.
         try:
             target_cfg = _design_printer_cfg(pid)
+            try:
+                raw_state = printer_state.load(**_pkw(pid))
+            except Exception:
+                raw_state = None
+            target_state = raw_state if isinstance(raw_state, dict) else None
+            loop = asyncio.get_running_loop()
+
+            def _measure_part(part, *, cfg, state, timeout):
+                import concurrent.futures
+                from print_handy.core import orca_adapter
+                from print_handy.intake import worker as intake_worker
+                coro = intake_worker.run_support_measurement(
+                    orca_adapter.measure_support_footprint,
+                    part['path'], cfg=cfg, state=state,
+                    brim_mm=float(part['print'].get('brim_mm') or 0.0),
+                    declared_material=part['print'].get('material'),
+                    timeout=timeout,
+                )
+                fut = asyncio.run_coroutine_threadsafe(coro, loop)
+                try:
+                    return fut.result(timeout=max(0.05, float(timeout) + 1.0))
+                except concurrent.futures.TimeoutError:
+                    fut.cancel()
+                    raise TimeoutError('support room check ran out of time') from None
+
             plan = await asyncio.to_thread(
                 _design.plan_multipart_handoff, _design_root(_config.cfg()), session, part_paths,
-                record, cfg=target_cfg)
+                record, cfg=target_cfg, state=target_state, measure_part=_measure_part)
             part_paths, record = plan['paths'], plan['record']
             review = await asyncio.to_thread(
                 _design.review_multipart_handoff, part_paths, record, cfg=target_cfg)

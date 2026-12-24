@@ -1,7 +1,7 @@
 """Intake work that runs off the chat loop: the heavy-step child process, its log forwarding,
 the background slice wait and the prefetch.
 """
-import asyncio, contextlib, contextvars, hashlib, inspect, json, logging, os, re, shutil, sys, tempfile
+import asyncio, contextlib, contextvars, hashlib, inspect, json, logging, os, re, shutil, sys, tempfile, time
 from pathlib import Path
 
 from .. import logs, settings
@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 _OFFLOAD = {('jobs.audit', 'audit'), ('jobs.slice', 'slice_job'), ('support_clearance', 'safe_analyze'),
             ('source_colors', 'inventory'),
             ('orca_adapter', 'orca_plate_capacity'), ('orca_adapter', 'fit_options'),
-            ('orca_adapter', 'largest_fitting_fraction'),
+            ('orca_adapter', 'largest_fitting_fraction'), ('orca_adapter', 'measure_support_footprint'),
             ('jobs.slice', 'per_part_fit_options'), ('plate_merge', 'full_size_split_possible'),
             ('geometry_layout', 'inspect_geometry'), ('geometry_layout', 'arrange_and_export'),
             ('geometry_layout', 'probe_single_plate_rearrange'), ('jobs.slice', 'full_size_one_plate'),
@@ -33,10 +33,11 @@ _OFFLOAD = {('jobs.audit', 'audit'), ('jobs.slice', 'slice_job'), ('support_clea
 # when it has no dot ('source_colors'), else under print_handy ('jobs.slice').
 # Steps that run the slicer share one lane; the geometry-only steps share a small general lane.
 _SLICER_STEPS = {('jobs.slice', 'slice_job'), ('orca_adapter', 'orca_plate_capacity'), ('orca_adapter', 'fit_options'),
-                 ('orca_adapter', 'largest_fitting_fraction')}
+                 ('orca_adapter', 'largest_fitting_fraction'), ('orca_adapter', 'measure_support_footprint')}
 _STEP_LABELS = {'slice_job': 'slicing', 'audit': 'the model check', 'inventory': 'the color check',
                 'orca_plate_capacity': 'the bed fit check', 'fit_options': 'the bed fit check',
                 'largest_fitting_fraction': 'the bed fit check',
+                'measure_support_footprint': 'the support room check',
                 'per_part_fit_options': 'the per-part fit check', 'full_size_split_possible': 'the split check',
                 'fixed_copy_step': 'the model fix',
                 'inspect_geometry': 'the geometry check', 'arrange_and_export': 'the layout',
@@ -206,7 +207,45 @@ async def build_fixed_copy(source_path, proposal, dest_dir, **kwargs):
         raise
 
 
-async def _heavy(func, *args, **kwargs):
+def _plain_json(value):
+    if isinstance(value, Path):
+        return str(value)
+    if isinstance(value, list):
+        return [_plain_json(v) for v in value]
+    if isinstance(value, tuple):
+        return [_plain_json(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _plain_json(v) for k, v in value.items()}
+    return value
+
+
+async def run_support_measurement(func, *args, timeout, **kwargs):
+    """Run a single-part support-room slice on the slicer lane without delaying active slices.
+
+    A substituted callable (tests) still queues on ``owned_worker.SLICER`` as speculative so
+    waiting behind another slice obeys the exact same lane rules and timeout.
+    """
+    import importlib
+    mod, name = getattr(func, '__module__', None), getattr(func, '__name__', None)
+    short = _offload_module(mod)
+    real = (short, name) in _OFFLOAD and getattr(importlib.import_module(mod), name, None) is func
+    if real:
+        return await _heavy(func, *args, _timeout=timeout, _speculative=True, **kwargs)
+    end = time.monotonic() + float(timeout)
+    if end <= time.monotonic():
+        raise owned_worker.WorkerTimeout('the support room check ran out of time')
+    async with owned_worker.SLICER.slot(speculative=True, timeout=max(0.0, end - time.monotonic())):
+        left = end - time.monotonic()
+        if left <= 0:
+            raise owned_worker.WorkerTimeout('the support room check ran out of time')
+        try:
+            return await asyncio.wait_for(
+                owned_worker.in_thread(func, *args, timeout=left, **kwargs), left)
+        except asyncio.TimeoutError:
+            raise owned_worker.WorkerTimeout('the support room check ran out of time') from None
+
+
+async def _heavy(func, *args, _timeout=None, _speculative=None, **kwargs):
     """Run CPU-heavy intake work in a child process (own GIL) so Discord buttons answer in time.
 
     Threads are not enough: large 3MF XML parsing holds the GIL for ~10 s stretches and starves the
@@ -219,20 +258,19 @@ async def _heavy(func, *args, **kwargs):
     real = (short, name) in _OFFLOAD and getattr(importlib.import_module(mod), name, None) is func
     if not real:
         return await owned_worker.in_thread(func, *args, **kwargs)
-    def plain(v):
-        return str(v) if isinstance(v, Path) else v
     from ..core import spoolman_client
-    payload = json.dumps({'module': short, 'func': name, 'args': [plain(a) for a in args],
-                          'kwargs': {k: plain(v) for k, v in kwargs.items()},
+    payload = json.dumps({'module': short, 'func': name, 'args': [_plain_json(a) for a in args],
+                          'kwargs': {k: _plain_json(v) for k, v in kwargs.items()},
                           'log_context': logs.bound_context(),
                           'spool_scope_file': spoolman_client.active_scope_file()}).encode()
     slicer = (short, name) in _SLICER_STEPS
     # A slice worker leaves a record in its intake folder, so a restart mid-slice can be explained.
     record = Path(args[0]).parent / owned_worker.RECORD if (short, name) == ('jobs.slice', 'slice_job') else None
+    speculative = (slicer and SPECULATIVE_SLICE.get()) if _speculative is None else bool(_speculative)
     out, err = await owned_worker.run(
         _worker_argv(), payload, label=_STEP_LABELS.get(name, name),
         lane=owned_worker.SLICER if slicer else owned_worker.GENERAL, cwd=str(settings.ROOT), record=record,
-        warm_argv=_worker_argv(warm=True), speculative=(slicer and SPECULATIVE_SLICE.get()))
+        warm_argv=_worker_argv(warm=True), speculative=speculative, timeout=_timeout)
     _forward_worker_log_lines(err)
     try:
         reply = json.loads(out.decode().rstrip().rsplit('\n', 1)[-1])

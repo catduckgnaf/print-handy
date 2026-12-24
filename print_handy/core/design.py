@@ -2177,7 +2177,8 @@ def multipart_handoff(root, session):
     return paths, record
 
 
-def plan_multipart_handoff(root, session, paths, record, *, cfg) -> dict:
+def plan_multipart_handoff(root, session, paths, record, *, cfg, state=None,
+                           measure_part=None) -> dict:
     """Compare the design's build options and keep the one to hand over (#2230, G).
 
     Runs between :func:`multipart_handoff` and
@@ -2188,7 +2189,7 @@ def plan_multipart_handoff(root, session, paths, record, *, cfg) -> dict:
     picture of each option assembled; ``previews`` lists those pictures.
     """
     plan = design_options.minimize(
-        paths, record, cfg=cfg,
+        paths, record, cfg=cfg, state=state, measure_part=measure_part,
         review=lambda files, rows: review_multipart_handoff(files, rows, cfg=cfg))
     folder, stem = _session_path(Path(root), session["id"]), f"part-plan-turn-{session['turns']}"
     lines, plan["previews"] = design_options.assembled_previews(plan["plan"], paths, folder, stem)

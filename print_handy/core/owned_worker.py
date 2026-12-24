@@ -40,6 +40,10 @@ class WorkerBusy(WorkerError):
     pass
 
 
+class WorkerTimeout(WorkerError):
+    pass
+
+
 class Lane:
     """At most `slots` workers at once and `waiting` more queued; anything beyond is refused at once."""
 
@@ -53,8 +57,18 @@ class Lane:
         return self._slots() if callable(self._slots) else self._slots
 
     @contextlib.asynccontextmanager
-    async def slot(self, speculative=False):
+    async def slot(self, speculative=False, timeout=None):
         loop = asyncio.get_running_loop()
+        end = None if timeout is None else time.monotonic() + float(timeout)
+
+        def _remaining():
+            if end is None:
+                return None
+            left = end - time.monotonic()
+            if left <= 0:
+                raise WorkerTimeout(f'{self.name} lane stayed busy past the time limit')
+            return left
+
         state = self._state.get(loop)
         if state is None:
             count = self.slots
@@ -70,6 +84,7 @@ class Lane:
             # later because normal requests joined the list behind it.
             admitted = False
             while sem.locked() or state['normal_waiting'] > 0:
+                left = _remaining()
                 if not admitted and state['queued'] + state['spec_waiting'] >= self.waiting:
                     raise WorkerBusy(f'Print Handy is busy with {state["count"] + state["queued"]} other '
                                      f'{self.name} steps; try again when one finishes')
@@ -77,24 +92,51 @@ class Lane:
                 state['wakeup'].clear()
                 state['spec_waiting'] += 1
                 try:
-                    await state['wakeup'].wait()
+                    if left is None:
+                        await state['wakeup'].wait()
+                    else:
+                        try:
+                            await asyncio.wait_for(state['wakeup'].wait(), left)
+                        except asyncio.TimeoutError:
+                            raise WorkerTimeout(f'{self.name} lane stayed busy past the time limit') from None
                 finally:
                     state['spec_waiting'] -= 1
-            await sem.acquire()
+            left = _remaining()
+            if left is None:
+                await sem.acquire()
+            else:
+                try:
+                    await asyncio.wait_for(sem.acquire(), left)
+                except asyncio.TimeoutError:
+                    raise WorkerTimeout(f'{self.name} lane stayed busy past the time limit') from None
         elif sem.locked():
             if state['queued'] >= self.waiting:
                 raise WorkerBusy(f'Print Handy is busy with {state["count"] + state["queued"]} other {self.name} '
                                  'steps; try again when one finishes')
+            left = _remaining()
             state['queued'] += 1
             state['normal_waiting'] += 1
             try:
-                await sem.acquire()
+                if left is None:
+                    await sem.acquire()
+                else:
+                    try:
+                        await asyncio.wait_for(sem.acquire(), left)
+                    except asyncio.TimeoutError:
+                        raise WorkerTimeout(f'{self.name} lane stayed busy past the time limit') from None
             finally:
                 state['queued'] -= 1
                 state['normal_waiting'] -= 1
                 state['wakeup'].set()
         else:
-            await sem.acquire()
+            left = _remaining()
+            if left is None:
+                await sem.acquire()
+            else:
+                try:
+                    await asyncio.wait_for(sem.acquire(), left)
+                except asyncio.TimeoutError:
+                    raise WorkerTimeout(f'{self.name} lane stayed busy past the time limit') from None
         try:
             yield
         finally:
@@ -338,14 +380,21 @@ def _refill(warm_argv, cwd):
     task.add_done_callback(_REFILLS.discard)
 
 
-async def run(argv, payload, *, label, lane, cwd=None, record=None, warm_argv=None, speculative=False):
+async def run(argv, payload, *, label, lane, cwd=None, record=None, warm_argv=None, speculative=False, timeout=None):
     """Run argv with payload on stdin; return (stdout, stderr). Raises WorkerError when stopped early.
 
     ``warm_argv`` is the same worker started as a warm spare (#1332). On a
     loop with spares enabled the ready spare serves this step and the next
     spare starts in the background; otherwise ``argv`` starts cold.
     """
-    async with lane.slot(speculative=speculative):
+    end = None if timeout is None else time.monotonic() + float(timeout)
+    if end is not None and end <= time.monotonic():
+        raise WorkerTimeout(f'{label} ran out of time')
+    async with lane.slot(speculative=speculative,
+                         timeout=(None if end is None else max(0.0, end - time.monotonic()))):
+        exec_limit = DEADLINE_S if end is None else min(DEADLINE_S, end - time.monotonic())
+        if exec_limit <= 0:
+            raise WorkerTimeout(f'{label} ran out of time')
         if _admission_closed():
             raise WorkerError(f'{label} was not started because Print Handy is shutting down')
         proc = _take_spare(warm_argv, cwd) if warm_argv else None
@@ -373,11 +422,11 @@ async def run(argv, payload, *, label, lane, cwd=None, record=None, warm_argv=No
                 _write_record(record, {'state': 'running', 'step': label, 'started_at': started,
                                        'worker_pid': proc.pid, 'owner': _OWNER})
             try:
-                out, err = await asyncio.wait_for(_exchange(proc, payload), DEADLINE_S)
+                out, err = await asyncio.wait_for(_exchange(proc, payload), exec_limit)
             except asyncio.TimeoutError:
                 how = await _stop_through_cancel(proc)
-                raise WorkerError(f'{label} did not finish within {_span(DEADLINE_S)}; '
-                                  f'its worker {_described(how)}') from None
+                raise WorkerTimeout(f'{label} did not finish within {_span(exec_limit)}; '
+                                    f'its worker {_described(how)}') from None
             except WorkerError:
                 how = await _stop_through_cancel(proc)
                 raise WorkerError(f'{label} exceeded the {OUTPUT_LIMIT >> 20} MiB output limit; '
