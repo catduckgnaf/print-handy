@@ -77,7 +77,7 @@ What `/_sim` did is not in the log, so the log holds only what the bot sent.
   U1 has no such component and answers 404.
 - A path nothing here answers returns 404 and is marked `unhandled` in the log.
 
-## Known behaviour that is not a simulator fault
+## Known behavior that is not a simulator fault
 
 Both show a gap in Print Handy, so they are kept rather than smoothed over.
 
