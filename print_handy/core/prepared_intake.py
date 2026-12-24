@@ -6933,8 +6933,11 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
         receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
         start_context = {'target': target, 'receipt': receipt}
         # Typed text no longer cancels after launch approval (#1789). The
-        # launch gates and the existing Stop path apply from here.
-        _running_job.mark_past_cancel_point()
+        # launch gates and the existing Stop path apply from here. A cancel
+        # typed since the last step was already answered "Nothing was uploaded
+        # or started", so it stops the job here, before the start is sent.
+        if not _running_job.mark_past_cancel_point():
+            raise Stopped('Cancelled.')
         start_status = prep_msg + '.' + _START_STEP_SUFFIX
         try:
             for attempt in range(COLOR_CONFIRM_ROUNDS):

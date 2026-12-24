@@ -155,8 +155,17 @@ class RunningJob:
         return not was_set
 
     def mark_past_cancel_point(self):
-        """Upload started: typed text no longer cancels this job."""
+        """Upload is about to start: typed text no longer cancels this job.
+
+        False, and still cancellable, when a cancel was already asked for: its
+        owner was told nothing starts, so the caller must stop instead. The
+        check and the mark share one event loop step, so no cancel can land
+        between them.
+        """
+        if self.cancel_event.is_set():
+            return False
         self.cancellable = False
+        return True
 
 
 _JOBS: dict[tuple[str, str, str], list[RunningJob]] = {}

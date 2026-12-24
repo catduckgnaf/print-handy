@@ -178,6 +178,17 @@ def test_handle_owner_text_ignores_another_user_a_finished_job_and_empty_text():
         adapter, _source(), "   ", None)) is None
 
 
+def test_the_cancel_point_is_not_passed_once_a_cancel_was_asked_for():
+    job = _job()
+    job.request_cancel()
+    assert job.mark_past_cancel_point() is False
+    assert job.cancellable
+    running_jobs.clear()
+    job = _job()
+    assert job.mark_past_cancel_point() is True
+    assert not job.cancellable
+
+
 def test_handle_owner_text_with_no_running_job_falls_through():
     adapter = _Adapter()
     assert asyncio.run(running_jobs.handle_owner_text(
