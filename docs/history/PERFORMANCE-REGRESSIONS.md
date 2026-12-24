@@ -43,13 +43,6 @@ add an entry whenever a slowdown is reported or found (#1392).
 
 Newest first. "Guard" is what fails if it comes back; "none" is a known gap.
 
-### Slash-command choices waited 8 to 30 s for their source, past Discord's 3 s
-- **Seen:** found by reading the Discord paths for waits past Discord's window. Developer PC, synthetic holds, two runs, three keystrokes at once: with the print-number registry's lock file held, the job choices took 10, 20 and 30 s; with a Spoolman that accepts but never answers, 8 s and three requests; with such a Moonraker, the macro choices took 15 s and three requests. The plan folder was listed on the event loop.
-- **Cause:** each autocomplete provider waited for its source's own timeout, which is sized for commands, and every keystroke started another read. Reads of the job list also queue behind each other on the registry's thread lock, so their waits added up.
-- **Fix:** `_ac_rows` in `bot/client.py` runs one read per list at a time in a worker thread and waits 2 s for it. After that the last list, if it is under a minute old, or an empty one answers, while the read runs on to its own timeout and serves the next keystrokes. Same holds after the fix: 2.0 s for every keystroke and one request. Timeouts of the commands themselves are unchanged.
-- **Guard:** `tests/bot/test_autocomplete_in_time.py` holds each source on an event and checks that the answer arrives before the source finishes, that three keystrokes start one read, and that no read runs on the loop thread.
-- **Lesson:** a caller with a short window needs its own wait; the timeout of the thing it calls was chosen for someone else.
-
 ### 2.3.9: Discord timing profile drift on EPYC 9V45 (cause unverified)
 - **Seen:** CI run 50535901060, `discord-timing` artifact, median of 5 on AMD EPYC 9V45. The per-CPU profile has 94 raised metrics across 81 cases versus the prior profile recorded for 2.3.4. The largest individual rise is 0.19 s; the default baseline and other CPU profiles are unchanged.
 - **Cause:** unverified; no case-specific runtime cause was isolated across the release-range changes. Each raised case retains `raised_from` and a fresh reason in `tests/corpus/timing_baseline.json` under `by_cpu["AMD EPYC 9V45 96-Core Processor"]`.
