@@ -2027,6 +2027,9 @@ def _refusal_text(tail):
         return ("Didn't start: Print Handy hit an internal error while checking the printer, so nothing was "
                 "uploaded or started. There is nothing to fix on the printer; ask whoever runs Print Handy "
                 "to check its log, then press Retry.")
+    if raw.startswith("REFUSED: the printer's last job changed"):
+        return ("Didn't start: the printer was used while the file was uploading, so the bed may not be clear. "
+                'Clear the bed, then press Retry.')
     if raw.startswith('REFUSED: the bed preheat hand-off could not confirm'):
         seen = re.search(r'cold bed target \((.*)\)\. Nothing', raw)
         return ("Didn't start: before starting I turn my bed preheat back over to the print, and the printer "

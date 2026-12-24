@@ -725,6 +725,30 @@ def test_836_a_preheat_during_the_upload_refuses_before_sending(mapped, monkeypa
     launch_print_now._publish_job_card.assert_not_called()
 
 
+def test_a_job_run_during_the_upload_refuses_the_mapped_start(mapped):
+    """A job run from the printer's screen during the upload can end with the heaters off again:
+    the printer is idle, but the bed is no longer the one the operator confirmed clear."""
+    original = jobs_common._mr.side_effect
+
+    def mr(st, path, data=None, timeout=30):
+        reply = original(st, path, data=data, timeout=timeout)
+        if "zmod_color" in path and uploads(mapped.run):
+            reply["result"]["status"]["print_stats"] = {"state": "complete", "filename": "other.gcode"}
+        return reply
+    jobs_common._mr.side_effect = mr
+    jp, g = make_job(mapped.root, "a")
+    with pytest.raises(SystemExit, match="last job changed") as refused:
+        launch_print_now.print_mapped_native(g, mapped.st, {"display_off": 1}, {"0": 1},
+                                      json.loads(jp.read_text()), jp, 0, False)
+    assert mapped.scripts == [] and len(uploads(mapped.run)) == 1  # uploaded, but never sent
+    assert phases() == [] and launch_print_now._read_claims() == {}
+    assert json.loads(g.with_suffix(".launch.json").read_text())["phase"] == "not_submitted"
+    launch_print_now._announce_print_name.assert_not_called()
+    launch_print_now._publish_job_card.assert_not_called()
+    # Retry reuses the bed-clear answer, so the chat text must ask for a clear bed first.
+    assert "Clear the bed, then press Retry" in prepared_intake._refusal_text(str(refused.value))
+
+
 def test_a_sent_mapped_start_still_sets_the_spool_display_and_job_card_before_the_post(mapped, patch):
     order = []
     original = jobs_common._mr.side_effect
