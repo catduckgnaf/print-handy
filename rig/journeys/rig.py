@@ -211,3 +211,9 @@ def start_single_color(chat, model, printer_name="Sim U1", color="White PLA"):
 def transcript(chat, last=12):
     for row in chat.bot_messages()[-last:]:
         print("    | " + row["body"].replace("\n", "\n    | "))
+
+
+def notice(text):
+    """Post a notice to the test room as @driver. The bot does not answer notices."""
+    _http("PUT", HS + f"/_matrix/client/v3/rooms/{ROOM}/send/m.room.message/{uuid.uuid4().hex}",
+          body={"msgtype": "m.notice", "body": text}, token=STATE["driver_token"])
