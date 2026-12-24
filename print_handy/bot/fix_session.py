@@ -513,7 +513,7 @@ def _repoint_job(session: FixSession) -> None:
         raise ValueError('the job file was not updated')
 
 
-def _accept(session: FixSession, *, resume_intake=None) -> dict[str, Any]:
+def _accept(session: FixSession, *, resume_intake=None, check=None) -> dict[str, Any]:
     """Accept only after the normal verified intake flow has completed."""
     if _same_path(session.current_file, session.original_file) or not Path(session.current_file).is_file():
         reply = 'There is no fixed file to accept and the original is unchanged.'
@@ -524,7 +524,7 @@ def _accept(session: FixSession, *, resume_intake=None) -> dict[str, Any]:
                          'The job has not changed.')
     try:
         from print_handy.core.intake_resources import check_source
-        check_source(session.current_file)
+        (check or check_source)(session.current_file)
         if not resume_intake(session):
             return _remember(session, 'Normal intake did not complete; the fixed file was not accepted.')
         _repoint_job(session)
@@ -547,7 +547,7 @@ def _completion(completion) -> tuple[str, list]:
 
 
 def process_turn(session: FixSession, user_message: str, *, ai_complete,
-                 resume_intake=None, locked: bool = False) -> dict[str, Any]:
+                 resume_intake=None, locked: bool = False, check=None) -> dict[str, Any]:
     """Run one fix-session turn.
 
     Contract for the model call::
@@ -579,21 +579,24 @@ def process_turn(session: FixSession, user_message: str, *, ai_complete,
     intake) passes ``locked=True``. Otherwise the lock is never waited on: this
     runs on a shared worker thread, so a turn that finds the lock held returns
     ``BUSY_REPLY`` (with ``busy`` true) at once and changes nothing.
+
+    ``check`` replaces ``check_source`` for an accept. The chat acceptance runs that
+    whole-model check in a thread under the held lock, and passes its verdict here.
     """
     if locked:
         return _process_turn_locked(session, user_message, ai_complete=ai_complete,
-                                    resume_intake=resume_intake)
+                                    resume_intake=resume_intake, check=check)
     if not session.lock.acquire(blocking=False):
         return {'reply': BUSY_REPLY, 'accepted': False, 'cancelled': False, 'busy': True}
     try:
         return _process_turn_locked(session, user_message, ai_complete=ai_complete,
-                                    resume_intake=resume_intake)
+                                    resume_intake=resume_intake, check=check)
     finally:
         session.lock.release()
 
 
 def _process_turn_locked(session: FixSession, user_message: str, *, ai_complete,
-                         resume_intake=None) -> dict[str, Any]:
+                         resume_intake=None, check=None) -> dict[str, Any]:
     """The body of ``process_turn``; the caller holds ``session.lock``."""
     if session.accepted or session.cancelled:
         # A turn that waited on the lock while the session ended must not touch
@@ -603,7 +606,7 @@ def _process_turn_locked(session: FixSession, user_message: str, *, ai_complete,
     session.history.append({'role': 'user', 'content': user_message, 'ts': time.time()})
     low = user_message.lower().strip()
     if low in _ACCEPT:
-        return _accept(session, resume_intake=resume_intake)
+        return _accept(session, resume_intake=resume_intake, check=check)
     if low in _CANCEL:
         msg = end_session(session, 'cancel')
         return _remember(session, msg, accepted=False, cancelled=True)

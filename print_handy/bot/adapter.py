@@ -442,12 +442,27 @@ class StandaloneAdapter(BasePlatformAdapter):
                     preserve_siblings |= self.registry.is_open(sibling_id)
         prompt_ledger.forget(cid)
         retired = False
-        try:
-            if message is not None and not preserve_siblings:
-                await message.edit(view=None)
-                retired = True
-        except Exception:
-            logger.debug("could not retire the stale buttons", exc_info=True)
+        if message is not None and not preserve_siblings:
+            # Remove the buttons as the answer to the press itself: a channel edit can wait on
+            # Discord's rate limits and retries past the 3 s window. Only a press already
+            # acknowledged, or one Discord would not take the answer to, needs the channel edit.
+            if not interaction.response.is_done():
+                try:
+                    await interaction.response.edit_message(view=None)
+                    retired = True
+                except Exception:
+                    logger.debug("could not retire the stale buttons", exc_info=True)
+                    if not interaction.response.is_done():
+                        try:  # still answer the press before the channel edit; this claims nothing yet
+                            await interaction.response.defer()
+                        except Exception:
+                            logger.debug("could not acknowledge the stale press", exc_info=True)
+            if not retired:
+                try:
+                    await message.edit(view=None)
+                    retired = True
+                except Exception:
+                    logger.debug("could not retire the stale buttons", exc_info=True)
         await say(stale_notice(restarted, entry.get("approval"),
                                saved_job_state(entry.get("intake_id")), retired=retired))
 

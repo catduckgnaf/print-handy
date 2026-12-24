@@ -30,26 +30,27 @@ def native_heater_lines_valid(text, bed, hotend, adapter=None):
     return valid(text, bed, hotend)
 
 
-_TOOL_LINE_RE = re.compile(r"T(\d+)(?:\s*;.*)?")
-# First characters a stripped bare-Tn line can hide behind (#925): 'T', or
-# whitespace strip() removes that splitlines() does not treat as a boundary.
-_TOOL_CANDIDATES = frozenset('T \t\x1f\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005'
-                             '\u2006\u2007\u2008\u2009\u200a\u202f\u205f\u3000')
+# Every character str.splitlines() starts a new line after.
+_LINE_BREAKS = "\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"
+# Tn, then only a comment or nothing up to the end of its line. Led by the literal T, so the
+# engine jumps from T to T and never looks at the moves in between.
+_TOOL_COMMAND = re.compile(rf"T(\d+)[^\S{_LINE_BREAKS}]*(?=[;{_LINE_BREAKS}]|\Z)")
 
 
 def _gcode_tools(text):
     """Tool indexes a G-code selects with a bare Tn line.
 
-    One streaming pass (#925): candidate lines still go through the exact
-    same strip + fullmatch as the original scan; the motion/comment bulk
-    of the plate is skipped with one first-character lookup per line.
+    A line is what str.splitlines() makes of the text, and may start with
+    whitespace. The text is never split (#925 still did): most of a plate
+    is moves, and U1 checks ask this several times.
     """
     tools = set()
-    add = tools.add
-    fullmatch = _TOOL_LINE_RE.fullmatch
-    for line in text.splitlines():
-        if line[:1] in _TOOL_CANDIDATES and (m := fullmatch(line.strip())):
-            add(int(m.group(1)))
+    for match in _TOOL_COMMAND.finditer(text):
+        before = match.start() - 1
+        while before >= 0 and text[before].isspace() and text[before] not in _LINE_BREAKS:
+            before -= 1
+        if before < 0 or text[before] in _LINE_BREAKS:
+            tools.add(int(match.group(1)))
     return tools
 
 

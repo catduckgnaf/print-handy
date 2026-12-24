@@ -29,6 +29,8 @@ PREFIX = "; print_handy_tool_slots = "
 ANCHOR = PREFIX
 # Written by Print Handy before 2.4.0. Recognised only to refuse and to strip.
 _OLD_PREFIX = "; hermes_tool_slots = "
+# Every character str.splitlines() starts a new line after.
+_LINE_BREAKS = frozenset("\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029")
 STALE_MESSAGE = "this G-code was sliced by an older Print Handy; reslice"
 
 
@@ -67,6 +69,23 @@ def is_map_line(line):
 def mentions(text):
     """A cheap substring test: the text may hold a map line (current or stale)."""
     return PREFIX in text or _OLD_PREFIX in text
+
+
+def _lines_starting(text, prefix, limit):
+    """The first ``limit`` lines of text.splitlines() that start with ``prefix``.
+
+    The prefix is searched for and only the character before it is checked: testing every line
+    of a 25 MB G-code cost about 0.1 s, and a mapped job reads its map about five times.
+    """
+    found, at = [], text.find(prefix)
+    while at >= 0:
+        if at == 0 or text[at - 1] in _LINE_BREAKS:
+            end = text.find("\n", at)
+            found.append(text[at:len(text) if end < 0 else end].splitlines()[0])
+            if len(found) == limit:
+                break
+        at = text.find(prefix, at + len(prefix))
+    return found
 
 
 def _decode(payload):
@@ -108,9 +127,9 @@ def parse(text, lines=None):
         found = lines.findall(r"^" + re.escape(PREFIX) + r"(.*)$", ANCHOR)
     else:
         text = text or ""
-        found = [line[len(PREFIX):] for line in text.splitlines() if line.startswith(PREFIX)]
+        found = [line[len(PREFIX):] for line in _lines_starting(text, PREFIX, 2)]  # two are already a refusal
     if not found:
-        if _OLD_PREFIX in text and any(line.startswith(_OLD_PREFIX) for line in text.splitlines()):
+        if _lines_starting(text, _OLD_PREFIX, 1):
             raise StaleToolMap()
         return None
     if len(found) != 1:

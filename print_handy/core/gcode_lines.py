@@ -30,7 +30,7 @@ import itertools
 import re
 from dataclasses import dataclass
 
-__all__ = ["Anchor", "GcodeLines"]
+__all__ = ["Anchor", "GcodeLines", "search_line"]
 
 
 @dataclass(frozen=True)
@@ -38,6 +38,21 @@ class Anchor:
     """A regex fragment every match of a question starts with, right at a line start."""
 
     fragment: str
+
+
+def search_line(pattern, literal, text):
+    """``re.search(pattern, text, re.M)`` for a pattern that is ``^``, then exactly ``literal``.
+
+    For one question about a text: finding the literal costs a fraction of trying ``^`` at every
+    character of a large print. Ask several questions with one ``GcodeLines`` instead.
+    """
+    match_at, at = re.compile(pattern, re.M).match, text.find(literal)
+    while at >= 0:
+        found = match_at(text, at)  # "^" still looks at the character before ``at``
+        if found is not None:
+            return found
+        at = text.find(literal, at + 1)
+    return None
 
 
 class GcodeLines:

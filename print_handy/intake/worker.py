@@ -18,7 +18,7 @@ _OFFLOAD = {('jobs.audit', 'audit'), ('jobs.slice', 'slice_job'), ('support_clea
             ('geometry_layout', 'inspect_geometry'), ('geometry_layout', 'arrange_and_export'),
             ('geometry_layout', 'probe_single_plate_rearrange'), ('jobs.slice', 'full_size_one_plate'),
             ('cad_split', 'check_source_against_split_plan'), ('cad_split', 'prepare_cad_split'),
-            ('model_parts', 'combine'),
+            ('model_parts', 'combine'), ('ai_fix', 'fixed_copy_step'),
             # The painted-plate fit (#1153 item 8): pure-Python 3MF geometry export at each ladder
             # scale. In a thread it held the GIL for whole stretches of a chat interaction.
             ('jobs.slice', 'painted_fit_for_job'),
@@ -37,6 +37,7 @@ _STEP_LABELS = {'slice_job': 'slicing', 'audit': 'the model check', 'inventory':
                 'orca_plate_capacity': 'the bed fit check', 'fit_options': 'the bed fit check',
                 'largest_fitting_fraction': 'the bed fit check',
                 'per_part_fit_options': 'the per-part fit check', 'full_size_split_possible': 'the split check',
+                'fixed_copy_step': 'the model fix',
                 'inspect_geometry': 'the geometry check', 'arrange_and_export': 'the layout',
                 'probe_single_plate_rearrange': 'the layout check', 'combine': 'combining the files',
                 'check_source_against_split_plan': 'the split check', 'prepare_cad_split': 'the split',
@@ -176,6 +177,31 @@ def _offload_module(module):
     if module.startswith('print_handy.core.'):
         return module[len('print_handy.core.'):]
     return module[len('print_handy.'):] if module.startswith('print_handy.') else module
+
+
+async def build_fixed_copy(source_path, proposal, dest_dir, **kwargs):
+    """``ai_fix.build_fixed_copy`` in a heavy worker: the same (Path, report) and FixError.
+
+    In a thread its whole-file XML parses and numpy sorts held the interpreter lock for up to
+    1.4 s at 800,000 triangles. The staging folder is made and removed here: a worker killed
+    part-way (Stop, deadline, shutdown) can clean up nothing itself.
+    """
+    import shutil
+    from ..core import ai_fix
+    build = ai_fix.build_fixed_copy  # looked up now, so a substituted one (tests) is honored
+    staging = ai_fix.new_staging(dest_dir)
+    try:
+        if (getattr(build, '__module__', None), getattr(build, '__name__', None)) != (
+                ai_fix.__name__, 'build_fixed_copy'):
+            return await owned_worker.in_thread(build, source_path, proposal, dest_dir, staging=staging, **kwargs)
+        reply = await _heavy(ai_fix.fixed_copy_step, source_path, proposal.geometry, proposal.mesh_repair,
+                             dest_dir, staging=staging, **kwargs)
+        if 'refused' in reply:
+            raise ai_fix.FixError(reply['refused'])
+        return Path(reply['fixed']), reply['report']
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
 
 
 async def _heavy(func, *args, **kwargs):

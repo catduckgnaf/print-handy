@@ -26,7 +26,11 @@ This module is the one implementation:
   ``stale_s`` belongs to a crashed holder and is broken. Callers
   choose whether a lock that cannot be had in ``wait_s`` raises
   (``raise_on_timeout=True``, the registry) or proceeds unlocked with
-  a warning (the historical alert-store behavior).
+  a warning (the historical alert-store behavior). The wait for another
+  thread of this process comes first and has no limit, so a write queued
+  behind a slow one is late, not lost. A reader that can simply be asked
+  again passes ``limit_thread_wait=True``: both waits then share the one
+  ``wait_s``, and running out in either raises ``TimeoutError``.
 """
 from __future__ import annotations
 
@@ -153,7 +157,7 @@ class _Locked:
 
     def __init__(self, path: Path, *, lock_path: Path | None = None,
                  wait_s: float = 5.0, stale_s: float = 30.0,
-                 raise_on_timeout: bool = False):
+                 raise_on_timeout: bool = False, limit_thread_wait: bool = False):
         target = Path(path)
         self.lock = Path(lock_path) if lock_path is not None else Path(str(target) + ".lock")
         try:
@@ -162,6 +166,7 @@ class _Locked:
             self.key = str(self.lock)
         self.wait_s, self.stale_s = float(wait_s), float(stale_s)
         self.raise_on_timeout = raise_on_timeout
+        self.limit_thread_wait = limit_thread_wait
         self._file_held = False
 
     def __enter__(self) -> "_Locked":
@@ -170,10 +175,12 @@ class _Locked:
             counts[self.key] += 1
             return self
         thread_lock = _thread_lock_for(self.key)
-        thread_lock.acquire()
+        started = time.monotonic() if self.limit_thread_wait else None
+        if not thread_lock.acquire(timeout=self.wait_s if self.limit_thread_wait else -1):
+            raise TimeoutError(f"state file is locked: {self.lock}")
         try:
             self.lock.parent.mkdir(parents=True, exist_ok=True)
-            deadline = time.monotonic() + self.wait_s
+            deadline = (time.monotonic() if started is None else started) + self.wait_s
             while True:
                 try:
                     os.close(os.open(self.lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
@@ -187,7 +194,7 @@ class _Locked:
                     except OSError:
                         continue
                     if time.monotonic() >= deadline:
-                        if self.raise_on_timeout:
+                        if self.raise_on_timeout or self.limit_thread_wait:
                             raise TimeoutError(f"state file is locked: {self.lock}") from None
                         logger.warning("state file lock %s busy for %.0fs; proceeding without it",
                                        self.lock, self.wait_s)
@@ -217,7 +224,7 @@ class _Locked:
 
 def locked(path: Path, *, lock_path: Path | None = None,
            wait_s: float = 5.0, stale_s: float = 30.0,
-           raise_on_timeout: bool = False) -> _Locked:
+           raise_on_timeout: bool = False, limit_thread_wait: bool = False) -> _Locked:
     """Context manager serializing a read-modify-write of the file at ``path``."""
     return _Locked(path, lock_path=lock_path, wait_s=wait_s, stale_s=stale_s,
-                   raise_on_timeout=raise_on_timeout)
+                   raise_on_timeout=raise_on_timeout, limit_thread_wait=limit_thread_wait)
