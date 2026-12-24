@@ -18,38 +18,25 @@ from pathlib import Path
 KLIPPY = os.environ.get("KLIPPY", "/home/printer/klipper/klippy")
 PYTHON = os.environ.get("KLIPPY_PYTHON", "/home/printer/python-env/bin/python")
 DICT = os.environ.get("KLIPPER_DICT", "/rig/klipper.dict")
-# Batch mode has no temperatures, so Klipper lets every extrusion through. Put back the part that
-# needs none: a nozzle that was never told to reach min_extrude_temp cannot extrude.
-LAUNCHER = """
-import sys
-sys.path.insert(0, sys.argv.pop(1))
-import klippy
-from extras import heaters
-flag = "can_extrude" if "_can_extrude" not in open(heaters.__file__).read() else "_can_extrude"
-init, set_temp = heaters.Heater.__init__, heaters.Heater.set_temp
-def cold_init(self, *args, **kwargs):
-    init(self, *args, **kwargs)
-    setattr(self, flag, self.min_extrude_temp <= 0.)
-def warm_set_temp(self, degrees):
-    set_temp(self, degrees)
-    if degrees >= self.min_extrude_temp:
-        setattr(self, flag, True)
-heaters.Heater.__init__, heaters.Heater.set_temp = cold_init, warm_set_temp
-klippy.main()
-"""
+LAUNCHER = str(Path(__file__).with_name("batch_klippy.py"))
 NOISE = re.compile(r"^(?:Traceback|  |During handling|\s*$)")
 
 
-def check(config, gcode, timeout=600):
+def check(config, gcode, timeout=60):
     """(accepted, seconds, reason) for one file."""
     boards = [arg for name in os.environ.get("BOARDS", "").split() for arg in ("-d", f"{name}={DICT}")]
     with tempfile.TemporaryDirectory() as tmp:
         log = Path(tmp) / "klippy.log"
         began = time.monotonic()
-        done = subprocess.run([PYTHON, "-c", LAUNCHER, KLIPPY, str(config), "-i", str(gcode), "-o", "/dev/null", "-d", DICT, *boards,
-                               "-l", str(log)], capture_output=True, text=True, timeout=timeout)
+        try:
+            done = subprocess.run([PYTHON, LAUNCHER, KLIPPY, str(config), "-i", str(gcode),
+                                   "-o", str(Path(tmp) / "out"), "-d", DICT, *boards, "-l", str(log)],
+                                  capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return False, timeout, f"no result after {timeout}s"
         took = time.monotonic() - began
         lines = log.read_text(errors="replace").splitlines() if log.exists() else done.stderr.splitlines()
+    lines = [re.sub(r"^\d\d-\d\d [\d:.]+:", "", line) for line in lines]  # Snapmaker's log time stamps
     log_text = "\n".join(lines)
     printed = re.search(r"Exiting \(print time ([\d.]+)s\)", log_text)
     # Klipper only logs a command it does not know and carries on, in batch mode and on a printer

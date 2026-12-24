@@ -12,6 +12,9 @@ sed -i 's|linux/gpio.c|linux/gpio.c linux/simworld.c|; s|-lrt|-lrt -lm|' "$tree/
 if [ -d "$tree/src/stm32/phase_stepping" ]; then # Snapmaker's fork
     cp "$here/u1_stubs.c" "$tree/src/linux/"
     sed -i 's|linux/gpio.c|linux/gpio.c linux/u1_stubs.c sensor_sc7a20.c|' "$tree/src/linux/Makefile"
+    # Read the nozzle coil like any endstop pin, not through the STM32's pulse counter
+    sed -i 's/e->is_pulse_gpio = args\[3\];/e->is_pulse_gpio = 0;/' "$tree/src/endstop.c"
+    grep -q 'is_pulse_gpio = 0;' "$tree/src/endstop.c"
 fi
 # The board clock runs SIM_SPEED times as fast as real time and never runs past an event
 # that is still waiting. Klipper's lateness shutdowns ("Timer too close", "Stepper too far
@@ -91,3 +94,7 @@ make -C "$tree" olddefconfig >/dev/null
 make -C "$tree" -j"$(nproc)" out/klipper.elf >/dev/null
 mkdir -p "$out"
 cp "$tree/out/klipper.elf" "$tree/out/klipper.dict" "$out/"
+# klippy's C helper: Snapmaker's fork ships it prebuilt for its own board and no longer compiles it
+helper=$tree/klippy/chelper
+gcc -Wall -g -O2 -shared -fPIC -flto -fwhole-program -fno-use-linker-plugin \
+    -o "$helper/c_helper.so" "$helper"/*.c

@@ -14,11 +14,12 @@
 //   stepper <name> <step pin> <dir pin> <steps per mm> <start mm>
 //   kinematics corexy <a> <b> <z>       (or: kinematics cartesian <x> <y> <z>)
 //   switch <pin> <axis> <min> <max>     input is active while the axis is in range
+//   stall <pin> <stepper>             corexy motor <a> or <b> pushing the carriage into x 0 or y 0
 //   level <pin> <0|1>                   fixed digital input
 //   analog <pin> <0..4095>              fixed analog input
 //   heater <heater pin> <sensor pin> <deg/s at full power> <cooling time constant s>
 //   wheel <pin> <stepper> <mm>          input flips every <mm> of stepper travel (analog or digital)
-//   dock <park pin> <active pin> <valid pin> <x> <y> <approach dx>   see tool_update()
+//   dock <park pin> <active pin> <valid pin> <x> <y> <slide mm>   see tool_update()
 #include <fcntl.h>
 #include <math.h>
 #include <stdio.h>
@@ -38,7 +39,7 @@
 #define AMBIENT 25.
 #define ADC_FULL 4095
 
-enum { R_SWITCH, R_LEVEL, R_ANALOG, R_HEATER, R_WHEEL };
+enum { R_SWITCH, R_LEVEL, R_ANALOG, R_HEATER, R_WHEEL, R_STALL };
 
 struct rule {
     int kind;
@@ -150,9 +151,8 @@ load_line(char *line, int fresh)
         r.axis = w[2][0];
         r.a = atof(w[3]);
         r.b = atof(w[4]);
-        add_rule(r, parse_pin(w[1], &r.pin, &r.invert));
-        if (nrules && rule_of[r.pin] == nrules - 1)
-            rules[nrules - 1] = r;
+        int mine = parse_pin(w[1], &r.pin, &r.invert);
+        add_rule(r, mine);
     } else if ((!strcmp(w[0], "level") || !strcmp(w[0], "analog")) && n == 3) {
         r.kind = w[0][0] == 'l' ? R_LEVEL : R_ANALOG;
         r.a = atof(w[2]);
@@ -166,6 +166,11 @@ load_line(char *line, int fresh)
         parse_pin(w[1], &r.heater, NULL);
         if (mine)
             heat_of[r.heater] = nrules;
+        add_rule(r, mine);
+    } else if (!strcmp(w[0], "stall") && n == 3) {
+        r.kind = R_STALL;
+        r.axis = stepper_index(w[2]);
+        int mine = parse_pin(w[1], &r.pin, &r.invert);
         add_rule(r, mine);
     } else if (!strcmp(w[0], "wheel") && n == 4) {
         r.kind = R_WHEEL;
@@ -242,31 +247,21 @@ sim_axis(char axis)
     return axis == 'x' ? .5 * (a + b) : .5 * (a - b);
 }
 
-// Toolchanger docks. A free carriage that reaches a dock's (x, y) picks that tool
-// up; a carriage holding tool n that comes back to it from the side (x + dx, then
-// x) leaves it there. The first process that owns the park pins keeps the state.
+// Toolchanger docks, the U1 way: with the carriage at the dock's y, sliding sideways
+// away from its x picks the tool up, and sliding back to its x leaves it there.
 static void
 tool_update(void)
 {
-    static int armed;
     double x = sim_axis('x'), y = sim_axis('y');
-    int i, at = -1;
-    for (i = 0; i < ndocks; i++)
-        if (docks[i].park_mine && fabs(y - docks[i].y) < 1. && fabs(x - docks[i].x) < fabs(docks[i].dx))
-            at = i;
-    if (at < 0) {
-        if (y < docks[0].y - 20.)
-            armed = 1; // left the dock row, the next visit changes the tool state
-        return;
-    }
-    if (!armed)
-        return;
-    if (shm->held < 0) {
-        shm->held = at;
-        armed = 0;
-    } else if (shm->held == at) {
-        shm->held = -1;
-        armed = 0;
+    int i;
+    for (i = 0; i < ndocks; i++) {
+        double off = fabs(x - docks[i].x);
+        if (fabs(y - docks[i].y) > 1. || off > 2. * docks[i].dx)
+            continue;
+        if (shm->held < 0 && off > docks[i].dx)
+            shm->held = i;
+        else if (shm->held == i && off < .3)
+            shm->held = -1;
     }
 }
 
@@ -280,6 +275,8 @@ sim_out(uint32_t pin, int val)
     int s = step_of[pin];
     if (s >= 0 && val) {
         shm->steps[s] += (level[steppers[s].dir] ^ steppers[s].dir_invert) ? 1. : -1.;
+        if (ndocks && !((long)shm->steps[s] & 15))
+            tool_update();
         return;
     }
     if (heat_of[pin] >= 0) {
@@ -349,6 +346,14 @@ wheel_state(struct rule *r)
     return (long)floor(mm(r->axis) / r->a) & 1;
 }
 
+static int
+stalled(int s)
+{
+    int forward = level[steppers[s].dir] ^ steppers[s].dir_invert;
+    int y_forward = s == kin[0] ? forward : !forward;
+    return (!forward && sim_axis('x') <= 0.) || (!y_forward && sim_axis('y') <= 0.);
+}
+
 int
 sim_in(uint32_t pin, int idle)
 {
@@ -361,6 +366,8 @@ sim_in(uint32_t pin, int idle)
         v = p >= r->a && p <= r->b;
     } else if (r->kind == R_WHEEL) {
         v = wheel_state(r);
+    } else if (r->kind == R_STALL) {
+        v = stalled(r->axis);
     } else {
         return !!r->a;
     }
@@ -376,7 +383,6 @@ sim_adc(uint32_t pin)
     for (i = 0; i < ndocks; i++) {
         struct dock_def *d = &docks[i];
         if (d->park_mine && pin == d->park) {
-            tool_update();
             return shm->held == i ? ADC_FULL - 5 : 0;
         }
         if (d->tool_mine && (pin == d->active || pin == d->valid))
