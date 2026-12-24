@@ -31,6 +31,16 @@ class Hold:
                 and self.method in ("", request.method) and self.contains in str(request.args))
 
 
+def _flag(name, value):
+    """A yes or no argument: JSON sends a boolean, a query string sends the word."""
+    if isinstance(value, bool):
+        return value
+    known = {"true": True, "1": True, "false": False, "0": False}.get(str(value).strip().lower())
+    if known is None:
+        raise ApiError(400, f"{name} must be true or false, not {value!r}")
+    return known
+
+
 class Control:
     def __init__(self, api):
         self.api, self.printer = api, api.printer
@@ -41,8 +51,12 @@ class Control:
         handler = getattr(self, f"{request.method.lower()}_{name.replace('.', '_')}", None) if name else self.index
         if handler is None:
             raise ApiError(404, f"no control {request.method} /_sim/{name}; GET /_sim lists them")
+        arguments = dict(request.args)
+        for parameter in inspect.signature(handler).parameters.values():
+            if isinstance(parameter.default, bool) and parameter.name in arguments:
+                arguments[parameter.name] = _flag(parameter.name, arguments[parameter.name])
         try:
-            return handler(**request.args)
+            return handler(**arguments)
         except TypeError as exc:
             if exc.__traceback__.tb_next is None:  # the call itself: a wrong or missing argument
                 raise ApiError(400, f"/_sim/{name}: {exc}") from None
@@ -66,7 +80,7 @@ class Control:
         """The simulator's own view: state, progress, layer, filament per tool and slot, heaters."""
         return self.printer.summary()
 
-    def get_log(self, since=0, method="", path="", unhandled=""):
+    def get_log(self, since=0, method="", path="", unhandled=False):
         """Every request received, oldest first. since: only entries numbered above it."""
         return [entry for entry in self.api.log
                 if entry["n"] > int(since) and method in ("", entry["method"]) and entry["path"].startswith(path)
@@ -128,7 +142,7 @@ class Control:
 
     def post_filament(self, slot, present=True):
         """Load (or, with present false, empty) one slot or toolhead, 1-based."""
-        self.printer.set_filament(int(slot), bool(present))
+        self.printer.set_filament(int(slot), present)
         return "ok"
 
     def post_jam(self):
@@ -203,7 +217,7 @@ class Control:
     def post_reset(self, everything=False):
         """Idle, cold and loaded. everything=true also forgets files, history, database and the log."""
         self.delete_hold()
-        self.printer.reset(bool(everything))
+        self.printer.reset(everything)
         if everything:
             self.delete_log()
         return self.printer.summary()

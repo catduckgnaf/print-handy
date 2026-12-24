@@ -293,6 +293,30 @@ def test_holds_delay_fail_and_drop_answers(sim):
     assert not waiting.is_alive()
 
 
+def test_yes_and_no_mean_the_same_in_the_query_and_in_json(sim):
+    printer = sim("ad5x_zmod")
+
+    def loaded():
+        return [row["hasFilament"] for row in printer.objects("zmod_color=slots")["zmod_color"]["slots"]]
+
+    printer.post("/_sim/filament?slot=2&present=false")
+    assert loaded() == [True, False, True, True]
+    printer.post("/_sim/filament?slot=2&present=true")
+    printer.post("/_sim/filament", {"slot": 3, "present": False})
+    printer.post("/_sim/runout?slot=4&slot_empty=false")
+    assert loaded() == [True, True, False, True]
+    printer.upload("part.gcode", "G28\n")
+    printer.post("/_sim/reset?everything=false")
+    assert [f["path"] for f in printer.get("/server/files/list")] == ["part.gcode"]
+    printer.post("/_sim/hold?path=/printer/info&drop=false&before=false&seconds=0")
+    assert printer.get("/printer/info")["state"] == "ready"
+    assert len(printer.get("/_sim/log?unhandled=false")) == len(printer.get("/_sim/log")) > 0
+    assert printer.get("/_sim/log?unhandled=true") == []
+    assert printer.request("/_sim/filament?slot=2&present=maybe", b"", method="POST")[0] == 400
+    printer.post("/_sim/reset?everything=true")
+    assert printer.get("/server/files/list") == []
+
+
 def test_an_external_start_and_the_log(sim):
     printer = sim(speed=20)
     assert printer.post("/_sim/external_start")["filename"] == "Screen-Print.gcode"
