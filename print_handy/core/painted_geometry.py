@@ -82,6 +82,18 @@ def read_member(archive, name):
     return cache[key]
 
 
+def held_member(archive, name):
+    """The bytes read_member already holds for ``name`` in the active decode scope, or None; never reads."""
+    cache = _SCOPE.get()
+    filename = getattr(archive, 'filename', None)
+    if not cache or not isinstance(filename, (str, Path)):
+        return None
+    try:
+        return cache.get(('member', _file_key(filename), name))
+    except OSError:
+        return None
+
+
 def model_member(source, name):
     """The bytes of one member of the package at source, read once per decode scope."""
     cache = _SCOPE.get()

@@ -8,6 +8,7 @@ interpreted.
 """
 from array import array
 from dataclasses import dataclass, field
+import io
 import os
 import re
 import threading
@@ -1865,10 +1866,15 @@ def archive_tables(archive, name):
             tables, structure = parsed
             result = (structure, tables)
     else:
-        with archive.open(info) as member:
+        from . import painted_geometry
+        # Bytes the decode scope already holds are streamed from memory rather than unpacked again.
+        raw = painted_geometry.held_member(archive, name)
+        if raw is not None and len(raw) != info.file_size:
+            raw = None
+        with archive.open(info) if raw is None else io.BytesIO(raw) as member:
             parsed = _parse_member(member)
         if parsed is None:
-            result = (archive.read(info), None)
+            result = (archive.read(info) if raw is None else raw, None)
         else:
             tables, structure = parsed
             result = (structure, tables)
