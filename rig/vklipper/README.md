@@ -89,8 +89,9 @@ docker run --rm --entrypoint /rig/check.sh -v "$PWD:/gcode:ro" vklipper-u1 /gcod
 docker run --rm --entrypoint /rig/check.sh vklipper-u1 --selftest
 ```
 
-Moonraker trusts private networks and any browser origin: keep these on a LAN. Put `HOST_ADDR=<address>` in `.env` so
-the webcam links work from other machines. A restart is a power cycle: positions, temperatures and configs start over.
+Without a login Moonraker answers only this machine and the containers on the same Docker network. To use the printers
+from elsewhere, put `HOST_ADDR=<address>` (webcam links) and `TRUSTED_CLIENTS=<networks>` in `.env`, and keep them on a
+LAN: any browser origin is allowed. A restart is a power cycle: positions, temperatures and configs start over.
 
 `slice_samples.py` slices the sample files with Print Handy's own code. The trimmed recordings in
 `tests/printers/fixtures/u1_native` pass the U1 check as they are; the recorded AD5X file passes once its `@BED@` and

@@ -1,5 +1,6 @@
 # docker compose up -d --build        all three printers
 # HOST_ADDR (in .env) is the address others reach this machine at, for the webcam links.
+# TRUSTED_CLIENTS (in .env) lists networks that may use Moonraker without a login, separated by spaces.
 name: vklipper
 x-printer: &printer
   restart: unless-stopped
@@ -13,16 +14,16 @@ services:
     image: vklipper-stock
     build: { context: ., target: stock }
     ports: ["7130:7125", "8110:8080"]
-    environment: { WEBCAM: "http://${HOST_ADDR:-localhost}:8110" }
+    environment: { WEBCAM: "http://${HOST_ADDR:-localhost}:8110", TRUSTED_CLIENTS: "${TRUSTED_CLIENTS:-}" }
   u1:
     <<: *printer
     image: vklipper-u1
     build: { context: ., target: u1 }
     ports: ["7131:7125", "8111:8080"]
-    environment: { WEBCAM: "http://${HOST_ADDR:-localhost}:8111" }
+    environment: { WEBCAM: "http://${HOST_ADDR:-localhost}:8111", TRUSTED_CLIENTS: "${TRUSTED_CLIENTS:-}" }
   ad5x:
     <<: *printer
     image: vklipper-ad5x
     build: { context: ., target: ad5x }
     ports: ["7132:7125", "8112:8080"]
-    environment: { WEBCAM: "http://${HOST_ADDR:-localhost}:8112" }
+    environment: { WEBCAM: "http://${HOST_ADDR:-localhost}:8112", TRUSTED_CLIENTS: "${TRUSTED_CLIENTS:-}" }
