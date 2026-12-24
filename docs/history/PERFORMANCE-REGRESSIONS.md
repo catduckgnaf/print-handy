@@ -43,6 +43,13 @@ add an entry whenever a slowdown is reported or found (#1392).
 
 Newest first. "Guard" is what fails if it comes back; "none" is a known gap.
 
+### 2.3.9: "Extend underside" and "Flatten (sink)" froze every chat while the mesh was rewritten
+- **Seen:** no user report; found by reading the intake and timed on synthetic meshes on a developer PC, two runs per case (STL and 3MF, both buttons). The longest event-loop stall per press was 0.54 to 0.96 s at 50k triangles, 1.8 to 3.2 s at 200k and 5.5 to 19.6 s at 800k. Nothing else the bot serves, buttons included, was answered during it.
+- **Cause (timed step by step):** `_prepare_link` called the repair, the hash of the rewritten source and `support_clearance.safe_analyze` directly on the event loop. The repair is most of it: pure-Python XML or per-triangle writes. A thread was not enough: with only the repair in a thread, an 800k mesh still stalled the loop for 1.8 to 2.4 s, because that code holds the GIL.
+- **Fix:** the repair and the analysis run in the heavy worker's general lane and the hash in a thread; the longest stall is 0.02 to 0.07 s at every size. The work itself is not faster, and two worker starts add about 0.4 to 0.8 s to a 50k repair. A worker can be killed part-way and the STL repair writes in place, so all three steps use a copy beside the source, which replaces it (`os.replace`) right before JOB.json is written, with no await between them.
+- **Guard:** `tests/pipeline/test_mesh_repair_off_loop.py` presses both buttons in the real intake flow: no step on the loop's thread, repair and analysis sent to the worker, bytes and result equal to a direct call, and source and JOB.json unchanged after a killed worker, a failed repair or a Stop. It checks threads and worker requests, not time.
+- **Lesson:** before moving a step that rewrites a file into a process that can be killed, make it write a copy and swap that in at the end.
+
 ### 2.3.9: Discord timing profile drift on EPYC 9V45 (cause unverified)
 - **Seen:** CI run 50535901060, `discord-timing` artifact, median of 5 on AMD EPYC 9V45. The per-CPU profile has 94 raised metrics across 81 cases versus the prior profile recorded for 2.3.4. The largest individual rise is 0.19 s; the default baseline and other CPU profiles are unchanged.
 - **Cause:** unverified; no case-specific runtime cause was isolated across the release-range changes. Each raised case retains `raised_from` and a fresh reason in `tests/corpus/timing_baseline.json` under `by_cpu["AMD EPYC 9V45 96-Core Processor"]`.

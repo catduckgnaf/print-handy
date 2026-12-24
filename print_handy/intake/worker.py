@@ -1,7 +1,7 @@
 """Intake work that runs off the chat loop: the heavy-step child process, its log forwarding,
 the background slice wait and the prefetch.
 """
-import asyncio, contextvars, hashlib, inspect, json, logging, re, sys
+import asyncio, contextlib, contextvars, hashlib, inspect, json, logging, re, shutil, sys, tempfile
 from pathlib import Path
 
 from .. import logs, settings
@@ -26,6 +26,7 @@ _OFFLOAD = {('jobs.audit', 'audit'), ('jobs.slice', 'slice_job'), ('support_clea
             # Inline it blocked the gateway heartbeat for a minute; the gate result is unchanged.
             ('support_clearance', 'source_extent'), ('support_clearance', 'verify_coverage_by_plate'),
             ('support_clearance', 'posed_report'),
+            ('support_clearance', 'extend_underside'), ('support_clearance', 'sink_model'),
             ('coverage_reuse', 'check_for_preview'), ('coverage_reuse', 'coverage_identity'),
             ('edit_plan', 'lay_flat_for_source')}
 # Each step is keyed by its module as the heavy worker names it: under print_handy.core
@@ -42,6 +43,7 @@ _STEP_LABELS = {'slice_job': 'slicing', 'audit': 'the model check', 'inventory':
                 'check_source_against_split_plan': 'the split check', 'prepare_cad_split': 'the split',
                 'painted_fit_for_job': 'the bed fit check', 'safe_analyze': 'the support clearance check',
                 'posed_report': 'the support clearance check',
+                'extend_underside': 'the underside repair', 'sink_model': 'the underside repair',
                 'source_extent': 'the support coverage check', 'verify_coverage_by_plate': 'the support coverage check',
                 'lay_flat_for_source': 'the reorientation'}
 
@@ -219,3 +221,21 @@ async def _heavy(func, *args, **kwargs):
                          name, reply.get('type') or 'an error', reply['traceback'].rstrip())
         raise decode(reply)
     return Path(reply['result']) if reply.get('path') else reply['result']
+
+
+@contextlib.asynccontextmanager
+async def _staged_copy(path):
+    """A copy of ``path`` for a step to rewrite, in a scratch folder beside it that is always removed.
+
+    A worker killed part-way (Stop, deadline, shutdown) can clean up nothing itself, and an STL is
+    rewritten in place. The step gets the copy; the caller moves it over ``path`` with ``os.replace``
+    once the step succeeded. The copy keeps the file name, which names an STL's part in the report.
+    """
+    path = Path(path)
+    staging = Path(tempfile.mkdtemp(prefix='.repair-', dir=path.parent))
+    try:
+        staged = staging / path.name
+        await owned_worker.in_thread(shutil.copy, path, staged)
+        yield staged
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)

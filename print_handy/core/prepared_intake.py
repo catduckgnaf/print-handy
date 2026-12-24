@@ -52,7 +52,7 @@ from ..intake.support_flow import (
 from .slice_recipe import RECIPE_VERSION, binding_sha256  # noqa: E402
 
 
-from ..intake.worker import _await_background_slice, _cancel_prefetch, _checked_kwargs, _heavy, _prefetch
+from ..intake.worker import _await_background_slice, _cancel_prefetch, _checked_kwargs, _heavy, _prefetch, _staged_copy
 
 
 logger = logging.getLogger(__name__)
@@ -5350,27 +5350,36 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                     # speculative slice's restore would clobber the repair's
                     # manifest/clearance updates written below.
                     await early.discard()
-                    res = support_clearance.extend_underside(path, gap_mm=f['clearance_mm']['min'])
-                    notice = (f"Extended underside to touch build plate ({res['modified_vertices']} vertices adjusted, "
-                              f"added {res.get('added_volume_mm3', 0):.0f} mm3). Re-analyzing...")
-                    await adapter.send(chat_id=source.chat_id, metadata=metadata,
-                                       content=notice if repair_voiced else _voiced(notice, 'mesh_repair', source, iid))
-                    repair_voiced = True
-                    new_sha = gcode_artifact.file_sha256(path)
-                    decisions['source_sha256'] = new_sha
-                    manifest['source_sha256'] = new_sha
-                    latest['color_manifest'] = manifest
-                    clearance_rep = support_clearance.safe_analyze(
-                        path, first_layer_mm=support_clearance.job_first_layer_mm(latest))
-                    latest['support_clearance'] = clearance_rep
-                    early.clearance = clearance_rep
-                    # The repair changed the source bytes: rebind the saved
-                    # color decisions to the repaired source, or the restarted
-                    # slice refuses them for binding the old SHA256.
-                    validated = validate_decisions(manifest, decisions, state, jobs_filament.resolve_filament_selection,
-                                       selected_plate_ids=selected_plates)
-                    jobs_store.set_color_decisions(latest, validated)
-                    jobs_store.write_job(folder, latest)
+                    # The repair and its re-analysis read and write a copy, off the event loop. The source
+                    # and JOB.json change together below with no await between them, so a Stop or a
+                    # killed worker leaves both as they were.
+                    async with _staged_copy(path) as staged:
+                        res = await _heavy(support_clearance.extend_underside, staged, gap_mm=f['clearance_mm']['min'])
+                        notice = (f"Extended underside to touch build plate ({res['modified_vertices']} "
+                                  f"vertices adjusted, added {res.get('added_volume_mm3', 0):.0f} mm3). "
+                                  "Re-analyzing...")
+                        await adapter.send(chat_id=source.chat_id, metadata=metadata,
+                                           content=notice if repair_voiced
+                                           else _voiced(notice, 'mesh_repair', source, iid))
+                        repair_voiced = True
+                        new_sha = await owned_worker.in_thread(gcode_artifact.file_sha256, staged)
+                        decisions['source_sha256'] = new_sha
+                        manifest['source_sha256'] = new_sha
+                        latest['color_manifest'] = manifest
+                        clearance_rep = await _heavy(
+                            support_clearance.safe_analyze, staged,
+                            first_layer_mm=support_clearance.job_first_layer_mm(latest))
+                        latest['support_clearance'] = clearance_rep
+                        early.clearance = clearance_rep
+                        # The repair changed the source bytes: rebind the saved
+                        # color decisions to the repaired source, or the restarted
+                        # slice refuses them for binding the old SHA256.
+                        validated = validate_decisions(manifest, decisions, state,
+                                                       jobs_filament.resolve_filament_selection,
+                                                       selected_plate_ids=selected_plates)
+                        jobs_store.set_color_decisions(latest, validated)
+                        os.replace(staged, path)
+                        jobs_store.write_job(folder, latest)
                     binding = slice_binding(latest, new_sha)
                     recipe_sha = binding_sha256(binding)
                     await early.start(jp, binding, lambda job_path, work, runner, copies=chosen_quantity, **kwargs:
@@ -5385,27 +5394,33 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 elif opt['kind'] == 'sink':
                     f = opt['finding']
                     await early.discard()  # see the extend action above
-                    res = support_clearance.sink_model(path, dz=f['clearance_mm']['max'])
-                    notice = (f"Flattened model to plate by sinking {res['sink_mm']} mm "
-                              f"({res.get('removed_volume_mm3', 0):.0f} mm3 ends up below the plate and is clipped). Re-analyzing...")
-                    await adapter.send(chat_id=source.chat_id, metadata=metadata,
-                                       content=notice if repair_voiced else _voiced(notice, 'mesh_repair', source, iid))
-                    repair_voiced = True
-                    new_sha = gcode_artifact.file_sha256(path)
-                    decisions['source_sha256'] = new_sha
-                    manifest['source_sha256'] = new_sha
-                    latest['color_manifest'] = manifest
-                    clearance_rep = support_clearance.safe_analyze(
-                        path, first_layer_mm=support_clearance.job_first_layer_mm(latest))
-                    latest['support_clearance'] = clearance_rep
-                    early.clearance = clearance_rep
-                    # The repair changed the source bytes: rebind the saved
-                    # color decisions to the repaired source, or the restarted
-                    # slice refuses them for binding the old SHA256.
-                    validated = validate_decisions(manifest, decisions, state, jobs_filament.resolve_filament_selection,
-                                       selected_plate_ids=selected_plates)
-                    jobs_store.set_color_decisions(latest, validated)
-                    jobs_store.write_job(folder, latest)
+                    async with _staged_copy(path) as staged:
+                        res = await _heavy(support_clearance.sink_model, staged, dz=f['clearance_mm']['max'])
+                        notice = (f"Flattened model to plate by sinking {res['sink_mm']} mm "
+                                  f"({res.get('removed_volume_mm3', 0):.0f} mm3 ends up below the plate "
+                                  "and is clipped). Re-analyzing...")
+                        await adapter.send(chat_id=source.chat_id, metadata=metadata,
+                                           content=notice if repair_voiced
+                                           else _voiced(notice, 'mesh_repair', source, iid))
+                        repair_voiced = True
+                        new_sha = await owned_worker.in_thread(gcode_artifact.file_sha256, staged)
+                        decisions['source_sha256'] = new_sha
+                        manifest['source_sha256'] = new_sha
+                        latest['color_manifest'] = manifest
+                        clearance_rep = await _heavy(
+                            support_clearance.safe_analyze, staged,
+                            first_layer_mm=support_clearance.job_first_layer_mm(latest))
+                        latest['support_clearance'] = clearance_rep
+                        early.clearance = clearance_rep
+                        # The repair changed the source bytes: rebind the saved
+                        # color decisions to the repaired source, or the restarted
+                        # slice refuses them for binding the old SHA256.
+                        validated = validate_decisions(manifest, decisions, state,
+                                                       jobs_filament.resolve_filament_selection,
+                                                       selected_plate_ids=selected_plates)
+                        jobs_store.set_color_decisions(latest, validated)
+                        os.replace(staged, path)
+                        jobs_store.write_job(folder, latest)
                     binding = slice_binding(latest, new_sha)
                     recipe_sha = binding_sha256(binding)
                     await early.start(jp, binding, lambda job_path, work, runner, copies=chosen_quantity, **kwargs:
