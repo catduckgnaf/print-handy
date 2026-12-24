@@ -43,6 +43,13 @@ add an entry whenever a slowdown is reported or found (#1392).
 
 Newest first. "Guard" is what fails if it comes back; "none" is a known gap.
 
+### Unreleased: the supports question read the whole model on the event loop
+- **Seen:** found by reading, then measured on a developer PC in WSL with synthetic painted 3MFs (`tests/corpus/large_painted`), three runs each. The modeled-support note held the event loop for 0.42 to 0.43 s at 200k triangles and 1.70 to 2.08 s at 800k, once per supports question. No chat could be answered meanwhile.
+- **Cause:** `_prepare_link` called `modeled_supports.safe_describe`, which parses the whole model, directly on the loop.
+- **Fix:** the note is read in a thread, before the slice estimates, so the wait cannot put numbers from before and after a slice finished in one question. Alone this is a partial fix: the parse is one long call that holds the interpreter lock, so the longest stall is still 0.31 to 0.36 s at 200k and 1.32 to 1.34 s at 800k. Feeding the parser in pieces, which removes most of that, is a separate change (#2307): with an early version of it the stall was 0.07 to 0.09 s and 0.26 to 0.31 s.
+- **Guard:** `tests/pipeline/test_modeled_supports_off_loop.py` checks the thread, the order and the unchanged text, not the length of a stall.
+- **Lesson:** measure the loop's longest gap, not only which thread runs the work: a thread does not help while one call holds the interpreter lock.
+
 ### 2.3.9: Discord timing profile drift on EPYC 9V45 (cause unverified)
 - **Seen:** CI run 50535901060, `discord-timing` artifact, median of 5 on AMD EPYC 9V45. The per-CPU profile has 94 raised metrics across 81 cases versus the prior profile recorded for 2.3.4. The largest individual rise is 0.19 s; the default baseline and other CPU profiles are unchanged.
 - **Cause:** unverified; no case-specific runtime cause was isolated across the release-range changes. Each raised case retains `raised_from` and a fresh reason in `tests/corpus/timing_baseline.json` under `by_cpu["AMD EPYC 9V45 96-Core Processor"]`.

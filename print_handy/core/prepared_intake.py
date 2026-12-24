@@ -5054,6 +5054,8 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                         names, is_flagged, sup_reason, sup_inputs)
 
             if is_flagged:
+                # Before the estimates, so this wait cannot let a slice finish between those and the spool lines.
+                modeled = await owned_worker.in_thread(modeled_supports.safe_describe, path)
                 sup_est = await owned_worker.in_thread(_variant_estimate_str, early.job_with_supports, early.supports_result)
                 sup_task_now = getattr(early, 'supports_task', None)
                 if sup_est == 'slicing...' and (getattr(early, 'supports_error', None) is not None
@@ -5114,7 +5116,6 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 sup_recommended = supports_recommended(early.finding, clearance) and not gap_fix
                 if not sup_recommended:
                     flag_lines.reverse()
-                modeled = modeled_supports.safe_describe(path)
                 if modeled:
                     flag_lines.extend(modeled)
                 if clearance:
