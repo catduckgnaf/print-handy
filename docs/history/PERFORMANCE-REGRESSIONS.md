@@ -43,13 +43,6 @@ add an entry whenever a slowdown is reported or found (#1392).
 
 Newest first. "Guard" is what fails if it comes back; "none" is a known gap.
 
-### 2.3.9: `/print-colors <job>` prepared its questions on the event loop
-- **Seen:** found by reading the code, then measured; nobody reported it. A synthetic painted 3MF (243,602 triangles) with no stored inventory froze the event loop, and so every chat, for 4.00 and 4.15 s before the first question. Finding a job by title among 500 froze it for 0.10 and 0.09 s. A developer PC with other work running, two runs each.
-- **Cause:** the handler looked the job up in the archive and read the printer record, and `discord_color_intake.collect` inventoried the source and grouped its colors, all directly on the loop. The command asks neither the printer nor Spoolman, so no network timeout bounds it: a print number can wait 10 s for the number registry's lock, and the 3MF work has no deadline.
-- **Fix:** the work before a question runs through `owned_worker.in_thread`. The longest stall is now 0.51 and 0.43 s on the painted file and 0.01 s or less for the lookup. The question does not come sooner. The save stays on the loop: it reads JOB.json, checks it and writes it back, and in a thread another handler's write in between would be lost. It reuses the inventory of the same command and held the loop for 0.006 s on the painted file; it still hashes the source twice, so it grows with the file size.
-- **Guard:** `tests/pipeline/test_discord_color_intake.py` records the thread of every read before a question, pins the slot saved for each part, and checks that a job write made during those reads is kept. `tests/pipeline/test_discord_color_hook.py` covers the job lookup, the printer record and a second tap during the lookup.
-- **Lesson:** split a slow command at its writes. Reads can leave the loop; a read, check and write of a shared file cannot, unless every writer takes the same lock for all three.
-
 ### 2.3.9: Discord timing profile drift on EPYC 9V45 (cause unverified)
 - **Seen:** CI run 50535901060, `discord-timing` artifact, median of 5 on AMD EPYC 9V45. The per-CPU profile has 94 raised metrics across 81 cases versus the prior profile recorded for 2.3.4. The largest individual rise is 0.19 s; the default baseline and other CPU profiles are unchanged.
 - **Cause:** unverified; no case-specific runtime cause was isolated across the release-range changes. Each raised case retains `raised_from` and a fresh reason in `tests/corpus/timing_baseline.json` under `by_cpu["AMD EPYC 9V45 96-Core Processor"]`.
