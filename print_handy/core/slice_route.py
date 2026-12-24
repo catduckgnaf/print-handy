@@ -376,44 +376,46 @@ def export_per_part(source, target, decisions, *, item_shifts=None, object_ids=N
         return rebuild({'route': ROUTE_REBUILD,
                         'reason': f'separate objects touch or overlap ({joined}), and only the '
                                   'rebuilt export joins them into one assembly'})
-    staged = target.with_name(target.stem + '.remap' + target.suffix)
+    from .package_remap import remap_package, write_package_atomically
     try:
-        from .package_remap import remap_package, write_package_atomically
-        try:
-            report = remap_package(source, staged, filament_map)
-        except RuntimeError as exc:
-            refusal = str(exc)
-            lost = rebuild_loses_filament_references(source)
-            if lost:
-                raise RemapRefused(f'the source project cannot be remapped in place: {refusal}; '
-                                   f'and the rebuilt export is not equivalent: {lost}. Nothing was '
-                                   'sliced') from exc
-            notice = ('The source project could not be sliced as saved with its filaments '
-                      f'renumbered ({refusal}). It was rebuilt from its parts instead: every part '
-                      'prints on the slot shown, and project-wide filament settings such as purge '
-                      'volumes come from this printer\'s profile.')
-            return rebuild({'route': ROUTE_REBUILD, 'reason': 'the remapper refused the source project',
-                            'remap_refused': refusal, 'notice': notice})
-        with zipfile.ZipFile(staged) as archive:
-            payload = {name: archive.read(name) for name in archive.namelist()}
-        delta = measured.get('translation_mm') or [0.0, 0.0, 0.0]
-        payload[_MODEL] = _translate_build(payload, delta)
-        if chosen['family'] == 'prusa':
-            payload[_PRUSA_MODEL] = _prusa_objects_on_role_filament(payload)
-        # Remap integrity (#1525): the package the slicer is handed must
-        # carry every role, paint state, support and feature filament, height
-        # range and per-layer entry of the source, each on the filament the
-        # mapping names, or the slice refuses by name before anything is
-        # written. No fallback: a remapper that loses a fact is a defect.
-        from .painted_geometry import read_member
-        from .remap_integrity import verify_remapped_package
-        with zipfile.ZipFile(source) as archive:
-            source_payload = {name: read_member(archive, name) for name in archive.namelist()}
-        verify_remapped_package(source_payload, payload, filament_map,
-                                may_drop={row['member'] for row in report['dropped_entries']})
-        write_package_atomically(target, payload, source=source)
-    finally:
-        staged.unlink(missing_ok=True)
+        report = remap_package(source, None, filament_map)
+    except RuntimeError as exc:
+        refusal = str(exc)
+        lost = rebuild_loses_filament_references(source)
+        if lost:
+            raise RemapRefused(f'the source project cannot be remapped in place: {refusal}; '
+                               f'and the rebuilt export is not equivalent: {lost}. Nothing was '
+                               'sliced') from exc
+        notice = ('The source project could not be sliced as saved with its filaments '
+                  f'renumbered ({refusal}). It was rebuilt from its parts instead: every part '
+                  'prints on the slot shown, and project-wide filament settings such as purge '
+                  'volumes come from this printer\'s profile.')
+        return rebuild({'route': ROUTE_REBUILD, 'reason': 'the remapper refused the source project',
+                        'remap_refused': refusal, 'notice': notice})
+    payload = report.pop('payload')
+    delta = measured.get('translation_mm') or [0.0, 0.0, 0.0]
+    payload[_MODEL] = _translate_build(payload, delta)
+    if chosen['family'] == 'prusa':
+        payload[_PRUSA_MODEL] = _prusa_objects_on_role_filament(payload)
+    # Remap integrity (#1525): the package the slicer is handed must
+    # carry every role, paint state, support and feature filament, height
+    # range and per-layer entry of the source, each on the filament the
+    # mapping names, or the slice refuses by name before anything is
+    # written. No fallback: a remapper that loses a fact is a defect.
+    from .painted_geometry import read_member
+    from .remap_integrity import verify_remapped_package
+    with zipfile.ZipFile(source) as archive:
+        source_payload = {name: read_member(archive, name) for name in archive.namelist()}
+    verify_remapped_package(source_payload, payload, filament_map,
+                            may_drop={row['member'] for row in report['dropped_entries']})
+
+    def as_checked(package):
+        # remap_package and the integrity check verified these members in
+        # memory. A file that reads back equal holds what they verified, so
+        # the package is compressed once.
+        if package != payload:
+            raise RuntimeError('staged 3MF package failed its integrity check')
+    write_package_atomically(target, payload, validate=as_checked, source=source)
     from .orca_adapter import digest
     geometry = {key: value for key, value in measured.items() if key != 'measure_only'}
     geometry.update({

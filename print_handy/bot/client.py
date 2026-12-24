@@ -6,6 +6,7 @@ import random
 import socket
 import sys
 import time
+import weakref
 from typing import Optional
 
 import aiohttp
@@ -15,6 +16,7 @@ from discord.ext import commands as ext_commands
 
 from . import commands, health
 from .runtime import BotCore
+from ..core import owned_worker
 
 logger = logging.getLogger(__name__)
 
@@ -149,20 +151,83 @@ def run_bot(cfg):
 # fail-soft: a printer or Spoolman that cannot be read offers no choices
 # instead of failing the keystroke, and the typed form still works.
 
-async def _ac_jobs(interaction, current):
+_AC_ANSWER_S = 2.0  # Discord drops an answer after about 3 s; the rest is for the network
+_AC_KEEP_S = 60.0   # how long the last list may stand in while a new one is being read
+_AC_STATE = weakref.WeakKeyDictionary()  # per event loop: ({key: running read}, {key: (read at, rows)})
+
+
+async def _ac_rows(key, read, *args):
+    """``read(*args)`` from a worker thread, answered in time for Discord.
+
+    One read per list at a time: a keystroke during a slow read waits for that
+    read instead of starting another. When the wait is over the last list
+    answers, or none; the read itself runs on to its own timeout, and its list
+    serves the next keystrokes. These are suggestions only: a command looks up
+    whatever is submitted itself, so an old list never decides anything.
+    """
+    reading, last = _AC_STATE.setdefault(asyncio.get_running_loop(), ({}, {}))
+
+    async def run():
+        try:
+            rows = await owned_worker.in_thread(read, *args)
+        except Exception:
+            logger.debug("autocomplete could not read %s", key, exc_info=True)
+            return []
+        finally:
+            del reading[key]
+        now = time.monotonic()
+        for old in [k for k, (at, _rows) in last.items() if now - at >= _AC_KEEP_S]:
+            del last[old]
+        last[key] = (now, rows)
+        return rows
+
+    if key not in reading:
+        reading[key] = asyncio.create_task(run())
+    task = reading[key]
+    await asyncio.wait({task}, timeout=_AC_ANSWER_S)
+    if task.done():
+        return task.result()
+    at, rows = last.get(key, (0.0, []))
+    return rows if time.monotonic() - at < _AC_KEEP_S else []
+
+
+# The reads below run in a worker thread, first-use imports included.
+
+def _read_jobs():
     from ..runtime import print_control
-    rows = await asyncio.to_thread(print_control.printed_jobs)
+    return print_control.printed_jobs()
+
+
+def _read_plans():
+    from ..runtime.print_records import PLANS_DIR
+    return sorted(p.stem for p in PLANS_DIR.glob("*.json"))
+
+
+def _read_plates(plan_id):
+    from ..runtime import print_next
+    return print_next.remaining_parts(print_next.load_plan(plan_id))
+
+
+def _read_spools():
+    from ..runtime import spool_sync
+    return spool_sync.shelf_spools()
+
+
+def _read_macros():
+    from .. import macros as macro_lib
+    from ..runtime import spool_sync
+    return [m.name for m in macro_lib.discover(spool_sync.moonraker_for(None)).macros]
+
+
+async def _ac_jobs(interaction, current):
+    rows = await _ac_rows("jobs", _read_jobs)
     return [app_commands.Choice(name=f"#{row['index']} {row['title']}"[:100], value=str(row["index"]))
             for row in rows if not current or current.casefold() in str(row["title"]).casefold()
             or current == str(row["index"])][:25]
 
 
 async def _ac_plans(interaction, current):
-    from ..runtime.print_records import PLANS_DIR
-    try:
-        names = sorted(p.stem for p in PLANS_DIR.glob("*.json"))
-    except OSError:
-        names = []
+    names = await _ac_rows("plans", _read_plans)
     return [app_commands.Choice(name=n[:100], value=n) for n in names
             if not current or current.casefold() in n.casefold()][:25]
 
@@ -171,13 +236,7 @@ async def _ac_plates(interaction, current):
     plan_id = getattr(getattr(interaction, "namespace", None), "plan_id", None)
     if not plan_id:
         return []
-    try:
-        from ..runtime import print_next
-        plan = await asyncio.to_thread(print_next.load_plan, str(plan_id))
-        parts = print_next.remaining_parts(plan)
-    except Exception:
-        logger.debug("plate autocomplete could not load plan %s", plan_id, exc_info=True)
-        return []
+    parts = await _ac_rows(("plates of", str(plan_id)), _read_plates, str(plan_id))
     out = []
     for part, _index in parts:
         pid = str(part.get("id") or "")
@@ -187,8 +246,7 @@ async def _ac_plates(interaction, current):
 
 
 async def _ac_spools(interaction, current):
-    from ..runtime import spool_sync
-    rows = await asyncio.to_thread(spool_sync.shelf_spools)
+    rows = await _ac_rows("spools", _read_spools)
     return [app_commands.Choice(name=f"#{row['spool_id']} {row['name']}"[:100], value=str(row["spool_id"]))
             for row in rows if not current or current in str(row["spool_id"])
             or current.casefold() in str(row["name"]).casefold()][:25]
@@ -201,14 +259,7 @@ async def _ac_slots(interaction, current):
 
 
 async def _ac_macros(interaction, current):
-    from .. import macros as macro_lib
-    from ..runtime import spool_sync
-    try:
-        listing = await asyncio.to_thread(macro_lib.discover, spool_sync.moonraker_for(None))
-        names = [m.name for m in listing.macros]
-    except Exception:
-        logger.debug("macro autocomplete could not list macros", exc_info=True)
-        names = []
+    names = await _ac_rows("macros", _read_macros)
     return [app_commands.Choice(name=n[:100], value=n) for n in names
             if not current or current.casefold() in n.casefold()][:25]
 
