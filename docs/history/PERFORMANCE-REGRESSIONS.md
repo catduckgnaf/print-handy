@@ -43,13 +43,6 @@ add an entry whenever a slowdown is reported or found (#1392).
 
 Newest first. "Guard" is what fails if it comes back; "none" is a known gap.
 
-### Unreleased: the slot relabel split a whole G-code into lines twice
-- **Seen:** found while looking at launch time on large plates, not reported by a user. On synthetic mapped AD5X plates (a developer PC, three runs each, base and new code interleaved) the two scans took 0.66-0.77 s on 57 MB, 0.28-0.35 s on 25 MB and 0.05 s on 5 MB, and now take 0.31-0.35 s, 0.11-0.14 s and 0.02 s. With a map that is already the identity, 57 MB went from 0.25-0.30 s to 0.10-0.11 s. The whole step, with its file read and write, went from 0.66-0.78 s to 0.39-0.43 s on 57 MB.
-- **Cause:** `tool_renumber.used_tools` and then `relabel` each split the file into a Python string per line (2 million in a 57 MB file) and stripped every one to look at its first character. Only tool lines and comments that start with `; ` can matter; nearly every line is a move.
-- **Fix:** one pattern finds those candidate lines, and the unchanged per-line rules decide on each of them, in file order. `relabel` copies the untouched stretches between edits whole. `used_tools` honors every line boundary `str.splitlines()` knows, so a file with a boundary other than LF or CRLF is still split first, at the old cost. Nothing is cached and no check was dropped.
-- **Guard:** `tests/pipeline/test_slot_relabel_scan.py` counts whole-file splits (none allowed) and the comment lines checked for a tool map, and compares both functions with frozen copies of the old loops on every line boundary, tool-like text in comments and thumbnails, refused maps, raised errors and 20,000 generated texts.
-- **Lesson:** narrow which lines reach the rules, not the rules. A pattern that may only match too much cannot change which spool prints a color.
-
 ### 2.3.9: Discord timing profile drift on EPYC 9V45 (cause unverified)
 - **Seen:** CI run 50535901060, `discord-timing` artifact, median of 5 on AMD EPYC 9V45. The per-CPU profile has 94 raised metrics across 81 cases versus the prior profile recorded for 2.3.4. The largest individual rise is 0.19 s; the default baseline and other CPU profiles are unchanged.
 - **Cause:** unverified; no case-specific runtime cause was isolated across the release-range changes. Each raised case retains `raised_from` and a fresh reason in `tests/corpus/timing_baseline.json` under `by_cpu["AMD EPYC 9V45 96-Core Processor"]`.
