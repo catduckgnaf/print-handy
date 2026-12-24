@@ -43,13 +43,6 @@ add an entry whenever a slowdown is reported or found (#1392).
 
 Newest first. "Guard" is what fails if it comes back; "none" is a known gap.
 
-### Unreleased: collecting uploads and sending the sliced files hashed whole files on the event loop
-- **Seen:** found by reading, then measured on a developer PC in WSL with synthetic files already in the disk cache and a CPU with SHA instructions, three runs each, as the longest gap of a 5 ms ticker. Adding one 200 MB upload to a project held the event loop for 209 to 270 ms, five uploads of 20 MB for 101 to 135 ms, one of 20 MB for 27 to 64 ms. "Send the files here" held it for 35 to 42 ms with one 57 MB G-code, and every further plate adds its own. No chat could be answered meanwhile.
-- **Cause:** `upload_collection.handle` called `add`, which hashes and copies each file, directly on the loop, and `prepared_intake._deliver` did the same with `delivery.bound_artifacts`, which hashes each G-code again.
-- **Fix:** both run in a thread that a Stop waits for. The gap is now 5 to 10 ms, and the answer comes after about the same time. `add` holds the collection lock while it copies, so a message that looked at a collection meanwhile would have stopped the loop on that lock: messages now take turns, in the order they arrived, before they use it.
-- **Guard:** `tests/pipeline/test_file_hashing_off_loop.py` checks the threads, the messages that arrive during a copy, a Stop during it and a copy that fails.
-- **Lesson:** moving work that holds a lock into a thread moves the stall to the next caller of that lock. Look for who else takes it on the loop. The size check after a Bambu package was suspected too, and costs nothing: the package is already compressed, so it is never compressed again to size it.
-
 ### 2.3.9: Discord timing profile drift on EPYC 9V45 (cause unverified)
 - **Seen:** CI run 50535901060, `discord-timing` artifact, median of 5 on AMD EPYC 9V45. The per-CPU profile has 94 raised metrics across 81 cases versus the prior profile recorded for 2.3.4. The largest individual rise is 0.19 s; the default baseline and other CPU profiles are unchanged.
 - **Cause:** unverified; no case-specific runtime cause was isolated across the release-range changes. Each raised case retains `raised_from` and a fresh reason in `tests/corpus/timing_baseline.json` under `by_cpu["AMD EPYC 9V45 96-Core Processor"]`.
