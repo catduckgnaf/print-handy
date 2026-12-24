@@ -446,14 +446,21 @@ class StandaloneAdapter(BasePlatformAdapter):
             # Remove the buttons as the answer to the press itself: a channel edit can wait on
             # Discord's rate limits and retries past the 3 s window. Only a press already
             # acknowledged, or one Discord would not take the answer to, needs the channel edit.
-            edits = [message.edit]
             if not interaction.response.is_done():
-                edits.insert(0, interaction.response.edit_message)
-            for edit in edits:
                 try:
-                    await edit(view=None)
+                    await interaction.response.edit_message(view=None)
                     retired = True
-                    break
+                except Exception:
+                    logger.debug("could not retire the stale buttons", exc_info=True)
+                    if not interaction.response.is_done():
+                        try:  # still answer the press before the channel edit; this claims nothing yet
+                            await interaction.response.defer()
+                        except Exception:
+                            logger.debug("could not acknowledge the stale press", exc_info=True)
+            if not retired:
+                try:
+                    await message.edit(view=None)
+                    retired = True
                 except Exception:
                     logger.debug("could not retire the stale buttons", exc_info=True)
         await say(stale_notice(restarted, entry.get("approval"),

@@ -438,3 +438,35 @@ def test_a_stale_press_is_still_explained_when_the_acknowledgement_fails(rig, ed
     assert reply["ephemeral"] is True and "Nothing changed" in reply["content"]
     assert ("I removed the dead buttons" in reply["content"]) is not edit_fails
     assert (message.view is None) is not edit_fails
+
+
+@pytest.mark.parametrize("defer_fails", [False, True])
+def test_a_failed_acknowledgement_is_replaced_before_the_channel_edit(rig, defer_fails):
+    """The channel edit can be slow after a failed first answer too, so the press is answered before it."""
+    discord, core, state = rig
+    receipt(state)
+
+    async def flow():
+        cid, message, buttons = await post(discord, core)
+        restart(cid)
+        interaction = fake_discord.FakeInteraction(
+            discord, fake_discord.FakeUser(APPROVER, "approver"), custom_id=buttons["Print anyway"], message=message)
+        interaction.response.edit_message = mock.AsyncMock(side_effect=RuntimeError("no answer"))
+        if defer_fails:
+            interaction.response.defer = mock.AsyncMock(side_effect=RuntimeError("no answer"))
+        acknowledged = []
+        real_edit = message.edit
+
+        async def edit(**kwargs):
+            acknowledged.append((interaction.response.is_done(), list(interaction.replies)))
+            await real_edit(**kwargs)
+
+        message.edit = edit
+        await discord.client.dispatch_interaction(interaction)
+        return message, interaction, acknowledged
+
+    message, interaction, acknowledged = run(flow())
+    assert acknowledged == [(not defer_fails, [])]  # answered first, and nothing said before the edit's outcome
+    assert message.view is None
+    assert len(interaction.replies) == 1 and interaction.replies[0]["ephemeral"] is True
+    assert "I removed the dead buttons" in interaction.replies[0]["content"]
