@@ -43,6 +43,13 @@ add an entry whenever a slowdown is reported or found (#1392).
 
 Newest first. "Guard" is what fails if it comes back; "none" is a known gap.
 
+### Unreleased: accepting an AI fix held the event loop for the whole model check
+- **Seen:** synthetic 3MF models on a developer PC, intake stubbed, 5 ms ticker, native XML counter not installed, three interleaved runs each. After intake finished, the longest event loop gap was 0.45-0.48 s at 200,000 triangles and 1.76-1.94 s at 800,000. No chat, button or timer was served in that time.
+- **Cause:** an accept checks the repaired copy before and after normal intake. The first check ran in a thread, but the second ran inside `fix_session.process_turn`, which the accept called on the loop. A fix workspace is not a job folder, so no receipt shortens that check.
+- **Fix:** the accept runs the second check with `owned_worker.in_thread` while it still holds the session lock, and hands the verdict to `process_turn`. The decision and the job write stay on the loop in one step. The longest gap after intake is now 8-18 ms at every size; the time to the answer is unchanged (1.79-2.00 s against 1.76-1.93 s at 800,000 triangles). STL copies were never slow here: only their header or count is checked.
+- **Guard:** `tests/bot/test_fix_accept_off_loop.py` counts both checks and requires that neither runs on the loop thread. It also covers a second accept, a cancel, a replaced session, a refusal and Stop during the check.
+- **Lesson:** a function that is safe in a thread for one caller can be called on the loop by another. Check every caller, and move the reading only, so the decision still sees the session as it is when the job is written.
+
 ### 2.3.9: Discord timing profile drift on EPYC 9V45 (cause unverified)
 - **Seen:** CI run 50535901060, `discord-timing` artifact, median of 5 on AMD EPYC 9V45. The per-CPU profile has 94 raised metrics across 81 cases versus the prior profile recorded for 2.3.4. The largest individual rise is 0.19 s; the default baseline and other CPU profiles are unchanged.
 - **Cause:** unverified; no case-specific runtime cause was isolated across the release-range changes. Each raised case retains `raised_from` and a fresh reason in `tests/corpus/timing_baseline.json` under `by_cpu["AMD EPYC 9V45 96-Core Processor"]`.

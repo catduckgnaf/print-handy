@@ -24,6 +24,7 @@ from types import SimpleNamespace
 from .common import _adapter_for, _is_print_discord_event, _confirm, _pkw, _routed_printer_id
 from .. import fix_session
 from ... import ai_routes, settings
+from ...core import owned_worker
 
 logger = logging.getLogger(__name__)
 
@@ -220,6 +221,24 @@ async def _accept(event, gateway, adapter, session):
         session.lock.release()
 
 
+async def _checked_off_loop(check_source, path):
+    """Run the whole-model check in a thread; returns a check that repeats its verdict at once.
+
+    Only the reading leaves the loop. process_turn still decides and writes the
+    job there in one step, so a session that ended meanwhile is not accepted.
+    """
+    failure = None
+    try:
+        await owned_worker.in_thread(check_source, path)
+    except Exception as exc:
+        failure = exc
+
+    def verdict(_path):
+        if failure is not None:
+            raise failure
+    return verdict
+
+
 async def _accept_locked(event, gateway, adapter, session):
     source = event.source
     if not session.active():
@@ -245,9 +264,10 @@ async def _accept_locked(event, gateway, adapter, session):
             await _send(adapter, source, 'Normal intake did not finish verifying the repaired file. '
                         'The fix session stays open; nothing was accepted.')
             return {'action': 'skip', 'reason': 'repair intake incomplete'}
+        check = await _checked_off_loop(check_source, session.current_file)
         output = fix_session.process_turn(
             session, 'accept', ai_complete=lambda *_: None,
-            resume_intake=lambda _session: True, locked=True)
+            resume_intake=lambda _session: True, locked=True, check=check)
     except Exception:
         logger.exception('normal intake failed during fix acceptance')
         await _send(adapter, source, 'Normal intake failed. The repair was not accepted; '
