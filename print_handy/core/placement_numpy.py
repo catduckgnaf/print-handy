@@ -18,9 +18,10 @@ what it needs:
   points strictly inside (by the same ``1e-9 * span**2`` margin
   ``_drop_interior`` uses) a convex polygon whose corners are input points.
   Such a point can never be a hull vertex, so the chain returns the same
-  vertices in the same order. The octagon step is ``_drop_interior`` itself;
-  finer polygons (more directions) then shed the band between the octagon and
-  the hull, which leaves the chain a few thousand points.
+  vertices in the same order. The octagon step drops the points
+  ``_drop_interior`` drops; finer polygons (more directions) then shed the
+  band between the octagon and the hull, which leaves the chain a few
+  thousand points.
 - ``yaw_extents``: the hull's X and Y extent after each bed yaw, with the
   ``ym[0] * x + ym[1] * y`` arithmetic of the scalar loop.
 
@@ -32,9 +33,9 @@ import math
 
 import numpy as np
 
-# Directions of the successive pruning polygons. The octagon (8) is
+# Directions of the successive pruning polygons. The first is the octagon of
 # orca_adapter._drop_interior; each later stage runs only on the survivors.
-PRUNE_DIRECTIONS = (64, 512)
+PRUNE_DIRECTIONS = (8, 64, 512)
 _CHUNK = 32768
 
 
@@ -73,9 +74,14 @@ def rotate(points, m):
 def _corners(arr, directions):
     """Input points extreme in ``directions`` evenly spaced directions, in angular order, without repeats."""
     corners = []
+    # Contiguous columns and reused buffers: the same sums without fresh memory per direction.
+    x, y = arr[:, 0].copy(), arr[:, 1].copy()
+    along, part = np.empty_like(x), np.empty_like(y)
     for k in range(directions):
         angle = math.radians(360.0 * k / directions)
-        corner = arr[int(np.argmax(arr[:, 0] * math.cos(angle) + arr[:, 1] * math.sin(angle)))]
+        np.multiply(x, math.cos(angle), out=along)
+        np.multiply(y, math.sin(angle), out=part)
+        corner = arr[int(np.argmax(np.add(along, part, out=along)))]
         if not corners or not np.array_equal(corners[-1], corner):
             corners.append(corner)
     while len(corners) > 1 and np.array_equal(corners[0], corners[-1]):
@@ -83,35 +89,73 @@ def _corners(arr, directions):
     return np.array(corners)
 
 
+def _surely_inside(arr, corners, tolerance):
+    """A cheap mask of points ``_strictly_inside`` is certain to report; False only means "test it exactly".
+
+    The polygon is shrunk toward the mean of its corners until every point of
+    the smaller one clears each edge line by 1.5 times the exact test's
+    tolerance, far more than rounding can move it. Being convex, the smaller
+    polygon is one lower and one upper chain over X, so a point costs two
+    interpolations however many edges there are. Corners that are not convex
+    and counterclockwise, or a polygon too thin to shrink, answer False.
+    """
+    nothing = np.zeros(len(arr), dtype=bool)
+    if len(corners) < 3:
+        return nothing
+    step = np.roll(corners, -1, axis=0) - corners
+
+    def clearance(points):
+        return step[:, 0] * (points[:, 1:2] - corners[:, 1]) - step[:, 1] * (points[:, 0:1] - corners[:, 0])
+
+    center = corners.mean(axis=0)
+    least = float(clearance(center[None, :]).min())
+    if not least > 4.0 * tolerance > 0.0 or not float(clearance(corners).min()) >= -0.5 * tolerance:
+        return nothing
+    # Measured from the center, so a part far from the origin loses no digits.
+    small = (1.0 - 2.0 * tolerance / least) * (corners - center)
+    small = np.roll(small, -int(np.argmax(small[:, 0])), axis=0)
+    left = int(np.argmin(small[:, 0]))
+    upper = small[left::-1]
+    lower = np.concatenate((small[left:], small[:1]))
+    if np.any(np.diff(upper[:, 0]) < 0) or np.any(np.diff(lower[:, 0]) < 0):
+        return nothing
+    x, y = arr[:, 0] - center[0], arr[:, 1] - center[1]
+    return ((x > small[left, 0]) & (x < small[0, 0])
+            & (y > np.interp(x, lower[:, 0], lower[:, 1])) & (y < np.interp(x, upper[:, 0], upper[:, 1])))
+
+
 def _strictly_inside(arr, corners, tolerance):
     """Mask of points strictly inside the counterclockwise polygon ``corners`` by more than ``tolerance``."""
     ax, ay = corners[:, 0], corners[:, 1]
     rolled = np.roll(corners, -1, axis=0)
     dx, dy = rolled[:, 0] - ax, rolled[:, 1] - ay
-    inside = np.empty(len(arr), dtype=bool)
-    for start in range(0, len(arr), _CHUNK):
-        block = arr[start:start + _CHUNK]
+    inside = _surely_inside(arr, corners, tolerance)
+    # Only the band along the outline is left for the test against every edge.
+    band = np.flatnonzero(~inside)
+    for start in range(0, len(band), _CHUNK):
+        rows = band[start:start + _CHUNK]
+        block = arr[rows]
         edge = dx * (block[:, 1:2] - ay) - dy * (block[:, 0:1] - ax)
-        inside[start:start + _CHUNK] = np.all(edge > tolerance, axis=1)
+        inside[rows] = np.all(edge > tolerance, axis=1)
     return inside
 
 
 def _prune(arr, span):
-    """Survivors of the finer pruning polygons, in input order."""
+    """Survivors of the pruning polygons, in input order."""
     tolerance = 1e-9 * span * span
     for directions in PRUNE_DIRECTIONS:
         if len(arr) <= 4096:
             break
         corners = _corners(arr, directions)
         if len(corners) < 3:
-            break
+            continue
         inside = _strictly_inside(arr, corners, tolerance)
         keep = arr[~inside]
         # As in _drop_interior: trust the prune only when it removed points and
         # left a real polygon behind (corners may wind either way when degenerate).
-        if not 3 <= len(keep) < len(arr):
-            break
-        arr = keep
+        # A polygon that declines says nothing about the next, finer one.
+        if 3 <= len(keep) < len(arr):
+            arr = keep
     return arr
 
 
@@ -121,13 +165,7 @@ def hull(xy):
     points = [tuple(row) for row in xy.tolist()] if len(xy) <= 4096 else None
     if points is not None:
         return orca_adapter._hull(points)
-    # _drop_interior (the octagon) as _hull runs it, then the finer polygons.
-    # When the octagon declines (it does on some long parts), the finer
-    # polygons still run on every point.
-    octagon = orca_adapter._drop_interior(xy)
-    arr = xy if octagon is xy else np.asarray(octagon, dtype=np.float64).reshape((-1, 2))
-    span = float(np.ptp(xy)) or 1.0
-    arr = _prune(arr, span)
+    arr = _prune(xy, float(np.ptp(xy)) or 1.0)
     return orca_adapter._hull([tuple(row) for row in arr.tolist()])
 
 
