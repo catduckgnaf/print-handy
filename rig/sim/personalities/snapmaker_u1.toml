@@ -91,6 +91,8 @@ stepper_x = { position_min = "0", position_max = "270" }
 stepper_y = { position_min = "0", position_max = "270" }
 stepper_z = { position_min = "0", position_max = "270" }
 
+# ASSUMED(u1-layer) print_stats.info.current_layer moves only when the file sends SET_PRINT_STATS_INFO.
+
 [macros.PRINT_START]            # [live] resets per-head state; takes no parameters, heats and homes nothing
 gcode = ""
 

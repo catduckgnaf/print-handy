@@ -135,6 +135,16 @@ def test_a_missing_mesh_leaves_the_line_blank(sim):
     assert "info Printing with bed mesh: " in lines
 
 
+def test_layer_comments_do_not_reach_print_stats(sim):
+    """Klipper ignores ;LAYER_CHANGE: a file that never sends CURRENT_LAYER reports layer 0 throughout."""
+    printer = sim("snapmaker_u1", speed=3000)
+    content = re.sub(r"(?m)^SET_PRINT_STATS_INFO CURRENT_LAYER=.*\n", "", printer.demo(layers=12))
+    printer.upload("part.gcode", content)
+    printer.post("/printer/print/start", {"filename": "part.gcode"})
+    assert printer.wait_state("complete")["layer"] == 12
+    assert printer.objects("print_stats")["print_stats"]["info"] == {"total_layer": 12, "current_layer": 0}
+
+
 def test_filament_is_counted_per_tool_and_slot(sim):
     printer = sim("ad5x_zmod", speed=3000)
     content = printer.demo(layers=20, tools="0,1")

@@ -68,11 +68,24 @@ What `/_sim` did is not in the log, so the log holds only what the bot sent.
 - A file fails the way Klipper fails it: moving before homing, leaving the axis limits (AD5X and
   generic), extruding cold, changing U1 heads before Z is homed.
 - An unknown command prints `// Unknown command:"X"` and the print goes on.
-- `print_stats.info` holds a layer only when the file sends `SET_PRINT_STATS_INFO`. Print Handy's U1
-  profile does not send the current layer, so that field stays at 0 there; `/_sim/state` still counts.
 - A printer with the Spoolman component charges its active spool while it prints, as Moonraker does. The
   U1 has no such component and answers 404.
 - A path nothing here answers returns 404 and is marked `unhandled` in the log.
+
+## Known behaviour that is not a simulator fault
+
+Both show a gap in Print Handy, so they are kept rather than smoothed over.
+
+- **U1: `print_stats.info.current_layer` stays 0 for the whole print.** Klipper learns the layer only from
+  `SET_PRINT_STATS_INFO`; it does not read `;LAYER_CHANGE` comments. A U1 file sliced by Print Handy on
+  2026-12-24 had 83 layer comments and one such command, `TOTAL_LAYER=83 CURRENT_LAYER=0`, because the
+  U1 profile has no layer change G-code ([docs/SNAPMAKER.md](../../docs/SNAPMAKER.md)). The AD5X and generic
+  profiles send it, and their layer advances. For a test that needs the real layer, `layer` in
+  `/_sim/state` counts the comments on every printer. That a real U1 does not fill the field in some other
+  way is assumed (`u1-layer` below).
+- **AD5X: `repair --from-printer` refuses.** It reads `nozzle_diameter` from the `extruder` status object.
+  The recording of the real printer has none there, only under `configfile.settings`. Do not add it to
+  the personality.
 
 ## Limits
 
@@ -133,7 +146,8 @@ Only its macros, the `print_task_config` flags, its version string, the missing 
 |---|---|---|
 | `u1-info` | Host name, paths, component and folder lists | `/printer/info`, `/server/info` |
 | `u1-sensors` | Four `filament_motion_sensor eN_filament` objects with `enabled` and `filament_detected` | `/printer/objects/list`, then query them |
-| `u1-nozzle` | Each `extruder` object reports `nozzle_diameter` | `/printer/objects/query?extruder&extruder1` |
+| `u1-nozzle` | Each `extruder` status object reports `nozzle_diameter`. Not recorded from a U1: it is there because Print Handy's own test fakes have it, and the AD5X lacks it. A repair that passes here proves nothing about a real U1 | `/printer/objects/query?extruder&extruder1` |
+| `u1-layer` | The firmware does not advance `current_layer` by itself | `print_stats` polled during a print |
 | `u1-limits` | Axis bounds of 0 to 270 mm, so they are not enforced; the text of `printer.cfg` | `/printer/objects/query?configfile&toolhead` |
 | `u1-homing` | The X and Y texts of "Must home Z axis first" | Snapmaker's Klipper source |
 | `u1-mesh-line` | The `//` before "configuration does not do auto-leveling" | `/server/gcode_store` after a start |
