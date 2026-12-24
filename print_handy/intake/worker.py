@@ -1,7 +1,7 @@
 """Intake work that runs off the chat loop: the heavy-step child process, its log forwarding,
 the background slice wait and the prefetch.
 """
-import asyncio, contextlib, contextvars, hashlib, inspect, json, logging, re, shutil, sys, tempfile
+import asyncio, contextlib, contextvars, hashlib, inspect, json, logging, os, re, shutil, sys, tempfile
 from pathlib import Path
 
 from .. import logs, settings
@@ -228,7 +228,7 @@ async def _staged_copy(path):
     """A copy of ``path`` for a step to rewrite, in a scratch folder beside it that is always removed.
 
     A worker killed part-way (Stop, deadline, shutdown) can clean up nothing itself, and an STL is
-    rewritten in place. The step gets the copy; the caller moves it over ``path`` with ``os.replace``
+    rewritten in place. The step gets the copy; the caller moves it over ``path`` with ``_commit_staged``
     once the step succeeded. The copy keeps the file name, which names an STL's part in the report.
     """
     path = Path(path)
@@ -236,6 +236,32 @@ async def _staged_copy(path):
     try:
         staged = staging / path.name
         await owned_worker.in_thread(shutil.copy, path, staged)
+        await owned_worker.in_thread(_keep_original, path, staging / _ORIGINAL)
         yield staged
     finally:
         shutil.rmtree(staging, ignore_errors=True)
+
+
+_ORIGINAL = '.original'  # the untouched source, beside the staged copy until the scratch folder goes
+
+
+def _keep_original(path, kept):
+    """A second name for the file at ``path``, which stays when ``path`` is replaced; a copy where links are refused."""
+    try:
+        os.link(path, kept)
+    except OSError:
+        shutil.copy2(path, kept)
+
+
+def _commit_staged(staged, path, write):
+    """Move a ``_staged_copy`` over ``path`` and run ``write``; when that fails, the original goes back.
+
+    ``write`` records the new source, and must itself change all or nothing. Putting the original
+    back is a rename, so it works on a full disk too.
+    """
+    os.replace(staged, path)
+    try:
+        write()
+    except BaseException:
+        os.replace(staged.with_name(_ORIGINAL), path)
+        raise

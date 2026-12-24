@@ -52,7 +52,7 @@ from ..intake.support_flow import (
 from .slice_recipe import RECIPE_VERSION, binding_sha256  # noqa: E402
 
 
-from ..intake.worker import _await_background_slice, _cancel_prefetch, _checked_kwargs, _heavy, _prefetch, _staged_copy
+from ..intake.worker import _await_background_slice, _cancel_prefetch, _checked_kwargs, _commit_staged, _heavy, _prefetch, _staged_copy
 
 
 logger = logging.getLogger(__name__)
@@ -5351,8 +5351,8 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                     # manifest/clearance updates written below.
                     await early.discard()
                     # The repair and its re-analysis read and write a copy, off the event loop. The source
-                    # and JOB.json change together below with no await between them, so a Stop or a
-                    # killed worker leaves both as they were.
+                    # and JOB.json change together below with no await between them, so a Stop, a
+                    # killed worker or a failed write leaves both as they were.
                     async with _staged_copy(path) as staged:
                         res = await _heavy(support_clearance.extend_underside, staged, gap_mm=f['clearance_mm']['min'])
                         notice = (f"Extended underside to touch build plate ({res['modified_vertices']} "
@@ -5378,8 +5378,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                                                        jobs_filament.resolve_filament_selection,
                                                        selected_plate_ids=selected_plates)
                         jobs_store.set_color_decisions(latest, validated)
-                        os.replace(staged, path)
-                        jobs_store.write_job(folder, latest)
+                        _commit_staged(staged, path, lambda: jobs_store.write_job(folder, latest))
                     binding = slice_binding(latest, new_sha)
                     recipe_sha = binding_sha256(binding)
                     await early.start(jp, binding, lambda job_path, work, runner, copies=chosen_quantity, **kwargs:
@@ -5419,8 +5418,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                                                        jobs_filament.resolve_filament_selection,
                                                        selected_plate_ids=selected_plates)
                         jobs_store.set_color_decisions(latest, validated)
-                        os.replace(staged, path)
-                        jobs_store.write_job(folder, latest)
+                        _commit_staged(staged, path, lambda: jobs_store.write_job(folder, latest))
                     binding = slice_binding(latest, new_sha)
                     recipe_sha = binding_sha256(binding)
                     await early.start(jp, binding, lambda job_path, work, runner, copies=chosen_quantity, **kwargs:

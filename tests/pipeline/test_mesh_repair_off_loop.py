@@ -3,7 +3,7 @@
 The repair, the new source hash and the re-analysis ran on the event loop and froze every chat
 for as long as the mesh took. They now run in a worker on a copy that replaces the source only
 when all three succeeded, so a Stop or a killed worker leaves the source and JOB.json as they
-were. Thread identity and worker requests are checked here, never timing.
+were. When JOB.json cannot be written, the original source goes back. Thread identity and worker requests are checked here, never timing.
 """
 import asyncio
 import json
@@ -21,6 +21,7 @@ from print_handy.gcode import artifact as gcode_artifact
 from print_handy.intake import worker as intake_worker
 from print_handy.intake.support_flow import EXTEND_LABEL, SINK_LABEL
 from print_handy.jobs import sources as jobs_sources
+from print_handy.jobs import store as jobs_store
 from . import test_intake_support_precheck as _precheck
 from .test_color_intake import state
 from .test_intake_support_precheck import Adapter
@@ -197,6 +198,30 @@ def test_a_repair_that_raises_part_way_leaves_the_source_and_job_alone(env, monk
     monkeypatch.setattr(support_clearance, repair, full_disk)
     result = asyncio.run(flow.start())
     assert result['reason'] == 'source-first intake failed closed'
+    flow.assert_untouched(before[0])
+
+
+@pytest.mark.parametrize('links', [True, False], ids=['hard-links', 'no-hard-links'])
+@formats
+@repairs
+def test_a_job_write_that_fails_after_the_repair_puts_the_original_source_back(env, monkeypatch, repair, ext, links):
+    flow, before = Flow(env, monkeypatch, repair, ext), []
+    real = jobs_store.write_job
+    if not links:
+        def refused(*_args, **_kwargs):
+            raise OSError(1, 'Operation not permitted')
+        monkeypatch.setattr(os, 'link', refused)
+
+    def full_disk(folder, job):
+        if not before and list(Path(folder).rglob('JOB.json')) and flow.source.read_bytes() != flow.original:
+            before.append(flow.job)  # the repaired source is in place and this write would record it
+            raise OSError(28, 'No space left on device')
+        return real(folder, job)
+    monkeypatch.setattr(jobs_store, 'write_job', full_disk)
+    result = asyncio.run(flow.start())
+    assert before, 'the repaired source was never recorded'
+    assert result['reason'] == 'source-first intake failed closed'
+    assert not env.starts
     flow.assert_untouched(before[0])
 
 
