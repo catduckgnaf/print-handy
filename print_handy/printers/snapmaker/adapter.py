@@ -8,15 +8,15 @@ confirmed on hardware.
 from ..base import MultiColorUnsupported
 from ..calibration_requirements import UNKNOWN, BASIS_NONE, CalibrationRequirement
 from ..klipper.adapter import KlipperAdapter
-from . import facts, guard
+from . import facts, guard, print_task
 
 # The U1 start of OrcaSlicer's Snapmaker U1 (0.4 nozzle) machine profile (start dated 20260128; compared
 # with v2.5.4, commit 74449c731fb5, resources/profiles/Snapmaker/machine), with one block left out: the
 # per-head SM_PRINT_CHECK_SWITCH_EXTRUDER / SM_PRINT_EXTRUDER_PREHEAT / SM_PRINT_AUTO_FEED /
 # SM_PRINT_FLOW_CALIBRATE run and the M104 S0 resets after it. Those macros act only on heads flagged in
-# print_task_config.extruders_used, which the printer's own print task sets and a plain Moonraker start
-# leaves false (startup.py), so they would do nothing here. SM_PRINT_PREEXTRUDE_FILAMENT, which is kept,
-# has the same condition; the prime line at the end does not. tests/printers/test_u1_official_profile_2230.py
+# print_task_config.extruders_used. Print Handy flags the heads a file uses before it starts it (print_task.py),
+# for SM_PRINT_PREEXTRUDE_FILAMENT, which is kept, so with the block back in they would also preheat, feed
+# and calibrate those heads. tests/printers/test_u1_official_profile_2230.py
 # holds this text to a copy of the profile, and docs/SNAPMAKER.md explains each difference.
 UNIFIED_START = """SET_PRINT_AUTO_BED_LEVELING ENABLE=1
 SET_TIME_LAPSE_CAMERA ENABLE=1
@@ -177,6 +177,9 @@ class SnapmakerAdapter(KlipperAdapter):
 
     def gcode_problems(self, text, state=None):
         return guard.gcode_problems(text, self, state=state)
+
+    def prepare_start(self, text, query, run_gcode):
+        return print_task.prepare(text, self.tool_count, query, run_gcode)
 
     def moonraker_objects(self):
         return ["webhooks", "print_stats", "virtual_sdcard", "toolhead",

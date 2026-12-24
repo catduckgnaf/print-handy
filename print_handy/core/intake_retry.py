@@ -119,7 +119,7 @@ def _started_text(detail, job, plate, suffix):
     if print_next.still_preparing(detail):
         message = message.replace('Print started:', 'Start sent:', 1)
         message += '\nThe printer has not reported printing yet; /print-status shows its status.'
-    return message
+    return print_next.with_start_note(message, detail)
 
 
 async def offer(adapter, source, key, metadata, receipt_path, wait_s=None, *, live_key=None,

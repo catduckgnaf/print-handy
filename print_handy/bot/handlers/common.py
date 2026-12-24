@@ -812,8 +812,8 @@ async def _announce_command_start(send, target, detail, job=None, plate=None, ch
     # was released, so the listener posts "Print started" once the printer prints it.
     if print_next.start_unresolved(print_next.start_outcome(detail)) or print_next.outcome_unreadable(detail):
         from print_handy.core import prepared_intake
-        return await send(prepared_intake.start_unknown_message(detail))
-    message = print_summary.format_started(job, plate)
+        return await send(print_next.with_start_note(prepared_intake.start_unknown_message(detail), detail))
+    message = print_next.with_start_note(print_summary.format_started(job, plate), detail)
     # No roast here: the one roast per print rides the completion post (#874).
     remote = print_next.started_file(detail) if print_next.still_preparing(detail) else None
     if remote:
@@ -827,7 +827,8 @@ async def _announce_command_start(send, target, detail, job=None, plate=None, ch
             # The originating channel/thread, so the warmup edit does not fall
             # back to the configured channel (2.2.5 review, P2-11).
             print_next.record_start_message(remote, str(message_id), chat_id=chat_id, thread_id=thread_id,
-                                            printer_id=print_next._target_printer_id(target))
+                                            printer_id=print_next._target_printer_id(target),
+                                            note=print_next.start_note(detail))
         except OSError:
             logger.debug('could not record the start message for the warmup edit', exc_info=True)
     return sent

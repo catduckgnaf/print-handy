@@ -148,6 +148,10 @@ class SimulatedPrinters:
         self.active_spool = None  # what Moonraker's Spoolman component would name; None: no such component
         self.scripts = []   # (host, G-code sent to the console)
         self.refused = []
+        # The U1's print task (#2328). None: a firmware without it. ``task_ignores``: it answers, sets nothing.
+        self.print_task = {"extruders_used": [False] * 4, "auto_bed_leveling": False}
+        self.task_ignores = False
+        self.task_at_start = None
         self._printing = {}
         self._bed_target = {}
         self._lock = threading.Lock()
@@ -156,7 +160,11 @@ class SimulatedPrinters:
         name = self._printing.get(host)
         heaters = {name_: {"temperature": 25.0, "target": 0.0, "nozzle_diameter": 0.4}
                    for name_ in ("extruder", "extruder1", "extruder2", "extruder3")}
+        task = {} if HOSTS.get(host) != U1 or self.print_task is None else {
+            "gcode": {"commands": {"SET_PRINT_USED_EXTRUDERS": {}, "SET_PRINT_PREFERENCES": {}}},
+            "print_task_config": copy.deepcopy(self.print_task)}
         return {
+            **task,
             "print_stats": {"state": "printing" if name else "standby", "filename": name or "", "message": ""},
             "virtual_sdcard": {"progress": 0.0, "is_active": bool(name), "file_path": name},
             "idle_timeout": {"state": "Printing" if name else "Idle"},
@@ -166,6 +174,21 @@ class SimulatedPrinters:
             "configfile": {"settings": {"extruder": {"nozzle_diameter": 0.4}},
                            "config": {axis: {"position_min": "0", "position_max": "270"}
                                       for axis in ("stepper_x", "stepper_y", "stepper_z")}}, **heaters}
+
+    def _set_print_task(self, host, script):
+        """Snapmaker's two print task commands: each EXTRUDERS list replaces the last one."""
+        heads = re.fullmatch(r"SET_PRINT_USED_EXTRUDERS EXTRUDERS=(\d(?:,\d)*)", script)
+        if not heads and script != "SET_PRINT_PREFERENCES BED_LEVEL=1":
+            return False
+        assert not self._printing.get(host), "the firmware refuses this during a print"
+        self.scripts.append((host, script))
+        if not self.task_ignores:
+            if heads:
+                used = {int(head) for head in heads.group(1).split(",")}
+                self.print_task["extruders_used"] = [head in used for head in range(4)]
+            else:
+                self.print_task["auto_bed_leveling"] = True
+        return True
 
     def _refuse(self, method, url):
         self.refused.append((method, url))
@@ -206,10 +229,14 @@ class SimulatedPrinters:
                 if (host, name) not in [(h, remote) for h, remote, _sha in self.uploads]:
                     self._refuse(method, url)  # a real printer cannot start a file it was never sent
                 self.starts.append((host, name))
+                if HOSTS[host] == U1:
+                    self.task_at_start = copy.deepcopy(self.print_task)
                 self._printing[host] = name
                 return _Reply(json.dumps({"result": "ok"}).encode())
             if method == "POST" and parts.path == "/printer/gcode/script":
                 script = str((body or {}).get("script") or "")
+                if HOSTS[host] == U1 and self.print_task is not None and self._set_print_task(host, script):
+                    return _Reply(json.dumps({"result": "ok"}).encode())
                 bed = _BED_HEAT.fullmatch(script)
                 if bed or script.startswith("SET_DISPLAY_TEXT "):  # the bed preheat and the screen's print name
                     self.scripts.append((host, script))

@@ -25,7 +25,8 @@ import pytest
 
 from print_handy.gcode.verify import _gcode_tools
 from print_handy.jobs import sources as jobs_sources
-from print_handy.printers.snapmaker import start_order
+from print_handy.launch import print_now as launch_print_now
+from print_handy.printers.snapmaker import print_task, start_order
 from print_handy.runtime import spool_sync
 from tests.pipeline.test_direct_links import PUBLIC, FakeResponse
 
@@ -150,6 +151,10 @@ def _printed_once_on_the_u1(run, tools):
     (host, name, sha), = run.printers.uploads
     assert run.printers.starts == [(host, name)] and host == U1_HOST
     assert {where for where, _script in run.printers.scripts} <= {U1_HOST}
+    if run.printers.print_task is not None:  # what the firmware primes and probes for, set before the start (#2328)
+        task = run.printers.task_at_start
+        assert {head for head, used in enumerate(task["extruders_used"]) if used} == tools
+        assert task["auto_bed_leveling"] is True
     assert sha == run.receipt["gcode_sha256"][str(run.gcodes[0])], "the file sent is not the file approved"
     for path in run.gcodes:
         text = path.read_text(errors="replace")
@@ -350,6 +355,33 @@ def test_an_offline_u1_is_named_and_retry_starts_it_once_it_is_back(entry, tmp_p
     assert "Check the printer screen" not in shown and not any("restart" in b.casefold() for b in _buttons(run))
     assert len(run.starts) == 2, "the refused start and one retry"
     _printed_once_on_the_u1(run, {1})
+
+
+@stub_slicer_only
+@both_entries
+def test_a_firmware_without_the_print_task_still_starts_and_says_so(entry, tmp_path):
+    def before(ctx):
+        ctx.printers.print_task = None
+    run = u1_roster.run(_cube(tmp_path), tmp_path / "run", entry=entry, before_run=before)
+    _printed_once_on_the_u1(run, {1})
+    assert print_task.UNSUPPORTED_NOTE in _said(run)
+
+
+@stub_slicer_only
+@both_entries
+def test_a_print_task_that_does_not_read_back_starts_nothing_and_keeps_the_approval(entry, tmp_path):
+    case, consumed = _cube(tmp_path), []
+    case.clicks.append({"question": "Retry this start?", "button": "Cancel"})
+
+    def before(ctx):
+        ctx.printers.task_ignores = True
+        ctx.patch(launch_print_now, "_consume_bed_clear", lambda *a, **k: consumed.append(a))
+    run = _checked(u1_roster.run(case, tmp_path / "run", entry=entry, before_run=before))
+    assert len(run.printers.uploads) == 1 and run.printers.starts == [] and consumed == []
+    assert run.receipt["status"] == "START_REFUSED" and run.receipt["uploaded"] is True
+    shown = _asked(run) + _said(run)
+    assert "it reports toolheads none in use, but this print needs 2" in shown, shown
+    assert "Print started" not in shown
 
 
 @stub_slicer_only

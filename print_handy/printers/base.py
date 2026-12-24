@@ -543,6 +543,15 @@ class PrinterAdapter(ABC):
     def moonraker_start_commands(self, remote_filename: str) -> list[dict[str, Any]]:
         """Moonraker requests, in order, that start a print: [{'method', 'path', 'body'}]."""
 
+    def prepare_start(self, text: str, query: Any, run_gcode: Any) -> str | None:
+        """Tell the printer what its start request cannot carry; nothing by default.
+
+        Runs on the generic Moonraker route after the upload and before the bed-clear approval is used.
+        ``query(objects)`` returns the status of a Moonraker object query and ``run_gcode(script)`` runs
+        one console command. Returns a note to show in chat, or None. Raising refuses the start.
+        """
+        return None
+
     def finalize_output(self, text: str) -> str:
         """The sliced G-code after this printer's own last rewrite; unchanged by default.
 

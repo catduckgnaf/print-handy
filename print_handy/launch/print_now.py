@@ -1719,7 +1719,7 @@ def _start_visibly_running(st, remote, heaters_were_off):
 
 
 START_OUTCOME_MARK = "START READBACK "  # "MAPPED START READBACK " contains it, so one parser reads both
-_OUTCOME_KEYS = ("phase", "outcome", "started", "accepted", "file", "method", "message")
+_OUTCOME_KEYS = ("phase", "outcome", "started", "accepted", "file", "method", "message", "start_note")
 
 
 def _emit_start_outcome(out, mark=START_OUTCOME_MARK, compact=True):
@@ -2660,6 +2660,25 @@ def _consume_bed_clear(job_path, job, gcode, reprint):
     single-use record.
     """
     _claim_bed_clear(job_path, job, gcode, reprint, consume=not yolo_active())
+
+
+def _prepare_printer_start(adapter, st, text):
+    """The adapter's own settings for this start (prepare_start): its chat note, or None.
+
+    Nothing has been sent to start yet, so any failure here is a plain refusal.
+    """
+    def query(objects):
+        return (_mr(st, "/printer/objects/query?" + objects).get("result") or {}).get("status") or {}
+
+    def run_gcode(script):
+        _mr(st, "/printer/gcode/script", data={"script": script})
+
+    try:
+        return adapter.prepare_start(text, query, run_gcode)
+    except (OSError, RuntimeError, LookupError, TypeError, ValueError, AttributeError) as exc:
+        reason = " ".join(str(exc).split()) if isinstance(exc, RuntimeError) else f"the request failed: {type(exc).__name__}"
+        raise SystemExit(f"REFUSED: the printer could not be set up for this print ({reason}). "
+                         "The file was uploaded, but nothing started.") from exc
 
 
 def _abandon_leased_upload(lease, remote, on_abandon=None):
@@ -3994,6 +4013,7 @@ def _print_now_locked(target, wait_s=25, accept_default_z_offset=False, reprint=
         _timing(job_path, 'upload_verified')
         if delivery: _note_delivery_format(job, job_path, delivery)
         _claim_start_quietly(remote, job)
+        start_note = _prepare_printer_start(adapter, st, text)
         if not _record_toolhead_charge_plan(st, adapter, job, job_path, text):
             # Moonraker charges its active spool while this print runs, like the
             # mapped one-slot route: record that spool's used weight first so
@@ -4050,6 +4070,8 @@ def _print_now_locked(target, wait_s=25, accept_default_z_offset=False, reprint=
                 out["record_path"] = str(record_start(g, remote, print_number=out.get("print_number")))
             except Exception as record_exc:
                 print(f"WARNING: print start record failed: {record_exc}")
+        if start_note:
+            out["start_note"] = start_note
         print("START SUBMITTED; AWAITING CONFIRMATION " + json.dumps(out), flush=True)
         _emit_start_outcome(out)
         recorder.finish(out.get("outcome") or "unknown", phase=out.get("phase"))
@@ -4065,10 +4087,13 @@ def _print_now_locked(target, wait_s=25, accept_default_z_offset=False, reprint=
     except Exception as exc:
         # The request is out: a transient 503 or a Klippy restart while reading back is neither a
         # traceback nor a refusal. Uncertain, never resubmitted, claim freed for the listener.
-        out = _uncertain_after_submission(lease, remote, exc, method=method)
+        out = _uncertain_after_submission(lease, remote, exc, method=method,
+                                          extra={"start_note": start_note} if start_note else None)
         recorder.finish("unknown", phase=out.get("phase"), message=out.get("message"))
         return out
     if out is not None:
+        if start_note:
+            out["start_note"] = start_note
         print("START SUBMITTED; AWAITING CONFIRMATION " + json.dumps(out), flush=True)
         _emit_start_outcome(out)
         recorder.finish(out.get("outcome") or "unknown", phase=out.get("phase"))
@@ -4112,5 +4137,7 @@ def _print_now_locked(target, wait_s=25, accept_default_z_offset=False, reprint=
     if clock_note:  # a warning, never a blocker: the print already started
         out["clock_warning"] = clock_note
         print(clock_note, flush=True)
+    if start_note:
+        out["start_note"] = start_note
     _emit_start_outcome(out)  # last, so a short tail always carries the phase
     return out

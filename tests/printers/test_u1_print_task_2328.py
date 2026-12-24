@@ -1,0 +1,80 @@
+"""#2328: a U1 is told which heads to prime and to probe the bed before a plain Moonraker start."""
+import pytest
+
+from print_handy import printers
+from print_handy.printers.base import PrinterAdapter
+from print_handy.printers.snapmaker import print_task
+
+COMMANDS = {print_task.USED_HEADS: {}, print_task.PREFERENCES: {}}
+
+
+class Firmware:
+    """The print task of Snapmaker's firmware, with what a test wants wrong about it."""
+
+    def __init__(self, commands=COMMANDS, used=(False,) * 4, mesh=False, force=None):
+        self.commands, self.force, self.scripts = commands, force or {}, []
+        self.task = {"extruders_used": list(used), "auto_bed_leveling": mesh}
+
+    def query(self, objects):
+        status = {"gcode": {"commands": self.commands}, "print_task_config": {**self.task, **self.force}}
+        return {name: status[name] for name in (part.split("=")[0] for part in objects.split("&"))}
+
+    def run(self, script):
+        self.scripts.append(script)
+        name, argument = script.split(" ", 1)
+        if name == print_task.USED_HEADS:
+            used = [int(head) for head in argument.removeprefix("EXTRUDERS=").split(",")]
+            self.task["extruders_used"] = [head in used for head in range(4)]
+        else:
+            assert argument == "BED_LEVEL=1"
+            self.task["auto_bed_leveling"] = True
+
+
+@pytest.mark.parametrize(("lines", "heads"), [
+    ("T0\nG1 X1 E1", "0"),
+    ("T2\nG1 X1 E1", "2"),
+    ("T1\nG1 X1 E1\nT3\nG1 X2 E1\nT1\nG1 X3 E1", "1,3"),
+    ("T3\nG1 X1 E1\nT0\nT1\nT2", "0,1,2,3"),
+])
+def test_exactly_the_heads_a_file_uses_are_flagged_and_the_mesh_is_on(lines, heads):
+    firmware = Firmware(used=(True, False, False, True))  # a leftover must not survive
+    assert print_task.prepare(lines, 4, firmware.query, firmware.run) is None
+    assert firmware.scripts == [f"SET_PRINT_USED_EXTRUDERS EXTRUDERS={heads}", "SET_PRINT_PREFERENCES BED_LEVEL=1"]
+
+
+@pytest.mark.parametrize("commands", [{}, {print_task.USED_HEADS: {}}, {print_task.PREFERENCES: {}}])
+def test_a_firmware_without_the_commands_is_sent_nothing_and_named(commands):
+    firmware = Firmware(commands=commands)
+    assert print_task.prepare("T0", 4, firmware.query, firmware.run) == print_task.UNSUPPORTED_NOTE
+    assert firmware.scripts == []
+
+
+def test_a_printer_without_the_print_task_is_sent_nothing_and_named():
+    sent = []
+    assert print_task.prepare("T0", 4, lambda objects: {}, sent.append) == print_task.UNSUPPORTED_NOTE
+    assert sent == []
+
+
+@pytest.mark.parametrize(("force", "reason"), [
+    ({"extruders_used": [True, False, False, False]}, "reports toolheads 1 in use, but this print needs 1, 2"),
+    ({"extruders_used": [True, True, True, False]}, "reports toolheads 1, 2, 3 in use, but this print needs 1, 2"),
+    ({"auto_bed_leveling": False}, "did not turn the bed mesh on"),
+])
+def test_a_printer_that_reports_something_else_is_refused(force, reason):
+    firmware = Firmware(force=force)
+    with pytest.raises(RuntimeError, match=reason):
+        print_task.prepare("T0\nG1 X1 E1\nT1", 4, firmware.query, firmware.run)
+
+
+def test_a_file_that_names_no_head_still_gets_the_mesh_and_says_so():
+    firmware = Firmware()
+    assert print_task.prepare("G1 X1 E1", 4, firmware.query, firmware.run) == print_task.NO_HEAD_NOTE
+    assert firmware.scripts == ["SET_PRINT_PREFERENCES BED_LEVEL=1"]
+
+
+@pytest.mark.parametrize("model", ["flashforge.ad5x", "klipper.generic", "sovol.sv06", "octoprint.marlin",
+                                   "bambulab.a1"])
+def test_no_other_printer_is_sent_anything_before_its_start(model):
+    adapter = printers.get(model, printers.model(model).defaults())
+    assert type(adapter).prepare_start is PrinterAdapter.prepare_start
+    assert adapter.prepare_start("T0", None, None) is None
