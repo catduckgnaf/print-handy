@@ -22,7 +22,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 WORKFLOW_PATH = ROOT / ".github" / "workflows" / "ci.yml"
 PREBUILT = ROOT / "docker" / "orca-prebuilt.sh"
 INSTALLER = ROOT / "scripts" / "install-orca-flatpak.sh"
-REAL_ORCA_JOBS = ("slicer-test-stable", "slicer-test-bambu", "slicer-timing-real", "large-painted-slice-budget")
+REAL_ORCA_JOBS = ("slicer-test-stable", "slicer-test-bambu", "slicer-timing-real", "large-painted-slice-budget",
+                  "klipper-accepts-gcode")
 
 
 def workflow():

@@ -1054,6 +1054,54 @@ jobs:
       - name: Cross-slicer contract smoke with real Orca (#1525)
         run: xvfb-run -a python -m pytest -v -s tests/slicer/test_cross_slicer_real.py
 
+  klipper-accepts-gcode:
+    needs: scope
+    # Skipped only on a release-bump PR (scripts/ci_scope.py); a failed scope check runs it.
+    if: ${{ !cancelled() && needs.scope.outputs.full != 'false' }}
+    name: Klipper accepts the G-code (real Orca, U1 and AD5X)
+    # Slices small jobs with the pinned Orca and feeds them to the printers' own Klipper forks, configs and
+    # macros in batch mode (rig/vklipper). It fails on what would stop a real print: a move off the bed or
+    # before homing, a macro the printer does not have, a nozzle nobody heated.
+    # REPORTING ONLY while it is new: a failure shows on the job, the run still passes. It builds from pinned
+    # commits of outside repositories, and one of them going away must not block a release.
+    # rig/vklipper/README.md says when to promote it.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    continue-on-error: true
+    env:
+      ORCA_FLATPAK_APP_ID: com.orcaslicer.OrcaSlicer
+      PRINT_HANDY_REAL_SLICER: "1"
+      SAMPLES: .slicer-work/klipper
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: python -m pip install -c constraints.txt ".[test]"
+      - name: Install flatpak and xvfb
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q flatpak xvfb
+      - name: Cache the pinned OrcaSlicer bundle and runtime
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            ~/.cache/orcaslicer-v${{ env.ORCA_BUNDLE_VERSION }}.flatpak
+            ~/.local/share/flatpak
+          key: orcaslicer-flatpak-v${{ env.ORCA_BUNDLE_VERSION }}-${{ env.ORCA_RUNTIME_COMMIT }}-${{ runner.os }}-x86_64
+      - name: Install the pinned OrcaSlicer bundle and GNOME runtime
+        run: sh scripts/install-orca-flatpak.sh
+      - name: Slice the samples with real Orca
+        run: xvfb-run -a python rig/vklipper/slice_samples.py "$SAMPLES"
+      - name: Build the virtual U1 and AD5X
+        run: docker compose -f rig/vklipper/docker-compose.yml build u1 ad5x
+      - name: The check itself works (known bad files are rejected, recorded good files accepted)
+        run: rig/vklipper/ci.sh selftest
+      - name: Klipper accepts what Print Handy sliced
+        run: rig/vklipper/ci.sh samples "$SAMPLES"
+
   slicer-test-stable-result:
     if: always()
     needs: [scope, slicer-test-stable]
