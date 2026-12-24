@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Run G-code files through real Klipper in batch mode: no board, no waiting, first error wins.
 
-    batch_check.py printer.cfg file.gcode [more.gcode ...]
+    batch_check.py [--bad] printer.cfg file.gcode [more.gcode ...]
 
 Runs inside the virtual printer image. Klipper is /home/printer/klipper, the board dictionary
 /rig/klipper.dict; BOARDS lists the extra [mcu <name>] boards,
 ALLOW_UNKNOWN commands that may be unknown. Prints one line per file and exits
-0 only when Klipper accepted every file.
+0 only when Klipper accepted every file; with --bad, only when it rejected every file (the self-test).
 """
 import os
 import re
@@ -56,15 +56,18 @@ def check(config, gcode, timeout=60):
 
 
 def main():
-    if len(sys.argv) < 3:
+    args = sys.argv[1:]
+    want = "--bad" not in args
+    args = [arg for arg in args if arg != "--bad"]
+    if len(args) < 2:
         sys.exit(__doc__)
-    config, files = sys.argv[1], [Path(arg) for arg in sys.argv[2:]]
-    bad = 0
+    config, files = args[0], [Path(arg) for arg in args[1:]]
+    wrong = 0
     for path in files:
         accepted, took, reason = check(config, path)
-        bad += not accepted
+        wrong += accepted != want
         print(f"{'ACCEPTED' if accepted else 'REJECTED'} {took:6.1f}s {path.name} {reason}", flush=True)
-    return 1 if bad else 0
+    return 1 if wrong else 0
 
 
 if __name__ == "__main__":

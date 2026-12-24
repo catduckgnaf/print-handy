@@ -12,7 +12,6 @@ RUN apt-get update \
  && git config --system --add safe.directory '*'
 COPY simmcu /rig/simmcu
 COPY batch_check.py batch_klippy.py run_print.py entry.sh check.sh moonraker.conf /rig/
-COPY bad_gcode /rig/bad_gcode
 RUN chmod +x /rig/*.sh /rig/simmcu/apply.sh
 ENTRYPOINT ["/rig/entry.sh"]
 

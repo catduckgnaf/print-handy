@@ -4,8 +4,10 @@
     make_config.py <u1-klipper/lava> <output dir> [--batch]
 
 --batch makes the variant for batch_check.py. Batch mode has no moving machine, so what depends on
-where an endstop really tripped or what a dock sensor reads goes too: Snapmaker's corner finding (G28
-becomes Klipper's plain one) and the dock sensors (tool changes keep their moves).
+where an endstop really tripped or what a dock sensor reads goes too: Snapmaker's corner finding (its
+G28 homes Y, then X, and stops there) and the dock sensors (tool changes keep their moves).
+[homing_xyz_override] itself must stay: without it a tool change homes Z as well, and a file that never
+homes Z would pass here and stop on the printer.
 
 Only what is listed here changes; everything else is Snapmaker's text.
 """
@@ -22,7 +24,7 @@ DROP = {
     "phase_stepping_calibrate": "STM32-only motor commands",
 }
 STUBS = ("TIMELAPSE_START", "TIMELAPSE_STOP", "TIMELAPSE_TAKE_FRAME")
-BATCH_DROP = {"homing_xyz_override": "needs real endstop positions", "homing_precise_corexy": "needs real endstop positions",
+BATCH_DROP = {"homing_precise_corexy": "needs real endstop positions",
               **{f"park_detector extruder{n}": "needs dock sensors" for n in ("", 1, 2, 3)}}
 
 
@@ -38,6 +40,7 @@ def convert(text, drop, batch):
             out.append(line)
     text = "\n".join(out) + "\n"
     if batch:
+        text = re.sub(r"(?m)^    HOMING_PRECISE_COREXY_ADVANCED .*$", "    SENSORLESS_HOME_Y\n    SENSORLESS_HOME_X", text)
         text = re.sub(r"(?m)^park_detector: .*\n", "", text)
         text = re.sub(r"(?m)^homing_tolerance: .*$", "homing_tolerance: 9999", text)
         text = text.replace("[bed_mesh]\n", "[bed_mesh]\npreheat_duration: 0\n")  # a minute of real waiting
