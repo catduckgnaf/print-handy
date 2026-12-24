@@ -43,13 +43,6 @@ add an entry whenever a slowdown is reported or found (#1392).
 
 Newest first. "Guard" is what fails if it comes back; "none" is a known gap.
 
-### Unreleased: print list reads behind a held lock waited for each other's whole limit
-- **Seen:** with the print-number registry's lock file held by another process, three simultaneous `printed_jobs()` reads (the `/print-again` list, "print N", a roast) were refused after 10, 20 and 30 s, though the limit is 10 s. With another thread of the bot holding the lock for 25 s, all three waited the 25 s. Two runs each, same figures, on a developer PC with an empty synthetic archive.
-- **Cause:** the state-file lock (`state_file.locked`) takes a thread lock and then the lock file, and `wait_s` covered only the lock file. A read queued behind another read of the same process waited out that one's limit before its own began.
-- **Fix:** `limit_thread_wait=True` puts both waits under the one `wait_s`, with the same `TimeoutError`. Only `printed_jobs()` asks for it: all three reads are now refused at 10 s in both cases. Writers still wait for another thread without a limit, because a refused write can lose data (a refused mint starts the print without its number).
-- **Guard:** `tests/runtime/test_state_file.py` (both waits together stay inside the limit on a fake clock; a limited wait ends while the lock is still held; other callers stay unlimited) and `tests/runtime/test_print_number_followups.py` (three print list reads end while the lock is held; a mint keeps waiting).
-- **Lesson:** a limit on a lock made of two locks has to cover both. Check what a refusal costs each caller before shortening a wait: a list can be asked for again, a write may not be repeated.
-
 ### 2.3.9: Discord timing profile drift on EPYC 9V45 (cause unverified)
 - **Seen:** CI run 50535901060, `discord-timing` artifact, median of 5 on AMD EPYC 9V45. The per-CPU profile has 94 raised metrics across 81 cases versus the prior profile recorded for 2.3.4. The largest individual rise is 0.19 s; the default baseline and other CPU profiles are unchanged.
 - **Cause:** unverified; no case-specific runtime cause was isolated across the release-range changes. Each raised case retains `raised_from` and a fresh reason in `tests/corpus/timing_baseline.json` under `by_cpu["AMD EPYC 9V45 96-Core Processor"]`.
