@@ -37,7 +37,7 @@ class Head:
 
 class Ifs:
     def __init__(self, head):
-        self.head, self.at = head, {1: TUBE_MM + 100.0, 2: 0.0, 3: 0.0, 4: 0.0}
+        self.head, self.at = head, {1: TUBE_MM + 40.0, 2: 0.0, 3: 0.0, 4: 0.0}
         self.move, self.clamped, self.channel = None, 0, 1
         self.last = time.monotonic()
 

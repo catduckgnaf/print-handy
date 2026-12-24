@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Upload a G-code file to a virtual printer, start it over the Moonraker API and wait for the end.
 
-    run_print.py http://localhost:7130 file.gcode [--timeout 600] [--json]
+    run_print.py http://localhost:7130 file.gcode [--timeout 600] [--start "GCODE"]
+
+--start sends a G-code command instead of Moonraker's print/start; {file} is the file name. A colored
+AD5X job needs it, as Print Handy does it: ZMod ignores T1 until SET_ZCOLOR has turned the IFS on.
+    --start "SET_ZCOLOR FILENAME={file} SILENT=1 AUTO_ASSIGN=0 LEVELING=0 T0=1 T1=3"
 
 Prints what Moonraker reports afterwards (state, durations, history, metadata, Klipper's
 error message and console errors) and exits 0 only when the print completed. Standard library only.
@@ -54,7 +58,7 @@ def wait_ready(base, limit=90):
         time.sleep(1)
 
 
-def run(base, path, timeout):
+def run(base, path, timeout, start=None):
     wait_ready(base)
     upload(base, path)
     quoted = urllib.parse.quote(path.name)
@@ -62,7 +66,10 @@ def run(base, path, timeout):
     before = time.time()
     start_error = None
     try:
-        call(base, f"/printer/print/start?filename={quoted}", b"")
+        if start:
+            call(base, "/printer/gcode/script?script=" + urllib.parse.quote(start.replace("{file}", path.name)), b"")
+        else:
+            call(base, f"/printer/print/start?filename={quoted}", b"")
     except RuntimeError as exc:
         start_error = str(exc)
     seen = []
@@ -93,8 +100,9 @@ def main():
     parser.add_argument("url")
     parser.add_argument("gcode", type=Path)
     parser.add_argument("--timeout", type=float, default=600)
+    parser.add_argument("--start", help="G-code that starts the job instead of Moonraker's print/start")
     args = parser.parse_args()
-    result = run(args.url.rstrip("/"), args.gcode, args.timeout)
+    result = run(args.url.rstrip("/"), args.gcode, args.timeout, args.start)
     print(json.dumps(result, indent=1, ensure_ascii=False))
     return 0 if result["state"] == "complete" else 1
 

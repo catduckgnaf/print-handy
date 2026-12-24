@@ -78,6 +78,8 @@ cd rig/vklipper
 docker compose up -d --build        # stock on 7130, U1 on 7131, AD5X on 7132; webcams on 8110 to 8112
 python3 run_print.py http://localhost:7131 part.gcode --timeout 1800
 
+# a colored AD5X job starts through ZMod's SET_ZCOLOR, as Print Handy does it; see run_print.py --help
+
 # batch check, no printer running; exit code 0 only if every file was accepted
 docker run --rm --entrypoint /rig/check.sh -v "$PWD:/gcode:ro" vklipper-u1 /gcode/part.gcode
 # the image's own bad files; exit code 0 only if every one was rejected
