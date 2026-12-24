@@ -81,13 +81,11 @@ def test_page_lists_downloads_and_the_empty_state(tmp_path):
 
 
 def test_sources_page_offers_the_start_with_a_link_form_only_when_chat_can_take_it():
-    # #1443's Slice a link form handed the link to web chat; the #1450
-    # workflow page supersedes it in the combined PR, so the Sources
-    # form now starts the workflow, which ends in the same download.
+    # The form hands the link to chat, which ends in a download or a print.
     page = sources.render_sources_page(form_token="tok123", chat_enabled=True)
     assert '<form method="post" action="/workflow/link">' in page
     assert 'name="_csrf" value="tok123"' in page and 'name="url"' in page
-    assert "Start with a link" in page and 'href="/workflow"' in page
+    assert "Start with a link" in page and 'href="/chat"' in page and 'href="/workflow"' not in page
     page = sources.render_sources_page(form_token="tok123", chat_enabled=False)
     assert 'action="/workflow/link"' not in page and 'name="url"' not in page
     assert "Web chat is not enabled" in page

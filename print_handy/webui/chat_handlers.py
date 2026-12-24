@@ -1,8 +1,8 @@
 """Web chat and workflow handlers for the Web UI (#1603 item 3).
 
 Moved out of ``webui/server.py``: the Chat page/state/posts and the
-Workflow page/state/posts/download route, including this browser's
-chat-cookie scoping. ``_Handler`` keeps thin delegates with the
+retired Workflow page's redirects, posts and download route, including
+this browser's chat-cookie scoping. ``_Handler`` keeps thin delegates with the
 route-table names (and ``_chat_service``, which delegates to
 ``server.chat_service_for``); behavior and output are unchanged.
 """
@@ -271,7 +271,7 @@ def chat_post(handler, form):
     ask_ai = chat_llm_enabled(handler.server.settings_data)
     if not handler._chat_view().submit(text, ask_ai=ask_ai):
         handler._chat_page(error="Too many messages in the last minute; "
-                              "give the bot a moment to catch up.")
+                                 "give the bot a moment to catch up.")
         return
     handler._redirect("/chat", headers=handler._chat_cookie_headers())
 
@@ -342,13 +342,13 @@ def chat_choice_post(handler, form):
             label = handler._chat_view().answer(clarify_id, index)
         except Exception:
             handler._chat_page(error="That answer didn't reach the bot "
-                                  "in time. The question is still "
-                                  "open — try again.")
+                                     "in time. The question is still "
+                                     "open — try again.")
             return
         if label is None:
             handler._chat_page(error="That answer wasn't accepted — "
-                                  "the question may have closed, or "
-                                  "the answer belongs to another step.")
+                                     "the question may have closed, or "
+                                     "the answer belongs to another step.")
             return
     handler._redirect("/chat")
 
@@ -373,7 +373,7 @@ def chat_inbox_post(handler, form):
     """POST /chat/inbox: start a print intake from one inbox file, in chat.
 
     The same submit POST /workflow/start uses. The file stays in the
-    inbox. The browser lands on /chat, not /workflow.
+    inbox.
     """
     if not handler._web_chat_enabled():
         handler._chat_page()
@@ -395,28 +395,13 @@ def chat_inbox_post(handler, form):
         return
     handler._redirect("/chat", headers=handler._chat_cookie_headers())
 
-def workflow_page(handler, notice=None, error=None):
-    if not handler._web_chat_enabled():
-        # The workflow runs on the web chat service, which is never
-        # built while the switch is off: a page that says so, like
-        # the chat page's disabled state.
-        handler._send(200, workflow_module.render_workflow_disabled_page(
-            theme=handler._theme(),
-            nav=data_module.nav_for(handler.server.settings_data)),
-            "text/html; charset=utf-8")
-        return
-    view = handler._chat_view()
-    receipt = workflow_module.latest_receipt(handler.server.settings_data,
-                                             view.scope)
-    handler._send(200, workflow_module.render_workflow_page(
-        view, receipt, form_token=handler._form_token(),
-        notice=notice, error=error, theme=handler._theme(),
-        nav=data_module.nav_for(handler.server.settings_data)),
-        "text/html; charset=utf-8", headers=handler._chat_cookie_headers())
+def workflow_page(handler):
+    """GET /workflow: the page is retired (#2331); chat runs the same intake."""
+    handler._redirect("/chat")
 
 def workflow_state(handler):
-    handler._json(200, chat_module.chat_state(
-        handler._chat_view(issue=False) if handler._web_chat_enabled() else None))
+    """GET /workflow/state: a tab left open polls the same session's chat state."""
+    handler._redirect("/chat/state")
 
 def workflow_busy(handler, view):
     """True while this session's workflow is mid-flight: a turn
@@ -427,28 +412,28 @@ def workflow_busy(handler, view):
 
 def workflow_link_post(handler, form):
     if not handler._web_chat_enabled():
-        handler._workflow_page()
+        handler._chat_page()
         return
     url = (form.get("url") or [""])[0].strip()
     if not url:
-        handler._redirect("/workflow")
+        handler._redirect("/chat")
         return
     view = handler._chat_view()
     if handler._workflow_busy(view):
-        handler._workflow_page(error="A workflow is already running. "
-                                  "Finish it, or wait for it to end, "
-                                  "before starting another.")
+        handler._chat_page(error="A workflow is already running. "
+                                 "Finish it, or wait for it to end, "
+                                 "before starting another.")
         return
     if not view.submit(url):
-        handler._workflow_page(error="Too many messages in the last "
-                                  "minute; give the bot a moment to "
-                                  "catch up.")
+        handler._chat_page(error="Too many messages in the last "
+                                 "minute; give the bot a moment to "
+                                 "catch up.")
         return
-    handler._redirect("/workflow", headers=handler._chat_cookie_headers())
+    handler._redirect("/chat", headers=handler._chat_cookie_headers())
 
 def workflow_choice_post(handler, form):
     if not handler._web_chat_enabled():
-        handler._workflow_page()
+        handler._chat_page()
         return
     clarify_id = (form.get("clarify_id") or [""])[0]
     try:
@@ -464,17 +449,17 @@ def workflow_choice_post(handler, form):
         except Exception:
             log.warning("workflow page answer for %s did not reach the bot",
                         clarify_id, exc_info=True)
-            handler._workflow_page(error="That answer didn't reach the "
-                                      "bot in time. The question is "
-                                      "still open, try again.")
+            handler._chat_page(error="That answer didn't reach the "
+                                     "bot in time. The question is "
+                                     "still open, try again.")
             return
         if label is None:
-            handler._workflow_page(error="That answer wasn't accepted, "
-                                      "the question may have closed, "
-                                      "or the answer belongs to "
-                                      "another step.")
+            handler._chat_page(error="That answer wasn't accepted, "
+                                     "the question may have closed, "
+                                     "or the answer belongs to "
+                                     "another step.")
             return
-    handler._redirect("/workflow")
+    handler._redirect("/chat")
 
 def workflow_start_post(handler, form):
     """POST /workflow/start: begin the workflow for one inbox file.
@@ -484,27 +469,27 @@ def workflow_start_post(handler, form):
     inbox can be named; the file stays in the inbox and is submitted
     to the intake as the upload it is."""
     if not handler._web_chat_enabled():
-        handler._workflow_page()
+        handler._chat_page()
         return
     name = (form.get("name") or [""])[0]
     data = handler.server.settings_data
     if name not in {row[0] for row in upload_module.list_inbox(data)}:
-        handler._workflow_page(error="That file is no longer in the "
-                                  "inbox, so no workflow was started.")
+        handler._chat_page(error="That file is no longer in the "
+                                 "inbox, so no workflow was started.")
         return
     view = handler._chat_view()
     if handler._workflow_busy(view):
-        handler._workflow_page(error="A workflow is already running. "
-                                  "Finish it, or wait for it to end, "
-                                  "before starting another.")
+        handler._chat_page(error="A workflow is already running. "
+                                 "Finish it, or wait for it to end, "
+                                 "before starting another.")
         return
     path = upload_module.inbox_dir(data) / name
     if not view.submit("", media_urls=[str(path)]):
-        handler._workflow_page(error="Too many messages in the last "
-                                  "minute; give the bot a moment to "
-                                  "catch up.")
+        handler._chat_page(error="Too many messages in the last "
+                                 "minute; give the bot a moment to "
+                                 "catch up.")
         return
-    handler._redirect("/workflow", headers=handler._chat_cookie_headers())
+    handler._redirect("/chat", headers=handler._chat_cookie_headers())
 
 def workflow_upload_post(handler, form):
     """POST /workflow/upload: receive a file and start its workflow.
@@ -515,33 +500,33 @@ def workflow_upload_post(handler, form):
     submitted to the intake at once, which is the difference from
     the Upload page: there the file waits for a chat pickup."""
     if not handler._web_chat_enabled():
-        handler._workflow_page()
+        handler._chat_page()
         return
     view = handler._chat_view()
     if handler._workflow_busy(view):
-        handler._workflow_page(error="A workflow is already running. "
-                                  "Finish it, or wait for it to end, "
-                                  "before starting another.")
+        handler._chat_page(error="A workflow is already running. "
+                                 "Finish it, or wait for it to end, "
+                                 "before starting another.")
         return
 
     def handle(fields, files):
         if not files:
-            handler._html_refusal(400, "no file was attached", "/workflow")
+            handler._html_refusal(400, "no file was attached", "/chat")
             return
         saved, reason = upload_module.save_upload(
             handler.server.settings_data, files[0][0], files[0][1])
         if saved is None:
             handler._html_refusal(507 if reason.startswith(upload_module.INBOX_FULL)
-                               else 400, reason, "/workflow")
+                               else 400, reason, "/chat")
             return
         if not view.submit("", media_urls=[str(saved)]):
-            handler._workflow_page(
+            handler._chat_page(
                 notice=f"{saved.name} is in the inbox, but the "
                        "workflow could not be started (too many "
                        "messages in the last minute). Start it from "
                        "the Upload page in a moment.")
             return
-        handler._redirect("/workflow",
+        handler._redirect("/chat",
                        headers=handler._chat_cookie_headers())
 
     refused = handler._receive_upload(handle)
@@ -549,8 +534,8 @@ def workflow_upload_post(handler, form):
         headers = [("Retry-After", "30")] if refused[0] == 503 else []
         handler._send(refused[0], shell.page(
             "error", f'<p class="error">{html.escape(refused[1])}</p>'
-                     '<p><a href="/workflow">Back</a></p>',
-            path="/workflow", theme=handler._theme()),
+                     '<p><a href="/chat">Back</a></p>',
+            path="/chat", theme=handler._theme()),
             "text/html; charset=utf-8", headers=headers)
 
 def workflow_download_route(handler, rest):

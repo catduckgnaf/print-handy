@@ -173,6 +173,8 @@ ROUTES = (
     _get("/printer-settings", SESSION, "_printer_settings_page"),
     _get("/chat", SESSION, "_chat_page"),
     _get("/chat/state", SESSION, "_chat_state"),
+    # The retired Workflow page (#2331): both reads redirect to chat, which
+    # still serves its plates through the download row.
     _get("/workflow", SESSION, "_workflow_page"),
     _get("/workflow/state", SESSION, "_workflow_state"),
     _get("/workflow/download/*", SESSION, "_workflow_download_route", decode=False),
@@ -221,12 +223,12 @@ ROUTES = (
     _post("/designs/*/continue", SESSION_CSRF, "_designs_continue_post", back="/designs",
           decode=False),
     _post("/external-intake/confirm", SESSION_CSRF, "_external_intake_confirm_post", back="/external-intake"),
-    _post("/workflow/link", SESSION_CSRF, "_workflow_link_post", back="/workflow"),
+    _post("/workflow/link", SESSION_CSRF, "_workflow_link_post", back="/chat"),
     # Connect a model site (Sources page): a pasted login token saved to its token file.
     _post("/sources/connect", SESSION_CSRF, "_sources_connect_post", back="/sources"),
-    _post("/workflow/choice", SESSION_CSRF, "_workflow_choice_post", back="/workflow"),
-    _post("/workflow/start", SESSION_CSRF, "_workflow_start_post", back="/workflow"),
-    _post("/workflow/upload", SESSION_CSRF, "_workflow_upload_post", back="/workflow", multipart=True),
+    _post("/workflow/choice", SESSION_CSRF, "_workflow_choice_post", back="/chat"),
+    _post("/workflow/start", SESSION_CSRF, "_workflow_start_post", back="/chat"),
+    _post("/workflow/upload", SESSION_CSRF, "_workflow_upload_post", back="/chat", multipart=True),
     _post("/upload", SESSION_CSRF, "_upload_post", back="/upload", multipart=True),
     _post("/convert", SESSION_CSRF, "_convert_post", back="/convert", multipart=True),
     _post("/convert/send", SESSION_CSRF, "_convert_send_post", back="/convert"),
