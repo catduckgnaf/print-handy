@@ -725,7 +725,8 @@ def _leftover_holes_note(joined_part, base_option, group_parts, zones) -> str:
     try:
         if _mesh_has_through_hole(joined_part["path"]):
             return "leftover screw holes are kept as drawn, not filled"
-    except Exception:
+    except Exception as exc:
+        logger.debug("joined mesh leftover hole check failed: %r", exc)
         return ""
     return ""
 
