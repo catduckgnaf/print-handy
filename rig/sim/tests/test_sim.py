@@ -348,6 +348,15 @@ def test_the_active_spool_is_charged_while_printing(sim):
             time.sleep(0.02)
         assert {path for path, _mm in used} == {"/api/v1/spool/7/use"}
         assert sum(mm for _path, mm in used) == pytest.approx(job["filament_used"], rel=0.001)
+        # Klipper restarting puts the extruder back at zero; the next print is still charged in full.
+        printer.post("/_sim/reset")
+        used.clear()
+        printer.post("/printer/print/start", {"filename": "part.gcode"})
+        printer.wait_state("complete")
+        deadline = time.monotonic() + 5
+        while sum(mm for _path, mm in used) < job["filament_used"] - 0.01 and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert sum(mm for _path, mm in used) == pytest.approx(job["filament_used"], rel=0.001)
         printer.post("/server/spoolman/spool_id", {})
         assert printer.get("/server/spoolman/spool_id") == {"spool_id": None}
     finally:

@@ -111,6 +111,8 @@ class Printer:
         self.objects.setdefault("exclude_object", {"objects": [], "excluded_objects": [], "current_object": None})
         self.objects["display_status"] = {"progress": 0.0, "message": ""}
         self.fan = 0.0
+        if self.spoolman:
+            self.spoolman.highest = 0.0  # the extruder counts from zero again, so the next print is charged in full
         self._reset_stats()
 
     def _reset_stats(self, state="standby"):

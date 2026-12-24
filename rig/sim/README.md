@@ -27,6 +27,11 @@ python -m moonraker_sim --printer ad5x_zmod:7125 --printer snapmaker_u1:7126
 | `SIM_SPOOLMAN_URL` | `--spoolman-url` | none (compose: port 7912 on the host) |
 | `SIM_DATA` | `--data` | `./data`: uploads, history, database. They survive a restart |
 
+The AD5X charges its active spool itself, so a Spoolman must answer at `SIM_SPOOLMAN_URL`, and it must be
+the one Print Handy uses. When none does, usage waits in `pending_reports` of `GET /server/spoolman/status`,
+the reason is in `spoolman_error` of `/_sim/state`, and the print looks free. Print Handy's bundled Spoolman
+is reachable from here only with `SPOOLMAN_HOST=0.0.0.0` and its port published.
+
 A whole print by hand:
 
 ```sh
