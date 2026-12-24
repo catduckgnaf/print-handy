@@ -67,10 +67,13 @@ openings and footprints a design declares are judged by
 from __future__ import annotations
 
 import itertools
+import logging
 import math
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
+
+logger = logging.getLogger(__name__)
 
 RACK_UNIT_MM = 44.45
 EIA_PANEL_ALLOWANCE_MM = 0.79375  # 1/32 inch per panel (EIA-310)
@@ -97,9 +100,12 @@ MAX_SHELLS_COMPARED = 1000
 NOT_CHECKED = {
     "strength": "strength (load, snap fits, cantilevers, thin walls)",
     "heat_creep": "softening or creep of the plastic under heat and long-term load",
-    "slicer_clearance": "skirt, brim, purge tower and bed exclusion zones",
-    "plate_packing": "whether several parts fit on one plate together",
-    "print_orientation": "supports, and what the print orientation does to holes",
+    "slicer_clearance": "skirt loops, slicer toolpaths, and any undeclared brim, purge tower "
+                        "or bed exclusion zones",
+    "plate_packing": "final slicer plate packing (provisional plate counts come from part "
+                     "outlines only)",
+    "print_orientation": "real slicer supports and hole tolerances (orientation warnings check "
+                         "geometry only)",
     "openings": "whether holes, nut recesses, ports and air intakes stay open, apart from any "
                 "keep-clear zone the part plan shows clear",
     "joints": "whether touching parts are joined, and how tight fits are",
@@ -151,6 +157,8 @@ class PartReport:
     transform: dict[str, Any] | None = None  # normalized assembly_transform, or None
     path: str = ""
     optional: bool = False  # the manifest says ``required: false``
+    print_decl: dict[str, Any] = field(default_factory=dict)
+    print_orientation: tuple[float, float, float] | None = None
 
     @property
     def dims(self) -> tuple[float, float, float]:
@@ -234,12 +242,15 @@ def describe_part(path: Path | str, role: str | None = None, *,
         if int(info.get("shell_count") or 1) > 1 and len(triangles) <= MAX_PAIR_TRIANGLES:
             info["separate_bodies"] = _separate_bodies(triangles)
     declared_role, transform = _validate_declaration(declaration, path.name)
+    print_decl, print_orientation = _normalize_print_info(declaration)
     if declared_role is not None:
         coarse = "structural" if declared_role == "rack_ear" else declared_role
         return PartReport(path.name, coarse, info, role_source="declared",
-                          declared_role=declared_role, transform=transform, path=str(path))
+                          declared_role=declared_role, transform=transform, path=str(path),
+                          print_decl=print_decl, print_orientation=print_orientation)
     return PartReport(path.name, role or part_role(path.name), info,
-                      transform=transform, path=str(path))
+                      transform=transform, path=str(path),
+                      print_decl=print_decl, print_orientation=print_orientation)
 
 
 def _closed(info: dict) -> bool:
@@ -296,8 +307,88 @@ def declarations_from_project(project: dict, stl_paths) -> dict[str, dict]:
             if (declaration := _declaration(component))}
 
 
+_DECL_EXTRA_KEYS = (
+    "print", "brim_mm", "supports", "colors", "color", "prime_tower",
+    "measured_hull", "print_orientation", "print_together",
+)
+
+
+def _norm_colors(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [" ".join(v.split()) for v in value.strip("[] \t").split(",") if v.strip()]
+    if isinstance(value, (list, tuple)):
+        out: list[str] = []
+        for item in value:
+            out.extend(_norm_colors(item))
+        return out
+    return [str(value).strip()] if str(value).strip() else []
+
+
+def _norm_hull(value: Any) -> list[tuple[float, float]] | None:
+    if not isinstance(value, (list, tuple)) or len(value) < 3:
+        return None
+    try:
+        pts = [(float(p[0]), float(p[1])) for p in value]
+    except (TypeError, ValueError, IndexError):
+        return None
+    if not all(math.isfinite(x) and math.isfinite(y) for x, y in pts):
+        return None
+    return pts
+
+
+def _norm_orientation(value: Any) -> tuple[float, float, float] | None:
+    if isinstance(value, dict):
+        value = value.get("rotate_deg")
+    if not isinstance(value, (list, tuple)) or len(value) != 3:
+        return None
+    try:
+        angles = tuple(float(v) for v in value)
+    except (TypeError, ValueError):
+        return None
+    if not all(math.isfinite(v) for v in angles):
+        return None
+    return (angles[0], angles[1], angles[2])
+
+
+def _normalize_print_info(declaration: dict | None) -> tuple[dict[str, Any], tuple[float, float, float] | None]:
+    if not isinstance(declaration, dict):
+        return {}, None
+    nested = declaration.get("print") if isinstance(declaration.get("print"), dict) else {}
+    raw_brim = nested.get("brim_mm") if nested.get("brim_mm") is not None else declaration.get("brim_mm")
+    try:
+        brim_mm = float(raw_brim or 0.0)
+        if not math.isfinite(brim_mm) or brim_mm < 0.0:
+            brim_mm = 0.0
+    except (TypeError, ValueError):
+        brim_mm = 0.0
+    colors = _norm_colors(nested.get("colors") or nested.get("color")
+                          or declaration.get("colors") or declaration.get("color"))
+    supports = str(nested.get("supports") or declaration.get("supports") or "").strip().casefold()
+    prime_tower = bool(nested.get("prime_tower") or declaration.get("prime_tower"))
+    measured_hull = _norm_hull(declaration.get("measured_hull") or nested.get("measured_hull"))
+    material = str(nested.get("material") or declaration.get("material") or "").strip()
+    orient = _norm_orientation(declaration.get("print_orientation")
+                               if declaration.get("print_orientation") is not None
+                               else nested.get("orientation_deg"))
+    info: dict[str, Any] = {
+        "brim_mm": brim_mm,
+        "supports": supports,
+        "colors": colors,
+        "prime_tower": prime_tower,
+        "measured_hull": measured_hull,
+        "print_together": bool(declaration.get("print_together")),
+    }
+    if material:
+        info["material"] = material
+    if nested.get("after"):
+        info["after"] = list(nested["after"])
+    return info, orient
+
+
 def _declaration(component: dict | None) -> dict:
-    return {key: component[key] for key in ("role", "assembly_transform")
+    return {key: component[key] for key in ("role", "assembly_transform", *_DECL_EXTRA_KEYS)
             if component and component.get(key) is not None}
 
 
@@ -1071,9 +1162,439 @@ def _mirror_pairs(parts: list[PartReport]):
     return pairs, unpaired
 
 
+# ---------------------------------- exclusions, plate packing & orientation (#2333)
+
+def _resolve_exclusions(cfg: dict | None, exclusions=None) -> list[tuple[float, float, float, float]]:
+    if exclusions is not None:
+        return [tuple(float(v) for v in z) for z in exclusions]  # type: ignore[misc]
+    model_key = ((cfg or {}).get("printer") or {}).get("model")
+    if not model_key:
+        return []
+    from . import split_fit
+    try:
+        return split_fit._declared_exclusions({"printer_model": model_key})
+    except RuntimeError as exc:
+        logger.debug("could not resolve bed exclusions for %r: %r", model_key, exc)
+        return []
+
+
+def _part_xy_hull(part: PartReport) -> list[tuple[float, float]]:
+    if part.path:
+        try:
+            from .geometry_layout import _xy_hull
+            from .orca_adapter import read_stl_triangles
+            hull = _xy_hull(read_stl_triangles(Path(part.path)))
+            if hull:
+                return hull
+        except (OSError, ValueError, RuntimeError) as exc:
+            logger.debug("could not read XY hull of %s: %r", part.name, exc)
+    dx, dy, _dz = part.dims
+    return [(0.0, 0.0), (dx, 0.0), (dx, dy), (0.0, dy)]
+
+
+def _bed_params(bed: tuple[float, ...], cfg: dict | None,
+                zones: list[tuple[float, float, float, float]]) -> dict[str, Any]:
+    from . import orca_adapter, plate_merge
+    cfg_dict = cfg or {}
+    layout = cfg_dict.get("layout") or {}
+    tower = cfg_dict.get("prime_tower") or {}
+    single_edge = float(layout.get("single_copy_edge_mm", orca_adapter.SINGLE_COPY_EDGE_MM))
+    return {
+        "xy": (float(bed[0]), float(bed[1])),
+        "z": float(bed[2]) if len(bed) > 2 else math.inf,
+        "exclusions": zones,
+        "single_edge": single_edge,
+        "edge": max(single_edge, float(layout.get("merge_edge_margin_mm",
+                                                  plate_merge.EDGE_MARGIN_MM))),
+        "spacing": float(layout.get("merge_spacing_mm", plate_merge.SPACING_MM)),
+        "skirt": 0.0,
+        "own_skirts": False,
+        "skirt_problem": "",
+        "tower": float(tower.get("size_mm", plate_merge.TOWER_MM)),
+        "tower_gap": float(tower.get("part_clearance_mm", plate_merge.TOWER_CLEARANCE_MM)),
+    }
+
+
+def _can_place_clear(hull, bed_xy: tuple[float, float], bed_info: dict[str, Any], *,
+                     feature: float, needs_tower: bool,
+                     zones: list[tuple[float, float, float, float]]) -> bool:
+    from . import design_options, plate_merge
+    from .split_fit import _rotate_hull_xy, lay_flat_yaw
+
+    spacing = bed_info["spacing"]
+    edge = bed_info["single_edge"]
+    tower_hull = None
+    if needs_tower:
+        grown = max(0.0, bed_info["tower_gap"] - spacing - 2 * feature)
+        side = bed_info["tower"] + 2 * grown
+        tower_hull = [(0.0, 0.0), (side, 0.0), (side, side), (0.0, side)]
+    laid = lay_flat_yaw(hull)
+    yaws = [0.0, 90.0, *([laid[0], laid[0] + 90.0] if laid and laid[0] >= 0.01 else [])]
+    for yaw in yaws:
+        hulls: dict[Any, Any] = {"part": _rotate_hull_xy(hull, yaw)}
+        if tower_hull is not None:
+            hulls["tower"] = tower_hull
+        if plate_merge.pack_polygon(hulls, bed_xy, spacing=spacing, edge=edge,
+                                    exclusions=zones, feature=feature,
+                                    max_nodes=design_options.PACK_NODES) is not None:
+            return True
+    return False
+
+
+def _format_zones(zones: list[tuple[float, float, float, float]]) -> str:
+    return ", ".join(f"[{z[0]:g}, {z[1]:g}] to [{z[2]:g}, {z[3]:g}] mm" for z in zones)
+
+
+def _blocking_zones(hull, bed_xy: tuple[float, float], bed_info: dict[str, Any], *,
+                    feature: float, needs_tower: bool,
+                    zones: list[tuple[float, float, float, float]]) -> list[tuple[float, float, float, float]]:
+    single = [z for z in zones if not _can_place_clear(
+        hull, bed_xy, bed_info, feature=feature, needs_tower=needs_tower, zones=[z])]
+    return single if single else zones
+
+
+def check_exclusion_clearance(
+    parts: list[PartReport],
+    *,
+    bed_mm: Iterable[float],
+    cfg: dict | None = None,
+    exclusions=None,
+    plate_plan: dict | None = None,
+) -> list[Finding]:
+    """Check whether each printable part with its brim, prime tower, or support room clears exclusions."""
+    from . import design_options
+
+    bed = tuple(float(v) for v in bed_mm)
+    if len(bed) < 2 or not (math.isfinite(bed[0]) and math.isfinite(bed[1])):
+        return []
+    zones = _resolve_exclusions(cfg, exclusions)
+    if not zones:
+        return []
+    bed_xy = (bed[0], bed[1])
+    bed_info = _bed_params(bed, cfg, zones)
+    plan_hulls = ((plate_plan or {}).get("footprints") or {}).get("part_hulls") or {}
+    findings: list[Finding] = []
+
+    for part in parts:
+        if part.role == "reference":
+            continue
+        decl = part.print_decl or {}
+        brim_mm = float(decl.get("brim_mm") or 0.0)
+        needs_tower = len(decl.get("colors") or ()) > 1 or bool(decl.get("prime_tower"))
+        supports_slicer = decl.get("supports") == "slicer"
+        measured_hull = _norm_hull(decl.get("measured_hull") or plan_hulls.get(part.name))
+        support_assumed = supports_slicer and measured_hull is None
+
+        base_hull = measured_hull if measured_hull is not None else _part_xy_hull(part)
+        base_feature = 0.0 if measured_hull is not None else brim_mm
+        if not _can_place_clear(base_hull, bed_xy, bed_info, feature=base_feature,
+                                needs_tower=needs_tower, zones=[]):
+            continue
+        if not _can_place_clear(base_hull, bed_xy, bed_info, feature=base_feature,
+                                needs_tower=needs_tower, zones=zones):
+            blocking = _blocking_zones(base_hull, bed_xy, bed_info, feature=base_feature,
+                                       needs_tower=needs_tower, zones=zones)
+            if measured_hull is not None:
+                what = "measured support room and prime tower" if needs_tower else "measured support room"
+            elif brim_mm > 0 and needs_tower:
+                what = "brim and prime tower"
+            elif brim_mm > 0:
+                what = "brim"
+            elif needs_tower:
+                what = "prime tower"
+            else:
+                what = "footprint"
+            findings.append(Finding(
+                "fail", "exclusion_zone_blocked",
+                f"with its {what} cannot be placed on the bed clear of exclusion zone "
+                f"{_format_zones(blocking)}",
+                part.name,
+                {"zones": [list(z) for z in blocking], "brim_mm": brim_mm,
+                 "prime_tower": needs_tower,
+                 "support_mode": "measured" if measured_hull is not None else "none"}))
+            continue
+
+        if support_assumed:
+            assumed_feature = brim_mm + design_options.SUPPORT_ALLOWANCE_MM
+            if not _can_place_clear(base_hull, bed_xy, bed_info, feature=assumed_feature,
+                                    needs_tower=needs_tower, zones=zones):
+                blocking = _blocking_zones(base_hull, bed_xy, bed_info, feature=assumed_feature,
+                                           needs_tower=needs_tower, zones=zones)
+                findings.append(Finding(
+                    "warn", "exclusion_zone_assumed_support",
+                    f"with the assumed {design_options.SUPPORT_ALLOWANCE_MM:g} mm support room "
+                    f"cannot be placed clear of exclusion zone {_format_zones(blocking)} "
+                    "(assumed support room only, not measured)",
+                    part.name,
+                    {"zones": [list(z) for z in blocking],
+                     "support_allowance_mm": design_options.SUPPORT_ALLOWANCE_MM,
+                     "assumed": True}))
+    return findings
+
+
+def _plan_part_entry(index: int, part: PartReport, plan_hulls: dict) -> dict[str, Any]:
+    decl = part.print_decl or {}
+    measured = _norm_hull(decl.get("measured_hull") or plan_hulls.get(part.name))
+    p_info = {
+        "brim_mm": float(decl.get("brim_mm") or 0.0),
+        "supports": decl.get("supports") or "",
+        "colors": list(decl.get("colors") or ()),
+        "after": list(decl.get("after") or ()),
+    }
+    if decl.get("material"):
+        p_info["material"] = decl["material"]
+    entry: dict[str, Any] = {
+        "index": index,
+        "name": part.name,
+        "hull": _part_xy_hull(part),
+        "dims": part.dims,
+        "print": p_info,
+    }
+    if measured is not None:
+        entry["measured_hull"] = measured
+    return entry
+
+
+def check_plate_packing(
+    parts: list[PartReport],
+    *,
+    bed_mm: Iterable[float],
+    cfg: dict | None = None,
+    exclusions=None,
+    plate_plan: dict | None = None,
+    print_together=None,
+) -> list[Finding]:
+    """Report provisional plate counts and fail only when parts declared to print together cannot."""
+    from . import design_options
+
+    printable = [p for p in parts if p.role != "reference"]
+    bed = tuple(float(v) for v in bed_mm)
+    if len(printable) < 2 or len(bed) < 2 or not (math.isfinite(bed[0]) and math.isfinite(bed[1])):
+        return []
+
+    zones = _resolve_exclusions(cfg, exclusions)
+    bed_info = _bed_params(bed, cfg, zones)
+    plan_hulls = ((plate_plan or {}).get("footprints") or {}).get("part_hulls") or {}
+    part_entries = {p.name: _plan_part_entry(idx, p, plan_hulls)
+                    for idx, p in enumerate(printable, 1)}
+
+    plates = None
+    if isinstance(plate_plan, dict):
+        chosen_num = plate_plan.get("chosen")
+        for opt in plate_plan.get("options") or ():
+            if isinstance(opt, dict) and opt.get("number") == chosen_num and opt.get("plates"):
+                plates = opt["plates"]
+                break
+    if plates is None:
+        plates, plate_problem = design_options.plan_plates(list(part_entries.values()), bed_info)
+        if plate_problem or not plates:
+            return []
+
+    n_plates = len(plates)
+    plate_word = "plate" if n_plates == 1 else "plates"
+    findings = [Finding(
+        "info", "plate_packing",
+        f"provisional plate plan needs {n_plates} {plate_word} for the {len(printable)} printable parts",
+        None,
+        {"plates": n_plates, "parts": len(printable),
+         "plate_groups": [[p["name"] for p in pl["parts"]] for pl in plates]})]
+
+    groups: list[list[str]] = []
+    if print_together is True:
+        groups.append([p.name for p in printable])
+    elif isinstance(print_together, (list, tuple)):
+        for raw in print_together:
+            if isinstance(raw, (list, tuple)):
+                names = [str(n) for n in raw if str(n) in part_entries]
+                if len(names) >= 2:
+                    groups.append(names)
+    for raw in (plate_plan or {}).get("print_together") or ():
+        if isinstance(raw, (list, tuple)):
+            names = [str(n) for n in raw if str(n) in part_entries]
+            if len(names) >= 2 and names not in groups:
+                groups.append(names)
+    flagged = [p.name for p in printable if (p.print_decl or {}).get("print_together")]
+    if len(flagged) >= 2 and flagged not in groups:
+        groups.append(flagged)
+
+    for group in groups:
+        group_set = set(group)
+        if any(group_set.issubset({item["name"] for item in pl["parts"]}) for pl in plates):
+            continue
+        sub_entries = [part_entries[name] for name in group]
+        sub_plates, sub_problem = design_options.plan_plates(sub_entries, bed_info)
+        needed = len(sub_plates) if sub_plates else max(2, n_plates)
+        why = sub_problem if sub_problem else f"they need {needed} plates and cannot fit on one plate together"
+        findings.append(Finding(
+            "fail", "cannot_print_together",
+            f"declared to print together ({', '.join(group)}), but {why}",
+            None,
+            {"parts": group, "plates": needed}))
+    return findings
+
+
+def _tri_normal_and_area(tri) -> tuple[tuple[float, float, float], float]:
+    n = _cross(_sub(tri[1], tri[0]), _sub(tri[2], tri[0]))
+    length = math.sqrt(_dot(n, n))
+    if length <= 1e-12:
+        return (0.0, 0.0, 0.0), 0.0
+    return (n[0] / length, n[1] / length, n[2] / length), 0.5 * length
+
+
+def _overhang_stats(tris) -> tuple[int, float]:
+    faces, area_sum = 0, 0.0
+    for tri in tris:
+        if min(v[2] for v in tri) <= 0.5:
+            continue
+        n, area = _tri_normal_and_area(tri)
+        if n[2] < -0.7071 and area > 0.0:
+            faces += 1
+            area_sum += area
+    return faces, area_sum
+
+
+def _sideways_holes(tris) -> list[dict[str, Any]]:
+    try:
+        solid = _Solid(tris, _Work(MAX_PAIR_WORK))
+    except _WorkLimit:
+        return []
+    lo, hi = solid.bounds
+    found: list[dict[str, Any]] = []
+    for axis in (0, 1):
+        u, v = 1 - axis, 2
+        candidates = []
+        for idx, tri in enumerate(tris):
+            n, area = _tri_normal_and_area(tri)
+            if area <= 1e-9 or abs(n[axis]) >= 0.25:
+                continue
+            cx = (tri[0][0] + tri[1][0] + tri[2][0]) / 3.0
+            cy = (tri[0][1] + tri[1][1] + tri[2][1]) / 3.0
+            cz = (tri[0][2] + tri[1][2] + tri[2][2]) / 3.0
+            c = (cx, cy, cz)
+            if (lo[u] + 0.2 < c[u] < hi[u] - 0.2) and (lo[v] + 0.2 < c[v] < hi[v] - 0.2):
+                candidates.append((idx, tri, n, c))
+        if not candidates:
+            continue
+        vmap: dict[tuple[float, float, float], list[int]] = {}
+        by_idx = {}
+        for pos, (idx, tri, n, c) in enumerate(candidates):
+            by_idx[pos] = (tri, n, c)
+            for pt in tri:
+                key = (round(pt[0], 3), round(pt[1], 3), round(pt[2], 3))
+                vmap.setdefault(key, []).append(pos)
+        seen: set[int] = set()
+        for pos in range(len(candidates)):
+            if pos in seen:
+                continue
+            stack = [pos]
+            comp = []
+            seen.add(pos)
+            while stack:
+                cur = stack.pop()
+                comp.append(cur)
+                for pt in by_idx[cur][0]:
+                    key = (round(pt[0], 3), round(pt[1], 3), round(pt[2], 3))
+                    for nxt in vmap.get(key, ()):
+                        if nxt not in seen:
+                            seen.add(nxt)
+                            stack.append(nxt)
+            norms = [by_idx[i][1] for i in comp]
+            if not (any(n[u] > 0.3 for n in norms) and any(n[u] < -0.3 for n in norms)
+                    and any(n[v] > 0.3 for n in norms) and any(n[v] < -0.3 for n in norms)):
+                continue
+            pts = [pt for i in comp for pt in by_idx[i][0]]
+            cu = (min(p[u] for p in pts) + max(p[u] for p in pts)) / 2.0
+            cv = (min(p[v] for p in pts) + max(p[v] for p in pts)) / 2.0
+            ca = (min(p[axis] for p in pts) + max(p[axis] for p in pts)) / 2.0
+            inward = 0.0
+            for i in comp:
+                _tri, n, c = by_idx[i]
+                inward += (cu - c[u]) * n[u] + (cv - c[v]) * n[v]
+            if inward <= 0.0:
+                continue
+            probe = [0.0, 0.0, 0.0]
+            probe[axis], probe[u], probe[v] = ca, cu, cv
+            if solid._inside_state(tuple(probe)) != 0:
+                continue
+            found.append({
+                "axis": "X" if axis == 0 else "Y",
+                "width_mm": round(max(p[u] for p in pts) - min(p[u] for p in pts), 2),
+                "height_mm": round(max(p[v] for p in pts) - min(p[v] for p in pts), 2),
+            })
+    return found
+
+
+def check_print_orientation(part: PartReport) -> list[Finding]:
+    """Warn on sideways holes and overhangs caused by a declared print orientation."""
+    if part.role == "reference" or part.print_orientation is None or not part.path:
+        return []
+    if not _closed(part.info) or int(part.info.get("faces") or 0) > MAX_PAIR_TRIANGLES:
+        return []
+    from .orca_adapter import read_stl_triangles
+    try:
+        raw_tris = read_stl_triangles(Path(part.path))
+    except (OSError, ValueError, RuntimeError) as exc:
+        logger.debug("could not read %s for orientation check: %r", part.name, exc)
+        return []
+    if not raw_tris:
+        return []
+
+    rot = part.print_orientation
+    rows = _rotation_rows(rot)
+
+    def _shift_z0(tris):
+        min_z = min(pt[2] for tri in tris for pt in tri)
+        return [[(pt[0], pt[1], pt[2] - min_z) for pt in tri] for tri in tris]
+
+    def _rot_pt(pt):
+        return (
+            rows[0][0] * pt[0] + rows[0][1] * pt[1] + rows[0][2] * pt[2],
+            rows[1][0] * pt[0] + rows[1][1] * pt[1] + rows[1][2] * pt[2],
+            rows[2][0] * pt[0] + rows[2][1] * pt[1] + rows[2][2] * pt[2],
+        )
+
+    orig_tris = _shift_z0(raw_tris)
+    rotated_tris = _shift_z0([[_rot_pt(pt) for pt in tri] for tri in raw_tris])
+    findings: list[Finding] = []
+
+    holes = _sideways_holes(rotated_tris)
+    if holes:
+        desc = ", ".join(f"{h['axis']} axis {h['width_mm']:g}x{h['height_mm']:g} mm" for h in holes)
+        findings.append(Finding(
+            "warn", "orientation_side_hole",
+            f"in the declared print orientation, {len(holes)} hole(s) lie on their side ({desc}) "
+            "and may droop or need support",
+            part.name,
+            {"holes": holes, "orientation_deg": list(rot)}))
+
+    after_faces, after_area = _overhang_stats(rotated_tris)
+    if any(abs(a) > 1e-6 for a in rot):
+        _before_faces, before_area = _overhang_stats(orig_tris)
+        if after_area >= 4.0 and after_area > before_area + 4.0:
+            added = after_area - before_area
+            findings.append(Finding(
+                "warn", "orientation_support_needed",
+                f"the declared print orientation creates {added:.1f} mm² of new downward overhang "
+                f"({after_faces} face(s)) that may need support",
+                part.name,
+                {"overhang_faces": after_faces, "overhang_area_mm2": round(after_area, 2),
+                 "added_area_mm2": round(added, 2), "orientation_deg": list(rot)}))
+    elif after_area >= 4.0:
+        findings.append(Finding(
+            "warn", "orientation_support_needed",
+            f"the declared print orientation leaves {after_area:.1f} mm² of downward overhang "
+            f"({after_faces} face(s)) that may need support",
+            part.name,
+            {"overhang_faces": after_faces, "overhang_area_mm2": round(after_area, 2),
+             "orientation_deg": list(rot)}))
+    return findings
+
+
 def review(stl_paths: Iterable[Path | str], *, bed_mm: Iterable[float], rack_units: int | None = None,
            min_margin_mm: float = DEFAULT_MIN_MARGIN_MM, min_structural: int = 2,
-           declarations: dict | None = None, project: dict | None = None) -> list[Finding]:
+           declarations: dict | None = None, project: dict | None = None,
+           cfg: dict | None = None, exclusions=None, plate_plan: dict | None = None,
+           print_together=None) -> list[Finding]:
     """Every check over a project's exported STLs, fails first.
 
     ``declarations`` maps a file name (or an exact path) to that part's
@@ -1184,6 +1705,15 @@ def review(stl_paths: Iterable[Path | str], *, bed_mm: Iterable[float], rack_uni
     for i, a in enumerate(placed):
         for b in placed[i + 1:]:
             findings += check_assembly_collision(a, b, work)
+    if parts:
+        findings += check_exclusion_clearance(
+            parts, bed_mm=bed, cfg=cfg, exclusions=exclusions, plate_plan=plate_plan)
+        findings += check_plate_packing(
+            parts, bed_mm=bed, cfg=cfg, exclusions=exclusions, plate_plan=plate_plan,
+            print_together=print_together if print_together is not None
+            else (project or {}).get("print_together"))
+        for part in parts:
+            findings += check_print_orientation(part)
     findings += [Finding("info", "not_checked", text, None, {"aspect": aspect})
                  for aspect, text in NOT_CHECKED.items()]
     order = {"fail": 0, "warn": 1, "info": 2}
@@ -1198,6 +1728,9 @@ def summary_text(findings: list[Finding]) -> str:
             continue
         where = f" [{f.part}]" if f.part else ""
         lines.append(f"{f.level.upper()}{where}: {f.message}")
+    for f in findings:
+        if f.code == "plate_packing" and int(f.evidence.get("plates") or 1) > 1:
+            lines.append(f"NOTE: {f.message}")
     fails = sum(f.level == "fail" for f in findings)
     warns = sum(f.level == "warn" for f in findings)
     codes = {f.code for f in findings}
@@ -1218,6 +1751,7 @@ def summary_text(findings: list[Finding]) -> str:
 
 
 __all__ = ["Finding", "NOT_CHECKED", "PartReport", "RACK_UNIT_MM", "apply_transform", "check_assembly_collision",
-           "check_bed_fit", "check_mirrored_pair", "check_part", "check_project_shape",
+           "check_bed_fit", "check_exclusion_clearance", "check_mirrored_pair", "check_part",
+           "check_plate_packing", "check_print_orientation", "check_project_shape",
            "check_rack_ear", "declarations_from_project", "describe_part",
            "panel_clearance_mm", "part_role", "review", "summary_text"]
