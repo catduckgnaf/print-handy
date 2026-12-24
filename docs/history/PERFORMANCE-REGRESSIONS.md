@@ -43,13 +43,6 @@ add an entry whenever a slowdown is reported or found (#1392).
 
 Newest first. "Guard" is what fails if it comes back; "none" is a known gap.
 
-### Unreleased: the 3MF for the slicer was compressed twice after the export
-- **Seen:** on a developer PC with the synthetic painted Bambu project of `tests/corpus/large_painted` and a stand-in slicer, the steps in `slice_model` between the finished geometry and the slicer took 2.05 to 2.16 s at 800,000 triangles and 0.60 to 0.72 s at 200,000 (two runs each). A foreign project sliced as it is took 2.26 to 3.18 s at 800,000 (three runs). The mesh was read whole three times and written whole twice. A 3MF without project settings was read once and never written.
-- **Cause:** `sanitize_project_settings` and `adopt_job_settings` run one after the other on the same private copy. Both change only small settings members, and each rewrote the archive, so the unchanged mesh was unpacked and compressed again for each.
-- **Fix:** in `slice_model` the first step hands its changed member to the second (`pending`), which writes both changes in one rewrite. Now 1.06 to 1.07 s painted and 1.18 to 1.36 s foreign at 800,000, and 0.43 to 0.44 s painted at 200,000. The archive the slicer gets is byte for byte the same. The namespace step still reads every member first, so a damaged file is refused at the same place.
-- **Guard:** `test_slicer_input_is_rewritten_once_with_the_bytes_of_two_rewrites` counts the writes of the mesh and compares the archive with the one two separate rewrites give.
-- **Lesson:** changing one small member of a zip costs a compression of the largest one. Steps that edit the same archive in a row should share one write.
-
 ### 2.3.9: Discord timing profile drift on EPYC 9V45 (cause unverified)
 - **Seen:** CI run 50535901060, `discord-timing` artifact, median of 5 on AMD EPYC 9V45. The per-CPU profile has 94 raised metrics across 81 cases versus the prior profile recorded for 2.3.4. The largest individual rise is 0.19 s; the default baseline and other CPU profiles are unchanged.
 - **Cause:** unverified; no case-specific runtime cause was isolated across the release-range changes. Each raised case retains `raised_from` and a fresh reason in `tests/corpus/timing_baseline.json` under `by_cpu["AMD EPYC 9V45 96-Core Processor"]`.
