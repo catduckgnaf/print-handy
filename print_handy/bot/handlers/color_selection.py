@@ -70,6 +70,8 @@ async def color_selection_dispatch(event, gateway, **kwargs):
     key = ('color-ui', source.chat_id, source.thread_id)
     # The lookup reads the archive in a thread. The key is held meanwhile, so a second
     # command cannot overtake this one; the claim below follows with no await between.
+    # A command that came while the key was held stays refused, even when its own lookup
+    # ends after the other flow did.
     held = key not in _seen
     if held:
         _seen[key] = time.monotonic()
@@ -84,7 +86,7 @@ async def color_selection_dispatch(event, gateway, **kwargs):
                                     '`/print-colors` in Discord, or use a print number '
                                     'from `/print-again list`. Nothing was changed.'))
         return {'action': 'skip', 'reason': 'color selection job not found'}
-    if key in _seen:
+    if not held:
         return {'action': 'skip', 'reason': 'color selection already active'}
     _seen[key] = time.monotonic()
     try:

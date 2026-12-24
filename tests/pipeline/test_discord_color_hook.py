@@ -114,3 +114,34 @@ async def test_second_tap_during_the_job_lookup_starts_no_second_flow(tmp_path):
         assert (await first)['reason'] == 'deterministic color selection handled'
     assert len(adapter.questions) == 1 and len(adapter.sent) == 2
     assert not [key for key in mod._seen if key[0] == 'color-ui']
+
+
+@pytest.mark.asyncio
+async def test_a_command_from_during_a_flow_starts_none_when_its_lookup_ends_after_that_flow(tmp_path):
+    mod = load_plugin('late_lookup')
+    _archived_job(tmp_path)
+    adapter = Transport([0])
+    first_looking, first_release, second_looking, second_release = (threading.Event() for _ in range(4))
+    real, lookups = mod.resolve_job_ref, []
+
+    def lookup(*args):
+        lookups.append(args[0])
+        if len(lookups) <= 2:
+            looking, release = ((first_looking, first_release), (second_looking, second_release))[len(lookups) - 1]
+            looking.set()
+            release.wait(5)
+        return real(*args)
+
+    with patch.object(jobs_common, 'ARCHIVE', tmp_path), patch.object(printer_state, 'load', lambda **kw: state()), \
+            patch.object(mod, 'resolve_job_ref', lookup):
+        first = asyncio.ensure_future(mod.color_selection_dispatch(*_command(tmp_path, adapter)))
+        assert await asyncio.to_thread(first_looking.wait, 5)
+        second = asyncio.ensure_future(mod.color_selection_dispatch(*_command(tmp_path, adapter)))
+        assert await asyncio.to_thread(second_looking.wait, 5)
+        first_release.set()
+        assert (await first)['reason'] == 'deterministic color selection handled'
+        asked, sent = len(adapter.questions), len(adapter.sent)
+        second_release.set()
+        assert await second == {'action': 'skip', 'reason': 'color selection already active'}
+        assert (len(adapter.questions), len(adapter.sent)) == (asked, sent)
+    assert not [key for key in mod._seen if key[0] == 'color-ui']
