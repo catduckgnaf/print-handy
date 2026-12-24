@@ -20,7 +20,6 @@ import contextvars
 import collections
 import contextlib
 import functools
-import inspect
 import logging
 import os
 import re
@@ -30,7 +29,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from .. import settings
-from ..core import fuzzy, prompts, running_jobs
+from ..core import fuzzy, owned_worker, prompts, running_jobs
 from ..runtime import _config
 from . import commands, llm, mention, platform, provenance, rest, routing
 from .router import Router
@@ -1201,6 +1200,7 @@ class BotCore(_RoutedAdapter):
         # Per-session ordering for the model lane, on the event loop: a
         # queued ask waits on an asyncio lock, not in a worker thread.
         self._lane_turns = SessionTurns()
+        self._answer_turns = SessionTurns()
         # bot_name counts only when the operator set it (#1394 review): left
         # at the built-in default, the bot goes by its own account's name, so
         # renaming the account alone renames the bot in replies and mentions.
@@ -1756,13 +1756,20 @@ class BotCore(_RoutedAdapter):
         mode the layer only logs disagreements and this returns None.
         Any failure in the layer reads as no answer — the lanes and the
         suggestion path below still get their chance.
+
+        The parse stays on the loop; Spoolman and printer reads run in a
+        worker thread, so a slow service holds up only this chat. One turn
+        per chat at a time: replies keep the order they were asked in, and
+        a follow-up ("only Polymaker") sees the question before it.
         """
         try:
             from . import natural_language
-            result = natural_language.answer(self, event, metadata)
-            if inspect.isawaitable(result):
-                result = await result
-            return result
+            source = event.source
+            async with self._answer_turns.turn(f"{source.chat_id}:{source.thread_id or ''}"):
+                begun = natural_language.begin_answer(self, event)
+                if begun is None:
+                    return None
+                return await owned_worker.in_thread(natural_language.finish_answer, self, event, *begun)
         except Exception:
             logger.exception("natural-language layer failed; continuing to the fallback")
             return None

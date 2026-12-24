@@ -2235,7 +2235,8 @@ async def _deliver(adapter, source, metadata, method, receipt, jp, gcodes, pendi
         return await adapter.send(chat_id=source.chat_id, content=text, metadata=metadata)
     try:
         job = json.loads(Path(jp).read_text())
-        artifacts = delivery.bound_artifacts(job, gcodes, receipt.get('gcode_sha256') or {})
+        artifacts = await owned_worker.in_thread(delivery.bound_artifacts, job, gcodes,
+                                                 receipt.get('gcode_sha256') or {})
         if method == delivery.BAMBU_HANDOFF:
             packages = await asyncio.to_thread(delivery.bambu_handoff, job, artifacts)
             delivery.record(receipt, method, [{'source': p, 'sent': None, 'ok': True} for p in packages], True,
@@ -3476,6 +3477,11 @@ def _approval_plates(job, manifest=None):
     if usage:
         return [str(pid) for pid in sorted(usage, key=str)]
     return None
+
+
+def _gcode_hashes(gcodes):
+    """The SHA256 of each sliced file as it is now, by path. Run in a thread: a large slice is hundreds of MB."""
+    return {g: delivery.sha256(g) for g in gcodes}
 
 
 async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, printer_id=None,
@@ -5059,6 +5065,8 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                         names, is_flagged, sup_reason, sup_inputs)
 
             if is_flagged:
+                # Before the estimates, so this wait cannot let a slice finish between those and the spool lines.
+                modeled = await owned_worker.in_thread(modeled_supports.safe_describe, path)
                 sup_est = await owned_worker.in_thread(_variant_estimate_str, early.job_with_supports, early.supports_result)
                 sup_task_now = getattr(early, 'supports_task', None)
                 if sup_est == 'slicing...' and (getattr(early, 'supports_error', None) is not None
@@ -5119,7 +5127,6 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 sup_recommended = supports_recommended(early.finding, clearance) and not gap_fix
                 if not sup_recommended:
                     flag_lines.reverse()
-                modeled = modeled_supports.safe_describe(path)
                 if modeled:
                     flag_lines.extend(modeled)
                 if clearance:
@@ -5616,6 +5623,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
             """
             nonlocal path, clearance, validated, binding, recipe_sha, latest, ai_fix_failed
             from . import ai_fix, edit_plan
+            from ..intake import worker as intake_worker
 
             def _record_fix_failed():
                 """This intake's fix failed: withdraw the offer here, and record
@@ -5693,9 +5701,8 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
             report = {}
             if proposal.geometry or proposal.mesh_repair:
                 try:
-                    fixed_path, report = await _heavy(ai_fix.build_fixed_copy,
-                                                      path, proposal, folder,
-                                                      measured_gap_mm=measured_gap)
+                    fixed_path, report = await intake_worker.build_fixed_copy(
+                        path, proposal, folder, measured_gap_mm=measured_gap)
                 except Exception as exc:  # noqa: BLE001 - an unbuildable fix changes nothing
                     logger.warning('AI fix could not be built: %r', exc)
                     _record_fix_failed()
@@ -5737,9 +5744,8 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
             if choices[pick] == ai_fix.APPLY_KEEP_OPENINGS_LABEL:
                 ai_fix.discard_fixed_copy(fixed_path)
                 try:
-                    fixed_path, report = await _heavy(ai_fix.build_fixed_copy, path, proposal,
-                                                      folder, fill_openings=False,
-                                                      measured_gap_mm=measured_gap)
+                    fixed_path, report = await intake_worker.build_fixed_copy(
+                        path, proposal, folder, fill_openings=False, measured_gap_mm=measured_gap)
                 except Exception as exc:  # noqa: BLE001 - nothing applied
                     detail = f' ({ai_fix.reason(exc)})' if isinstance(exc, ai_fix.FixError) else ''
                     await adapter.send(chat_id=source.chat_id, metadata=metadata,
@@ -5841,6 +5847,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
             """
             nonlocal path, clearance, validated, binding, recipe_sha, latest
             from . import ai_fix
+            from ..intake import worker as intake_worker
             f = action['finding']
             win = f.get('clearance_mm') or {}
             kind = action['kind']
@@ -5856,8 +5863,8 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                     geometry={'kind': kind, 'mm': float(mm)},
                     summary='Close the measured low gap to the build plate.',
                     served_by='deterministic')
-                fixed_path, report = await _heavy(ai_fix.build_fixed_copy, path, proposal, folder,
-                                                  stem='gap-repair')
+                fixed_path, report = await intake_worker.build_fixed_copy(
+                    path, proposal, folder, stem='gap-repair')
             except Exception as exc:  # noqa: BLE001 - nothing changed; said out loud
                 logger.warning('low-gap repair could not be built: %r', exc)
                 detail = f' ({ai_fix.reason(exc)})' if isinstance(exc, ai_fix.FixError) else ''
@@ -6290,7 +6297,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
         sliced = json.loads(jp.read_text())
         # Deliveries are bound to these exact bytes; a file that changes afterwards is refused.
         receipt.update(status='SLICED', sliced=True, gcodes=gcodes,
-                       gcode_sha256={g: delivery.sha256(g) for g in gcodes})
+                       gcode_sha256=await owned_worker.in_thread(_gcode_hashes, gcodes))
         receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
 
         async def _coverage_result(gcode_list, *, allow_preview=False):
@@ -6495,7 +6502,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                     gcodes = [str(g) for g in (out if isinstance(out, list) else [out])]
                     sliced = json.loads(jp.read_text())
                     receipt.update(status='SLICED', sliced=True, gcodes=gcodes,
-                                   gcode_sha256={g: delivery.sha256(g) for g in gcodes})
+                                   gcode_sha256=await owned_worker.in_thread(_gcode_hashes, gcodes))
                     receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
                     cov_result = await _coverage_result(gcodes)
                     if cov_result is not None and cov_result.get('unverified'):
@@ -6548,7 +6555,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                     gcodes = [str(g) for g in (out if isinstance(out, list) else [out])]
                     sliced = json.loads(jp.read_text())
                     receipt.update(status='SLICED', sliced=True, gcodes=gcodes,
-                                   gcode_sha256={g: delivery.sha256(g) for g in gcodes})
+                                   gcode_sha256=await owned_worker.in_thread(_gcode_hashes, gcodes))
                     receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
                     cov_result = await _coverage_result(gcodes)
                     if cov_result is not None and cov_result.get('unverified'):
@@ -6697,7 +6704,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 gcodes = [str(g) for g in (out if isinstance(out, list) else [out])]
                 sliced = json.loads(jp.read_text())
                 receipt.update(status='SLICED', gcodes=gcodes,
-                               gcode_sha256={g: delivery.sha256(g) for g in gcodes})
+                               gcode_sha256=await owned_worker.in_thread(_gcode_hashes, gcodes))
                 cov_result = await _coverage_result(gcodes)
                 if cov_result is not None and cov_result.get('unverified'):
                     # Same receipt pattern as the first slice: the dict
@@ -6787,7 +6794,11 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 'channel_id': str(getattr(source, 'chat_id', '') or '').strip(),
                 'printer_id': str(sliced.get('printer_id') or '').strip(),
             }
-            plan = write_split_plan(jp, sliced, manifest, gcodes, plan_id,
+            # Off the loop: the estimates read every plate's G-code. Only the read: the plan and JOB.json are
+            # written after it in one go, so a cancel during the read leaves no plan behind.
+            estimates = await _with_stop(adapter, source, key, metadata, None,
+                                         owned_worker.in_thread(print_summary.plate_estimates, sliced), allow_stop=True)
+            plan = write_split_plan(jp, sliced, manifest, gcodes, plan_id, estimates=estimates,
                                     scope=scope_values if all(
                                         isinstance(value, str) and value.strip()
                                         for value in scope_values.values()) else None)
@@ -6845,9 +6856,13 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
             [str(parts[picked_plate]['plate'])] if split and parts[picked_plate].get('plate') is not None
             else (_approval_plates(exact_job, manifest) or [str(parts[picked_plate]['id']) if split else '1'])
         )
+        # The exact bytes this start is bound to, hashed off the loop as the last read before the target.
+        # A cancel typed before or during the read stops here.
+        first_sha256 = await _with_stop(adapter, source, key, metadata, None,
+                                        owned_worker.in_thread(gcode_artifact.file_sha256, first), allow_stop=True)
         target = {'stage': 'start', 'plan_id': plan_id, 'part_id': parts[picked_plate]['id'] if split else 'plate1',
                   'selected_plates': approved_plates, 'copy': 1,
-                  'gcode': str(first), 'gcode_sha256': gcode_artifact.file_sha256(first), 'reprint': False,
+                  'gcode': str(first), 'gcode_sha256': first_sha256, 'reprint': False,
                   'job_json': str(jp),
                   'printer_id': approved_printer}
         accepted = _preaccepted_shortage(choice, shown_shortages, jp)

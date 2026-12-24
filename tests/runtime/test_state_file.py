@@ -3,7 +3,9 @@ and the alert store under two processes."""
 import logging
 import multiprocessing as mp
 import os
+import threading
 import time
+import types
 from pathlib import Path
 
 import pytest
@@ -93,6 +95,141 @@ def test_locked_is_reentrant_per_thread(tmp_path):
         with state_file.locked(target):
             pass
     assert not Path(str(target) + ".lock").exists()
+
+
+class _WatchedLock:
+    """The real per-path thread lock; notes each wait and can charge it to a fake clock."""
+
+    def __init__(self, on_wait):
+        self.real, self.on_wait = threading.RLock(), on_wait
+
+    def acquire(self, timeout=-1):
+        self.on_wait(timeout)
+        return self.real.acquire(timeout=timeout)
+
+    def release(self):
+        self.real.release()
+
+
+def _watch(monkeypatch, target, on_wait):
+    lock = _WatchedLock(on_wait)
+    monkeypatch.setitem(state_file._thread_locks, state_file.locked(target).key, lock)
+    return lock
+
+
+def _fake_clock(monkeypatch):
+    clock = types.SimpleNamespace(now=100.0)
+
+    def sleep(seconds):
+        clock.now += seconds
+    monkeypatch.setattr(state_file, "time", types.SimpleNamespace(
+        monotonic=lambda: clock.now, time=time.time, sleep=sleep))
+    return clock
+
+
+def _free_for_another_thread(lock):
+    got = []
+
+    def attempt():
+        got.append(lock.acquire(timeout=0))
+        if got[0]:
+            lock.release()
+    thread = threading.Thread(target=attempt)
+    thread.start()
+    thread.join()
+    return got[0]
+
+
+def test_a_limited_wait_covers_the_thread_lock_and_the_lock_file_together(tmp_path, monkeypatch):
+    target = tmp_path / "registry.json"
+    Path(str(target) + ".lock").write_text("")  # another process holds it, fresh
+    clock = _fake_clock(monkeypatch)
+
+    def six_seconds_behind_another_thread(_timeout):
+        clock.now += 6.0
+    lock = _watch(monkeypatch, target, six_seconds_behind_another_thread)
+    with pytest.raises(TimeoutError, match="state file is locked"):
+        with state_file.locked(target, wait_s=10.0, stale_s=60.0, limit_thread_wait=True):
+            pytest.fail("entered without the lock file")
+    assert clock.now - 100.0 == pytest.approx(10.0, abs=0.05)  # not 6 + 10
+    assert not state_file._held_counts()
+    assert _free_for_another_thread(lock)
+    assert Path(str(target) + ".lock").exists()  # the other process's lock is left alone
+
+
+def test_a_limited_wait_that_wins_the_thread_lock_late_still_tries_the_file_once(tmp_path, monkeypatch):
+    target = tmp_path / "registry.json"
+    clock = _fake_clock(monkeypatch)
+
+    def the_whole_limit(_timeout):
+        clock.now += 10.0
+    _watch(monkeypatch, target, the_whole_limit)
+    with state_file.locked(target, wait_s=10.0, limit_thread_wait=True):
+        assert Path(str(target) + ".lock").exists()
+    assert not Path(str(target) + ".lock").exists()
+
+
+def test_a_limited_wait_ends_while_another_thread_still_holds_the_lock(tmp_path):
+    target = tmp_path / "registry.json"
+    ended, seen = threading.Event(), []
+
+    def read():
+        try:
+            with state_file.locked(target, wait_s=0.05, limit_thread_wait=True):
+                seen.append("entered")
+        except TimeoutError as exc:
+            seen.append(str(exc))
+        seen.append(dict(state_file._held_counts()))
+        ended.set()
+    with state_file.locked(target):
+        with state_file.locked(target, wait_s=0.0, limit_thread_wait=True):  # re-entrant: nothing to wait for
+            thread = threading.Thread(target=read)
+            thread.start()
+            in_time = ended.wait(20)
+        assert Path(str(target) + ".lock").exists()  # the refused reader did not take the holder's lock away
+    thread.join()
+    assert in_time
+    assert seen == [f"state file is locked: {target}.lock", {}]
+    assert _free_for_another_thread(state_file._thread_locks[state_file.locked(target).key])
+
+
+@pytest.mark.parametrize("limit", [False, True])
+def test_a_stop_during_the_file_wait_leaves_no_lock_behind(tmp_path, monkeypatch, limit):
+    target = tmp_path / "registry.json"
+    Path(str(target) + ".lock").write_text("")
+
+    def stop(_seconds):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(state_file, "time", types.SimpleNamespace(
+        monotonic=time.monotonic, time=time.time, sleep=stop))
+    lock = _watch(monkeypatch, target, lambda _timeout: None)
+    with pytest.raises(KeyboardInterrupt):
+        with state_file.locked(target, limit_thread_wait=limit):
+            pytest.fail("entered without the lock file")
+    assert not state_file._held_counts()
+    assert _free_for_another_thread(lock)
+
+
+@pytest.mark.parametrize("raises", [False, True])
+def test_other_callers_wait_for_another_thread_without_a_limit(tmp_path, monkeypatch, raises):
+    """A refused write can lose data, and an unlocked one must still hold the thread lock."""
+    target = tmp_path / "registry.json"
+    waits = []
+    _watch(monkeypatch, target, waits.append)
+    with state_file.locked(target, wait_s=0.01, raise_on_timeout=raises):
+        pass
+    assert waits == [-1]
+
+
+@pytest.mark.parametrize("limit", [False, True])
+def test_a_free_lock_reads_the_clock_once(tmp_path, monkeypatch, limit):
+    """Tests of other modules hand out a counted list of clock readings while a lock is taken."""
+    reads = []
+    monkeypatch.setattr(state_file, "time", types.SimpleNamespace(
+        monotonic=lambda: reads.append(1) or 100.0, time=time.time, sleep=time.sleep))
+    with state_file.locked(tmp_path / "registry.json", limit_thread_wait=limit):
+        pass
+    assert len(reads) == 1
 
 
 # -- _claim_notification under two processes ------------------------------------

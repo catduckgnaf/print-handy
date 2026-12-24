@@ -35,6 +35,7 @@ import logging
 logger = logging.getLogger(__name__)
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -44,6 +45,7 @@ import uuid
 from pathlib import Path
 
 from ..runtime import _config
+from . import owned_worker
 
 TTL_S = 7 * 24 * 3600
 MAX_FILES = 30
@@ -65,6 +67,10 @@ _DONE = re.compile(r"^\s*/?(?:done adding(?: (?:files|parts))?|finish (?:the )?p
 _CANCEL = re.compile(r"^\s*/?(?:cancel (?:the |this |my )?project|stop collecting)\s*[.!]?\s*$", re.I)
 
 _lock = threading.Lock()
+# Messages use the collections one at a time, in the order they arrived. ``add`` holds ``_lock`` in a
+# worker thread while it hashes and copies, so on the event loop ``_lock`` is only taken inside a turn:
+# a message that arrives meanwhile waits here instead of stopping every chat.
+_TURN = owned_worker.Lane('upload collection', slots=1, waiting=math.inf)
 
 
 def intent(text) -> str | None:
@@ -329,7 +335,17 @@ async def handle(event, adapter, *, printer_id, files, run_intake, timeout=None,
     if said is None and not files:
         return None
     scope = scope_key(source, printer_id)
-    open_row = current(scope)
+    result = dropped = taken = None
+    # What a message does without a question is one turn: no other message gets between its look at
+    # the collection and its change.
+    async with _TURN.slot():
+        open_row = current(scope)
+        if said == 'start' and not archives:
+            result = await _add_files(scope, files, event)
+        elif said == 'cancel':
+            dropped = cancel(scope)
+        elif said == 'done' and open_row is not None:
+            taken = _close(scope, open_row['collection_id'])
     if said is None and open_row is None:
         return None  # an ordinary upload: the collection never sees it
     metadata = {'thread_id': source.thread_id} if getattr(source, 'thread_id', None) else None
@@ -349,7 +365,6 @@ async def handle(event, adapter, *, printer_id, files, run_intake, timeout=None,
                   'Nothing was added, sliced or started.')
         return {'action': 'skip', 'reason': 'archive not collected'}
     if said == 'cancel':
-        dropped = cancel(scope)
         if dropped is None:
             await say('No project is collecting files here. Nothing was changed.')
             return {'action': 'skip', 'reason': 'no upload collection to cancel'}
@@ -361,7 +376,7 @@ async def handle(event, adapter, *, printer_id, files, run_intake, timeout=None,
         if open_row is None:
             await say('No project is collecting files here. Send files with "add to project" to start one.')
             return {'action': 'skip', 'reason': 'no upload collection to finish'}
-        return await _finish(scope, open_row['collection_id'], say, run_intake)
+        return await _finish(scope, taken, say, run_intake)
     if open_row is not None and said is None:
         names = [display_name(p) for p in files]
         from .link_intake import PromptCancelled, PromptExpired
@@ -374,7 +389,8 @@ async def handle(event, adapter, *, printer_id, files, run_intake, timeout=None,
         if pick != 0:
             await say('Not added to the project and not printed. Nothing was sliced or started.')
             return {'action': 'skip', 'reason': 'upload not added to the collection'}
-    result = add(scope, files, message_id=getattr(event, 'message_id', None))
+        async with _TURN.slot():
+            result = await _add_files(scope, files, event)
     row = result['collection']
     from .link_intake import PromptCancelled, PromptExpired
     try:
@@ -383,18 +399,38 @@ async def handle(event, adapter, *, printer_id, files, run_intake, timeout=None,
         return {'action': 'skip', 'reason': 'upload collection open'}
     except PromptCancelled:
         pick = 1
+    async with _TURN.slot():
+        if pick == 0:
+            taken = _close(scope, row['collection_id'])
+        else:
+            dropped = cancel(scope)
     if pick == 0:
-        return await _finish(scope, row['collection_id'], say, run_intake)
-    if cancel(scope) is not None:
+        return await _finish(scope, taken, say, run_intake)
+    if dropped is not None:
         await say('Project cancelled; the collected files were discarded. Nothing was sliced or started.')
     return {'action': 'skip', 'reason': 'upload collection cancelled'}
 
 
-async def _finish(scope, collection_id, say, run_intake):
+async def _add_files(scope, files, event):
+    """``add`` in a thread; a Stop waits for it, so a file is collected whole or not at all."""
+    return await owned_worker.in_thread(add, scope, files, message_id=getattr(event, 'message_id', None))
+
+
+def _close(scope, collection_id):
+    """``take``, with its FileNotFoundError returned, and the expiry sweep that follows it."""
     try:
         row = take(scope, collection_id)
     except FileNotFoundError as exc:
-        await say(f'These collected files are missing from disk: {exc}. The project stays open; '
+        return exc
+    if row is not None and row.get('files'):
+        sweep()
+    return row
+
+
+async def _finish(scope, row, say, run_intake):
+    """Run the intake on what ``_close`` returned."""
+    if isinstance(row, FileNotFoundError):
+        await say(f'These collected files are missing from disk: {row}. The project stays open; '
                   'send them again or type "cancel project". Nothing was sliced or started.')
         return {'action': 'skip', 'reason': 'upload collection files missing'}
     if row is None:
@@ -404,14 +440,14 @@ async def _finish(scope, collection_id, say, run_intake):
     if not files:
         await say('The project has no files, so there is nothing to prepare. Nothing was sliced or started.')
         return {'action': 'skip', 'reason': 'empty upload collection'}
-    sweep()
     await say(f"Done adding. Preparing the project from {len(files)} file{'s' if len(files) != 1 else ''}.")
     try:
         return await run_intake([f['path'] for f in files], row)
     except Exception:
         # The intake broke, not the person: the collection is reopened with its
         # files so "done adding" can try again, instead of being lost.
-        restore(scope, row)
+        # In a thread, not in a turn: a Stop during a wait for the turn would lose the collection.
+        await owned_worker.in_thread(restore, scope, row)
         await say('The project could not be prepared, so it stays open with its '
                   f"{len(files)} file{'s' if len(files) != 1 else ''}. Type \"done adding\" to try again "
                   'or "cancel project" to discard it. Nothing was sliced or started.')

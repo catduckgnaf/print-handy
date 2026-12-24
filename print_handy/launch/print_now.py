@@ -17,6 +17,7 @@ from ..core import (
     spoolman_client,
     start_recorder, start_truth,
 )
+from ..core.gcode_lines import GcodeLines, search_line
 from ..gcode import tool_map
 from ..gcode.artifact import _text_like_read_text, file_sha256
 from ..gcode.verify import (
@@ -697,8 +698,9 @@ def _record_start_with_context(gcode_path, moonraker_name=None, started_at=None,
     if job is None:
         job, local_job_path = _owning_job(g)
     st=printer_state.load(_job_printer_id(job))
-    def cfg(key):
-        m=re.search(rf'^; {re.escape(key)} = (.+)$', text, re.M); return m.group(1).strip() if m else None
+    # One scan of the file answers every key below; a search per key walked all of it each time.
+    cfg=GcodeLines(text, [f"; {k} = " for k in ("estimated printing time (normal mode)", "total filament used [g]",
+                                                *RECORD_KEYS)]).config_value
     key=moonraker_name or g.name
     src=(job or {}).get("selected_source") or {}
     correlation_id = job_correlation.ensure(job) if isinstance(job, dict) else None
@@ -1110,7 +1112,7 @@ def _filament_total_g(text):
     header block spells it "; total filament weight [g] : X" (#444, verified
     against a real 2.8.2.61 slice). Absent stays None (unknown), never zero.
     """
-    m = (re.search(r"^; total filament used \[g\] = ([\d.]+)", text or "", re.M)
+    m = (search_line(r"^; total filament used \[g\] = ([\d.]+)", "; total filament used [g] = ", text or "")
          or re.search(r"^;\s*total filament weight \[g\]\s*:\s*([\d.]+)", text or "", re.M))
     if not m:
         return None
