@@ -152,6 +152,65 @@ def test_hull_keeps_every_vertex_of_dense_and_degenerate_clouds():
         assert placement_numpy.hull(cloud) == want
 
 
+def _edge_by_edge(arr, corners, tolerance):
+    """The plain test: every point against every edge."""
+    step = np.roll(corners, -1, axis=0) - corners
+    edge = step[:, 0] * (arr[:, 1:2] - corners[:, 1]) - step[:, 1] * (arr[:, 0:1] - corners[:, 0])
+    return np.all(edge > tolerance, axis=1)
+
+
+def test_the_inside_mask_equals_testing_every_point_against_every_edge():
+    rng = np.random.default_rng(2285)
+    disc = rng.normal(size=(20_000, 2))
+    disc /= np.maximum(1.0, np.linalg.norm(disc, axis=1))[:, None]
+    box = rng.uniform(-1, 1, size=(20_000, 2))
+    grid = np.array([(x, y) for x in range(-60, 61) for y in range(-40, 41)], dtype=float)
+    clouds = {
+        'disc': disc, 'box': box, 'grid': grid, 'far away': box + 1e7, 'huge': disc * 1e6,
+        'sliver': box * [1.0, 1e-8], 'thin diagonal': box * [1.0, 1e-6] @ np.array([[0.8, 0.6], [-0.6, 0.8]]),
+        'segment': np.column_stack([np.linspace(0, 1, 9_000), np.linspace(0, 2, 9_000)]), 'point': np.zeros((5_000, 2)),
+    }
+    shed = 0
+    for name, cloud in clouds.items():
+        span = float(np.ptp(cloud)) or 1.0
+        for directions in (8, 64, 512):
+            corners = placement_numpy._corners(cloud, directions)
+            # On the outline, and just inside and outside it: where the two could part.
+            middle = corners.mean(axis=0)
+            rim = np.concatenate([middle + (corners - middle) * (1.0 + s)
+                                  for s in (0.0, 1e-6, -1e-6, 1e-8, -1e-8, 1e-9, -1e-9, 1e-10, -1e-10)])
+            points = np.concatenate([cloud, rim, (rim + np.roll(rim, -1, axis=0)) / 2])
+            for polygon in (corners, corners[::-1]):
+                for tolerance in (1e-9 * span * span, 1e-3 * span * span):
+                    want = _edge_by_edge(points, polygon, tolerance)
+                    assert np.array_equal(placement_numpy._strictly_inside(points, polygon, tolerance), want), name
+                    shed += int(want.sum())
+    assert shed
+
+
+def test_the_hull_tests_only_the_outline_against_every_edge(monkeypatch):
+    """The audit's placement report must not test every point of a dense mesh against every polygon edge (#2285)."""
+    cloud = np.random.default_rng(5).uniform(-1, 1, size=(200_000, 2))
+    want = orca_adapter._hull([tuple(row) for row in cloud.tolist()])
+    tests = []
+
+    class Counting:
+        """numpy, with the size of each per-edge comparison noted."""
+
+        def __getattr__(self, name):
+            return getattr(np, name)
+
+        def all(self, values, *args, **kwargs):
+            tests.append(np.size(values))
+            return np.all(values, *args, **kwargs)
+
+    octagon = orca_adapter._drop_interior
+    monkeypatch.setattr(orca_adapter, '_drop_interior', lambda points: tests.append(8 * len(points)) or octagon(points))
+    monkeypatch.setattr(placement_numpy, 'np', Counting())
+    assert placement_numpy.hull(cloud) == want
+    assert tests and sum(tests) < 4 * len(cloud)
+
+
 def test_rotate_is_bit_identical_to_the_scalar_rotation():
     rng = np.random.default_rng(7)
     points = rng.normal(scale=50.0, size=(5_000, 3))

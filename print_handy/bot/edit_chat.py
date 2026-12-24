@@ -14,6 +14,7 @@ import re
 import time
 from pathlib import Path
 
+from print_handy.core import owned_worker
 from print_handy.runtime import _config
 
 logger = logging.getLogger(__name__)
@@ -444,18 +445,28 @@ async def _edit_geometry_route(event, gateway, source, adapter, job, instruction
         await say('That change needs the design model, and no design endpoint is configured '
                   '— see docs/DESIGN.md. Nothing was changed.')
         return {'action': 'skip', 'reason': 'geometry edit: no design endpoint'}
+
+    # Both run off the event loop: they read and measure the whole mesh, seconds on a large model.
+    def measure_source():
+        return geometry_layout.describe_triangles(orca_adapter.source_triangles(source_path))
+
+    def check_edited(stl_path):
+        triangles = orca_adapter.read_stl_triangles(stl_path)
+        facts = design.validate_stl(stl_path, triangles=triangles)
+        if not edit_plan.finite_triangles(triangles):
+            raise design.DesignError('the edited mesh has non-finite coordinates, '
+                                     'so there is nothing safe to print')
+        return facts
+
     with host._design_claim(owner):
         engine = host._design_engine(cfg, complete)
         try:
-            before = geometry_layout.describe_triangles(orca_adapter.source_triangles(source_path))
+            before = await owned_worker.in_thread(measure_source)
             session = await asyncio.to_thread(engine.start_edit_session, owner, source.chat_id,
                                               instruction, source_path)
             result = await host._run_design_turn(engine, session, instruction, adapter, source,
                                                  metadata)
-            after = design.validate_stl(result['stl_path'])
-            if not edit_plan.finite_triangles(orca_adapter.read_stl_triangles(result['stl_path'])):
-                raise design.DesignError('the edited mesh has non-finite coordinates, '
-                                         'so there is nothing safe to print')
+            after = await owned_worker.in_thread(check_edited, result['stl_path'])
         except Exception as exc:
             await say(host._design_failure_text(exc))
             return {'action': 'skip', 'reason': 'geometry edit failed'}
@@ -582,7 +593,8 @@ async def _repair_flow(event, gateway, source, adapter):
     proposal, rest_note = ai_fix.merge_requested_edit(proposal, rest)
     try:
         ai_fix.check_file_fix(job, proposal)
-        enriched = [edit_plan.enrich_plan(plan, job, source_path) for plan in proposal.plans]
+        enriched = [await owned_worker.in_thread(edit_plan.enrich_plan, plan, job, source_path)
+                    for plan in proposal.plans]
     except (edit_plan.PlanError, ai_fix.FixError) as exc:
         await say(f'The AI proposed a fix that cannot be applied ({ai_fix.reason(exc)}), '
                   'so nothing was changed.')
@@ -816,7 +828,9 @@ async def _dispatch(event, gateway, **kwargs):
         return {'action': 'skip', 'reason': 'edit copies refused for multi-part job'}
     source_path = Path(job.get('downloaded_file') or '')
     try:
-        plan = edit_plan.enrich_plan(plan, job, source_path if source_path.is_file() else None)
+        # Off the event loop: a rotation or lay flat reads and measures the whole mesh.
+        plan = await owned_worker.in_thread(edit_plan.enrich_plan, plan, job,
+                                            source_path if source_path.is_file() else None)
     except edit_plan.PlanError as exc:
         await say(f'I cannot make that edit: {exc} Nothing was changed.')
         return {'action': 'skip', 'reason': 'edit refused'}
