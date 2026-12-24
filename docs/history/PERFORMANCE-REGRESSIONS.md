@@ -43,12 +43,26 @@ add an entry whenever a slowdown is reported or found (#1392).
 
 Newest first. "Guard" is what fails if it comes back; "none" is a known gap.
 
+### 2.3.9: "Which plate is next?" read every plate once per plate (#2230)
+- **Seen:** synthetic plates on a developer PC (Linux, Python 3.12, other work running; two runs before, at least three after): eight 25 MB plates held the bot 12.3 and 12.4 s before the question appeared, four 57 MB plates 7.0 and 7.1 s. Not measured on a live install.
+- **Cause:** a plate's label looks its job up with `find_job`, and `plates_of` then reads the whole G-code of every plate in that job for its time and grams, so N plates cost N x N reads (twice that when each plate prints with several slots). `/print-next` and the "Which plate prints first?" question after a split slice both did this on the event loop, so every chat and button waited too.
+- **Fix:** `_plate_facts` reads a plate once per file identity (path, size, mtime) for its time, total grams and per-tool grams, and its searches start at the line that holds their words. Both questions run it in a worker thread. The same plates take 0.26 to 0.29 s and 0.40 to 0.44 s, with the loop held 0.04 s at most. The labels are identical, and the hash checks before a start still read the file.
+- **Guard:** `tests/pipeline/test_plate_question_reads_off_loop.py` (one read per plate for 20 plates, a rewritten file is read again, both questions stay off the main thread, the shortened searches match the full ones).
+- **Lesson:** a display helper that looks harmless for one item can hide a pass over all of them. Count reads for the whole question, not for one label.
+
 ### 2.3.9: Discord timing profile drift on EPYC 9V45 (cause unverified)
 - **Seen:** CI run 50535901060, `discord-timing` artifact, median of 5 on AMD EPYC 9V45. The per-CPU profile has 94 raised metrics across 81 cases versus the prior profile recorded for 2.3.4. The largest individual rise is 0.19 s; the default baseline and other CPU profiles are unchanged.
 - **Cause:** unverified; no case-specific runtime cause was isolated across the release-range changes. Each raised case retains `raised_from` and a fresh reason in `tests/corpus/timing_baseline.json` under `by_cpu["AMD EPYC 9V45 96-Core Processor"]`.
 - **Fix:** none claimed; this is a measurement re-record, not a code change.
 - **Guard:** `discord-timing` and its existing 0.35 s minimum slack and cumulative-drift rules; thresholds are unchanged.
 - **Lesson:** keep CPU-specific data separate and disclose unexplained drift rather than letting it silently affect the default profile.
+
+### 2.3.9: /print-again and the start post read whole plates on the event loop
+- **Seen:** synthetic plates on a developer PC (Linux, Python 3.12, other work running, so runs vary; the quietest two runs each way): after the Start tap on a 57 MB plate the bot was held 0.45 and 0.44 s for the estimate, and 0.48 and 0.43 s more for the start post. With four 25 MB plates in the job the start post held it 0.84 and 0.80 s. Not measured on a live install.
+- **Cause:** `/print-again` read the G-code on the loop for the estimate, and again for the figures in a several-copies or next-copy question. `_announce_command_start`, which the plate, Print as sliced and Retry buttons use too, called `find_job` there, and that reads every plate of the job.
+- **Fix:** those calls run in a worker thread through `owned_worker.in_thread`. Order, wording and the hash checks before a start are unchanged. The same plates hold the loop 0.20 to 0.22 s, and 0.10 to 0.11 s for the four-plate start post. The rest is Python's interpreter lock: one search over a whole plate keeps every other thread waiting until it ends.
+- **Guard:** `tests/runtime/test_print_again_off_loop.py` (no plate is read on the main thread; a second command, a second tap or a shutdown during a read starts and announces nothing more).
+- **Lesson:** a thread frees the loop only between long C calls. Measure how long the loop is held, not only which thread does the work.
 
 ### 2.3.9: real-Orca first-prompt rises below same-runner repeat ranges (cause unverified)
 - **Seen:** CI run 50535901060, `slicer-timing-real` artifact, median of 3 on Intel Xeon 6975P-C. `plates-multicolor/direct` first-prompt rose 0.07→0.08 s and `witch-ghost-cults3d/direct` rose 0.05→0.06 s.

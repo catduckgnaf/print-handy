@@ -889,10 +889,16 @@ def remap_package(source, target, mapping, object_map=None):
     instances). Without it, object ids are preserved exactly. Returns a
     report naming the mapping, the members rewritten, the members preserved
     byte-for-byte, and any designation fallback taken.
+
+    target None writes nothing: the report then carries the remapped members,
+    checked in memory, as ``payload`` ({member name: bytes}), and no
+    ``converted_sha256``. slice_route.export_per_part moves the build items of
+    those members and writes the package once, with
+    write_package_atomically's own checks on the file.
     """
     mapping = validate_mapping(mapping)
     object_map = {str(k): str(v) for k, v in dict(object_map or {}).items()}
-    source, target = Path(source), Path(target)
+    source = Path(source)
     with zipfile.ZipFile(source) as archive:
         names = archive.namelist()
         # Served from the slice's decode scope when one is active (#1279):
@@ -1008,10 +1014,15 @@ def remap_package(source, target, mapping, object_map=None):
             payload[name] = _remap_model_member(data, mapping)
         if payload[name] != data:
             rewritten.append(name)
-    write_package_atomically(target, payload, validate=lambda p: _validate_consistency(p, mapping, object_map),
-                             source=source)
     from .orca_adapter import digest
-    return {'source_sha256': digest(source), 'converted_sha256': digest(target),
+    if target is None:
+        _validate_consistency(payload, mapping, object_map)
+        written = {'payload': payload}
+    else:
+        write_package_atomically(target, payload, validate=lambda p: _validate_consistency(p, mapping, object_map),
+                                 source=source)
+        written = {'converted_sha256': digest(target)}
+    return {'source_sha256': digest(source), **written,
             'mapping': {str(k): v for k, v in sorted(mapping.items())},
             'object_map': object_map, 'rewritten_entries': sorted(rewritten),
             'preserved_entries': sorted(n for n in names if n not in rewritten

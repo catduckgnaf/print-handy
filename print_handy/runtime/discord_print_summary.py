@@ -22,6 +22,8 @@ _BAMBU_TIME = (re.compile(r"^;.*?\bmodel printing time\s*:\s*([^;\n]+)", re.M),
                re.compile(r"^;.*?\btotal estimated time\s*:\s*([^;\n]+)", re.M))
 # Bambu Studio's header block spells the total "; total filament weight [g] : X" (#444,
 # verified against a real 2.8.2.61 slice); OrcaSlicer/Flash never write it.
+_TOTAL_GRAMS = re.compile(r"^;\s*total filament used \[g\]\s*=\s*([\d.]+)", re.M)
+_TOOL_GRAMS = re.compile(r"^;\s*filament used \[g\]\s*=\s*([0-9.,\s]+)$", re.M)
 _BAMBU_GRAMS = re.compile(r"^;\s*total filament weight \[g\]\s*:\s*([\d.]+)", re.M)
 ARCHIVE = _config.archive_dir()
 CONTEXT_PATH = _config.state_file("PRINT_HANDY_CONTEXT_PATH", "print_handy_context.json")
@@ -142,16 +144,61 @@ def finish_text(seconds, now=None):
     return (now + timedelta(seconds=seconds + WARMUP_S)).strftime("%-I:%M %p %a ") + _config.tz_label(now)
 
 
+# What one plate's G-code says about its time and filament, keyed by file identity (path, size,
+# mtime). Describing a plate reads every plate of its job, so a question about N plates read
+# N x N whole files: 13 s or more for eight 25 MB plates. Display facts only: every check
+# before a start still hashes the file itself. Room for many projects, each entry a few bytes.
+_PLATE_FACTS_MEMO: dict = {}
+_PLATE_FACTS_MEMO_MAX = 512
+_PLATE_FACTS_LOCK = __import__("threading").Lock()  # callers run in worker threads
+
+
+def _plate_facts(gcode):
+    """(seconds, total grams, the per-tool grams text), None where unknown; OSError when unreadable.
+
+    The file is read once while it is unchanged.
+    """
+    info = os.stat(gcode)
+    key = (os.fspath(gcode), info.st_size, info.st_mtime_ns)
+    with _PLATE_FACTS_LOCK:
+        cached = _PLATE_FACTS_MEMO.get(key)
+    if cached is None:
+        cached = _read_plate_facts(gcode)
+        with _PLATE_FACTS_LOCK:
+            if len(_PLATE_FACTS_MEMO) >= _PLATE_FACTS_MEMO_MAX:
+                _PLATE_FACTS_MEMO.pop(next(iter(_PLATE_FACTS_MEMO)))
+            _PLATE_FACTS_MEMO[key] = cached
+    return cached
+
+
+def _search_from(pattern, words, text):
+    """``pattern.search(text)`` without trying every line of a large plate first.
+
+    For a pattern that is ';', then only spaces, then ``words``: no match can start before the
+    last ';' ahead of the first ``words``.
+    """
+    at = text.find(words)
+    return pattern.search(text, max(text.rfind(";", 0, at), 0)) if at >= 0 else None
+
+
+def _read_plate_facts(gcode):
+    with open(gcode, errors="ignore") as handle:
+        text = handle.read()
+    match = (_search_from(_TIME, "estimated printing time (normal mode)", text)
+             or next((m for m in (p.search(text) for p in _BAMBU_TIME) if m), None))
+    filament = _search_from(_TOTAL_GRAMS, "total filament used [g]", text) or _BAMBU_GRAMS.search(text)
+    per_tool = _search_from(_TOOL_GRAMS, "filament used [g]", text)
+    return (parse_duration(match.group(1)) if match else None,
+            float(filament.group(1)) if filament else None,
+            per_tool.group(1) if per_tool else None)
+
+
 def gcode_metadata(gcode):
+    """(seconds, total grams) the slicer wrote in one plate's G-code, None where unknown."""
     try:
-        with open(gcode, errors="ignore") as handle:
-            text = handle.read()
+        return _plate_facts(gcode)[:2]
     except OSError:
         return None, None
-    match = _TIME.search(text) or next((m for m in (p.search(text) for p in _BAMBU_TIME) if m), None)
-    filament = re.search(r"^;\s*total filament used \[g\]\s*=\s*([\d.]+)", text, re.M) or _BAMBU_GRAMS.search(text)
-    return (parse_duration(match.group(1)) if match else None,
-            float(filament.group(1)) if filament else None)
 
 
 def gcode_seconds(gcode):
@@ -229,15 +276,13 @@ def _slot_grams(gcode, mapping):
     if not gcode or not isinstance(mapping, dict) or not mapping:
         return {}
     try:
-        with open(gcode, errors="ignore") as handle:
-            text = handle.read()
+        per_tool = _plate_facts(gcode)[2]
     except OSError:
         return {}
-    found = re.search(r"^;\s*filament used \[g\]\s*=\s*([0-9.,\s]+)$", text, re.M)
-    if not found:
+    if per_tool is None:
         return {}
     try:
-        grams = [float(value) for value in found.group(1).split(",") if value.strip()]
+        grams = [float(value) for value in per_tool.split(",") if value.strip()]
         result = {}
         for tool, slot in mapping.items():
             index = int(tool)

@@ -10,6 +10,7 @@ import contextlib
 import contextvars
 import copy
 import hashlib
+import io
 import json
 import math
 import os
@@ -1065,24 +1066,24 @@ def _inventory(path):
                         )),
                     )
                     parts.append(row)
-        scope_cache = painted_geometry._SCOPE.get()
-        filename = getattr(archive, 'filename', None)
-        file_key = painted_geometry._file_key(filename) if scope_cache is not None and filename else None
         for name in names:
             if name.lower().endswith('.model'):
-                cached = scope_cache.get(('member', file_key, name)) if file_key is not None else None
-                if cached is not None:
-                    painted |= _has_paint(cached)
-                else:
-                    # Same test as walking every node, without building a million-element tree
-                    # or holding the whole member in memory.
+                # component_parts below holds every model member for this call anyway: read it
+                # here once and let the later passes use the same bytes.
+                try:
+                    painted |= _has_paint(painted_geometry.read_member(archive, name))
+                except Exception:
+                    # Streamed, a damaged member is refused only when the scan reaches the damage,
+                    # so the error a file gets, and its order, stay what they were.
+                    logger.debug('could not read %s whole; streaming the paint check', name, exc_info=True)
                     with archive.open(name) as member:
                         painted |= _has_paint_stream(member)
         if not painted and 'Metadata/model_settings.config' not in names and '3D/3dmodel.model' in names:
             # Core per-triangle colors (p1/p2/p3), multiproperties, and
             # texture2d (#714) are not slicer paint and cannot be split into
             # plates; the job prints in one color and says so.
-            with archive.open('3D/3dmodel.model') as member:
+            held = painted_geometry.held_member(archive, '3D/3dmodel.model')
+            with archive.open('3D/3dmodel.model') if held is None else io.BytesIO(held) as member:
                 face_colors = _has_face_colors_stream(member)
         resolved = component_parts(archive)
         _apply_plate_names(archive, names, parts)

@@ -28,6 +28,7 @@ import time
 from dataclasses import dataclass
 
 from .. import printers, settings
+from .gcode_lines import search_line
 
 CACHE_NAME = 'zmod_detection.json'
 # ZMod's use_trash_on_print values (printer_state.PURGE_MODES) by plan mode.
@@ -311,13 +312,12 @@ def tower_mm(nozzle_dia, plan=None):
 
 # ---------------------------------------------------------------- guards
 
-_TOWERLESS_GCODE = re.compile(r'^; enable_prime_tower = 0\s*$', re.M)
 _TOOL_CHANGE = re.compile(r'^\s*T(\d+)\b', re.M)
 
 
 def gcode_is_towerless(text):
     """True when the sliced G-code's recorded Orca config turned the prime tower off."""
-    return bool(_TOWERLESS_GCODE.search(text or ''))
+    return search_line(r'^; enable_prime_tower = 0\s*$', '; enable_prime_tower = 0', text or '') is not None
 
 
 def require_launch_safe(gcode_text, state, say=print):

@@ -60,22 +60,33 @@ async def color_selection_dispatch(event, gateway, **kwargs):
     adapter = _adapter_for(gateway, source)
     if adapter is None:
         return {'action': 'skip', 'reason': 'color UI delivery unavailable'}
-    from print_handy.core import printer_state
+    from print_handy.core import owned_worker, printer_state
     from print_handy.core.discord_color_intake import collect
     from print_handy.core.link_intake import PromptCancelled
     from ...jobs import common as jobs_common
     from ...jobs import store as jobs_store
     ARCHIVE = jobs_common.ARCHIVE
     metadata = {'thread_id': source.thread_id} if source.thread_id else None
-    path = resolve_job_ref(text[len('/print-colors '):], ARCHIVE)
+    key = ('color-ui', source.chat_id, source.thread_id)
+    # The lookup reads the archive in a thread. The key is held meanwhile, so a second
+    # command cannot overtake this one; the claim below follows with no await between.
+    # A command that came while the key was held stays refused, even when its own lookup
+    # ends after the other flow did.
+    held = key not in _seen
+    if held:
+        _seen[key] = time.monotonic()
+    try:
+        path = await owned_worker.in_thread(resolve_job_ref, text[len('/print-colors '):], ARCHIVE)
+    finally:
+        if held:
+            _seen.pop(key, None)
     if path is None:
         await adapter.send(chat_id=source.chat_id, metadata=metadata,
                            content=('No archived job matches that. Pick one with '
                                     '`/print-colors` in Discord, or use a print number '
                                     'from `/print-again list`. Nothing was changed.'))
         return {'action': 'skip', 'reason': 'color selection job not found'}
-    key = ('color-ui', source.chat_id, source.thread_id)
-    if key in _seen:
+    if not held:
         return {'action': 'skip', 'reason': 'color selection already active'}
     _seen[key] = time.monotonic()
     try:
@@ -84,11 +95,14 @@ async def color_selection_dispatch(event, gateway, **kwargs):
         # Colors bind against the JOB's printer (#335): its recorded
         # printer_id picks the state record, never the channel's or the
         # configured printer's.
-        try:
-            job_pid = jobs_store._job_printer_id(json.loads(path.read_text()))
-        except Exception:
-            job_pid = None
-        result = await collect(path, printer_state.load(**_pkw(job_pid)), adapter, source.chat_id,
+        def load_state():
+            try:
+                job_pid = jobs_store._job_printer_id(json.loads(path.read_text()))
+            except Exception:
+                job_pid = None
+            return printer_state.load(**_pkw(job_pid))
+
+        result = await collect(path, await owned_worker.in_thread(load_state), adapter, source.chat_id,
                                f'print-colors:{source.chat_id}:{source.thread_id}', metadata)
         message = json.dumps(result)
     except PromptCancelled:

@@ -116,6 +116,7 @@ async def print_next_dispatch(event, gateway, **kwargs):
     if adapter is None:
         return {'action': 'skip', 'reason': 'next plate UI delivery unavailable'}
     import uuid
+    from print_handy.core import owned_worker
     from print_handy.runtime import print_next
     metadata = {'thread_id': source.thread_id} if source.thread_id else None
     args = text[len('/print-next'):].split()
@@ -198,7 +199,10 @@ async def print_next_dispatch(event, gateway, **kwargs):
                         'the sliced project is no longer eligible for this request; nothing started')
         else:
             plan = print_next.load_plan(plan_id)
-        target = print_next.resolve_next(plan) if part_id is None else print_next.resolve_next(plan, part_id=part_id)
+        # Off the loop: hashing and describing plates reads whole G-code files, and on the loop
+        # that held every chat and button (and Discord's heartbeat) until it finished.
+        target = await (owned_worker.in_thread(print_next.resolve_next, plan) if part_id is None
+                        else owned_worker.in_thread(print_next.resolve_next, plan, part_id=part_id))
         channel_pid = _channel_printer_id(source, gateway)
         if channel_pid is not None:
             # The channel is the target (#335): a plan whose job belongs to
@@ -232,7 +236,7 @@ async def print_next_dispatch(event, gateway, **kwargs):
             # instead of silently taking plan order where no Discord picker
             # exists. A pick is a choice, not an approval: the bed-clear
             # confirmation below is still asked for the picked plate.
-            asked = print_next.plate_question(plan)
+            asked = await owned_worker.in_thread(print_next.plate_question, plan)
             if asked is not None:
                 plate_q, plate_labels, plate_ids = asked
                 picked = await _confirm(
@@ -241,9 +245,10 @@ async def print_next_dispatch(event, gateway, **kwargs):
                     live_key=live_key)
                 if picked not in plate_labels[:-1]:
                     raise print_next.NextPlateError('no plate was picked (cancelled, Later or expired)')
-                target = print_next.resolve_next(plan, part_id=plate_ids[plate_labels.index(picked)])
+                target = await owned_worker.in_thread(
+                    print_next.resolve_next, plan, part_id=plate_ids[plate_labels.index(picked)])
         from print_handy.runtime import discord_print_summary as print_summary
-        job, plate = print_summary.find_job(target['gcode'])
+        job, plate = await owned_worker.in_thread(print_summary.find_job, target['gcode'])
         seconds = (plate or {}).get('seconds')
         # No number here: this plate gets its own new print number when it
         # starts, and the start announcement shows it.

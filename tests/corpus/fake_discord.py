@@ -155,7 +155,8 @@ class FakeInteraction:
         self.followup = S(send=self._followup)
 
     async def _followup(self, content=None, **kwargs):
-        self.replies.append({"content": content, "followup": True})
+        private = {"ephemeral": True} if kwargs.get("ephemeral") else {}
+        self.replies.append({"content": content, "followup": True, **private})
 
     async def edit_original_response(self, *, content=None, view=None, **kwargs):
         if self.message is not None:

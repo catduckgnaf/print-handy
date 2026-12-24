@@ -846,7 +846,7 @@ def _profile_ids(paths):
 
 
 def _sanitize_imported_settings(path, templates, slot_count, filament_profiles=(), filament_template=None, slot_limit=None,
-                                tower_width=None):
+                                tower_width=None, pending=None):
     name = 'Metadata/project_settings.config'
     with zipfile.ZipFile(path) as archive:
         if name not in archive.namelist():
@@ -939,20 +939,24 @@ def _sanitize_imported_settings(path, templates, slot_count, filament_profiles=(
             if replacement != settings[key]:
                 changed[key] = [settings[key], replacement]
                 settings[key] = replacement
-    if changed:
+    if changed and pending is not None:
+        pending[name] = json.dumps(settings, indent=4).encode()
+    elif changed:
         _rewrite_project_settings(path, settings, name)
     return changed
 
 
 def sanitize_project_settings(path, log_text='', templates=None, slot_count=None, filament_template=None, slot_limit=None,
-                              tower_width=None, filament_profiles=()):
+                              tower_width=None, filament_profiles=(), pending=None):
     """Normalize Orca sentinels and foreign motion/profile data on private 3MF copies.
 
     filament_template is the job's filament profile; the template folder's filament.json by default.
     filament_profiles are the job's per-tool filament profiles in tool order (a multi-slot or
     multi-toolhead job): a project filament ID that is not one of the job's own names is pinned to that
     tool's own name, the template's when the job has none for it.
-    tower_width is the job's effective prime-tower width; the template's when not given."""
+    tower_width is the job's effective prime-tower width; the template's when not given.
+    pending, a dict, receives the changed member instead of the file: adopt_job_settings writes it, so
+    a large model is compressed once, not once per step."""
     del log_text
     if Path(path).suffix.lower() != '.3mf':
         return {}
@@ -968,7 +972,7 @@ def sanitize_project_settings(path, log_text='', templates=None, slot_count=None
                           if imported.get(key) is not None), default=1)
     return _sanitize_imported_settings(path, templates, slot_count, filament_profiles=filament_profiles,
                                        filament_template=filament_template,
-                                       slot_limit=slot_limit, tower_width=tower_width)
+                                       slot_limit=slot_limit, tower_width=tower_width, pending=pending)
 
 
 # Project keys that describe another machine, its motion or its heat. On a 3MF Orca reads directly (a
@@ -1116,7 +1120,7 @@ def _restrict_overrides(data, element, drop):
     return b''.join(out), removed
 
 
-def adopt_job_settings(path, job, kept=PROCESS_KEYS):
+def adopt_job_settings(path, job, kept=PROCESS_KEYS, pending=None):
     """Make a private 3MF copy describe the job's own profile, not the source printer's (#868).
 
     A derived plate (route (c): merges and splits) is a byte copy of its source package, so the
@@ -1130,16 +1134,18 @@ def adopt_job_settings(path, job, kept=PROCESS_KEYS):
     keeps no foreign machine or bed setting. A PrusaSlicer plate carries its settings in
     Slic3r_PE.config / Slic3r_PE_model.config instead: the project config is translated and
     adopted the same way, the per-object config is converted to model_settings.config, and
-    both Prusa members are removed from the copy (#867). Returns {entry or key: [old, new]}
-    for what changed.
+    both Prusa members are removed from the copy (#867). pending holds members an earlier step
+    changed but did not write (sanitize_project_settings): they are read in place of the file's
+    and written here. Returns {entry or key: [old, new]} for what changed.
     """
     path = Path(path)
     if path.suffix.lower() != '.3mf':
         return {}
     name = 'Metadata/project_settings.config'
+    entries = dict(pending or {})
     with zipfile.ZipFile(path) as archive:
         names = set(archive.namelist())
-        project = json.loads(archive.read(name)) if name in names else None
+        project = json.loads(entries.get(name) or archive.read(name)) if name in names else None
         model_settings = archive.read(_MODEL_SETTINGS) if _MODEL_SETTINGS in names else None
         ranges = archive.read(_LAYER_RANGES) if _LAYER_RANGES in names else None
         prusa_config = archive.read(author_settings.PRUSA_CONFIG) \
@@ -1148,7 +1154,7 @@ def adopt_job_settings(path, job, kept=PROCESS_KEYS):
             if model_settings is None and author_settings.PRUSA_MODEL in names else None
         model_data = archive.read('3D/3dmodel.model') \
             if prusa_model is not None and '3D/3dmodel.model' in names else None
-    changed, entries, remove = {}, {}, set()
+    changed, remove = {}, set()
     if prusa_config is not None:
         # A PrusaSlicer plate carries its project settings in Slic3r_PE.config, which Orca
         # would read with Prusa machine values: translate it and adopt it like any project
@@ -3316,15 +3322,16 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
         normalize_3mf_core_namespace(input_path)
         # Bambu's -1 auto sentinels are invalid in Orca 2.4. Normalize these
         # two known compatibility keys plus foreign motion provenance only on
-        # the private working copy, never the original source.
+        # the private working copy, never the original source. adopt_job_settings writes both steps' changes.
+        pending = {}
         sanitized.update(sanitize_project_settings(
             input_path, templates=templates,
             slot_count=len(filament_paths) if mapped_profile else 1, filament_template=filament_template,
             slot_limit=int(printer.slot_count), tower_width=tower_mm,
-            filament_profiles=filament_paths if mapped_profile else ()))
+            filament_profiles=filament_paths if mapped_profile else (), pending=pending))
         # Then the copy takes the job's own machine, process and filament values (#868): a derived
         # plate is a byte copy of a foreign project, and its settings must not reach Orca.
-        rewritten.update(adopt_job_settings(input_path, {**machine, **process, **_adopted_filament}))
+        rewritten.update(adopt_job_settings(input_path, {**machine, **process, **_adopted_filament}, pending=pending))
         _project_copy_converted = True
     # Never accept stale output if a failed slicer leaves the preceding artifact behind.
     output.unlink(missing_ok=True)

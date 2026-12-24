@@ -213,12 +213,13 @@ def large_model_notice(path):
             f'{minutes} minute{"s" if minutes != 1 else ""}, so it is not stuck.')
 
 
-def write_split_plan(job_path, job, manifest, gcodes, plan_id, plans_dir=None, scope=None):
+def write_split_plan(job_path, job, manifest, gcodes, plan_id, plans_dir=None, scope=None, estimates=None):
     """Record a split slice as a multipart plan that /print-next can resolve exactly.
 
     Each plate gets one required part bound to its archived JOB.json and absolute
     G-code path. The plan id is also stored in JOB.json so record_start can put
-    it in the print context and completions advance the plan.
+    it in the print context and completions advance the plan. ``estimates`` is ``plate_estimates(job)``
+    when the caller already read it (it reads every plate's G-code); None reads it here.
     """
     print_records = _external.load('print_records')
     from ..core import projects
@@ -233,7 +234,9 @@ def write_split_plan(job_path, job, manifest, gcodes, plan_id, plans_dir=None, s
     # Per-plate estimates in derived_plates order (plates_of keeps that order), keyed by G-code.
     by_gcode = {}
     derived = [r for r in job.get('derived_plates') or []]
-    for r, est in zip(derived, _external.load('discord_print_summary').plate_estimates(job)):
+    if estimates is None:
+        estimates = _external.load('discord_print_summary').plate_estimates(job)
+    for r, est in zip(derived, estimates):
         if r.get('gcode'):
             by_gcode[str(Path(r['gcode']).resolve())] = est
     for n, g in enumerate(gcodes, 1):

@@ -82,6 +82,18 @@ def read_member(archive, name):
     return cache[key]
 
 
+def held_member(archive, name):
+    """The bytes read_member already holds for ``name`` in the active decode scope, or None; never reads."""
+    cache = _SCOPE.get()
+    filename = getattr(archive, 'filename', None)
+    if not cache or not isinstance(filename, (str, Path)):
+        return None
+    try:
+        return cache.get(('member', _file_key(filename), name))
+    except OSError:
+        return None
+
+
 def model_member(source, name):
     """The bytes of one member of the package at source, read once per decode scope."""
     cache = _SCOPE.get()
@@ -292,8 +304,16 @@ def rewrite_paint_bytes(data, table):
     paint_color and mmu_segmentation, paint_color wins (the same precedence
     paint_census and leaf_states read) and the mmu attribute is dropped.
     """
+    # Once per distinct code: a large painted model repeats a few codes
+    # hundreds of thousands of times.
+    written = {}
+
     def _code(match):
-        return b'paint_color="' + remap_code(match.group(1).decode(), table).encode() + b'"'
+        code = match.group(1)
+        value = written.get(code)
+        if value is None:
+            value = written[code] = b'paint_color="' + remap_code(code.decode(), table).encode() + b'"'
+        return value
 
     def _triangle(match):
         tag = match.group(0)
@@ -335,8 +355,11 @@ def paint_states_in(data):
             return dict(cache[key])
     counter = collections.Counter()
     for regex in (PAINT_RE, MMU_RE):
-        for match in regex.finditer(data):
-            counter.update(decode_states(match.group(1).decode()))
+        # Each distinct code is decoded once, in the order it first appears,
+        # so the first bad code is still the one refused.
+        for code, triangles in collections.Counter(m.group(1) for m in regex.finditer(data)).items():
+            for state, leaves in decode_states(code.decode()).items():
+                counter[state] += leaves * triangles
     if key is not None:
         cache[key] = dict(counter)
     return dict(counter)

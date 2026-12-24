@@ -448,7 +448,8 @@ def _launch_records(archive: Path) -> list[Path]:
 
 
 def printed_jobs(archive: Path | None = None, numbers_path: Path | None = None) -> list[dict[str, Any]]:
-    with _RegistryLock(numbers_path):
+    # Refusing this list loses nothing: a launch it has not numbered yet is numbered by the next one.
+    with _RegistryLock(numbers_path, limit_thread_wait=True):
         return _printed_jobs_locked(archive, numbers_path)
 
 
@@ -617,19 +618,24 @@ class _RegistryLock:
     plus the thread lock, re-entrant per thread, since printed_jobs() calls
     assign_print_numbers() while holding it. A lock file older than a minute
     belongs to a crashed holder and is broken; a lock that cannot be had in
-    ``wait_s`` raises TimeoutError, as this lock always has.
+    ``wait_s`` raises TimeoutError, as this lock always has. Only a reader sets
+    ``limit_thread_wait`` (state_file.py): a start whose mint is refused goes
+    out without its print number, so a mint waits its turn.
     """
 
-    def __init__(self, numbers_path: Path | None = None, wait_s: float = 10.0, stale_s: float = 60.0):
+    def __init__(self, numbers_path: Path | None = None, wait_s: float = 10.0, stale_s: float = 60.0,
+                 limit_thread_wait: bool = False):
         self._path = Path(numbers_path or PRINT_NUMBERS)
         self.lock = self._path.with_suffix(self._path.suffix + ".lock")
         self.key = str(self.lock.resolve())
         self.wait_s, self.stale_s = wait_s, stale_s
+        self.limit_thread_wait = limit_thread_wait
         self._stack: list = []
 
     def __enter__(self):
         cm = state_file.locked(self._path, lock_path=self.lock, wait_s=self.wait_s,
-                               stale_s=self.stale_s, raise_on_timeout=True)
+                               stale_s=self.stale_s, raise_on_timeout=True,
+                               limit_thread_wait=self.limit_thread_wait)
         cm.__enter__()
         self._stack.append(cm)
         return self
