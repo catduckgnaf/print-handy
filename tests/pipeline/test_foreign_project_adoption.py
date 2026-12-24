@@ -242,3 +242,52 @@ def test_plugin_keys_are_stripped_from_plate_overrides(tmp_path):
     with zipfile.ZipFile(source) as archive:
         adopted = archive.read("Metadata/model_settings.config").decode()
     assert "slicing_pipeline_plugin" not in adopted
+
+
+def test_slicer_input_is_rewritten_once_with_the_bytes_of_two_rewrites(tmp_path, monkeypatch):
+    # Both steps change project_settings.config; each used to compress the whole archive, mesh included.
+    plate = derived_plate(tmp_path, foreign_source(tmp_path / "bambu.3mf"))
+    calls, written = {}, []
+
+    def recorded(name, real):
+        def record(*args, **kwargs):
+            calls[name] = args[1:], {key: value for key, value in kwargs.items() if key != "pending"}
+            return real(*args, **kwargs)
+        return record
+
+    for name in ("sanitize_project_settings", "adopt_job_settings"):
+        monkeypatch.setattr(orca_adapter, name, recorded(name, getattr(orca_adapter, name)))
+    real_write = zipfile.ZipFile.writestr
+
+    def writestr(archive, info, *args, **kwargs):
+        written.append((Path(archive.filename).stem, getattr(info, "filename", info)))
+        return real_write(archive, info, *args, **kwargs)
+
+    monkeypatch.setattr(zipfile.ZipFile, "writestr", writestr)
+    seen, provenance, _job = slice_capture(tmp_path, plate)
+    assert written.count(("orca_input", "3D/3dmodel.model")) == 1
+    # The steps on their own, one rewrite each: same facts, same archive.
+    apart = tmp_path / "apart.3mf"
+    apart.write_bytes(plate.read_bytes())
+    monkeypatch.undo()
+    args, kwargs = calls["sanitize_project_settings"]
+    sanitized = orca_adapter.sanitize_project_settings(apart, *args, **kwargs)
+    assert sanitized and sanitized == provenance["sanitized_author_settings"]
+    args, kwargs = calls["adopt_job_settings"]
+    assert orca_adapter.adopt_job_settings(apart, *args, **kwargs)
+    assert (tmp_path / "out" / "orca_input.3mf").read_bytes() == apart.read_bytes()
+    with zipfile.ZipFile(apart) as archive:
+        assert {name: archive.read(name) for name in archive.namelist()} == seen
+
+
+def test_sanitized_settings_are_written_when_the_job_changes_nothing_else(tmp_path):
+    path = tmp_path / "a.3mf"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("Metadata/project_settings.config", json.dumps({"raft_first_layer_expansion": "-1"}))
+    pending = {}
+    before = path.read_bytes()
+    assert orca_adapter.sanitize_project_settings(path, pending=pending) == {"raft_first_layer_expansion": ["-1", "0"]}
+    assert path.read_bytes() == before
+    assert orca_adapter.adopt_job_settings(path, {}, pending=pending) == {}
+    with zipfile.ZipFile(path) as archive:
+        assert json.loads(archive.read("Metadata/project_settings.config")) == {"raft_first_layer_expansion": "0"}
