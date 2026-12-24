@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generated_at": "2026-12-23T01:34:26Z",
+ "generated_at": "2026-12-24T16:39:58Z",
  "source": "https://github.com/catduckgnaf/print-handy",
  "firmware": [
   {
@@ -115,9 +115,9 @@
    "audited": null,
    "stale": false,
    "latest_develop": {
-    "version": "2.2.0-paxx12-develop-5f58921",
+    "version": "2.2.0-paxx12-develop-750ff7f",
     "tag": "rolling",
-    "published_at": "2026-12-21T09:12:48Z",
+    "published_at": "2026-12-24T09:02:55Z",
     "url": "https://github.com/paxx12-snapmaker-u1/SnapmakerU1-Extended-Firmware/releases/tag/rolling"
    }
   },
@@ -134,22 +134,22 @@
    "stock_models": [],
    "update": "On a printer whose Moonraker lists a helixscreen component, run /print-firmware update helixscreen; otherwise use HelixScreen's own installer.",
    "latest": {
-    "version": "1.1.5",
-    "tag": "v1.1.5",
-    "published_at": "2026-12-22T13:04:25Z",
-    "url": "https://github.com/prestonbrown/helixscreen/releases/tag/v1.1.5"
+    "version": "1.1.6",
+    "tag": "v1.1.6",
+    "published_at": "2026-12-24T13:25:16Z",
+    "url": "https://github.com/prestonbrown/helixscreen/releases/tag/v1.1.6"
    },
    "latest_stable": {
-    "version": "1.1.5",
-    "tag": "v1.1.5",
-    "published_at": "2026-12-22T13:04:25Z",
-    "url": "https://github.com/prestonbrown/helixscreen/releases/tag/v1.1.5"
+    "version": "1.1.6",
+    "tag": "v1.1.6",
+    "published_at": "2026-12-24T13:25:16Z",
+    "url": "https://github.com/prestonbrown/helixscreen/releases/tag/v1.1.6"
    },
    "latest_prerelease": {
-    "version": "1.2.0-beta.2",
-    "tag": "v1.2.0-beta.2",
-    "published_at": "2026-12-22T03:36:51Z",
-    "url": "https://github.com/prestonbrown/helixscreen/releases/tag/v1.2.0-beta.2",
+    "version": "1.2.0-beta.3",
+    "tag": "v1.2.0-beta.3",
+    "published_at": "2026-12-24T13:25:54Z",
+    "url": "https://github.com/prestonbrown/helixscreen/releases/tag/v1.2.0-beta.3",
     "track": "beta"
    },
    "audited": null,
