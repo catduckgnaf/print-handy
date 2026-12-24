@@ -43,13 +43,6 @@ add an entry whenever a slowdown is reported or found (#1392).
 
 Newest first. "Guard" is what fails if it comes back; "none" is a known gap.
 
-### 2.3.9: the tool map line was found by walking the whole G-code, about five times a job (#1476)
-- **Seen:** measured again after #1392, on synthetic Orca-shaped plates on a developer PC under load, with the Rust bounds extension built, base and fix alternated for three runs each. On a two-color AD5X plate one read of the map took a median of 87 to 99 ms at 25 MB and 181 to 224 ms at 57 MB. A mapped job reads it about five times: at verification, for the Ready summary, twice at launch and for the start record.
-- **Cause:** `tool_map.parse` split the file into a list of lines and tested each one for the map prefix in Python, to find one line near the top.
-- **Fix:** search for the prefix and check only that a line starts there, by the same line breaks `str.splitlines()` uses. Every caller still parses the text it was handed; nothing is remembered between checks. One read is now 5 ms at 25 MB and 11 ms at 57 MB. Run medians at 57 MB: the full verification after a slice went from 886-1081 ms to 719-781 ms, the launch checks up to the upload (full verification included) from 2479-2837 ms to 1950-2060 ms, and the offline verification of a U1 plate, which has no map line, from 790-817 ms to 620-660 ms. The network and the printer are not in these numbers.
-- **Guard:** `tests/pipeline/test_tool_map_scan.py` (the map is found on a text that refuses to be split into lines, directly and through the AD5X launch map check; map, refusal type and wording equal a frozen copy of the old walk on every line break, edge cases and 20,000 fuzzed texts).
-- **Lesson:** a pass that is cheap once is not cheap at every caller: count the callers of a whole-file read, not only its own time. The 4.2 s and 3.0 s medians in #1476 came from older production data; on this setup no single post-slice or launch pass is over 1 s at 57 MB any more.
-
 ### 2.3.9: Discord timing profile drift on EPYC 9V45 (cause unverified)
 - **Seen:** CI run 50535901060, `discord-timing` artifact, median of 5 on AMD EPYC 9V45. The per-CPU profile has 94 raised metrics across 81 cases versus the prior profile recorded for 2.3.4. The largest individual rise is 0.19 s; the default baseline and other CPU profiles are unchanged.
 - **Cause:** unverified; no case-specific runtime cause was isolated across the release-range changes. Each raised case retains `raised_from` and a fresh reason in `tests/corpus/timing_baseline.json` under `by_cpu["AMD EPYC 9V45 96-Core Processor"]`.
