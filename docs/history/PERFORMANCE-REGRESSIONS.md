@@ -43,6 +43,13 @@ add an entry whenever a slowdown is reported or found (#1392).
 
 Newest first. "Guard" is what fails if it comes back; "none" is a known gap.
 
+### 2.3.9: a tap on an expired Discord question waited for a message edit before it was answered
+- **Seen:** code reading, then a synthetic run on a developer PC: a 500-entry prompt ledger and a channel edit held for 4 s. Press to acknowledgement took 4.17, 4.13 and 4.10 s before, and 0.015, 0.014 and 0.004 s after. Discord allows about 3 s, then shows "This interaction failed". No field report was measured.
+- **Cause:** the press on a question that timed out, or was posted before a restart, first removed the dead buttons with an ordinary channel message edit and only then replied. discord.py waits out rate limits inside that call and sleeps 1, 3, 5, 7 and 9 s between tries on a server error, so the edit alone can outlast the window.
+- **Fix:** the buttons are removed by the interaction's own response (`response.edit_message`), so the edit is the acknowledgement; the same private explanation follows. The channel edit remains for a press that was already acknowledged, or whose response Discord did not take.
+- **Guard:** `tests/bot/test_stale_prompts.py::test_a_stale_press_is_acknowledged_before_the_buttons_are_removed` holds the edit on an event and checks that the press was already answered, and that a second tap meanwhile changes nothing.
+- **Lesson:** a Discord call is slow work too. Nothing but the acknowledgement itself may be awaited before the acknowledgement.
+
 ### 2.3.9: Discord timing profile drift on EPYC 9V45 (cause unverified)
 - **Seen:** CI run 50535901060, `discord-timing` artifact, median of 5 on AMD EPYC 9V45. The per-CPU profile has 94 raised metrics across 81 cases versus the prior profile recorded for 2.3.4. The largest individual rise is 0.19 s; the default baseline and other CPU profiles are unchanged.
 - **Cause:** unverified; no case-specific runtime cause was isolated across the release-range changes. Each raised case retains `raised_from` and a fresh reason in `tests/corpus/timing_baseline.json` under `by_cpu["AMD EPYC 9V45 96-Core Processor"]`.

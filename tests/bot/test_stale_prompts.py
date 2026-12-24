@@ -373,3 +373,68 @@ def test_a_non_object_receipt_does_not_break_the_stale_reply(tmp_path, monkeypat
     (state / "model-link-intakes" / "abc123.json").write_text(body)
     monkeypatch.setattr("print_handy.runtime._config.state_dir", lambda: state)
     assert prompt_ledger.saved_job_state("abc123") is None
+
+
+def test_a_stale_press_is_acknowledged_before_the_buttons_are_removed(rig):
+    """The edit that removes dead buttons can wait on Discord's rate limits; the press must not wait with it."""
+    discord, core, state = rig
+    receipt(state)
+
+    async def flow():
+        cid, message, buttons = await post(discord, core)
+        restart(cid)
+        approver = fake_discord.FakeUser(APPROVER, "approver")
+        first, second = (fake_discord.FakeInteraction(discord, approver, custom_id=buttons["Print anyway"],
+                                                      message=message) for _ in range(2))
+        entered, release = asyncio.Event(), asyncio.Event()
+        acknowledged = []
+        real_edit = message.edit
+
+        async def held_edit(**kwargs):
+            acknowledged.append(first.response.is_done())
+            entered.set()
+            await release.wait()
+            await real_edit(**kwargs)
+
+        message.edit = held_edit
+        with mock.patch.object(prompts, "resolve_gateway_clarify") as resolve:
+            press = asyncio.create_task(discord.client.dispatch_interaction(first))
+            await entered.wait()
+            await discord.client.dispatch_interaction(second)  # a second tap while the edit is held
+            waiting = list(first.replies)
+            release.set()
+            await press
+        return message, first, second, acknowledged, waiting, resolve
+
+    message, first, second, acknowledged, waiting, resolve = run(flow())
+    assert acknowledged == [True]  # one edit, and the press was already answered when it started
+    assert waiting == []
+    assert second.replies == [{"content": "That question already closed. Nothing changed.", "ephemeral": True}]
+    assert len(first.replies) == 1 and first.replies[0]["ephemeral"] is True
+    assert "I removed the dead buttons" in first.replies[0]["content"]
+    assert message.view is None
+    resolve.assert_not_called()
+
+
+@pytest.mark.parametrize("edit_fails", [False, True])
+def test_a_stale_press_is_still_explained_when_the_acknowledgement_fails(rig, edit_fails):
+    discord, core, state = rig
+    receipt(state)
+
+    async def flow():
+        cid, message, buttons = await post(discord, core)
+        restart(cid)
+        interaction = fake_discord.FakeInteraction(
+            discord, fake_discord.FakeUser(APPROVER, "approver"), custom_id=buttons["Print anyway"], message=message)
+        interaction.response.edit_message = mock.AsyncMock(side_effect=RuntimeError("no answer"))
+        if edit_fails:
+            message.edit = mock.AsyncMock(side_effect=RuntimeError("no answer"))
+        await discord.client.dispatch_interaction(interaction)
+        return message, interaction
+
+    message, interaction = run(flow())
+    interaction.response.edit_message.assert_awaited_once_with(view=None)
+    reply = interaction.replies[-1]
+    assert reply["ephemeral"] is True and "Nothing changed" in reply["content"]
+    assert ("I removed the dead buttons" in reply["content"]) is not edit_fails
+    assert (message.view is None) is not edit_fails
