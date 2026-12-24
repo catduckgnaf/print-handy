@@ -43,13 +43,6 @@ add an entry whenever a slowdown is reported or found (#1392).
 
 Newest first. "Guard" is what fails if it comes back; "none" is a known gap.
 
-### 2.3.9: the model audit slows when it shares a small CPU budget (#2167, #2285)
-- **Seen:** on an 800,000 triangle painted project the audit took 0.98 and 1.34 s longer once it ran beside the support clearance and bed fit checks. Reproduced with the synthetic model of `tests/corpus/large_painted`, native kernels loaded, real heavy workers held to 4 CPUs on a busy developer PC, no OrcaSlicer, 4 interleaved pairs: the audit alone took 6.12, 2.83, 3.15 and 3.58 s, beside the other steps 7.24, 3.32, 3.39 and 4.26 s. With 24 CPUs to share there was no slowdown.
-- **Cause:** cores, not a lock or a shared lane: each step is its own process, and the audit has the most work. A third of it was the placement report, which tested all 400,000 points against every edge of the octagon in each of five orientations, then listed tens of thousands of survivors as tuples and read them back into an array.
-- **Fix:** `placement_numpy._surely_inside` settles most points with two interpolations over a slightly smaller polygon; only the band along the outline meets every edge, so the mask is the same bit for bit. The octagon is now a stage of `_prune`, on arrays. The report went from 0.84, 0.99 and 0.94 s to 0.37, 0.34 and 0.27 s. The audit alone took 4.53, 2.55, 2.26 and 2.70 s, beside the other steps 4.32, 2.86, 2.94 and 2.78 s.
-- **Guard:** `tests/pipeline/test_placement_numpy.py::test_the_hull_tests_only_the_outline_against_every_edge` counts the per-edge tests; `test_the_inside_mask_equals_testing_every_point_against_every_edge` holds the mask to the plain test.
-- **Lesson:** overlapping steps saves only what the cores can carry. When a step slows beside others, make the step itself smaller before changing the order.
-
 ### 2.3.9: Discord timing profile drift on EPYC 9V45 (cause unverified)
 - **Seen:** CI run 50535901060, `discord-timing` artifact, median of 5 on AMD EPYC 9V45. The per-CPU profile has 94 raised metrics across 81 cases versus the prior profile recorded for 2.3.4. The largest individual rise is 0.19 s; the default baseline and other CPU profiles are unchanged.
 - **Cause:** unverified; no case-specific runtime cause was isolated across the release-range changes. Each raised case retains `raised_from` and a fresh reason in `tests/corpus/timing_baseline.json` under `by_cpu["AMD EPYC 9V45 96-Core Processor"]`.
