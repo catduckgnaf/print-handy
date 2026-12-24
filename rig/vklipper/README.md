@@ -15,7 +15,7 @@ There are two ways to use them:
 | --- | --- | --- | --- |
 | Klipper | mainline | Snapmaker's fork | ZMod's fork (0.14) |
 | Config and macros | written for the rig | Snapmaker's | Flashforge's factory config plus ZMod's |
-| Live print completed | yes, 166 s (slicer said 111 s) | yes, four toolheads, 1091 s (581 s) | yes, one color, 488 s (111 s); two colors: see below |
+| Live print completed | yes, 166 s (slicer said 111 s) | yes: four toolheads, 1091 s (581 s); a trimmed Snapmaker recording, 301 s | yes: one color, 488 s (111 s); two colors with two swaps, 691 s (a file cut short, MD5 check off) |
 | Batch mode, good files | 1 of 1 accepted | 5 of 5 accepted, with two unknown commands allowed | 3 of 3 accepted |
 | Batch time per file | 1 to 3 s | 4 to 9 s | 8 to 10 s |
 | Faster than real time | 5x completes a print, about 3 times faster overall; 10x and 25x do not | no | no |
@@ -31,7 +31,7 @@ and carries on, in batch mode and on a printer alike, so the exit code alone is 
 
 | Error | stock | U1 | AD5X |
 | --- | --- | --- | --- |
-| Move off the bed or too high | caught | caught | caught |
+| Move off the bed, or too high (U1 and AD5X) | caught | caught | caught |
 | Move before homing | caught | caught | caught |
 | Tool change on a U1 with Z never homed (the 2026-12-17 regression) | - | caught, with the printer's own message | - |
 | Unknown macro | caught | caught | caught |
@@ -66,7 +66,10 @@ AD5X:
 - ZMod's `zmod_color`, `zmod_ifs`, start and end macros, MD5 check and SD card reader are the real code. ZMod's MD5
   check accepted Print Handy's file.
 - `ad5x/fake_serial.py` plays the filament changer and the load cell. It was written from ZMod's side of the
-  conversation, not from a device.
+  conversation, not from a device. With it ZMod cut, pulled back, loaded and purged filament from slot 1 to 3 and back
+  during a print. The full two-color sample, with eight swaps, was not run to its end.
+- A plain Moonraker start of a colored job prints it in one color here: ZMod says "IFS: Off. T1 ignore". Print Handy's
+  `SET_ZCOLOR` start turns the changer on.
 - Not there: Flashforge's screen software and its `/detail` API on port 8898, so this is the screenless mode only.
   ZMod's shell scripts mostly fail in the container; their errors in the console are harmless.
 - In batch mode `T0` to `T3` do nothing: ZMod changes filament in its SD card reader, which batch mode bypasses.
@@ -118,8 +121,8 @@ spreads by up to 10 mm and the AD5X reports an endstop still pressed. At 25x eve
   rather than building them per run.
 - **Nightly rig: one live print each on `u1` and `ad5x`.** This covers what batch mode cannot: Print Handy reading real
   `print_stats`, `zmod_color` and `print_task_config`, tool changes, pause, cancel and completion (pause, resume and
-  cancel were tried on `stock` only so far). Use small files;
-  allow about 20 minutes for the U1 and 10 for the AD5X.
+  cancel were tried on `stock` only so far). Use small files:
+  5 minutes for the U1 recording, 20 for a four-toolhead job, 10 to 12 for the AD5X.
 - **Stock: leave it running for manual tests**, low priority for the nightly. The generic profile is the least likely
   to break.
 - **Not worth it:** simulavr, clocks faster than real time, and reproducing Flashforge's screen software.

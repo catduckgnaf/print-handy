@@ -75,15 +75,15 @@ class Ifs:
         if code == 15:
             return "F15 ok."
         if code == 18:
-            self.clamped = 0
+            self.clamped, self.move = 0, None
             return "F18 ok"
         if code == 19:
             return "F19 ok. simulated IFS"
         if code == 112:
             self.move = None
             return "F112 ok."
-        if code == 39:
-            self.clamped = 0
+        if code == 39:  # ZMod releases the filament in the middle of a feed and expects "ready" at once
+            self.clamped, self.move = 0, None
             return f"F39 ok. FFS channel {channel} release."
         self.clamped = channel
         return f"F{code} ok. chan {channel}."

@@ -1,5 +1,5 @@
 """Slice small models with Print Handy's own slicing code, for the virtual printers. Runs in the print-handy image."""
-import json, sys, tempfile, time, shutil
+import sys, tempfile, time, shutil
 from pathlib import Path
 from print_handy import printers, settings
 from print_handy.core import orca_adapter
