@@ -329,14 +329,31 @@ def manifest(paths, **extra):
     return project
 
 
-def test_colors_materials_and_purge_change_nothing_and_are_not_checked(tmp_path):
+def test_colors_materials_and_purge_are_checked_only_when_declared(tmp_path):
     paths = write(tmp_path, a=box(50, 50, 5), b=box(50, 50, 5))
     plain = ac.review(paths, bed_mm=BED, project=manifest(paths))
+    assert_not_checked(plain, "materials", "slicer_clearance")
+    assert only(
+        [f for f in plain if f.code == "not_checked" and f.evidence["aspect"] == "materials"],
+        "not_checked").message == "colors, materials and purge"
+    # With no hardware record, declared materials are explicitly not checked (never a pass),
+    # purge amount stays unknown until slicing, and slicer_clearance stays unchecked.
     mixed = ac.review(paths, bed_mm=BED, project=manifest(
         paths, a={"material": "PLA", "color": "#FF0000"},
         b={"material": "PETG", "color": "#0000FF", "purge_mm3": 9000}))
-    assert [f.as_dict() for f in plain] == [f.as_dict() for f in mixed]
+    assert verdicts(mixed) == []
     assert_not_checked(mixed, "materials", "slicer_clearance")
+    note = next(f.message for f in mixed
+                if f.code == "not_checked" and f.evidence["aspect"] == "materials")
+    assert "not checked: hardware record missing or unreadable" in note
+    assert "purge amount (not known until slicing)" in note
+    # With a hardware record holding only PLA, the undeclared PETG spool warns.
+    loaded = ac.review(paths, bed_mm=BED, project=manifest(
+        paths, a={"material": "PLA", "color": "#FF0000"},
+        b={"material": "PETG", "color": "#0000FF", "purge_mm3": 9000}),
+        hardware_state={"filament_slots": {"1": {"material": "PLA"}}, "spool": {}})
+    assert verdicts(loaded) == [("warn", "material_not_loaded", "b.stl")]
+    assert "PETG" in only(loaded, "material_not_loaded").message
 
 
 def test_reference_coupon_and_optional_parts_do_not_count_but_printed_ones_must_fit(tmp_path):
