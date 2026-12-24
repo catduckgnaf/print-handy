@@ -43,6 +43,13 @@ add an entry whenever a slowdown is reported or found (#1392).
 
 Newest first. "Guard" is what fails if it comes back; "none" is a known gap.
 
+### Unreleased: a supports question about a large model froze every chat button
+- **Seen:** measured on a developer PC (WSL, loaded by other work) with synthetic 3MF files, as the longest gap between 5 ms event-loop ticks while "does this need supports?" was answered, two runs each. One mesh of 200,000 triangles: 1.06 and 1.00 s before, 0.05 and 0.06 s after. 800,000 triangles: 4.44 and 3.94 s before, 0.12 and 0.14 s after. 200,000 triangles with a named support object: 6.08 and 6.85 s before, 0.32 and 0.30 s after. The answer itself takes about as long as before.
+- **Cause:** the question handler called both mesh checks (`modeled_supports.safe_describe` and `support_clearance.safe_analyze`) on the event loop. A thread alone still left a stall of about 1 s at 800,000 triangles: the scan for support object names parsed the whole model in one `ET.fromstring` call, which holds the interpreter lock until it returns.
+- **Fix:** the answer is worked out in `owned_worker.in_thread`, and the name scan reads the model as a stream, so the parser gets it in 64 KB pieces and other threads run in between. `safe_analyze` in a thread stalled the loop for at most 0.014 s, so it needs no worker process here.
+- **Guard:** `tests/bot/test_supports_question_off_loop.py` checks the thread both checks run on, that the answer is unchanged, that Stop waits for the check, and that no piece of the model over 1 MB is parsed in one call.
+- **Lesson:** a thread helps only when the work gives up the interpreter lock. One C call over a whole file does not, however fast it is per byte; feed it in pieces.
+
 ### 2.3.9: Discord timing profile drift on EPYC 9V45 (cause unverified)
 - **Seen:** CI run 50535901060, `discord-timing` artifact, median of 5 on AMD EPYC 9V45. The per-CPU profile has 94 raised metrics across 81 cases versus the prior profile recorded for 2.3.4. The largest individual rise is 0.19 s; the default baseline and other CPU profiles are unchanged.
 - **Cause:** unverified; no case-specific runtime cause was isolated across the release-range changes. Each raised case retains `raised_from` and a fresh reason in `tests/corpus/timing_baseline.json` under `by_cpu["AMD EPYC 9V45 96-Core Processor"]`.

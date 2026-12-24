@@ -38,7 +38,10 @@ def _local(tag):
 def objects(source):
     """[(object_id, name)] for every build object in the 3MF's root model."""
     with zipfile.ZipFile(source) as archive:
-        root = ET.fromstring(archive.read('3D/3dmodel.model'))
+        # Read in pieces: one fromstring() call over a large mesh holds the interpreter lock
+        # to its end, so the chat loop would stall even with this running in a thread.
+        with archive.open('3D/3dmodel.model') as model:
+            root = ET.parse(model).getroot()
     names = {}
     built = []
     for node in root.iter():

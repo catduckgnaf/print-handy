@@ -169,7 +169,7 @@ def _build_volume(job, source, gateway):
 async def _edit_question(event, gateway, source, adapter, kind):
     """Answer a question about the current job (#903) from its slice result and
     mesh; a supports question on an unsupported slice offers the #904 choice."""
-    from print_handy.core import model_questions
+    from print_handy.core import model_questions, owned_worker
     from ..jobs import store as jobs_store
     from ..intake.support_flow import PRINT_NO_SUPPORTS_LABEL, RESLICE_SUPPORTS_LABEL
     metadata = {'thread_id': source.thread_id} if source.thread_id else None
@@ -188,7 +188,9 @@ async def _edit_question(event, gateway, source, adapter, kind):
         await say(model_questions.fit_answer(job, _build_volume(job, source, gateway)))
         return {'action': 'skip', 'reason': 'question answered: fit'}
     model = job.get('downloaded_file')
-    answer, offer = model_questions.supports_answer(job, model if model and Path(model).is_file() else None)
+    # Off the event loop: both mesh checks read the whole model, seconds on a large one.
+    answer, offer = await owned_worker.in_thread(
+        model_questions.supports_answer, job, model if model and Path(model).is_file() else None)
     if not offer:
         await say(answer)
         return {'action': 'skip', 'reason': 'question answered: supports'}
