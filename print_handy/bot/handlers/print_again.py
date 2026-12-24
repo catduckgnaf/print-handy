@@ -95,6 +95,7 @@ async def print_again_dispatch(event, gateway, **kwargs):
         return None
     if adapter is None:
         return {'action': 'skip', 'reason': 'print again UI delivery unavailable'}
+    from print_handy.core import owned_worker
     from print_handy.runtime import print_control as pc
     from print_handy.runtime import print_next
     metadata = {'thread_id': source.thread_id} if source.thread_id else None
@@ -146,7 +147,8 @@ async def print_again_dispatch(event, gateway, **kwargs):
         is_next = query.casefold() in ('next', 'continue')
         if is_next:
             target = await asyncio.to_thread(pc.next_copy_target, printer_id=queue_pid)
-            question = pc.next_copy_question(target)
+            # Off the loop: the figures in these questions come from reading the whole G-code.
+            question = await owned_worker.in_thread(pc.next_copy_question, target)
         else:
             query, copies = pc.split_count(query)
             if not query and channel_pid is not None:
@@ -167,7 +169,7 @@ async def print_again_dispatch(event, gateway, **kwargs):
                         exc.job_json, f"Print #{exc.number} ({print_name_label(exc.title)}) "
                                       f"cannot be repeated exactly: {exc.reason}.")
             target['copies'] = copies
-            question = pc.again_question(target)
+            question = await owned_worker.in_thread(pc.again_question, target)
         # "print N" carries the printer N ran on; other targets name the job's.
         target_owner = target.get('printer_id') or _job_owner_pid(target['job_json'])
         if channel_pid is not None and target_owner is not None and target_owner != channel_pid:
@@ -214,7 +216,7 @@ async def print_again_dispatch(event, gateway, **kwargs):
                         pc.project_scope_targets, target,
                         'entire' if picked == 'Entire project' else 'remaining')
                     target = scope_targets[0]
-                    question = pc.again_question(target)
+                    question = await owned_worker.in_thread(pc.again_question, target)
                 elif picked != 'This plate only':
                     await adapter.send(chat_id=source.chat_id, metadata=metadata,
                                        content='Cancelled or expired. Nothing uploaded or started.')
@@ -239,7 +241,10 @@ async def print_again_dispatch(event, gateway, **kwargs):
         else:
             from print_handy.core import print_name
             from print_handy.runtime import discord_print_summary as print_summary
-            gcode_seconds, filament_g = print_summary.gcode_metadata(target['gcode'])
+            # Off the loop: this reads the whole G-code. The prompt is already answered and _seen
+            # still holds this chat's key, so a second tap or command starts nothing meanwhile.
+            gcode_seconds, filament_g = await owned_worker.in_thread(
+                print_summary.gcode_metadata, target['gcode'])
             # target['index'] is the print being repeated (the row the
             # operator picked); the reprint mints its own new number at start
             # and the start announcement shows it.

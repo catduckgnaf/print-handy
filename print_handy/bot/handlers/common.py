@@ -797,11 +797,14 @@ async def _announce_command_start(send, target, detail, job=None, plate=None, ch
     this post after warmup. Start posts never carry the roast; it belongs to
     the completion post.
     """
+    from print_handy.core import owned_worker
     from print_handy.runtime import discord_print_summary as print_summary
     from print_handy.runtime import print_next
     if job is None:
         try:
-            job, plate = print_summary.find_job(target['gcode'])
+            # Off the loop: the lookup reads every plate of the job. The start is over and its
+            # tap already used, so nothing can start or announce it a second time meanwhile.
+            job, plate = await owned_worker.in_thread(print_summary.find_job, target['gcode'])
         except Exception:
             logger.debug('could not look up the job for the start post', exc_info=True)
     # #2082: an exit 0 is not a confirmed start. A start the printer has not confirmed
