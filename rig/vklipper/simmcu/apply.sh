@@ -77,6 +77,12 @@ text = open(path).read()
 text, n = re.subn(r"(?m)^(TRSYNC_(?:SINGLE_MCU_)?TIMEOUT) = .*$", r"\1 = 20.0", text)
 assert n >= 1
 open(path, "w").write(text)
+# A board turns a heater off when the host has not refreshed it for 3 s of its own clock
+path = f"{src}/../klippy/extras/heaters.py"
+text = open(path).read()
+text, n = re.subn(r"(?m)^MAX_HEAT_TIME = .*$", "MAX_HEAT_TIME = 60.0", text)
+assert n == 1
+open(path, "w").write(text)
 PY
 # 10 MHz: at 25 times real speed a faster 32 bit clock wraps between two clock samples
 sed -i 's/default 50000000/default 10000000/' "$tree/src/linux/Kconfig"

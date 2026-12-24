@@ -38,7 +38,22 @@ def status(base):
     return call(base, "/printer/objects/query?print_stats&virtual_sdcard&webhooks&toolhead")["status"]
 
 
+def wait_ready(base, limit=60):
+    end = time.time() + limit
+    while True:
+        try:
+            if call(base, "/printer/info")["state"] == "ready":
+                return
+            problem = call(base, "/printer/info")["state_message"]
+        except (OSError, RuntimeError) as exc:
+            problem = str(exc)
+        if time.time() > end:
+            raise SystemExit(f"Klipper is not ready: {problem}")
+        time.sleep(1)
+
+
 def run(base, path, timeout):
+    wait_ready(base)
     upload(base, path)
     quoted = urllib.parse.quote(path.name)
     meta = call(base, f"/server/files/metadata?filename={quoted}")
@@ -54,7 +69,7 @@ def run(base, path, timeout):
         state = now["print_stats"]["state"] if now["webhooks"]["state"] == "ready" else now["webhooks"]["state"]
         if not seen or seen[-1][1] != state:
             seen.append((round(time.time() - before, 1), state))
-        if state in ("complete", "error", "cancelled", "shutdown", "paused") or time.time() - before > timeout:
+        if state in ("complete", "error", "cancelled", "shutdown", "paused") or start_error or time.time() - before > timeout:
             break
         time.sleep(0.25)
     wall = time.time() - before
