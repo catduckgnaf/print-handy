@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .. import printers, settings
 from ..core import launch_state, printer_state
+from ..core.gcode_lines import search_line
 from .common import ARCHIVE
 from .filament import position_limit, validate_filament_selection
 
@@ -327,7 +328,8 @@ def effective_color_decisions(job):
 
 
 def gcode_estimate_s(text):
-    m=re.search(r'^; estimated printing time \(normal mode\) = (.+)$',text,re.M)
+    m=search_line(r'^; estimated printing time \(normal mode\) = (.+)$',
+                  '; estimated printing time (normal mode) = ',text)
     if not m:
         # Bambu Studio (and Orca's header block) write "; model printing time: 1h 2m 3s; total estimated
         # time: 1h 7m 3s" instead (#271): printing time first, the slicer's total as the fallback.

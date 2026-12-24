@@ -29,6 +29,7 @@ FLAT = 0.98           # |normal z| above this is a horizontal facet
 LEVEL_TOL = 0.02      # facets within this Z belong to one level, mm
 MAX_GAP = 2.0         # support tops further below an overhang do not count, mm
 MIN_AREA = 5.0        # ignore overhang levels smaller than this, mm2
+PARSE_PIECE = 1 << 20  # bytes per parser call; much smaller ones cost more garbage collector passes
 
 
 def _local(tag):
@@ -38,7 +39,13 @@ def _local(tag):
 def objects(source):
     """[(object_id, name)] for every build object in the 3MF's root model."""
     with zipfile.ZipFile(source) as archive:
-        root = ET.fromstring(archive.read('3D/3dmodel.model'))
+        data = archive.read('3D/3dmodel.model')
+    # In pieces: one fromstring() call over a large mesh holds the interpreter lock to its end,
+    # so the chat loop would stall even with this running in a thread.
+    parser = ET.XMLParser()
+    for start in range(0, len(data), PARSE_PIECE):
+        parser.feed(data[start:start + PARSE_PIECE])
+    root = parser.close()
     names = {}
     built = []
     for node in root.iter():

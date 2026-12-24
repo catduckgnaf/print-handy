@@ -169,7 +169,7 @@ def _build_volume(job, source, gateway):
 async def _edit_question(event, gateway, source, adapter, kind):
     """Answer a question about the current job (#903) from its slice result and
     mesh; a supports question on an unsupported slice offers the #904 choice."""
-    from print_handy.core import model_questions
+    from print_handy.core import model_questions, owned_worker
     from ..jobs import store as jobs_store
     from ..intake.support_flow import PRINT_NO_SUPPORTS_LABEL, RESLICE_SUPPORTS_LABEL
     metadata = {'thread_id': source.thread_id} if source.thread_id else None
@@ -188,7 +188,9 @@ async def _edit_question(event, gateway, source, adapter, kind):
         await say(model_questions.fit_answer(job, _build_volume(job, source, gateway)))
         return {'action': 'skip', 'reason': 'question answered: fit'}
     model = job.get('downloaded_file')
-    answer, offer = model_questions.supports_answer(job, model if model and Path(model).is_file() else None)
+    # Off the event loop: both mesh checks read the whole model, seconds on a large one.
+    answer, offer = await owned_worker.in_thread(
+        model_questions.supports_answer, job, model if model and Path(model).is_file() else None)
     if not offer:
         await say(answer)
         return {'action': 'skip', 'reason': 'question answered: supports'}
@@ -529,6 +531,7 @@ async def _repair_flow(event, gateway, source, adapter):
     post-slice gate on the fixed model.
     """
     from print_handy.core import ai_fix, edit_plan
+    from ..intake import worker as intake_worker
     from ..jobs import filament as jobs_filament
     from ..jobs import store as jobs_store
     metadata = {'thread_id': source.thread_id} if source.thread_id else None
@@ -587,8 +590,7 @@ async def _repair_flow(event, gateway, source, adapter):
     fixed_path, report = None, {}
     if proposal.geometry or proposal.mesh_repair:
         try:
-            fixed_path, report = await asyncio.to_thread(
-                ai_fix.build_fixed_copy, source_path, proposal, job_path.parent)
+            fixed_path, report = await intake_worker.build_fixed_copy(source_path, proposal, job_path.parent)
         except Exception as exc:  # noqa: BLE001 - an unbuildable fix changes nothing
             logger.warning('repair could not be built: %r', exc)
             detail = f' ({ai_fix.reason(exc)})' if isinstance(exc, ai_fix.FixError) else ''
@@ -629,9 +631,8 @@ async def _repair_flow(event, gateway, source, adapter):
         # Rebuild with the designed openings left open, then apply that copy.
         ai_fix.discard_fixed_copy(fixed_path)
         try:
-            fixed_path, report = await asyncio.to_thread(
-                ai_fix.build_fixed_copy, source_path, proposal, job_path.parent,
-                fill_openings=False)
+            fixed_path, report = await intake_worker.build_fixed_copy(
+                source_path, proposal, job_path.parent, fill_openings=False)
         except Exception as exc:  # noqa: BLE001 - nothing applied
             detail = f' ({ai_fix.reason(exc)})' if isinstance(exc, ai_fix.FixError) else ''
             await say(f'Keeping the openings left nothing to repair{detail}; no fix applied.')

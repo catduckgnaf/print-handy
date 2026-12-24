@@ -20,6 +20,7 @@ import pytest
 from print_handy.runtime import discord_print_summary as summary
 from print_handy.runtime import print_control as pc
 from print_handy.runtime import print_records as records
+from print_handy.runtime import state_file
 
 
 def _ts(iso):
@@ -101,6 +102,59 @@ def test_a_held_lock_blocks_another_holder_and_a_stale_one_is_broken(registry):
     with pc._RegistryLock(registry, wait_s=0.2, stale_s=0.0):  # a crashed holder's lock
         pass
     assert not lock.exists()
+
+
+def _short_waits(monkeypatch):
+    real = state_file.locked
+    monkeypatch.setattr(state_file, "locked", lambda path, **kwargs: real(path, **{**kwargs, "wait_s": 0.05}))
+
+
+def test_the_print_list_gives_up_at_its_limit_behind_another_thread(registry, tmp_path, monkeypatch):
+    """Several /print-again reads behind a held lock each waited for the ones before them."""
+    _short_waits(monkeypatch)
+    refused = threading.Semaphore(0)
+    results = []
+
+    def read():
+        try:
+            results.append(pc.printed_jobs(tmp_path))
+        except TimeoutError as exc:
+            results.append(str(exc))
+        refused.release()
+    threads = [threading.Thread(target=read) for _ in range(3)]
+    with pc._RegistryLock(registry):
+        for t in threads:
+            t.start()
+        in_time = [refused.acquire(timeout=20) for _ in threads]
+    for t in threads:
+        t.join()
+    assert all(in_time)  # every read ended while the lock was still held
+    assert results == [f"state file is locked: {registry}.lock"] * 3
+    assert pc.printed_jobs(tmp_path) == []  # and the next one reads as usual
+
+
+def test_a_start_still_waits_its_turn_for_a_number(registry, job, monkeypatch):
+    """A mint refused at the limit would send the start out without a number."""
+    _short_waits(monkeypatch)
+    waiting, waits, got = threading.Event(), [], []
+    real_for = state_file._thread_lock_for
+
+    class Watched:
+        def __init__(self, lock):
+            self.lock, self.release = lock, lock.release
+
+        def acquire(self, timeout=-1):
+            waits.append(timeout)
+            waiting.set()
+            return self.lock.acquire(timeout=timeout)
+    with pc._RegistryLock(registry):
+        monkeypatch.setattr(state_file, "_thread_lock_for", lambda key: Watched(real_for(key)))
+        starter = threading.Thread(target=lambda: got.append(pc.mint_launch_number(job)))
+        starter.start()
+        assert waiting.wait(20)
+    starter.join()
+    assert waits == [-1]  # no limit on the wait for the other thread
+    assert got == [1]
 
 
 # ---------------------------------------------------------------- old first-print map

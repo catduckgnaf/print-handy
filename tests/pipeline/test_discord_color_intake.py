@@ -1,6 +1,7 @@
 import asyncio
 import json
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace as S
 import pytest
@@ -237,3 +238,105 @@ def test_discord_flow_refuses_a_source_changed_during_selection(tmp_path):
     with pytest.raises(ValueError, match='source changed during Discord selection'):
         asyncio.run(collect(jp, state(), Changing([0, 1, 0, 0]), 'offline', 'colors-changed', timeout=1))
     assert 'color_decisions' not in json.loads(jp.read_text())
+
+
+def _colors_job(folder, painted=False):
+    p = source(folder, painted)
+    jp = folder / 'JOB.json'
+    jp.write_text(json.dumps({'downloaded_file': str(p), 'color_schema': 'part_slots_v1',
+                              'color_manifest': source_colors.inventory(p)}))
+    return jp
+
+
+def _record_threads(monkeypatch, seen, *targets):
+    """Record which thread runs each named function."""
+    def recorder(name, real):
+        def recorded(*args, **kwargs):
+            seen.append((name, threading.get_ident()))
+            return real(*args, **kwargs)
+        return recorded
+
+    for owner, name in targets:
+        monkeypatch.setattr(owner, name, recorder(name, getattr(owner, name)))
+
+
+def test_color_questions_are_prepared_off_the_event_loop(tmp_path, monkeypatch):
+    # A painted source took seconds to inventory on the event loop, and every chat waited for it.
+    # Only the reads before a question are covered: the save stays on the loop on purpose.
+    jp = _colors_job(tmp_path)
+    seen, before_question = [], []
+    _record_threads(monkeypatch, seen,
+                    (source_colors, 'inventory'), (source_colors, 'canonical_prompts'),
+                    (source_colors, 'color_groups'), (source_colors, 'validate_decisions'),
+                    (source_colors, 'remembered_color_mapping'), (source_colors, 'propose_mapping'))
+
+    class Asked(Adapter):
+        async def send_clarify(self, **kwargs):
+            if not self.questions:
+                before_question.extend(seen)
+            return await super().send_clarify(**kwargs)
+
+    first = asyncio.run(collect(jp, state(), Asked([0]), 'offline', 'colors-loop', timeout=1))
+    assert first['status'] == 'COLOR_CHOICES_SAVED'
+    assert {name for name, _ in before_question} == {
+        'inventory', 'canonical_prompts', 'color_groups', 'remembered_color_mapping', 'propose_mapping'}
+    on_loop = sorted({name for name, ident in before_question if ident == threading.get_ident()})
+    assert on_loop == [], on_loop
+    seen.clear()
+    before_question.clear()
+    # The second run changes the saved choices: it validates them first.
+    second = asyncio.run(collect(jp, state(), Asked([1, 0]), 'offline', 'colors-loop', timeout=1))
+    assert second['status'] == 'COLOR_CHOICES_SAVED'
+    assert {name for name, _ in before_question} == {
+        'inventory', 'canonical_prompts', 'validate_decisions', 'color_groups'}
+    on_loop = sorted({name for name, ident in before_question if ident == threading.get_ident()})
+    assert on_loop == [], on_loop
+
+
+def test_a_job_write_while_the_questions_are_prepared_is_kept(tmp_path, monkeypatch):
+    # Changing saved colors writes the job read before the first question back. Other handlers can
+    # run during that read now, and what they write must not be lost.
+    jp = _colors_job(tmp_path)
+    asyncio.run(collect(jp, state(), Adapter([0]), 'offline', 'colors-first', timeout=1))
+    real = source_colors.color_groups
+
+    def written_meanwhile(*args, **kwargs):
+        job = json.loads(jp.read_text())
+        jp.write_text(json.dumps({**job, 'note': 'from another handler'}))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(source_colors, 'color_groups', written_meanwhile)
+    result = asyncio.run(collect(jp, state(), Adapter([1, 0]), 'offline', 'colors-change', timeout=1))
+    assert result['slots'] == [3, 1]
+    saved = json.loads(jp.read_text())
+    assert saved['note'] == 'from another handler'
+    assert saved['color_decisions'] == result['decisions']
+
+
+@pytest.mark.parametrize('picks, shell, eyes', [
+    ([0], 1, 3),           # the proposal: white part -> white spool, black part -> black spool
+    ([1, 1, 0], 3, 1),     # picked against the proposal: the answers count, not the author's colors
+    ([1, 0, 1], 1, 3),
+    ([1, 1, 1], 3, 3),
+])
+def test_color_command_saves_each_answer_to_its_own_part(tmp_path, picks, shell, eyes):
+    # A wrong slot mapping prints in the wrong color. The questions, the choices and their order,
+    # and the slot saved for each part are written out here, not derived from the code under test.
+    jp = _colors_job(tmp_path)
+    adapter = Adapter(picks)
+    result = asyncio.run(collect(jp, state(), adapter, 'offline', 'colors-mapping', timeout=1))
+    spools = ['White PLA', 'Black PLA', 'Cancel']
+    asked = [(q['question'], q['choices']) for q in adapter.questions]
+    assert asked[0][1] == ['Use these colors', 'Change colors', 'One color for everything', 'Cancel']
+    assert [choices for _, choices in asked[1:]] == [spools] * (len(picks) - 1)
+    if len(picks) > 1:
+        assert 'Shell' in asked[1][0] and 'Eyes' in asked[2][0]
+    selection = {1: {'slot': 1, 'color': 'white', 'material': 'PLA', 'spoolman_id': 10},
+                 3: {'slot': 3, 'color': 'black', 'material': 'PLA', 'spoolman_id': 12}}
+    saved = json.loads(jp.read_text())
+    keys = {row['key']: row['question'] for row in saved['color_prompts']}
+    by_part = {next(part for part in ('Shell', 'Eyes') if part in keys[key]): value
+               for key, value in saved['color_decisions']['choices'].items()}
+    assert by_part == {'Shell': selection[shell], 'Eyes': selection[eyes]}
+    assert result['slots'] == [shell, eyes]
+    assert result['decisions'] == saved['color_decisions']

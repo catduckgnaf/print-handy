@@ -743,8 +743,29 @@ STAGING_PREFIX = '.ai-fix-'
 APPLY_KEEP_OPENINGS_LABEL = 'Apply, but keep the openings open'
 
 
-def build_fixed_copy(source_path, proposal, dest_dir, *, stem='fixed',
-                     fill_openings=True, measured_gap_mm=None) -> tuple[Path, dict]:
+def new_staging(dest_dir) -> Path:
+    """A fresh, uniquely named staging folder under ``dest_dir``."""
+    import tempfile
+    Path(dest_dir).mkdir(parents=True, exist_ok=True)
+    return Path(tempfile.mkdtemp(prefix=STAGING_PREFIX, dir=dest_dir))
+
+
+def fixed_copy_step(source_path, geometry, mesh_repair, dest_dir, **kwargs) -> dict:
+    """:func:`build_fixed_copy` for the heavy worker, with JSON in and out.
+
+    Only the two proposal fields the build reads cross the process. A refusal
+    is an answer, not a crash, so it returns as data and the parent raises it.
+    """
+    try:
+        fixed, report = build_fixed_copy(
+            source_path, FixProposal(geometry=geometry, mesh_repair=mesh_repair), dest_dir, **kwargs)
+    except FixError as exc:
+        return {'refused': str(exc)}
+    return {'fixed': str(fixed), 'report': report}
+
+
+def build_fixed_copy(source_path, proposal, dest_dir, *, stem='fixed', fill_openings=True,
+                     measured_gap_mm=None, staging=None) -> tuple[Path, dict]:
     """Apply a proposal's geometry/mesh repairs to a STAGED copy of the source.
 
     Returns (staged copy path, report). Everything is written into a fresh,
@@ -760,13 +781,11 @@ def build_fixed_copy(source_path, proposal, dest_dir, *, stem='fixed',
     those rather than flattened or stripped of their paint. Sink and extend
     keep the source format. ``measured_gap_mm`` (the job's measured
     clearance gap) drives sink/extend in place of the model's distance.
+    ``staging`` is a folder the caller already made with :func:`new_staging`.
     """
     import shutil
-    import tempfile
     source_path = Path(source_path)
-    dest_dir = Path(dest_dir)
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    staging = Path(tempfile.mkdtemp(prefix=STAGING_PREFIX, dir=dest_dir))
+    staging = Path(staging) if staging else new_staging(dest_dir)
     token = staging.name[len(STAGING_PREFIX):]
     report = {'staging': str(staging)}
     current = source_path
