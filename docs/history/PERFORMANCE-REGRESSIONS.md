@@ -43,13 +43,6 @@ add an entry whenever a slowdown is reported or found (#1392).
 
 Newest first. "Guard" is what fails if it comes back; "none" is a known gap.
 
-### 2.3.9: plain-language spool questions froze every chat while Spoolman answered
-- **Seen:** a loopback fake Spoolman that takes 1 s per request, on a developer PC, two runs each. "How much purple PLA do I have?" stalled the event loop for 2.03 and 2.04 s and read the same spool list twice; a help question stalled it for 1.01 s both times. With a Spoolman that accepts and never answers, the stall was 16.02 and 16.03 s (two 8 s timeouts), and a message in another chat waited just as long.
-- **Cause:** `BotCore._natural_language_answer` called the synchronous `natural_language.answer()` on the loop. It reads the spool list to learn the owner's colors and brands, and the answer function then read the same list again. Discord, Telegram, Matrix and Web Chat share this path.
-- **Fix:** parsing stays on the loop; the reads and the wording run through `owned_worker.in_thread`, one turn per chat so answers keep their order and a follow-up sees the question before it. The answer reuses the list already read. A failed read is still tried again, as before. Longest stall afterwards: 0.018 s or less in every run, and the other chat's reply took 0.014 s or less. The spool answer took 1.03 s instead of 2.03 s; an outage still takes 16 s to report, in that chat only.
-- **Guard:** `tests/bot/test_spool_question_offload.py` holds a request open until another chat is answered, checks the thread on each platform, and counts one read per question with the wording pinned.
-- **Lesson:** an `async` wrapper around a synchronous answer still blocks. Follow the call down to the socket.
-
 ### 2.3.9: Discord timing profile drift on EPYC 9V45 (cause unverified)
 - **Seen:** CI run 50535901060, `discord-timing` artifact, median of 5 on AMD EPYC 9V45. The per-CPU profile has 94 raised metrics across 81 cases versus the prior profile recorded for 2.3.4. The largest individual rise is 0.19 s; the default baseline and other CPU profiles are unchanged.
 - **Cause:** unverified; no case-specific runtime cause was isolated across the release-range changes. Each raised case retains `raised_from` and a fresh reason in `tests/corpus/timing_baseline.json` under `by_cpu["AMD EPYC 9V45 96-Core Processor"]`.
