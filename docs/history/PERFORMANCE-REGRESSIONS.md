@@ -43,6 +43,13 @@ add an entry whenever a slowdown is reported or found (#1392).
 
 Newest first. "Guard" is what fails if it comes back; "none" is a known gap.
 
+### Unreleased: building a model fix froze the chat for up to 1.5 s
+- **Seen:** with a 5 ms ticker beside the build, on synthetic meshes on a busy developer PC (two runs each), the longest event loop gap was 0.35 and 0.43 s for a 200,000-triangle 3MF sink, 1.54 and 1.43 s at 800,000 triangles, 0.79 and 0.80 s for an 800,000-triangle mesh repair and 0.91 and 0.67 s for an 800,000-triangle STL sink. The builds take 2 to 18 s.
+- **Cause:** `ai_fix.build_fixed_copy` ran in a thread. `ET.fromstring` over a whole model, the numpy row sort in `mesh_repair.weld` and the conversion of a triangle list to an array are each one C call that keeps the interpreter lock, so the thread stopped the loop anyway.
+- **Fix:** the chat repair and the three intake repairs build through `intake.worker.build_fixed_copy`, a heavy worker step. The longest gap is now 0.01 to 0.04 s at every size, with the same model bytes and report. The answer on large models does not come sooner: at 200,000 triangles the 3MF builds took 0.1 s less to 0.7 s longer, on a busy PC. A 1,000-triangle model took 0.01 to 0.12 s longer with a warm worker and 0.18 to 0.36 s longer with a cold one. The bot makes and removes the staging folder, so a Stop or a killed worker leaves none behind.
+- **Guard:** `tests/pipeline/test_model_fix_offload.py` checks the worker requests of the flows, that the answer equals a direct build, that a refusal stays a `FixError`, and that a Stop leaves the job as it was.
+- **Lesson:** feeding the XML in pieces would have fixed one of three holders. Find every long C call in a step before choosing between smaller pieces and another process.
+
 ### 2.3.9: Discord timing profile drift on EPYC 9V45 (cause unverified)
 - **Seen:** CI run 50535901060, `discord-timing` artifact, median of 5 on AMD EPYC 9V45. The per-CPU profile has 94 raised metrics across 81 cases versus the prior profile recorded for 2.3.4. The largest individual rise is 0.19 s; the default baseline and other CPU profiles are unchanged.
 - **Cause:** unverified; no case-specific runtime cause was isolated across the release-range changes. Each raised case retains `raised_from` and a fresh reason in `tests/corpus/timing_baseline.json` under `by_cpu["AMD EPYC 9V45 96-Core Processor"]`.

@@ -5611,6 +5611,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
             """
             nonlocal path, clearance, validated, binding, recipe_sha, latest, ai_fix_failed
             from . import ai_fix, edit_plan
+            from ..intake import worker as intake_worker
 
             def _record_fix_failed():
                 """This intake's fix failed: withdraw the offer here, and record
@@ -5688,9 +5689,8 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
             report = {}
             if proposal.geometry or proposal.mesh_repair:
                 try:
-                    fixed_path, report = await _heavy(ai_fix.build_fixed_copy,
-                                                      path, proposal, folder,
-                                                      measured_gap_mm=measured_gap)
+                    fixed_path, report = await intake_worker.build_fixed_copy(
+                        path, proposal, folder, measured_gap_mm=measured_gap)
                 except Exception as exc:  # noqa: BLE001 - an unbuildable fix changes nothing
                     logger.warning('AI fix could not be built: %r', exc)
                     _record_fix_failed()
@@ -5732,9 +5732,8 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
             if choices[pick] == ai_fix.APPLY_KEEP_OPENINGS_LABEL:
                 ai_fix.discard_fixed_copy(fixed_path)
                 try:
-                    fixed_path, report = await _heavy(ai_fix.build_fixed_copy, path, proposal,
-                                                      folder, fill_openings=False,
-                                                      measured_gap_mm=measured_gap)
+                    fixed_path, report = await intake_worker.build_fixed_copy(
+                        path, proposal, folder, fill_openings=False, measured_gap_mm=measured_gap)
                 except Exception as exc:  # noqa: BLE001 - nothing applied
                     detail = f' ({ai_fix.reason(exc)})' if isinstance(exc, ai_fix.FixError) else ''
                     await adapter.send(chat_id=source.chat_id, metadata=metadata,
@@ -5836,6 +5835,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
             """
             nonlocal path, clearance, validated, binding, recipe_sha, latest
             from . import ai_fix
+            from ..intake import worker as intake_worker
             f = action['finding']
             win = f.get('clearance_mm') or {}
             kind = action['kind']
@@ -5851,8 +5851,8 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                     geometry={'kind': kind, 'mm': float(mm)},
                     summary='Close the measured low gap to the build plate.',
                     served_by='deterministic')
-                fixed_path, report = await _heavy(ai_fix.build_fixed_copy, path, proposal, folder,
-                                                  stem='gap-repair')
+                fixed_path, report = await intake_worker.build_fixed_copy(
+                    path, proposal, folder, stem='gap-repair')
             except Exception as exc:  # noqa: BLE001 - nothing changed; said out loud
                 logger.warning('low-gap repair could not be built: %r', exc)
                 detail = f' ({ai_fix.reason(exc)})' if isinstance(exc, ai_fix.FixError) else ''

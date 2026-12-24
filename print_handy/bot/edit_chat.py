@@ -529,6 +529,7 @@ async def _repair_flow(event, gateway, source, adapter):
     post-slice gate on the fixed model.
     """
     from print_handy.core import ai_fix, edit_plan
+    from ..intake import worker as intake_worker
     from ..jobs import filament as jobs_filament
     from ..jobs import store as jobs_store
     metadata = {'thread_id': source.thread_id} if source.thread_id else None
@@ -587,8 +588,7 @@ async def _repair_flow(event, gateway, source, adapter):
     fixed_path, report = None, {}
     if proposal.geometry or proposal.mesh_repair:
         try:
-            fixed_path, report = await asyncio.to_thread(
-                ai_fix.build_fixed_copy, source_path, proposal, job_path.parent)
+            fixed_path, report = await intake_worker.build_fixed_copy(source_path, proposal, job_path.parent)
         except Exception as exc:  # noqa: BLE001 - an unbuildable fix changes nothing
             logger.warning('repair could not be built: %r', exc)
             detail = f' ({ai_fix.reason(exc)})' if isinstance(exc, ai_fix.FixError) else ''
@@ -629,9 +629,8 @@ async def _repair_flow(event, gateway, source, adapter):
         # Rebuild with the designed openings left open, then apply that copy.
         ai_fix.discard_fixed_copy(fixed_path)
         try:
-            fixed_path, report = await asyncio.to_thread(
-                ai_fix.build_fixed_copy, source_path, proposal, job_path.parent,
-                fill_openings=False)
+            fixed_path, report = await intake_worker.build_fixed_copy(
+                source_path, proposal, job_path.parent, fill_openings=False)
         except Exception as exc:  # noqa: BLE001 - nothing applied
             detail = f' ({ai_fix.reason(exc)})' if isinstance(exc, ai_fix.FixError) else ''
             await say(f'Keeping the openings left nothing to repair{detail}; no fix applied.')
