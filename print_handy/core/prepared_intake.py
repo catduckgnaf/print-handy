@@ -5675,8 +5675,8 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 return None
             try:
                 ai_fix.check_file_fix(job_now, proposal)
-                enriched = [edit_plan.enrich_plan(plan, job_now,
-                                                  path if Path(path).is_file() else None)
+                enriched = [await owned_worker.in_thread(edit_plan.enrich_plan, plan, job_now,
+                                                         path if Path(path).is_file() else None)
                             for plan in proposal.plans]
             except (edit_plan.PlanError, ai_fix.FixError) as exc:
                 _record_fix_failed()
