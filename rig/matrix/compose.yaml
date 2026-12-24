@@ -1,0 +1,24 @@
+# Print Handy test rig: Matrix homeserver (Tuwunel, embedded RocksDB, no Postgres needed).
+# LAN only, federation off. Log in with homeserver URL http://RIG_HOST:8008
+name: ph-rig-matrix
+services:
+  homeserver:
+    image: jevolk/tuwunel:latest
+    restart: unless-stopped
+    stop_grace_period: 5m
+    ports:
+      - "8008:6167"
+    volumes:
+      - db:/var/lib/tuwunel
+    environment:
+      TUWUNEL_SERVER_NAME: ph-rig.test
+      TUWUNEL_DATABASE_PATH: /var/lib/tuwunel
+      TUWUNEL_PORT: 6167
+      TUWUNEL_ADDRESS: 0.0.0.0
+      TUWUNEL_MAX_REQUEST_SIZE: 104857600
+      TUWUNEL_ALLOW_REGISTRATION: "true"
+      TUWUNEL_REGISTRATION_TOKEN: ${REG_TOKEN}
+      TUWUNEL_ALLOW_FEDERATION: "false"
+      TUWUNEL_ALLOW_ENCRYPTION: "false"
+volumes:
+  db:
