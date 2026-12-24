@@ -12,6 +12,8 @@ import asyncio
 import sys
 from types import SimpleNamespace as S
 
+import pytest
+
 from print_handy.runtime import print_alert_buttons as pab
 from tests.runtime.test_print_next import Interaction, load_plugin
 
@@ -80,6 +82,32 @@ def test_alert_acknowledge_needs_only_an_allowed_user(tmp_path, monkeypatch):
     asyncio.run(on_interaction(click))
     assert [action for action, _alert in calls] == ['acknowledge']
     assert ('followup', 'Done.') in click.out
+
+
+REFUSED = ('send', 'Not allowed. Nothing changed.')
+
+
+@pytest.mark.parametrize('action, kind', [
+    ('go', 'plate-confirm'), ('spool', 'plate-spool'), ('material', 'start-material')])
+def test_plate_buttons_that_start_a_print_refuse_a_non_approver(tmp_path, monkeypatch, action, kind):
+    on_interaction, _calls = _rig(tmp_path, monkeypatch)
+    aid = pab.record(kind, '')
+    click = _click(f'{pab.PLATE_PREFIX}:{action}:{aid}', user_id=7)
+    asyncio.run(on_interaction(click))
+    assert REFUSED in click.out
+    # Refused before the claim: an approver can still press the same button.
+    assert pab.take(aid)
+
+
+@pytest.mark.parametrize('action, user_id', [
+    ('go', 42), ('spool', 42), ('material', 42), ('pick', 7), ('drop', 7)])
+def test_plate_buttons_still_reach_their_handler(tmp_path, monkeypatch, action, user_id):
+    """An approver may press every plate button; pick and drop start nothing,
+    so any allowed user may. The id is unknown, so the handler answers it as old."""
+    on_interaction, _calls = _rig(tmp_path, monkeypatch)
+    click = _click(f'{pab.PLATE_PREFIX}:{action}:missing0', user_id=user_id)
+    asyncio.run(on_interaction(click))
+    assert click.out and REFUSED not in click.out
 
 
 def test_alert_resume_runs_for_an_approver(tmp_path, monkeypatch):
