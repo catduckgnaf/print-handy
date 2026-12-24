@@ -12,7 +12,7 @@ sudo chown printer:printer "$data"
 mkdir -p "$data"/{config,logs,gcodes,comms,database}
 rm -f "$SIM_SHM"
 cp -r /rig/config/. "$data/config/"
-[ ! -x /rig/config/prepare.sh ] || /rig/config/prepare.sh "$data"
+[ ! -x /rig/config/prepare.sh ] || sudo -E /rig/config/prepare.sh "$data"
 
 conf=/tmp/supervisord.conf
 printf '[supervisord]\nnodaemon=true\nlogfile=/dev/null\nlogfile_maxbytes=0\npidfile=/tmp/supervisord.pid\n' > "$conf"

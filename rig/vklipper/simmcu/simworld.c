@@ -17,8 +17,9 @@
 //   stall <pin> <stepper>             corexy motor <a> or <b> pushing the carriage into x 0 or y 0
 //   level <pin> <0|1>                   fixed digital input
 //   analog <pin> <0..4095>              fixed analog input
+//   shared <pin> <slot 0..7> <0..4095>  analog input another program can change: a 32 bit
+//                                       integer at byte 4 + 4 * slot of the shared file
 //   heater <heater pin> <sensor pin> <deg/s at full power> <cooling time constant s>
-//   wheel <pin> <stepper> <mm>          input flips every <mm> of stepper travel (analog or digital)
 //   dock <park pin> <active pin> <valid pin> <x> <y> <slide mm>   see tool_update()
 #include <fcntl.h>
 #include <math.h>
@@ -39,7 +40,7 @@
 #define AMBIENT 25.
 #define ADC_FULL 4095
 
-enum { R_SWITCH, R_LEVEL, R_ANALOG, R_HEATER, R_WHEEL, R_STALL };
+enum { R_SWITCH, R_LEVEL, R_ANALOG, R_HEATER, R_STALL, R_SHARED };
 
 struct rule {
     int kind;
@@ -52,6 +53,7 @@ struct dock_def { uint32_t park, active, valid; int park_mine, tool_mine; double
 
 struct shared {
     uint32_t magic;
+    volatile int32_t shared[8]; // keep right after magic, see "shared" above
     volatile double steps[MAX_STEPPERS];
     volatile double temp[SIM_PINS * 8];
     volatile int held;          // dock number of the tool on the carriage, -1 for none
@@ -158,6 +160,13 @@ load_line(char *line, int fresh)
         r.a = atof(w[2]);
         int mine = parse_pin(w[1], &r.pin, &r.invert);
         add_rule(r, mine);
+    } else if (!strcmp(w[0], "shared") && n == 4) {
+        r.kind = R_SHARED;
+        r.axis = atoi(w[2]) & 7;
+        int mine = parse_pin(w[1], &r.pin, &r.invert);
+        add_rule(r, mine);
+        if (fresh)
+            shm->shared[r.axis] = atoi(w[3]);
     } else if (!strcmp(w[0], "heater") && n == 5) {
         r.kind = R_HEATER;
         r.a = atof(w[3]);
@@ -170,12 +179,6 @@ load_line(char *line, int fresh)
     } else if (!strcmp(w[0], "stall") && n == 3) {
         r.kind = R_STALL;
         r.axis = stepper_index(w[2]);
-        int mine = parse_pin(w[1], &r.pin, &r.invert);
-        add_rule(r, mine);
-    } else if (!strcmp(w[0], "wheel") && n == 4) {
-        r.kind = R_WHEEL;
-        r.axis = stepper_index(w[2]);
-        r.a = atof(w[3]);
         int mine = parse_pin(w[1], &r.pin, &r.invert);
         add_rule(r, mine);
     } else if (!strcmp(w[0], "dock") && n == 7 && ndocks < MAX_DOCKS) {
@@ -341,12 +344,6 @@ heater_temp(struct rule *r)
 }
 
 static int
-wheel_state(struct rule *r)
-{
-    return (long)floor(mm(r->axis) / r->a) & 1;
-}
-
-static int
 stalled(int s)
 {
     int forward = level[steppers[s].dir] ^ steppers[s].dir_invert;
@@ -364,8 +361,6 @@ sim_in(uint32_t pin, int idle)
     if (r->kind == R_SWITCH) {
         double p = sim_axis(r->axis);
         v = p >= r->a && p <= r->b;
-    } else if (r->kind == R_WHEEL) {
-        v = wheel_state(r);
     } else if (r->kind == R_STALL) {
         v = stalled(r->axis);
     } else {
@@ -393,7 +388,7 @@ sim_adc(uint32_t pin)
     struct rule *r = &rules[rule_of[pin]];
     if (r->kind == R_HEATER)
         return thermistor(heater_temp(r));
-    if (r->kind == R_WHEEL)
-        return wheel_state(r) ? 0 : ADC_FULL - 5;
+    if (r->kind == R_SHARED)
+        return shm->shared[r->axis];
     return r->a;
 }

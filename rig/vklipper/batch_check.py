@@ -4,7 +4,8 @@
     batch_check.py printer.cfg file.gcode [more.gcode ...]
 
 Runs inside the virtual printer image. Klipper is /home/printer/klipper, the board dictionary
-/rig/klipper.dict; BOARDS lists the extra [mcu <name>] boards. Prints one line per file and exits
+/rig/klipper.dict; BOARDS lists the extra [mcu <name>] boards,
+ALLOW_UNKNOWN commands that may be unknown. Prints one line per file and exits
 0 only when Klipper accepted every file.
 """
 import os
@@ -19,6 +20,7 @@ KLIPPY = os.environ.get("KLIPPY", "/home/printer/klipper/klippy")
 PYTHON = os.environ.get("KLIPPY_PYTHON", "/home/printer/python-env/bin/python")
 DICT = os.environ.get("KLIPPER_DICT", "/rig/klipper.dict")
 LAUNCHER = str(Path(__file__).with_name("batch_klippy.py"))
+ALLOWED = set(os.environ.get("ALLOW_UNKNOWN", "").split())
 NOISE = re.compile(r"^(?:Traceback|  |During handling|\s*$)")
 
 
@@ -40,12 +42,15 @@ def check(config, gcode, timeout=60):
     log_text = "\n".join(lines)
     printed = re.search(r"Exiting \(print time ([\d.]+)s\)", log_text)
     # Klipper only logs a command it does not know and carries on, in batch mode and on a printer
-    unknown = sorted(set(re.findall(r'Unknown command:"([^"]*)"', log_text)))
-    if unknown:
+    unknown = sorted(set(re.findall(r'Unknown command:"([^"]*)"', log_text)) - ALLOWED)
+    if done.returncode == 0 and unknown:
         return False, took, "unknown command " + ", ".join(unknown)
     if done.returncode == 0 and printed:
         return True, took, f"(print time {printed.group(1)}s)"
-    last = [line for line in lines if not NOISE.match(line) and "garbage collection" not in line
+    errors = re.findall(r"(?m)^GCODE ERROR: (.*)$", done.stderr)
+    if errors:
+        return False, took, errors[0] + (f" (and {len(errors) - 1} more errors)" if len(errors) > 1 else "")
+    last = [line for line in lines if not NOISE.match(line) and "garbage collection" not in line and "disconnected. Stopping" not in line
             and not line.startswith("Exiting")][-1:]
     return False, took, f"exit {done.returncode}: " + "".join(last)
 

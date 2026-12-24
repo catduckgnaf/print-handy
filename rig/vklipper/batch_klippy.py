@@ -3,7 +3,8 @@
 Adds what batch mode lacks, without changing the Klipper tree:
 - An extrusion needs a nozzle that was told to reach min_extrude_temp at some point. Batch mode has
   no temperatures, so stock Klipper lets every extrusion through.
-- Snapmaker's older fork waits forever for board replies; mainline answers them with dummies.
+- Snapmaker's older fork waits forever for board replies and temperatures; mainline does not.
+- Every G-code error goes to stderr as "GCODE ERROR: ...", the first one being the cause.
 - Snapmaker's fork keeps threads that never end, so leave without waiting for them.
 """
 import collections
@@ -15,6 +16,7 @@ import traceback
 
 sys.path.insert(0, sys.argv.pop(1))
 import klippy  # noqa: E402
+import gcode  # noqa: E402
 import mcu  # noqa: E402
 import serialhdl  # noqa: E402
 from extras import heaters  # noqa: E402
@@ -45,8 +47,19 @@ class NoReply:
                                              "#sent_time": 0., "#receive_time": 0.})
 
 
+respond_error = gcode.GCodeDispatch._respond_error
+
+
+def tell_error(self, msg):
+    print("GCODE ERROR: " + msg.replace("\n", " "), file=sys.stderr, flush=True)
+    respond_error(self, msg)
+
+
+gcode.GCodeDispatch._respond_error = tell_error
 heaters.Heater.__init__, heaters.Heater.set_temp = cold_init, warm_set_temp
 if not hasattr(mcu, "DummyResponse"):
+    # It also heats two toolheads at a time and queues the others until those are hot
+    heaters.PrinterHeaters.set_temperature = lambda self, heater, temp, wait=False, *_args, **_kwargs: heater.set_temp(temp)
     serialhdl.SerialRetryCommand = mcu.RetryAsyncCommand = NoReply
 
 code = 0

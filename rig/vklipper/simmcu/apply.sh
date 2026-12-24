@@ -1,10 +1,12 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Put the simulated MCU into a Klipper checkout and build it as a Linux process.
-# Usage: apply.sh <klipper tree> <output dir>. Leaves klipper.elf and klipper.dict there.
+# Usage: apply.sh <klipper tree> <output dir>. Leaves klipper.elf and klipper.dict there; a tree
+# without board source only gets the host side changes.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 tree=$1 out=$2
+if [ -d "$tree/src" ]; then # ZMod publishes only the Python side of its fork
 cp "$here/gpio.c" "$here/hard_pwm.c" "$here/analog.c" "$here/spidev.c" \
    "$here/simworld.c" "$here/simworld.h" "$tree/src/linux/"
 cp "$here/tmcuart.c" "$tree/src/tmcuart.c"
@@ -74,18 +76,6 @@ text, n = re.subn(r"        if \(timer_is_before\(waketime, timer_read_time\(\)\
 assert n == 1
 open(path, "w").write(text)
 edit("stepper.c", ('shutdown("Stepper too far in past");', ";"))
-# Homing gives up when a board is silent for 25 ms of its own clock. Boards here share one busy host.
-path = f"{src}/../klippy/mcu.py"
-text = open(path).read()
-text, n = re.subn(r"(?m)^(TRSYNC_(?:SINGLE_MCU_)?TIMEOUT) = .*$", r"\1 = 20.0", text)
-assert n >= 1
-open(path, "w").write(text)
-# A board turns a heater off when the host has not refreshed it for 3 s of its own clock
-path = f"{src}/../klippy/extras/heaters.py"
-text = open(path).read()
-text, n = re.subn(r"(?m)^MAX_HEAT_TIME = .*$", "MAX_HEAT_TIME = 60.0", text)
-assert n == 1
-open(path, "w").write(text)
 PY
 # 10 MHz: at 25 times real speed a faster 32 bit clock wraps between two clock samples
 sed -i 's/default 50000000/default 10000000/' "$tree/src/linux/Kconfig"
@@ -94,6 +84,24 @@ make -C "$tree" olddefconfig >/dev/null
 make -C "$tree" -j"$(nproc)" out/klipper.elf >/dev/null
 mkdir -p "$out"
 cp "$tree/out/klipper.elf" "$tree/out/klipper.dict" "$out/"
+fi
+python3 - "$tree/klippy" <<'PY'
+import re
+import sys
+klippy = sys.argv[1]
+# Homing gives up when a board is silent for 25 ms of its own clock. Boards here share one busy host.
+path = f"{klippy}/mcu.py"
+text = open(path).read()
+text, n = re.subn(r"(?m)^(TRSYNC_(?:SINGLE_MCU_)?TIMEOUT) = .*$", r"\1 = 20.0", text)
+assert n >= 1
+open(path, "w").write(text)
+# A board turns a heater off when the host has not refreshed it for 3 s of its own clock
+path = f"{klippy}/extras/heaters.py"
+text = open(path).read()
+text, n = re.subn(r"(?m)^MAX_HEAT_TIME = .*$", "MAX_HEAT_TIME = 60.0", text)
+assert n == 1
+open(path, "w").write(text)
+PY
 # klippy's C helper: Snapmaker's fork ships it prebuilt for its own board and no longer compiles it
 helper=$tree/klippy/chelper
 gcc -Wall -g -O2 -shared -fPIC -flto -fwhole-program -fno-use-linker-plugin \

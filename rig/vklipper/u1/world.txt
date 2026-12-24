@@ -10,30 +10,30 @@ switch mcu:PC15 z 275 999
 # A flat bed means a build plate is fitted: without one DETECT_BED_PLATE finds a hole at 13, 233
 heater mcu:PE9 mcu:PC2 1.5 150
 
-# Toolhead 1: heater, nozzle coil on the bed, dock sensors, filament encoder
+# Toolhead 1: heater, nozzle coil on the bed, dock sensors, filament present
 stepper e0 e0:PA8 e0:PA9 646.5 0
 heater e0:PB5 e0:PA2 8 80
 switch e0:PA0 z -999 0
 dock mcu:PB0 e0:PB1 e0:PA3 35.0 332.2 6
-wheel e0:PA1 e0 0.5
+analog e0:PA1 0
 
-# Toolhead 2: heater, nozzle coil on the bed, dock sensors, filament encoder
+# Toolhead 2: heater, nozzle coil on the bed, dock sensors, filament present
 stepper e1 e1:PA8 e1:PA9 646.5 0
 heater e1:PB5 e1:PA2 8 80
 switch e1:PA0 z -999 0
 dock mcu:PC4 e1:PB1 e1:PA3 102.7 332.2 6
-wheel e1:PA1 e1 0.5
+analog e1:PA1 0
 
-# Toolhead 3: heater, nozzle coil on the bed, dock sensors, filament encoder
+# Toolhead 3: heater, nozzle coil on the bed, dock sensors, filament present
 stepper e2 e2:PA8 e2:PA9 646.5 0
 heater e2:PB5 e2:PA2 8 80
 switch e2:PA0 z -999 0
 dock mcu:PC5 e2:PB1 e2:PA3 170.2 332.2 6
-wheel e2:PA1 e2 0.5
+analog e2:PA1 0
 
-# Toolhead 4: heater, nozzle coil on the bed, dock sensors, filament encoder
+# Toolhead 4: heater, nozzle coil on the bed, dock sensors, filament present
 stepper e3 e3:PA8 e3:PA9 646.5 0
 heater e3:PB5 e3:PA2 8 80
 switch e3:PA0 z -999 0
 dock mcu:PB1 e3:PB1 e3:PA3 237.7 332.2 6
-wheel e3:PA1 e3 0.5
+analog e3:PA1 0
