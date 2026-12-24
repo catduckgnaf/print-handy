@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -522,7 +523,7 @@ class ContextStore:
     Keys are (user, channel, thread) session keys; an entry holds only
     the last intent's slots. Context can refine a read-only question; it
     never authorizes a mutation, and an entry is invisible to any other
-    scope.
+    scope. Chats answer in worker threads, so the store is locked.
     """
 
     def __init__(self, ttl_seconds=600, max_entries=256, clock=time.monotonic):
@@ -530,30 +531,34 @@ class ContextStore:
         self.max_entries = max_entries
         self.clock = clock
         self._entries = {}
+        self._lock = threading.Lock()
 
     def put(self, key, slots):
         if not key:
             return
-        if len(self._entries) >= self.max_entries:
-            oldest = min(self._entries, key=lambda k: self._entries[k][1])
-            self._entries.pop(oldest, None)
-        self._entries[key] = (dict(slots or {}), self.clock() + self.ttl)
+        with self._lock:
+            if len(self._entries) >= self.max_entries:
+                oldest = min(self._entries, key=lambda k: self._entries[k][1])
+                self._entries.pop(oldest, None)
+            self._entries[key] = (dict(slots or {}), self.clock() + self.ttl)
 
     def get(self, key):
-        row = self._entries.get(key)
-        if not row:
-            return None
-        slots, expires = row
-        if self.clock() > expires:
-            self._entries.pop(key, None)
-            return None
-        return dict(slots)
+        with self._lock:
+            row = self._entries.get(key)
+            if not row:
+                return None
+            slots, expires = row
+            if self.clock() > expires:
+                self._entries.pop(key, None)
+                return None
+            return dict(slots)
 
     def clear(self, key=None):
-        if key is None:
-            self._entries.clear()
-        else:
-            self._entries.pop(key, None)
+        with self._lock:
+            if key is None:
+                self._entries.clear()
+            else:
+                self._entries.pop(key, None)
 
 
 CONTEXT = ContextStore()
@@ -877,13 +882,15 @@ def firmware_state_text(component, family, state, *, installed=None, available=N
 
 _route_counters = {"deterministic": 0, "clarification": 0, "suggestion": 0,
                    "unmatched": 0, "ai_lane": 0, "shadow": 0}
+_route_lock = threading.Lock()
 _shadow_disagreements = []
 _unmatched_log = []
 
 
 def record_route(kind):
     if kind in _route_counters:
-        _route_counters[kind] += 1
+        with _route_lock:
+            _route_counters[kind] += 1
 
 
 def route_counters():
@@ -971,7 +978,7 @@ def _fetch_spool_records(core):
 
 def answer_inventory_total(core, parsed, facade):
     try:
-        records, _loaded = _fetch_spool_records(core)
+        records = facade.spools()
     except Exception:
         logger.debug("inventory answer failed", exc_info=True)
         return ("Spoolman is unavailable right now, so I can't give you a verified "
@@ -981,7 +988,7 @@ def answer_inventory_total(core, parsed, facade):
 
 def answer_spool_detail(core, parsed, facade):
     try:
-        records, _loaded = _fetch_spool_records(core)
+        records = facade.spools()
     except Exception:
         logger.debug("spool detail answer failed", exc_info=True)
         return "Spoolman is unavailable right now, so I can't look that spool up."
@@ -995,7 +1002,7 @@ def answer_loaded(core, parsed, facade, *, source=None):
         from .handlers.loaded_spools import slot_answer
         return slot_answer(parsed, source, getattr(core, "gateway", None), cfg=core.cfg)
     try:
-        records, _loaded = _fetch_spool_records(core)
+        records = facade.spools()
     except Exception:
         logger.debug("loaded answer failed", exc_info=True)
         return "Spoolman is unavailable right now, so I can't tell you what's loaded."
@@ -1019,7 +1026,7 @@ def answer_enough(core, parsed, facade):
                 "or a sliced file and I'll compare its sliced usage against your spools — "
                 "I won't guess from the model's bounding box.")
     try:
-        records, _loaded = _fetch_spool_records(core)
+        records = facade.spools()
     except Exception:
         logger.debug("enough answer failed", exc_info=True)
         return "Spoolman is unavailable right now, so I can't check your stock."
@@ -1234,6 +1241,12 @@ def answer(core, event, metadata):
     nothing). Mutating intents are never executed here — the existing
     deterministic handlers and their confirmations own them.
     """
+    begun = begin_answer(core, event)
+    return None if begun is None else finish_answer(core, event, *begun)
+
+
+def begin_answer(core, event):
+    """(parsed, context key) for a recognized question, else None. No I/O."""
     cfg = _nl_cfg(core)
     key = None
     try:
@@ -1252,6 +1265,12 @@ def answer(core, event, metadata):
         record_route("unmatched")
         log_unmatched(event.text, enabled=bool(cfg.get("unmatched_log_enabled")))
         return None
+    return parsed, key
+
+
+def finish_answer(core, event, parsed, key):
+    """Read the services and word the reply. Blocking: the bot runs it in a worker thread."""
+    records = None
     if not (parsed.capability_id == "loaded_spools" and "slot" in parsed.slots):
         try:
             records, _loaded = _fetch_spool_records(core)
@@ -1283,7 +1302,13 @@ def answer(core, event, metadata):
     handler = globals().get(cap.handler)
     if handler is None:
         return None
-    facade = ReadOnlyFacade({})
+
+    def spools():
+        # One question reads the spool list once. A failed read is not
+        # reused: Spoolman may be back by the time the handler asks.
+        return records if records is not None else _fetch_spool_records(core)[0]
+
+    facade = ReadOnlyFacade({"spools": spools})
     result = (handler(core, parsed, facade, source=event.source)
               if effective == "loaded_spools" else handler(core, parsed, facade))
     if result:
