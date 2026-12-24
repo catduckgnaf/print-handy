@@ -26,7 +26,7 @@ import pytest
 from print_handy.gcode.verify import _gcode_tools
 from print_handy.jobs import sources as jobs_sources
 from print_handy.launch import print_now as launch_print_now
-from print_handy.printers.snapmaker import print_task, start_order
+from print_handy.printers.snapmaker import start_order
 from print_handy.runtime import spool_sync
 from tests.pipeline.test_direct_links import PUBLIC, FakeResponse
 
@@ -360,6 +360,8 @@ def test_an_offline_u1_is_named_and_retry_starts_it_once_it_is_back(entry, tmp_p
 @stub_slicer_only
 @both_entries
 def test_a_firmware_without_the_print_task_still_starts_and_says_so(entry, tmp_path):
+    from print_handy.printers.snapmaker import print_task
+
     def before(ctx):
         ctx.printers.print_task = None
     run = u1_roster.run(_cube(tmp_path), tmp_path / "run", entry=entry, before_run=before)
