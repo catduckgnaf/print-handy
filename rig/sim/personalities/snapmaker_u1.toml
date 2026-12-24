@@ -1,0 +1,153 @@
+# Snapmaker U1: four toolheads, Klipper-based firmware, stock Moonraker without the Spoolman component.
+#
+# No Moonraker traffic was ever recorded from a U1. What is known comes from three places in this repository:
+#   [live]    macros and flags read from a live U1 on 2026-12-13 (print_handy/printers/snapmaker/startup.py)
+#   [source]  Snapmaker's published Klipper and Moonraker source (docs/SNAPMAKER.md)
+#   [spec]    the manufacturer's specification (print_handy/printers/snapmaker/facts.py)
+# Everything else is marked ASSUMED(...); the README lists every id and how to settle it.
+
+title = "Snapmaker U1"
+
+[printer_info]
+hostname = "u1"                                          # ASSUMED(u1-info)
+software_version = "2.1.2-paxx12-develop-258e4ac"        # [live] tests/test_firmware_paxx12.py
+klipper_path = "/home/lava/klipper"                      # ASSUMED(u1-info)
+python_path = "/usr/bin/python3"                         # ASSUMED(u1-info)
+log_file = "/home/lava/printer_data/logs/klippy.log"     # ASSUMED(u1-info)
+config_file = "/home/lava/printer_data/config/printer.cfg"  # ASSUMED(u1-info)
+
+[server_info]
+components = ["server", "file_manager", "klippy_apis", "database", "history", "data_store", "job_queue", "webcam"]  # ASSUMED(u1-info)
+registered_directories = ["config", "logs", "gcodes"]    # ASSUMED(u1-info)
+
+[machine]
+gcodes_root = "/home/lava/printer_data/gcodes"           # ASSUMED(u1-info)
+spoolman = false                # [live] /server/spoolman/ answers 404 (#2184)
+heaters = ["extruder", "extruder1", "extruder2", "extruder3"]
+tools = "toolheads"
+tool_count = 4
+enforce_limits = false          # the real axis limits are not known: heads park outside the 270 mm bed
+toolchange_s = 6                # ASSUMED(u1-timing)
+hotend_rate = [6.0, 2.0]        # ASSUMED(u1-timing) degrees per second up, down
+bed_rate = [0.5, 0.1]           # ASSUMED(u1-timing)
+
+# [live] 2026-12-17: a toolchange before Z was homed stopped the print with the z text.
+[machine.toolchange_home]
+x = "Must home X axis first"    # ASSUMED(u1-homing) by analogy with the z text
+y = "Must home Y axis first"    # ASSUMED(u1-homing)
+z = "Must home Z axis first"
+
+[filament]
+sensors = ["filament_motion_sensor e0_filament", "filament_motion_sensor e1_filament",
+           "filament_motion_sensor e2_filament", "filament_motion_sensor e3_filament"]  # ASSUMED(u1-sensors)
+
+[faults.runout]
+console = []                    # ASSUMED(u1-pause) neither a console line nor print_stats.message names the cause
+
+[faults.jam]
+console = []                    # ASSUMED(u1-pause)
+
+[objects.extruder]
+nozzle_diameter = 0.4           # ASSUMED(u1-nozzle) hardware_repair.py reads it here; stock Klipper has no such field
+[objects.extruder1]
+nozzle_diameter = 0.4           # ASSUMED(u1-nozzle)
+[objects.extruder2]
+nozzle_diameter = 0.4           # ASSUMED(u1-nozzle)
+[objects.extruder3]
+nozzle_diameter = 0.4           # ASSUMED(u1-nozzle)
+
+[objects.toolhead]
+homed_axes = ""
+position = [0.0, 0.0, 0.0, 0.0]
+
+[objects.print_task_config]
+extruders_used = [false, false, false, false]   # [live] a start through Moonraker flags no head
+
+[objects."filament_motion_sensor e0_filament"]  # ASSUMED(u1-sensors)
+enabled = true
+filament_detected = true
+[objects."filament_motion_sensor e1_filament"]  # ASSUMED(u1-sensors)
+enabled = true
+filament_detected = true
+[objects."filament_motion_sensor e2_filament"]  # ASSUMED(u1-sensors)
+enabled = true
+filament_detected = true
+[objects."filament_motion_sensor e3_filament"]  # ASSUMED(u1-sensors)
+enabled = true
+filament_detected = true
+
+[objects.bed_mesh]
+profile_name = ""
+profiles = {}
+
+[objects.configfile.settings]   # [spec] stock 0.4 mm nozzles
+extruder = { nozzle_diameter = 0.4 }
+extruder1 = { nozzle_diameter = 0.4 }
+extruder2 = { nozzle_diameter = 0.4 }
+extruder3 = { nozzle_diameter = 0.4 }
+
+[objects.configfile.config]     # ASSUMED(u1-limits) the published 270 mm volume, not Klipper's real bounds
+stepper_x = { position_min = "0", position_max = "270" }
+stepper_y = { position_min = "0", position_max = "270" }
+stepper_z = { position_min = "0", position_max = "270" }
+
+[macros.PRINT_START]            # [live] resets per-head state; takes no parameters, heats and homes nothing
+gcode = ""
+
+[macros.PRINT_END]              # [live] lifts Z, parks, turns the heaters off, disables the motors
+gcode = """
+TURN_OFF_HEATERS
+M107
+G4 S10
+M84
+"""
+
+[macros.BED_MESH_CALIBRATE]     # [source] no probing in a print unless the print task turned leveling on
+gcode = 'RESPOND PREFIX="//" MSG="configuration does not do auto-leveling"'  # ASSUMED(u1-mesh-line) the prefix
+
+[macros.CANCEL_PRINT]           # ASSUMED(u1-cancel) stock Klipper: state cancelled, the file name stays
+gcode = """
+TURN_OFF_HEATERS
+CANCEL_PRINT
+"""
+
+# Vendor commands that exist and change nothing the bot reads. SM_PRINT_* skip a head that is not flagged
+# in print_task_config [live]. SET_PRINT_AUTO_BED_LEVELING and SET_TIME_LAPSE_CAMERA are left out on
+# purpose: firmware 2.1 and 2.2 do not have them, and Klipper answers "Unknown command" [source].
+[commands]
+ignored = ["DEFECT_DETECTION_DETECT", "DEFECT_DETECTION_DETECT_BED", "DEFECT_DETECTION_START", "DEFECT_DETECT_NOODLE_FIRST",
+           "DETECT_BED_PLATE", "FINELY_CLEAN_NOZZLE_STAGE_1", "FINELY_CLEAN_NOZZLE_STAGE_2",
+           "MOVE_TO_DISCARD_FILAMENT_POSITION", "MOVE_TO_XY_IDLE_POSITION_EXTRUDER", "ROUGHLY_CLEAN_NOZZLE",
+           "ROUGHLY_CLEAN_NOZZLE_WITH_DISCARD", "SET_PURIFIER_MODE", "SM_PRINT_AUTO_FEED",
+           "SM_PRINT_CHECK_SWITCH_EXTRUDER", "SM_PRINT_EXTRUDER_PREHEAT", "SM_PRINT_FLOW_CALIBRATE",
+           "SM_PRINT_PREEXTRUDE_FILAMENT", "SM_PRINT_START_LINE", "TIMELAPSE_START", "TIMELAPSE_STOP",
+           "TIMELAPSE_TAKE_FRAME", "WAIT_CHAMBER_TEMP"]
+
+[config]                        # ASSUMED(u1-limits)
+"printer.cfg" = """
+[extruder]
+nozzle_diameter: 0.400
+"""
+
+[demo]
+start = """
+PRINT_START
+M140 S60
+G28 X Y
+T{tool}
+G28 Z
+BED_MESH_CALIBRATE
+M190 S60
+M104 T0 S220
+M104 T1 S220
+M104 T2 S220
+M104 T3 S220
+M109 T0 S220
+M109 T1 S220
+M109 T2 S220
+M109 T3 S220
+"""
+end = """
+PRINT_END
+TIMELAPSE_STOP
+"""
