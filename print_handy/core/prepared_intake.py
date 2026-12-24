@@ -6832,9 +6832,6 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
         exact_job, exact_plate = await owned_worker.in_thread(print_summary.find_job, str(first))
         if exact_job is None or exact_plate is None:
             raise ValueError('sliced artifact has no exact JOB.json record; refusing preparation message and start')
-        # Off the loop: a large plate's G-code read and scanned on the loop held the bot
-        # (and its Discord heartbeat) for over ten seconds after the start tap (2026-12-17).
-        actual_estimate = await owned_worker.in_thread(lambda: jobs_store.gcode_estimate_s(first.read_text()))
         slot_lines = ''
         job_adapter = None
         try:
@@ -6860,8 +6857,6 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                         slot_lines = native.describe_mapping(_map, state)
         except Exception as exc:  # a bad map is refused later by print-now; show why now
             slot_lines = f'Heads-up on the filament positions: {exc}'
-        estimate_text = (f"~{jobs_store.human_dur(actual_estimate)} printing, ~{jobs_store.human_dur(actual_estimate + 300)} total "
-                         "including ~5 min warmup" if actual_estimate is not None else 'estimate unknown')
         approved_plates = (
             [str(parts[picked_plate]['plate'])] if split and parts[picked_plate].get('plate') is not None
             else (_approval_plates(exact_job, manifest) or [str(parts[picked_plate]['id']) if split else '1'])
