@@ -228,14 +228,28 @@ def test_get_designs_redirects_into_the_chat_design_view(chat):
     assert status_code == 200 and b'class="design-workshop"' in payload
 
 
+@pytest.mark.parametrize(("path", "location"), [
+    ("/designs", "/chat?view=design"),
+    ("/workflow", "/chat"),
+    ("/workflow/state", "/chat/state"),
+])
+def test_the_retired_addresses_redirect_into_chat(chat, path, location):
+    _srv, port, _data = chat
+    route, _capture = routes.resolve("GET", path)
+    assert (route.pattern, route.policy) == (path, routes.SESSION)
+    status_code, headers, _payload = call(port, "GET", path)
+    assert (status_code, headers["Location"]) == (303, location)
+    assert call(port, "GET", location)[0] == 200
+
+
 @pytest.mark.parametrize(("path", "fields", "expected", "location"), [
     # A message box with nothing typed, and a press that names no question,
     # go back to the page they came from, as they always have.
     ("/designs", {"text": ""}, 303, "/chat?view=design"),
     ("/designs/choice", {}, 303, "/chat?view=design"),
     ("/designs/new", {}, 303, "/chat?view=design"),
-    ("/workflow/link", {"url": ""}, 303, "/workflow"),
-    ("/workflow/choice", {}, 303, "/workflow"),
+    ("/workflow/link", {"url": ""}, 303, "/chat"),
+    ("/workflow/choice", {}, 303, "/chat"),
     # A start that names no inbox file is the page with its explanation.
     ("/workflow/start", {"name": "missing.stl"}, 200, None),
 ])

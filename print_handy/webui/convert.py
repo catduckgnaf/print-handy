@@ -24,7 +24,7 @@ from ..jobs.store import human_dur
 logger = logging.getLogger(__name__)
 
 ID_RE = re.compile(r"^[0-9a-f]{16}$")
-WORKFLOW_HREF = "/workflow"
+CHAT_HREF = "/chat"
 
 QUALITIES = (
     ("", "Printer default"),
@@ -349,7 +349,7 @@ def convert_saved(data, source: Path, *, printer_id, quality, material):
             plate_count = _source_plate_count(source)
         except Exception:
             logger.warning("convert: cannot inspect 3MF plates for %s", source.name, exc_info=True)
-            record["error"] = "This 3MF cannot be read. Check the file or use the full workflow."
+            record["error"] = "This 3MF cannot be read. Check the file or print it from Chat."
             record["error_kind"] = "read"
             save_record(data, record)
             return record
@@ -428,7 +428,7 @@ def convert_saved(data, source: Path, *, printer_id, quality, material):
 
 
 def _multiple_plates(data, record):
-    record["error"] = "This model needs more than one plate. Use the full workflow to slice and check each plate."
+    record["error"] = "This model needs more than one plate. Use Chat to slice and check each plate."
     record["error_kind"] = "plates"
     save_record(data, record)
     return record
@@ -492,8 +492,8 @@ def plate_path(data, record, index):
     return None
 
 
-def _workflow_link() -> str:
-    return (f'<p><a href="{WORKFLOW_HREF}">Open the full workflow</a> '
+def _chat_link() -> str:
+    return (f'<p><a href="{CHAT_HREF}">Print it from Chat</a> '
             'for a different setup, or start it for this file from the <a href="/upload">upload inbox</a>.</p>')
 
 
@@ -514,7 +514,7 @@ def render_form(data, *, form_token, notice=None, error=None, selected=""):
         parts.append(f'<p class="notice">{_esc(notice)}</p>')
     if error:
         parts.append(f'<p class="error">{_esc(error)}</p>')
-        parts.append(_workflow_link())
+        parts.append(_chat_link())
     options = printer_options(data)
     if not options:
         parts.append("<p class=\"error\">No printer is configured, so there is "
@@ -564,7 +564,7 @@ def render_result(data, record, *, form_token, notice=None, error=None):
         parts.append(f"<h2>Could not convert {title}</h2>")
         parts.append(f"<p>Printer: {printer}.</p>")
         parts.append(f'<p class="error">{_esc(record.get("error") or "Convert the model again to get a checked print file.")}</p>')
-        parts.append(_workflow_link())
+        parts.append(_chat_link())
         parts.append('<p><a href="/convert">Convert another file</a></p>')
         return shell.page("Convert", "".join(parts), path="/convert",
                           heading="Convert a model")

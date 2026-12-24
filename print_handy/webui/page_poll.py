@@ -1,9 +1,8 @@
-"""Polls for pages that follow a running turn.
+"""The poll for a page that follows a running turn.
 
 The chat page does not use this. It patches its transcript in place
 so a typed message survives a reply (#1763). The design view does the
-same through :func:`swap_poll_script`. Workflow keeps the reload until
-it shares that fragment.
+same through :func:`swap_poll_script`.
 """
 from __future__ import annotations
 
@@ -11,33 +10,6 @@ import json
 
 POLL_FAST_MS = 600
 POLL_SLOW_MS = 3000
-RELOAD_SCRIPT = (
-    "<script>(function(){var seq=__SEQ__,wait=" + str(POLL_FAST_MS) + ";"
-    "function tick(){fetch('__STATE__',{credentials:'same-origin',cache:'no-store'})"
-    ".then(function(r){return r.ok?r.json():null;}).then(function(s){"
-    "if(s&&(s.seq!==seq||!s.pending)){location.reload();return;}"
-    "wait=Math.min(wait*1.5," + str(POLL_SLOW_MS) + ");setTimeout(tick,wait);})"
-    ".catch(function(){setTimeout(tick," + str(POLL_SLOW_MS) + ");});}"
-    "function reload(){location.reload();}"
-    "try{var es=new EventSource('/api/v1/events?since=__EVSEQ__');"
-    "es.addEventListener('chat',reload);es.addEventListener('update',reload);"
-    "es.addEventListener('resync',reload);}catch(e){}"
-    "setTimeout(tick,wait);})();</script>")
-
-
-def reload_poll_script(seq, state_path, event_seq=None):
-    """Reload the page when ``state_path`` reports a new seq or a finished turn.
-
-    ``seq`` is the transcript's seq. The event stream has its own counter,
-    so it starts from ``event_seq`` (the stream's seq when the page was
-    built): only an event after this page was rendered reloads it.
-    """
-    if event_seq is None:
-        from .api_v1 import current_seq
-        event_seq = current_seq()
-    return (RELOAD_SCRIPT.replace("__STATE__", state_path)
-            .replace("__SEQ__", str(int(seq))).replace("__EVSEQ__", str(int(event_seq))))
-
 
 # Fetch the page as a reload would and swap only the listed regions, so
 # anything outside them (a message box, its focus, the scroll position)
@@ -46,7 +18,7 @@ def reload_poll_script(seq, state_path, event_seq=None):
 # keeps the state whose page it last applied: a page fetch that fails or
 # is not OK changes nothing and is tried again on the next tick, and the
 # poll stops only once the finished state's page is in. A stream event
-# fetches the page straight away, as it reloads a reload page.
+# fetches the page straight away.
 SWAP_SCRIPT = (
     "<script>(function(){var seq=__SEQ__,pending=true,wait=" + str(POLL_FAST_MS) + ","
     "ids=__IDS__;"
@@ -73,8 +45,11 @@ SWAP_SCRIPT = (
 
 def swap_poll_script(seq, state_path, page_path, region_ids, event_seq=None):
     """Update ``region_ids`` in place from ``page_path`` when ``state_path``
-    reports a new seq or a finished turn. ``seq`` and ``event_seq`` are as
-    in :func:`reload_poll_script`."""
+    reports a new seq or a finished turn.
+
+    ``seq`` is the transcript's seq. The event stream has its own counter,
+    so it starts from ``event_seq`` (the stream's seq when the page was
+    built): only an event after this page was rendered updates it."""
     if event_seq is None:
         from .api_v1 import current_seq
         event_seq = current_seq()

@@ -1083,7 +1083,7 @@ class OneNavigationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             port, _local, _environ = self.start(tmp, "timelapse:\n  wrapped_enabled: true\n")
             navs = {}
-            for path in ("/", "/config", "/printers", "/sliced", "/workflow", "/chat"):
+            for path in ("/", "/config", "/printers", "/sliced", "/convert", "/chat"):
                 code, body = self.request(port, "GET", path)
                 self.assertEqual(code, 200, path)
                 navs[path] = re.sub(r' class="active"', "", self.nav(body))
