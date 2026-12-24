@@ -2668,7 +2668,9 @@ def _prepare_printer_start(adapter, st, text):
     Nothing has been sent to start yet, so any failure here is a plain refusal.
     """
     def query(objects):
-        return (_mr(st, "/printer/objects/query?" + objects).get("result") or {}).get("status") or {}
+        result = _mr(st, "/printer/objects/query?" + objects).get("result")
+        status = result.get("status") if isinstance(result, dict) else None
+        return status if isinstance(status, dict) else {}  # no status: the adapter reads it as "cannot be told"
 
     def run_gcode(script):
         _mr(st, "/printer/gcode/script", data={"script": script})
@@ -3988,6 +3990,7 @@ def _print_now_locked(target, wait_s=25, accept_default_z_offset=False, reprint=
     upload_path, upload_sha, remote, delivery = _zmod_upload_artifact(adapter, st, g, sha, remote)
     lease=launch_state.acquire(_job_printer_id(job), job_json=job_path, gcode_sha256=sha, remote=remote, observed_file=fn,
                                started_files=lambda: _moonraker_started_files(st))
+    start_note = None
     try:
         _require_idle(st)  # again inside the lease: the first read may predate another job's start
         # Yolo owes no single-use button record, but the operator's bed-clear confirmation is never waived.
