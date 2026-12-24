@@ -1,6 +1,7 @@
 """Deterministic Discord choices, using the installed adapter and clarify callbacks.
 
-Called on the gateway event loop by the profile plugin. Never slices or prints.
+Called on the gateway event loop by the profile plugin. The read before a question
+runs in a thread; the save stays on the loop. Never slices or prints.
 """
 import asyncio
 import json
@@ -8,6 +9,7 @@ from pathlib import Path
 import uuid
 
 from .. import settings
+from . import owned_worker
 
 
 def _visible_choices(question, choices):
@@ -47,23 +49,29 @@ async def _collect(job_path, state, adapter, chat_id, session_key, metadata=None
                                 remember_color_mapping)
     path = Path(job_path)
     timeout = settings.current()["discord"]["question_timeout_s"] if timeout is None else timeout
-    job = json.loads(path.read_text())
-    manifest = inventory(job['downloaded_file'])
+
+    def read_job():
+        job = json.loads(path.read_text())
+        manifest = inventory(job['downloaded_file'])
+        schema = job.get('color_schema')
+        if schema not in (None, 'part_slots_v1'):
+            raise ValueError('unknown color decision schema')
+        # A job with a plate selection is asked only about the selected plates'
+        # colors; unselected plates never prompt (#1110 Phase B).
+        selected_plates = job.get('selected_plates') or None
+        questions = (canonical_prompts(manifest, selected_plate_ids=selected_plates)
+                     if schema == 'part_slots_v1' else prompts(manifest, selected_plate_ids=selected_plates))
+        if job.get('color_manifest', {}).get('source_sha256') != manifest['source_sha256']:
+            raise ValueError('source changed before Discord presentation')
+        job_adapter = _job_adapter(job)
+        selections = [resolve_filament_selection(state, dict(label, slot=int(slot)))
+                      for slot, label in sorted(configured_slots(state).items())]
+        return job, manifest, schema, selected_plates, questions, job_adapter, selections
+
+    job, manifest, schema, selected_plates, questions, job_adapter, selections = (
+        await owned_worker.in_thread(read_job))
     source_hash = manifest['source_sha256']
-    schema = job.get('color_schema')
-    if schema not in (None, 'part_slots_v1'):
-        raise ValueError('unknown color decision schema')
-    # A job with a plate selection is asked only about the selected plates'
-    # colors; unselected plates never prompt (#1110 Phase B).
-    selected_plates = job.get('selected_plates') or None
-    questions = (canonical_prompts(manifest, selected_plate_ids=selected_plates)
-                 if schema == 'part_slots_v1' else prompts(manifest, selected_plate_ids=selected_plates))
-    if job.get('color_manifest', {}).get('source_sha256') != source_hash:
-        raise ValueError('source changed before Discord presentation')
-    job_adapter = _job_adapter(job)
     multi_tool = job_adapter.tool_based
-    selections = [resolve_filament_selection(state, dict(label, slot=int(slot)))
-                  for slot, label in sorted(configured_slots(state).items())]
     # A tool_based printer's positions are tools, never slots (#346, #1198).
     labels = build_tool_labels(selections) if multi_tool else build_slot_labels(selections)
     if not labels or len(labels) > position_limit(job_adapter) or len(set(labels)) != len(labels):
@@ -166,14 +174,18 @@ async def _collect(job_path, state, adapter, chat_id, session_key, metadata=None
         return [picked[row['key']] for row in questions]
 
     if job.get('color_decisions'):
-        validate_decisions(manifest, job['color_decisions'], state, resolve_filament_selection,
-                           selected_plate_ids=selected_plates)
+        await owned_worker.in_thread(validate_decisions, manifest, job['color_decisions'], state,
+                                     resolve_filament_selection, selected_plate_ids=selected_plates)
         if (schema != 'part_slots_v1' or job['color_decisions'].get('mode') != 'per_part'):
             raise ValueError('source-bound color decisions already exist; refusing to replace or replay them')
         old_decisions = job['color_decisions']
         if multi_tool:
             refuse_over_capacity()
-        slots = await ask_slots()
+        groups = await owned_worker.in_thread(color_groups, manifest, selected_plate_ids=selected_plates)
+        # The save below writes this copy of the job back. Other handlers can write JOB.json while
+        # the reads above are in a thread, so take the copy again, right before the first question.
+        job = json.loads(path.read_text())
+        slots = await ask_slots(groups)
         latest = json.loads(path.read_text())
         if file_sha256(latest['downloaded_file']) != source_hash:
             raise ValueError('source changed during Discord selection; no decisions saved')
@@ -210,15 +222,15 @@ async def _collect(job_path, state, adapter, chat_id, session_key, metadata=None
     if schema == 'part_slots_v1':
         # #1473: offer a remembered or proposed mapping first. It is a
         # default, never a decision: only the operator's tap applies it.
-        groups = color_groups(manifest, selected_plate_ids=selected_plates)
+        groups = await owned_worker.in_thread(color_groups, manifest, selected_plate_ids=selected_plates)
         if len(groups) >= 2:
             if multi_tool:
                 refuse_over_capacity()
-            remembered = remembered_color_mapping(manifest, selections,
-                                                  selected_plate_ids=selected_plates,
-                                                  groups=groups)
-            proposal = None if remembered else propose_mapping(
-                manifest, selections, selected_plate_ids=selected_plates,
+            remembered = await owned_worker.in_thread(remembered_color_mapping, manifest, selections,
+                                                      selected_plate_ids=selected_plates,
+                                                      groups=groups)
+            proposal = None if remembered else await owned_worker.in_thread(
+                propose_mapping, manifest, selections, selected_plate_ids=selected_plates,
                 groups=groups)
             if remembered or (proposal and proposal['matched']):
                 if remembered:
