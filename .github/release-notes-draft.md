@@ -74,7 +74,7 @@ Print Handy 2.3.9 adds per-printer hardware settings and nozzle-aware slice chec
 
 ### Faster intake
 
-Large and painted models reach their first question and Ready card sooner through earlier speculative color slices, parallel previews, reused geometry, native 3MF reads, support and coverage scans, cached Spoolman reads, parallel downloads, and overlapped multi-plate slicing. Planning the plate of a large model no longer reads every vertex through the slow XML reader. (#2285) No live-install timing claim is made in this draft.
+Large and painted models reach their first question and Ready card sooner through earlier speculative color slices, parallel previews, reused geometry, native 3MF reads, support and coverage scans, cached Spoolman reads, parallel downloads, and overlapped multi-plate slicing. Planning the plate of a large model no longer reads every vertex through the slow XML reader. (#2285) Rebuilding a large painted model with your chosen colors takes about half as long and far less memory. (#2230) No live-install timing claim is made in this draft.
 
 ## Fixes
 
