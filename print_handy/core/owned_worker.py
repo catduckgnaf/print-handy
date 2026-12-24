@@ -57,9 +57,9 @@ class Lane:
         return self._slots() if callable(self._slots) else self._slots
 
     @contextlib.asynccontextmanager
-    async def slot(self, speculative=False, timeout=None):
+    async def slot(self, speculative=False, limit_s=None):
         loop = asyncio.get_running_loop()
-        end = None if timeout is None else time.monotonic() + float(timeout)
+        end = None if limit_s is None else time.monotonic() + float(limit_s)
 
         def _remaining():
             if end is None:
@@ -380,18 +380,18 @@ def _refill(warm_argv, cwd):
     task.add_done_callback(_REFILLS.discard)
 
 
-async def run(argv, payload, *, label, lane, cwd=None, record=None, warm_argv=None, speculative=False, timeout=None):
+async def run(argv, payload, *, label, lane, cwd=None, record=None, warm_argv=None, speculative=False, limit_s=None):
     """Run argv with payload on stdin; return (stdout, stderr). Raises WorkerError when stopped early.
 
     ``warm_argv`` is the same worker started as a warm spare (#1332). On a
     loop with spares enabled the ready spare serves this step and the next
     spare starts in the background; otherwise ``argv`` starts cold.
     """
-    end = None if timeout is None else time.monotonic() + float(timeout)
+    end = None if limit_s is None else time.monotonic() + float(limit_s)
     if end is not None and end <= time.monotonic():
         raise WorkerTimeout(f'{label} ran out of time')
     async with lane.slot(speculative=speculative,
-                         timeout=(None if end is None else max(0.0, end - time.monotonic()))):
+                         limit_s=(None if end is None else max(0.0, end - time.monotonic()))):
         exec_limit = DEADLINE_S if end is None else min(DEADLINE_S, end - time.monotonic())
         if exec_limit <= 0:
             raise WorkerTimeout(f'{label} ran out of time')

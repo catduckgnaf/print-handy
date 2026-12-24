@@ -330,7 +330,7 @@ def test_measurement_waiting_behind_another_slice_gives_up_at_limit_and_never_de
             t_meas = time.monotonic()
             with pytest.raises(owned_worker.WorkerTimeout):
                 await intake_worker.run_support_measurement(
-                    fake_measure, Path("dummy.stl"), timeout=0.15)
+                    fake_measure, Path("dummy.stl"), limit_s=0.15)
             timings["measurement_elapsed"] = time.monotonic() - t_meas
 
             release_active.set()
@@ -350,7 +350,7 @@ def test_measurement_waiting_behind_another_slice_gives_up_at_limit_and_never_de
         async def busy():
             async with owned_worker.SLICER.slot(speculative=False):
                 await intake_worker.run_support_measurement(
-                    fake_measure, part_path, timeout=0.05)
+                    fake_measure, part_path, limit_s=0.05)
 
         return asyncio.run(busy())
 

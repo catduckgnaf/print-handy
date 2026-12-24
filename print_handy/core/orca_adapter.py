@@ -5208,7 +5208,8 @@ def _support_templates_dir(cfg):
     if model_key:
         try:
             adapter = printers.get(model_key, cfg)
-        except Exception:
+        except Exception as exc:
+            logger.debug('could not load printer adapter %r for support measurement: %r', model_key, exc)
             adapter = None
     templates_raw = ((cfg or {}).get('orca') or {}).get('templates')
     if templates_raw:
@@ -5265,7 +5266,8 @@ def resolve_support_measurement_filament(cfg, state=None, *, declared_material=N
         filament_template = (adapter.filament_template(templates_dir, loaded)
                              if adapter is not None else default_path)
         template_data = json.loads(Path(filament_template).read_text(encoding='utf-8'))
-    except Exception:
+    except Exception as exc:
+        logger.debug('could not load filament template for %r: %r', loaded, exc)
         return fallback
 
     nozzle_temp = None
@@ -5279,7 +5281,8 @@ def resolve_support_measurement_filament(cfg, state=None, *, declared_material=N
         try:
             _family, resolved, _sources = printer_state.resolve_material_temperatures(loaded, {}, config=cfg)
             nozzle_temp = float(resolved['nozzle'])
-        except Exception:
+        except Exception as exc:
+            logger.debug('could not resolve material temperatures for %r: %r', loaded, exc)
             raw_tmpl_nozzle = template_data.get('nozzle_temperature')
             candidate = raw_tmpl_nozzle[0] if isinstance(raw_tmpl_nozzle, list) and raw_tmpl_nozzle else raw_tmpl_nozzle
             try:

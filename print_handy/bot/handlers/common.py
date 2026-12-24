@@ -483,7 +483,8 @@ async def _design_handoff(event, gateway, adapter, session, stl_path):
             target_cfg = _design_printer_cfg(pid)
             try:
                 raw_state = printer_state.load(**_pkw(pid))
-            except Exception:
+            except Exception as exc:
+                logger.debug('could not load printer state for design handoff: %r', exc)
                 raw_state = None
             target_state = raw_state if isinstance(raw_state, dict) else None
             loop = asyncio.get_running_loop()
@@ -497,7 +498,7 @@ async def _design_handoff(event, gateway, adapter, session, stl_path):
                     part['path'], cfg=cfg, state=state,
                     brim_mm=float(part['print'].get('brim_mm') or 0.0),
                     declared_material=part['print'].get('material'),
-                    timeout=timeout,
+                    limit_s=timeout,
                 )
                 fut = asyncio.run_coroutine_threadsafe(coro, loop)
                 try:

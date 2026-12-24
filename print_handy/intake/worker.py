@@ -219,7 +219,7 @@ def _plain_json(value):
     return value
 
 
-async def run_support_measurement(func, *args, timeout, **kwargs):
+async def run_support_measurement(func, *args, limit_s, **kwargs):
     """Run a single-part support-room slice on the slicer lane without delaying active slices.
 
     A substituted callable (tests) still queues on ``owned_worker.SLICER`` as speculative so
@@ -230,11 +230,11 @@ async def run_support_measurement(func, *args, timeout, **kwargs):
     short = _offload_module(mod)
     real = (short, name) in _OFFLOAD and getattr(importlib.import_module(mod), name, None) is func
     if real:
-        return await _heavy(func, *args, _timeout=timeout, _speculative=True, **kwargs)
-    end = time.monotonic() + float(timeout)
+        return await _heavy(func, *args, _limit_s=limit_s, _speculative=True, **kwargs)
+    end = time.monotonic() + float(limit_s)
     if end <= time.monotonic():
         raise owned_worker.WorkerTimeout('the support room check ran out of time')
-    async with owned_worker.SLICER.slot(speculative=True, timeout=max(0.0, end - time.monotonic())):
+    async with owned_worker.SLICER.slot(speculative=True, limit_s=max(0.0, end - time.monotonic())):
         left = end - time.monotonic()
         if left <= 0:
             raise owned_worker.WorkerTimeout('the support room check ran out of time')
@@ -245,7 +245,7 @@ async def run_support_measurement(func, *args, timeout, **kwargs):
             raise owned_worker.WorkerTimeout('the support room check ran out of time') from None
 
 
-async def _heavy(func, *args, _timeout=None, _speculative=None, **kwargs):
+async def _heavy(func, *args, _limit_s=None, _speculative=None, **kwargs):
     """Run CPU-heavy intake work in a child process (own GIL) so Discord buttons answer in time.
 
     Threads are not enough: large 3MF XML parsing holds the GIL for ~10 s stretches and starves the
@@ -270,7 +270,7 @@ async def _heavy(func, *args, _timeout=None, _speculative=None, **kwargs):
     out, err = await owned_worker.run(
         _worker_argv(), payload, label=_STEP_LABELS.get(name, name),
         lane=owned_worker.SLICER if slicer else owned_worker.GENERAL, cwd=str(settings.ROOT), record=record,
-        warm_argv=_worker_argv(warm=True), speculative=speculative, timeout=_timeout)
+        warm_argv=_worker_argv(warm=True), speculative=speculative, limit_s=_limit_s)
     _forward_worker_log_lines(err)
     try:
         reply = json.loads(out.decode().rstrip().rsplit('\n', 1)[-1])
