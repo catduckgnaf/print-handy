@@ -47,6 +47,19 @@ LIST_KEYS = ('filament_colour', 'extruder_colour', 'filament_type', 'filament_se
 _ZERO_KEYS = {'filament used [g]', 'filament used [mm]', 'filament used [cm3]', 'filament cost'}
 _LIST_LINE = re.compile(r'^; (' + '|'.join(re.escape(k) for k in LIST_KEYS) + r') = (.*?)(\r?)$')
 _USAGE_KEYS = ('filament used [g]', 'filament used [mm]')
+# Every line the loops below can act on, and more: a tool line, or a comment that starts with "; ".
+_CANDIDATE = re.compile(r'\n([ \t]*T\d[^\n]*|; [^\n]*)')
+# Line boundaries of str.splitlines() besides "\n" and "\r\n".
+_OTHER_BREAKS = '\v\f\x1c\x1d\x1e\x85\u2028\u2029'
+_LONE_CR = re.compile(r'\r(?!\n)')
+
+
+def _candidates(text):
+    """(offset, line) of each LF-separated line worth a look, in order; nearly all of a G-code is moves."""
+    end = text.find('\n')
+    yield 0, text if end < 0 else text[:end]  # no "\n" before the first line, so it always gets a look
+    for m in _CANDIDATE.finditer(text):
+        yield m.start(1), m.group(1)
 
 
 def used_tools(text):
@@ -63,7 +76,10 @@ def used_tools(text):
     which ``relabel`` refuses.
     """
     tools, mapped, colored, usage = set(), None, set(), None
-    for line in text.splitlines():
+    if any(c in text for c in _OTHER_BREAKS) or _LONE_CR.search(text):
+        text = '\n'.join(text.splitlines())  # rare: a tool line may follow a boundary that is not "\n"
+    for _, line in _candidates(text):
+        line = line.removesuffix('\r')
         head = line.lstrip(' \t')[:1]
         if head == 'T':
             m = _TOOL_LINE.match(line)
@@ -176,15 +192,16 @@ def relabel(text, mapping, used, slots=4):
     body = text
     if body.startswith('; MD5:'):
         md5_line, _, body = body.partition('\n')
-    lines = body.split('\n')
+    pieces, done = [], 0  # the new body up to offset ``done`` of the old one
     selected = set()
-    for i, line in enumerate(lines):
+    for start, line in _candidates(body):
+        new_line = line
         head = line.lstrip(' \t')[:1]
         if head == 'T':
             m = _TOOL_LINE.match(line)
             if m and int(m.group(2)) in relabel_map:
                 selected.add(int(m.group(2)))
-                lines[i] = f"{m.group(1)}T{relabel_map[int(m.group(2))]}{m.group(3)}"
+                new_line = f"{m.group(1)}T{relabel_map[int(m.group(2))]}{m.group(3)}"
         elif head == ';':
             if map_line.is_map_line(line):
                 cr = '\r' if line.endswith('\r') else ''
@@ -193,20 +210,23 @@ def relabel(text, mapping, used, slots=4):
                     moved = {str(relabel_map.get(int(k), int(k))): v for k, v in data.items()}
                 except (map_line.ToolMapError, ValueError):
                     return None, None
-                lines[i] = map_line.format_line(moved) + cr
+                new_line = map_line.format_line(moved) + cr
             elif line.lower().startswith(COLOR_PREFIX):
                 tool, bar, rest = line[len(COLOR_PREFIX):].partition('|')
                 if bar and tool.strip().isdigit() and int(tool) in relabel_map:
-                    lines[i] = f"{line[:len(COLOR_PREFIX)]}{relabel_map[int(tool)]}|{rest}"
+                    new_line = f"{line[:len(COLOR_PREFIX)]}{relabel_map[int(tool)]}|{rest}"
             else:
                 m = _LIST_LINE.match(line)
                 if m:
-                    lines[i] = f"; {m.group(1)} = {_relabel_list(m.group(1), m.group(2), relabel_map)}{m.group(3)}"
+                    new_line = f"; {m.group(1)} = {_relabel_list(m.group(1), m.group(2), relabel_map)}{m.group(3)}"
+        if new_line != line:
+            pieces += body[done:start], new_line
+            done = start + len(line)
     # Metadata alone cannot select a tool. Keep the original launch mapping
     # when an implicit tool (usually T0) would otherwise be moved.
     if any(old != new and old not in selected for old, new in relabel_map.items()):
         return None, None
-    body = '\n'.join(lines)
+    body = ''.join([*pieces, body[done:]])
     if md5_line is not None:
         cr = '\r' if md5_line.endswith('\r') else ''
         return '; MD5:' + hashlib.md5(body.encode('utf-8')).hexdigest() + cr + '\n' + body, identity
