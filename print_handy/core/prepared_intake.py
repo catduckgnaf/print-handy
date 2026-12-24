@@ -2230,7 +2230,8 @@ async def _deliver(adapter, source, metadata, method, receipt, jp, gcodes, pendi
         return await adapter.send(chat_id=source.chat_id, content=text, metadata=metadata)
     try:
         job = json.loads(Path(jp).read_text())
-        artifacts = delivery.bound_artifacts(job, gcodes, receipt.get('gcode_sha256') or {})
+        artifacts = await owned_worker.in_thread(delivery.bound_artifacts, job, gcodes,
+                                                 receipt.get('gcode_sha256') or {})
         if method == delivery.BAMBU_HANDOFF:
             packages = await asyncio.to_thread(delivery.bambu_handoff, job, artifacts)
             delivery.record(receipt, method, [{'source': p, 'sent': None, 'ok': True} for p in packages], True,
