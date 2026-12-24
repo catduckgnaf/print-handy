@@ -3809,8 +3809,10 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
         prefetches.append(fit_probe)
         audit_cache_key = await asyncio.to_thread(
             intake_inspection_cache.get, cache_root, 'audit', actual_sha, inspection_scope)
-        audit_prompt = _voiced('Checking the model. Press Stop to cancel.' if large else large_model_notice(path),
-                               'model_audit', source, iid)
+        # A smaller model's line carries no quip: it is seldom shown, and choosing one would use it up.
+        audit_prompt = (_voiced('Checking the model. Press Stop to cancel.' if large else large_model_notice(path),
+                                'model_audit', source, iid)
+                        or 'Checking the model. Press Stop to cancel.')
         if audit_cache_key is not None:
             job['audit'] = audit_cache_key
             if prefetch is not None:
