@@ -43,13 +43,6 @@ add an entry whenever a slowdown is reported or found (#1392).
 
 Newest first. "Guard" is what fails if it comes back; "none" is a known gap.
 
-### Unreleased: the remap slice route compressed its package twice
-- **Seen:** profiling the geometry export of a synthetic painted two-part project (800,000 triangles, 67 MB of model XML, 12.5 MB zipped) on a shared developer PC. After the model is measured, the steps other than the paint rewrite and its first decode took a median of 5.4 s, now 4.2 s (4 alternated pairs in one process); without paint 6.9 s, now 5.1 s (5 pairs). A whole painted export takes about 20 s there, and other load hid the difference in its total. The largest size of the temporary files fell from 25.0 to 12.5 MB, and peak memory did not rise (1,015 to 999 MB).
-- **Cause:** `slice_route.export_per_part` had `remap_package` write a staged package, read it back, moved the build items onto the bed and wrote the package again. Each write deflated the whole model and ran its own CRC pass.
-- **Fix:** `remap_package` with no target returns the members it checked in memory. The route moves the build items of those, runs the integrity check and writes once. Before the file replaces the target it is synced, CRC tested and read back, and what it reads back must equal the checked members byte for byte; the final file used to get the CRC test only. Members, order, compression and refusals are unchanged.
-- **Guard:** `tests/pipeline/test_remap_one_compression.py` counts the compressions of each member, compares the package with the two-write result on unpainted, painted, PrusaSlicer painted and off-center projects, and refuses a sound zip that holds other bytes than the checked ones.
-- **Lesson:** a check on a staged copy says nothing about the file written after it. Change the members in memory, write once, and check that file.
-
 ### 2.3.9: Discord timing profile drift on EPYC 9V45 (cause unverified)
 - **Seen:** CI run 50535901060, `discord-timing` artifact, median of 5 on AMD EPYC 9V45. The per-CPU profile has 94 raised metrics across 81 cases versus the prior profile recorded for 2.3.4. The largest individual rise is 0.19 s; the default baseline and other CPU profiles are unchanged.
 - **Cause:** unverified; no case-specific runtime cause was isolated across the release-range changes. Each raised case retains `raised_from` and a fresh reason in `tests/corpus/timing_baseline.json` under `by_cpu["AMD EPYC 9V45 96-Core Processor"]`.
