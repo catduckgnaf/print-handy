@@ -43,6 +43,13 @@ add an entry whenever a slowdown is reported or found (#1392).
 
 Newest first. "Guard" is what fails if it comes back; "none" is a known gap.
 
+### Unreleased: exporting a large painted model decoded the same paint codes for every triangle (follow-up to #2285)
+- **Seen:** the geometry export of the synthetic gate model (800,000 triangles, 480,000 painted, 4 distinct codes, all four colors kept) for the AD5X, on a developer PC shared with other work, native extension built, three interleaved pairs: 27.3, 25.4 and 14.7 s before, CPU 21.8, 21.2 and 14.7 s. Counting paint states and rewriting paint codes took 6.9 s of the quietest run.
+- **Cause:** `painted_geometry.paint_states_in` and `rewrite_paint_bytes` parsed the `paint_color` text of every triangle in Python, although a painted model repeats a few codes hundreds of thousands of times. Only the package remap runs them (the slice route that keeps the source project, and the editable export). The Snapmaker U1 slices the rebuilt export, which already remapped each code once (#2152).
+- **Fix:** both decode a distinct code once per pass; the census multiplies by how often the code occurs. The same three pairs after: 19.2, 11.5 and 11.8 s, CPU 16.7, 11.4 and 11.8 s. The two passes went from 6.9 s to 4.1 s in the quietest pair. The package is byte for byte the same apart from the zip timestamps. With 350,500 distinct codes among the 480,000 (the worst case) the time is within the noise and it holds about 65 MB more.
+- **Guard:** `tests/pipeline/test_paint_decoded_once_per_code.py`: the number of parses per distinct code, and the census, the rewrite, the refusals and the exported package against the frozen per-triangle code.
+- **Lesson:** when one route gets a fix, check the other route for the same loop: #2152 fixed the rebuilt export and left the remap.
+
 ### 2.3.9: Discord timing profile drift on EPYC 9V45 (cause unverified)
 - **Seen:** CI run 50535901060, `discord-timing` artifact, median of 5 on AMD EPYC 9V45. The per-CPU profile has 94 raised metrics across 81 cases versus the prior profile recorded for 2.3.4. The largest individual rise is 0.19 s; the default baseline and other CPU profiles are unchanged.
 - **Cause:** unverified; no case-specific runtime cause was isolated across the release-range changes. Each raised case retains `raised_from` and a fresh reason in `tests/corpus/timing_baseline.json` under `by_cpu["AMD EPYC 9V45 96-Core Processor"]`.
