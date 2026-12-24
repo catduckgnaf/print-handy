@@ -235,6 +235,21 @@ AUTOCOMPLETE_PROVIDERS = {
 }
 
 
+def _suggest_to_allowed(core_ref, registered, provider):
+    """``provider``, answering only someone who could run the command here.
+
+    Discord asks for suggestions for anyone who can see the command, before
+    ``BotCore.run_slash`` has checked who is typing. Job titles, spools and
+    printer names are for the same people and channels as the command itself.
+    """
+    async def suggest(interaction, current):
+        core = core_ref()
+        if core is None or not core.may_see_suggestions(interaction, registered):
+            return []
+        return await provider(interaction, current)
+    return suggest
+
+
 def _make_callback(core_ref, registered, options, extra=None, view_factory=None):
     """An app-command callback with one real parameter per table option.
 
@@ -268,7 +283,8 @@ def _make_callback(core_ref, registered, options, extra=None, view_factory=None)
                 callback = app_commands.choices(**{option.name: [app_commands.Choice(name=c, value=c)
                                                                  for c in option.choices]})(callback)
             if option.autocomplete:
-                provider = AUTOCOMPLETE_PROVIDERS[option.autocomplete]
+                provider = _suggest_to_allowed(core_ref, registered,
+                                               AUTOCOMPLETE_PROVIDERS[option.autocomplete])
                 callback = app_commands.autocomplete(**{option.name: provider})(callback)
     return callback
 
