@@ -881,7 +881,9 @@ _SYSTEM_PROMPT = (
     "air intake) end that line with '; open=+z', the side it is reached from (+x, -x, +y, -y, +z "
     "or -z), so a part covering it is found. Add '// Requires: load path, heat' for what a shape alone cannot "
     "show. Where a part needs it add '// Print N: color=black; material=PETG; "
-    "supports=none, slicer or designed; brim=5; after=[1]' (after: parts to print first).\n"
+    "supports=none, slicer or designed; brim=5; after=[1]' (after: parts to print first). "
+    "For each straight cantilever snap-fit arm add '// Snap N: length=<mm>; thickness=<mm>; "
+    "deflection=<mm>; material=PLA' (length and thickness at the root must match the part).\n"
     "- You may NOT use import, include, use or surface statements: the file may not read "
     "other files.\n"
     "- Given current OpenSCAD and a change: return the complete updated file, change only "
@@ -1066,7 +1068,12 @@ _RACK_LINE = re.compile(r"^[ \t]*//[ \t]*rack[ \t]+units[ \t]*:[ \t]*(.*?)[ \t]*
 # A comment that opens with "rack units" (or rack size / rack height) is meant as the rack
 # declaration whether or not it is well formed.
 _RACK_ATTEMPT = re.compile(r"^[ \t]*//[ \t]*rack[ \t_-]*(?:units?|size|height)\b[^\r\n]*$", re.I | re.M)
+_SNAP_LINE = re.compile(r"^[ \t]*//[ \t]*snap[ \t]+(\d+)[ \t]*:[ \t]*(.*?)[ \t]*$", re.I | re.M)
+_SNAP_ATTEMPT = re.compile(
+    r"^[ \t]*//[ \t]*snaps?(?:[ \t]+\d+[ \t]*:|[^\r\n]*\b(?:length|thickness|deflection)[ \t]*=)[^\r\n]*$",
+    re.I | re.M)
 _ASSEMBLY_KEYS = {"translate": "translate_mm", "rotate": "rotate_deg"}
+_SNAP_NUM_KEYS = {"length": "length_mm", "thickness": "thickness_mm", "deflection": "deflection_mm"}
 MAX_RACK_UNITS = 60
 
 
@@ -1148,6 +1155,42 @@ def design_assembly(source, names) -> dict:
                              f"number of rack units from 1 to {MAX_RACK_UNITS}, like "
                              "'// Rack units: 2'")
         out["rack_units"] = int(match[1])
+    for line in _SNAP_ATTEMPT.findall(text):
+        if not _SNAP_LINE.fullmatch(line):
+            raise ValueError(f"'{line.strip()}' is not a readable snap line; write it as "
+                             "'// Snap N: length=20; thickness=1.2; deflection=2; material=PLA' "
+                             "with N the part's number on the Parts line")
+    for index_text, body in _SNAP_LINE.findall(text):
+        index = int(index_text)
+        where = f"the '// Snap {index}:' line"
+        if not 1 <= index <= len(names):
+            raise ValueError(f"{where} names part {index}, but the Parts line declares "
+                             f"parts 1 to {len(names)}")
+        snap = {}
+        for field in (f.strip() for f in body.split(";")):
+            if not field:
+                continue
+            key, sep, value = field.partition("=")
+            key = key.strip().casefold()
+            if not sep or key not in (*_SNAP_NUM_KEYS, "material", "name"):
+                raise ValueError(f"{where} may only set length=, thickness=, deflection=, "
+                                 f"material= and name=, separated by ';'; got '{field}'")
+            if key in _SNAP_NUM_KEYS:
+                try:
+                    snap[_SNAP_NUM_KEYS[key]] = float(value.strip())
+                except ValueError:
+                    raise ValueError(f"{where} {key} needs a number in mm; got '{value.strip()}'") from None
+            else:
+                snap[key] = value.strip()
+        for key in ("length_mm", "thickness_mm", "deflection_mm"):
+            if key not in snap:
+                raise ValueError(f"{where} requires length=, thickness= and deflection= in mm")
+        validated = projects.validate_snap_declaration(snap)
+        entry = out["parts"].setdefault(index, {})
+        snaps = entry.setdefault("snaps", [])
+        if len(snaps) >= projects.MAX_SNAPS_PER_PART:
+            raise ValueError(f"part {index} declares more than {projects.MAX_SNAPS_PER_PART} snaps")
+        snaps.append(validated)
     return out
 
 
@@ -1585,6 +1628,8 @@ class DesignEngine:
             problem = _parts_problem(source, names)
             if problem:
                 return None, problem
+            from . import assembly_check
+            declared_assembly = design_assembly(source, names)
             safe = design_options.read_options(source, names)["options"][0]["parts"]
             for index, name in enumerate(names, 1):
                 part_source = _set_scad_param(source, PART_SELECTOR, index)
@@ -1600,6 +1645,12 @@ class DesignEngine:
                     continue
                 if part_info is None:
                     return None, f"part {index} ({name}) did not render: {part_error}"
+                part_snaps = (declared_assembly["parts"].get(index) or {}).get("snaps") or ()
+                for snap in part_snaps:
+                    snap_error = assembly_check.snap_geometry_problem(
+                        folder / f"{stem}.part{index}.stl", snap)
+                    if snap_error:
+                        return None, f"part {index} ({name}): {snap_error}"
                 result["parts"].append({
                     "alternative": index not in safe,
                     "index": index, "name": name, "info": part_info, "hash": part_digest,
@@ -2164,7 +2215,13 @@ def multipart_handoff(root, session):
     except ValueError as exc:
         raise DesignError(f"the design's assembly declarations are not valid: {exc}") from None
     for row in rows:
-        row.update(declared["parts"].get(row["index"]) or {})
+        part_decl = declared["parts"].get(row["index"]) or {}
+        if part_decl.get("snaps"):
+            part_mat = (options["print"].get(row["index"]) or {}).get("material")
+            snaps = [dict(s, material=part_mat) if part_mat and not s.get("material") else dict(s)
+                     for s in part_decl["snaps"]]
+            part_decl = dict(part_decl, snaps=snaps)
+        row.update(part_decl)
     if declared["rack_units"]:
         record["rack_units"] = declared["rack_units"]
     # Build options and what they must keep: plan_multipart_handoff resolves

@@ -177,11 +177,15 @@ printed) or `rack_ear`. `translate` (mm) and `rotate` (degrees about X, then
 Y, then Z) move the part from its print orientation to its place in the
 assembly. Every field is optional, and so is every line: a part with no line
 is undeclared. `// Rack units:` gives the rack size a rack ear is checked
-against. A line that cannot be read (an unknown role, a vector that is not
-three numbers, a part number the Parts line does not have, the same part
-twice) goes back to the model for a repair, like a Parts line without its
-selector. The declarations are stored on the project: each `project_v1`
-component carries its `role` and `assembly_transform`.
+against. `// Snap N: length=<mm>; thickness=<mm>; deflection=<mm>` declares a
+straight cantilever snap-fit arm on part N (with optional `material=` and
+`name=`); its length and root thickness are checked against the rendered part
+and sent back to the model if they do not match. A line that cannot be read
+(an unknown role, a vector that is not three numbers, a part number the Parts
+line does not have, the same part twice, or a malformed snap line) goes back
+to the model for a repair, like a Parts line without its selector. The
+declarations are stored on the project: each `project_v1` component carries
+its `role`, `assembly_transform` and `snaps`.
 
 ### Fewer parts, fewer plates: comparing build options
 
@@ -296,10 +300,21 @@ the declarations above. The result is posted in the chat:
 - **Warnings and what was not checked are listed, not hidden.** A bed
   margin under 5 mm, a rack ear declared with no rack size, a placement
   declared for only some parts, and a build height the printer's settings
-  do not give are warnings. Parts with no declared placement are named as
-  not checked for collisions. Every reply also lists what no check measures
-  (strength, heat and creep, brim and purge tower clearance, plate packing,
-  supports, blocked openings, joints, materials), so it stays unproven.
+  do not give are warnings. Declared cantilever snaps are checked with the
+  straight-snap formula `1.5 × thickness × deflection / length²` against a
+  material strain limit with its named source; over the limit is a warning,
+  and a snap under the limit is never called strong enough (layer direction,
+  root fillets and repeated flexing are not included). Placed parts are also
+  searched within the review's work limits for undeclared recesses or
+  through holes completely covered by a neighbor; those are reported as
+  "possibly covered" warnings with the part, place, neighbor and a suggested
+  `// Keep clear` line, and never stop the handoff on their own. Open or
+  partly covered holes are not flagged, and if the search hits the work
+  limit early the review says so. Parts with no declared placement are named
+  as not checked for collisions. Every reply also lists what no check
+  measures (strength, heat and creep, brim and purge tower clearance, plate
+  packing, supports, whether openings are intended to be open, joints,
+  materials), so it stays unproven.
 - **Reference geometry is reviewed but never handed over**, so it cannot
   be sliced.
 - **It is a geometry check only.** The reply says so every time: a clean
