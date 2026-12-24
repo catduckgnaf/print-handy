@@ -749,6 +749,27 @@ def test_a_job_run_during_the_upload_refuses_the_mapped_start(mapped):
     assert "Clear the bed, then press Retry" in prepared_intake._refusal_text(str(refused.value))
 
 
+def test_a_job_run_after_the_upload_check_leaves_no_mapped_start_announced(mapped):
+    """The printer changes between the two checks: the display and job card must not show a start."""
+    original, changed = jobs_common._mr.side_effect, []
+
+    def mr(st, path, data=None, timeout=30):
+        reply = original(st, path, data=data, timeout=timeout)
+        if "zmod_color" in path and changed:
+            reply["result"]["status"]["print_stats"] = {"state": "complete", "filename": "other.gcode"}
+        return reply
+    jobs_common._mr.side_effect = mr
+    # The spool is set after the first check.
+    launch_print_now._sync_active_spool.side_effect = lambda *a, **k: changed.append(True) or {}
+    jp, g = make_job(mapped.root, "a")
+    with pytest.raises(SystemExit, match="last job changed"):
+        launch_print_now.print_mapped_native(g, mapped.st, {"display_off": 1}, {"0": 1},
+                                      json.loads(jp.read_text()), jp, 0, False)
+    assert changed and mapped.scripts == [] and len(uploads(mapped.run)) == 1
+    launch_print_now._announce_print_name.assert_not_called()
+    launch_print_now._publish_job_card.assert_not_called()
+
+
 def test_a_sent_mapped_start_still_sets_the_spool_display_and_job_card_before_the_post(mapped, patch):
     order = []
     original = jobs_common._mr.side_effect

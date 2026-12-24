@@ -580,7 +580,7 @@ def test_mapped_launch_screenless_starts_from_klipper_state_alone(mapped):
     assert len(mapped.scripts) == 1 and mapped.scripts[0].startswith("SET_ZCOLOR FILENAME=")
     assert out["submission_count"] == 1
     mapped.native.require_idle_settled.assert_not_called()
-    # Before the lease, inside it, after the upload, and right before the approval is used.
+    # Before the lease, inside it, after the upload, and right before the start is announced.
     assert mapped.native.require_idle_screenless.call_count == 4
 
 

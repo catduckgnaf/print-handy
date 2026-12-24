@@ -2201,10 +2201,11 @@ def print_mapped_native(g, st, mesh, mapping, job, job_path, wait_s, reprint):
                 except Exception as exc:
                     logger.warning('could not record pending Spoolman usage: %s', exc)
             _record_usage_baseline(st, job, job_path, sync.get('spool_id'))
+        # The last check comes before the display and job card, so a refusal never leaves them announcing a start.
+        _require_same_idle_job(idle_job, job_before)
         _announce_print_name(st, job, slots_used, g)
         _publish_job_card(st, job, remote, text)  # the text read at the top: the same file, read once
         _publish_cost_estimate_in_background(st, job, remote)  # never delays the send (#1643)
-        _require_same_idle_job(idle_job, job_before)  # and last, right before the approval is used
         _consume_bed_clear(job_path, job, g, reprint)  # #1586 phase two: consume just before submitting
     except BaseException:
         _abandon_leased_upload(lease, remote, on_abandon=(
@@ -4039,10 +4040,11 @@ def _print_now_locked(target, wait_s=25, accept_default_z_offset=False, reprint=
             # the listener can catch a runaway charge at the end (#1374).
             _record_usage_baseline(st, job, job_path, _moonraker_active_spool(st),
                                    _job_positions(adapter, text, single_slot))
+        # The last check comes before the display and job card, so a refusal never leaves them announcing a start.
+        _require_same_idle_job(lambda: _idle_job(st), job_before)
         _announce_print_name(st, job, gcode=g)
         _publish_job_card(st, job, remote, text)
         _publish_cost_estimate_in_background(st, job, remote)  # never delays the send (#1643)
-        _require_same_idle_job(lambda: _idle_job(st), job_before)  # and last, right before the approval is used
         _consume_bed_clear(job_path, job, g, reprint)  # #1586 phase two: consume just before submitting
     except BaseException:
         _abandon_leased_upload(lease, remote)

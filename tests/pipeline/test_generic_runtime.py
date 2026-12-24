@@ -167,6 +167,34 @@ def test_a_job_run_during_the_upload_refuses_the_start(monkeypatch, rig, tmp_pat
     assert not json.loads(path.read_text()).get("approvals")  # the approval was not used up
 
 
+def test_a_job_run_after_the_upload_check_leaves_no_start_announced(monkeypatch, rig, tmp_path):
+    """The printer changes between the two checks: the display and job card must not show a start."""
+    use_model(monkeypatch, "klipper.generic")
+    fake, gcode = rig
+    shown = dict(FINISHED)
+
+    def moonraker(url, **kwargs):
+        reply = fake(url, **kwargs)
+        if "/printer/objects/query" in url and not fake.started:
+            reply["result"]["status"]["print_stats"] = dict(shown)
+        return reply
+    announce, card, estimate = mock.Mock(), mock.Mock(), mock.Mock()
+    setattr_bound(monkeypatch, jobs_common, "request_json", moonraker)
+    # Runs right after the first check.
+    monkeypatch.setattr(launch_print_now, "_claim_start_quietly",
+                        lambda *a, **k: shown.update(filename="other.gcode", total_duration=60.0))
+    monkeypatch.setattr(launch_print_now, "_announce_print_name", announce)
+    monkeypatch.setattr(launch_print_now, "_publish_job_card", card)
+    monkeypatch.setattr(launch_print_now, "_publish_cost_estimate_in_background", estimate)
+    path = write_job(tmp_path, gcode, printer_model="klipper.generic")
+    with pytest.raises(SystemExit, match="REFUSED: .*last job changed.*othing started"):
+        launch_print_now.print_now(path)
+    assert shown["filename"] == "other.gcode" and len(uploads) == 1
+    assert not [r for r in fake.requests if r["path"] == "/printer/print/start"]
+    for effect in (announce, card, estimate):
+        effect.assert_not_called()
+
+
 def test_generic_readiness_comes_from_the_adapter(monkeypatch, rig, tmp_path):
     use_model(monkeypatch, "klipper.generic")
     fake, gcode = rig
