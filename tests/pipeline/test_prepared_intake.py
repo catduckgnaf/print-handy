@@ -1229,6 +1229,26 @@ def test_preparing_line_for_a_fresh_job_names_no_number(env, monkeypatch):
     assert prep and '#' not in prep[0].splitlines()[0]
 
 
+def test_a_cancel_typed_just_before_the_start_step_never_starts(env, monkeypatch):
+    """A cancel typed after slicing, while the start message is still being
+    built, was answered "Nothing was uploaded or started": nothing may start."""
+    from print_handy.core import running_jobs
+    from print_handy.runtime import print_control
+
+    def cancel_now(_path):
+        jobs = [job for group in running_jobs._JOBS.values() for job in group]
+        assert len(jobs) == 1 and jobs[0].cancellable
+        jobs[0].request_cancel()
+        return None
+    monkeypatch.setattr(print_control, 'latest_number_for_job', cancel_now)
+    adapter, result, receipt = run_flow(env, [2, 0, 0], mid='late-cancel')
+    assert env.starts == []
+    assert result == {'action': 'skip', 'reason': 'cancelled by operator'}
+    assert receipt['status'] == 'CANCELLED'
+    assert receipt['uploaded'] is False and receipt['started'] is False
+    assert any('Nothing was' in text and 'uploaded or started' in text for text in adapter.sent)
+
+
 def test_duplicate_event_does_not_start_twice(env):
     run_flow(env, [2, 0, 0], mid='dup')
     adapter = Adapter([])

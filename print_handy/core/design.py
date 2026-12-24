@@ -1323,11 +1323,14 @@ def render_scad(scad_path: Path, stl_path: Path, *, timeout_s=RENDER_TIMEOUT_S, 
     return True, ""
 
 
-def validate_stl(stl_path: Path) -> dict:
-    """Geometry facts for a rendered STL; raises DesignError on an unusable mesh."""
+def validate_stl(stl_path: Path, *, triangles=None) -> dict:
+    """Geometry facts for a rendered STL; raises DesignError on an unusable mesh.
+
+    ``triangles`` is the mesh of ``stl_path`` when the caller has already read it.
+    """
     from .geometry_layout import describe_triangles
     from .orca_adapter import read_stl_triangles
-    info = describe_triangles(read_stl_triangles(stl_path))
+    info = describe_triangles(read_stl_triangles(stl_path) if triangles is None else triangles)
     volume = info.get("abs_volume_mm3")
     if not info.get("dimensions_mm") or not volume or float(volume) <= 0:
         raise DesignError("the rendered file has no solid volume (empty or non-watertight "

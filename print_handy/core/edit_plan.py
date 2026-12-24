@@ -734,7 +734,11 @@ def lay_flat_rotation(triangles):
     matters on a measure-zero border.
     """
     import numpy as np
-    T = np.asarray(triangles, dtype=float).reshape(-1, 3, 3)
+    from .placement_numpy import unique_rows
+    from .plate_thumbnail import _triangle_array
+    # Compact mesh storage converts whole, not one Python triangle at a time.
+    T = (np.asarray(triangles, dtype=float).reshape(-1, 3, 3) if isinstance(triangles, np.ndarray)
+         else _triangle_array(triangles))
     if len(T) == 0:
         return None
     if not np.isfinite(T).all():
@@ -776,7 +780,9 @@ def lay_flat_rotation(triangles):
     area_chunks = np.split(sorted_areas, splits)
     tri_chunks = np.split(sorted_T, splits)
     raw = [sum(chunk.tolist()) for chunk in area_chunks]
-    P = np.unique(T.reshape(-1, 3), axis=0)
+    # np.unique over rows holds the interpreter lock for its whole sort, and unique_rows
+    # falls back to it for a negative zero; + 0.0 turns that into a plain zero.
+    P = unique_rows(T.reshape(-1, 3) + 0.0)
     candidates = sorted(range(len(raw)), key=raw.__getitem__, reverse=True)
     block_size = 64
     row_chunk = max(1, 8_000_000 // block_size)
