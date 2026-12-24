@@ -184,6 +184,29 @@ def test_a_cancelled_question_gives_up_its_chats_turn(bot, spoolman):
         "Spool #7 — Generic Black PLA — 60 g remaining — loaded in slot 2."]
 
 
+def test_a_cancelled_question_keeps_its_chats_turn_until_its_read_has_ended(bot, spoolman):
+    async def scenario():
+        held = spoolman.hold_first()
+        first = asyncio.create_task(ask(bot, QUESTION))
+        await started(held)
+        second = asyncio.create_task(ask(bot, "Tell me about spool #7"))
+        first.cancel()
+        # A whole question from another chat is time enough for the second one to start.
+        await ask(bot, "Tell me about spool #7", chat="2")
+        first.cancel()  # a second Stop does not cut the wait short either
+        await ask(bot, "Tell me about spool #7", chat="3")
+        assert not first.done(), "the cancelled question let go while its read was still running"
+        assert len(spoolman.threads) == 3, "the next question in the chat started before that read ended"
+        spoolman.release()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        await asyncio.wait_for(second, 10)
+
+    asyncio.run(scenario())
+    assert spoolman.expired == 0, "the Spoolman read held the event loop"
+    assert [chat for chat, _text in bot.replies] == ["2", "3", "1"]
+
+
 # ---------------------------------------------------------------- each platform's own way in
 
 def test_discord_reads_off_the_loop(cfg, spoolman):
