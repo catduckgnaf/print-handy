@@ -1,56 +1,123 @@
-# Virtual Klipper printers (work in progress)
+# Virtual Klipper printers
 
-Goal: run Print Handy's G-code through real Klipper, without a printer. Paused on 2026-12-24.
-**No print has completed yet**, batch mode has not been tried, and the U1 and AD5X printers do not exist
-yet. Nothing here belongs in the nightly rig or CI so far.
+Real Klipper, real Moonraker and the printers' own configs and macros, on simulated boards. They answer the
+question a scripted Moonraker cannot: would this printer's Klipper accept this G-code? Three printers: a plain
+Klipper one (`stock`), one like the Snapmaker U1 (`u1`) and one like the Flashforge AD5X on ZMod (`ad5x`).
 
-## Results so far
+There are two ways to use them:
 
-| Step | State |
-| --- | --- |
-| 1. Stock, simulavr | Does not work on Francium. `mainsail-crew/virtual-klipper-printer` starts Moonraker, but Klipper never reaches its simulated board ("No communication with MCU"). simulavr needs 53.8 s of wall time per simulated second as shipped and 10.3 s when rebuilt with `-O3`. |
-| 1. Stock, `simmcu/` instead of simulavr | Klipper reaches "Printer is ready". Homing and heating work at normal speed. At an intended speed of 5x or 10x (two runs hit one container by mistake, so which is unknown) an earlier build homed, heated and extruded 4% of the file before the test was cut off. No complete print. |
-| 1. Speeding up time | Not settled, see below. |
-| 2. Batch mode | Not started. |
-| 3. U1 | `simmcu/` compiles in `Snapmaker/u1-klipper`. No printer.cfg, never started. |
-| 4. AD5X | Sources found, nothing built. |
+- **Batch check**: Klipper reads a file as fast as it can and stops at the first error. Seconds per file.
+- **Live printer**: Moonraker on a port, prints in real time, for whole journeys through Print Handy.
 
-Test file: a 20 x 20 x 2 mm box sliced by Print Handy for `klipper.generic`, slicer estimate 111 s.
-Moonraker's metadata for it was right (OrcaSlicer 2.5.2, 8 layers, 60/210 C).
+## Results (2026-12-24, 4 vCPU, Print Handy at `40735836`)
 
-## simmcu
+| | stock | U1-like | AD5X-like |
+| --- | --- | --- | --- |
+| Klipper | mainline | Snapmaker's fork | ZMod's fork (0.14) |
+| Config and macros | written for the rig | Snapmaker's | Flashforge's factory config plus ZMod's |
+| Live print completed | yes, 166 s (slicer said 111 s) | yes, four toolheads, 1091 s (581 s) | yes, one color, 488 s (111 s); two colors: see below |
+| Batch mode, good files | 1 of 1 accepted | 5 of 5 accepted, with two unknown commands allowed | 3 of 3 accepted |
+| Batch time per file | 1 to 3 s | 4 to 9 s | 8 to 10 s |
+| Faster than real time | 5x completes a print, about 3 times faster overall; 10x and 25x do not | no | no |
+| Memory, CPU while printing | 90 MB, 20% of a core | 110 MB, 70% | 110 MB, 10% |
 
-`simmcu/apply.sh` builds Klipper's own Linux-process MCU with pretend hardware behind the pins. Boards have STM32 pin
-names, so real printer configs should need few edits. A world file (`stock/world.txt`, format in
-`simmcu/simworld.c`) says which steppers move which axis, where endstops trip and which heater warms which
-sensor. TMC2209 (UART) and TMC2240 (SPI) drivers are answered in software; those, the tool docks and the U1
-command stubs have only been compiled.
+The live times are longer than the estimate because the slicer does not count heating, homing, probing and nozzle
+cleaning. The heaters here are quicker than real ones.
 
-`SIM_SPEED` runs the board clock faster than real time. Klipper's lateness shutdowns are removed and the
-homing timeout is raised, so this can never prove step timing.
+### What batch mode catches
 
-Speed runs, all on Francium (4 vCPU):
+Klipper exits with an error, or the checker finds `Unknown command` in the log. Klipper only logs an unknown command
+and carries on, in batch mode and on a printer alike, so the exit code alone is not enough.
 
-- 10x and 25x, first builds: "Communication timeout during homing". Cause not established.
-- Latest build (10 MHz board clock): 5x shut down after 1.6 s with "Missed scheduling of next digital out
-  event". The 10x and 25x runs are void: the print was requested before Klipper was ready. The 1x run was
-  stopped while still heating.
+| Error | stock | U1 | AD5X |
+| --- | --- | --- | --- |
+| Move off the bed or too high | caught | caught | caught |
+| Move before homing | caught | caught | caught |
+| Tool change on a U1 with Z never homed (the 2026-12-17 regression) | - | caught, with the printer's own message | - |
+| Unknown macro | caught | caught | caught |
+| Another printer's macro (ZMod's in a U1 file and the reverse) | - | caught | caught |
+| Tool that does not exist | caught | T9 is **accepted**: the U1 has 32 logical tools | caught |
+| Extruding with a nozzle that was never heated | caught | caught, per toolhead | **accepted**: its config sets `min_extrude_temp: 0` |
+| Extrusion too long or too thick, nozzle target too high, broken number | caught | not tried | not tried |
 
-## Sources for the next steps
+It does not catch: a target that is merely wrong, extruding after a nozzle cooled down again, anything about time, or
+a letter Klipper ignores (`G1 Xabc` is a legal line).
 
-- U1: `Snapmaker/u1-klipper` carries the real config in `lava/`. The paxx12 firmware has its own dummy
-  toolhead board (`overlays/firmware-extended/41-feature-toolhead-mcu-simulator`).
-  `[phase_stepping]` and `[fm175xx_reader]` are expected to need removing (from reading, not tested).
-- AD5X: ZMod's macros and modules are public after all: `ghzserg/base`, `ghzserg/z_ad5x` (branch 1.7,
-  including `.shell/zmod_color.py` and `zmod_ifs.py`) and `ghzserg/zmod_klipper`. The IFS is a text protocol
-  on `/dev/ttyS4`, so a small fake serial device may be able to replace stubs. `zmod_klipper` has no MCU
-  source; its board would have to come from mainline Klipper.
-- Reading Klipper suggests batch mode does not check minimum extrude temperature. To be confirmed.
+Two commands Print Handy sends to the U1, `SET_PRINT_AUTO_BED_LEVELING` and `SET_TIME_LAPSE_CAMERA`, exist neither in
+Snapmaker's published source nor in the paxx12 firmware. They come from OrcaSlicer's U1 profile. The image allows them
+by name (`ALLOW_UNKNOWN`).
 
-## Files
+### What is simulated, stubbed or unproven
 
-- `run_print.py`: upload, start, wait, report. Known gap: it waits for the timeout when the start is refused.
-- `slice_samples.py`: slices the sample files inside the print-handy image.
-- `entry.sh`, `moonraker.conf`, `stock/`: the container's start script and the stock printer.
-- `dev/`: the scratch build and run scripts used on Francium, tied to its folder layout. A Dockerfile and compose
-  file are still to be written.
+All three: step timing (Klipper's lateness shutdowns are off, see `simmcu/apply.sh`), temperatures (a simple model),
+driver faults, load cells, anything about the plastic.
+
+U1:
+
+- Left out: MQTT, phase stepping (needs the STM32 board). Empty macros: the three `TIMELAPSE_*` commands.
+- Pretend hardware: the RFID reader sees no tags, the nozzle coil is a switch at Z 0, the bed is flat, filament is
+  always present, docks follow the carriage. Flow calibration and power loss recovery were never exercised.
+- Moonraker is mainline, not Snapmaker's fork.
+- Batch mode also leaves out Snapmaker's precise corner finding and the dock sensors. It must keep
+  `[homing_xyz_override]`: without it a tool change homes Z too, and the regression above went unnoticed.
+
+AD5X:
+
+- ZMod's `zmod_color`, `zmod_ifs`, start and end macros, MD5 check and SD card reader are the real code. ZMod's MD5
+  check accepted Print Handy's file.
+- `ad5x/fake_serial.py` plays the filament changer and the load cell. It was written from ZMod's side of the
+  conversation, not from a device.
+- Not there: Flashforge's screen software and its `/detail` API on port 8898, so this is the screenless mode only.
+  ZMod's shell scripts mostly fail in the container; their errors in the console are harmless.
+- In batch mode `T0` to `T3` do nothing: ZMod changes filament in its SD card reader, which batch mode bypasses.
+
+## Use
+
+```sh
+cd rig/vklipper
+docker compose up -d --build        # stock on 7130, U1 on 7131, AD5X on 7132; webcams on 8110 to 8112
+python3 run_print.py http://localhost:7131 part.gcode --timeout 1800
+
+# batch check, no printer running; exit code 0 only if every file was accepted
+docker run --rm --entrypoint /rig/check.sh -v "$PWD:/gcode:ro" vklipper-u1 /gcode/part.gcode
+# the image's own bad files; exit code 0 only if every one was rejected
+docker run --rm --entrypoint /rig/check.sh vklipper-u1 --selftest
+```
+
+Moonraker trusts private networks and any browser origin: keep these on a LAN. Put `HOST_ADDR=<address>` in `.env` so
+the webcam links work from other machines. A restart is a power cycle: positions, temperatures and configs start over.
+
+`slice_samples.py` slices the sample files with Print Handy's own code. The trimmed recordings in
+`tests/printers/fixtures/u1_native` pass the U1 check as they are; the recorded AD5X file passes once its `@BED@` and
+`@NOZZLE@` placeholders are filled in.
+
+## How it works
+
+- `simmcu/` replaces the pin, ADC, SPI and TMC driver files of Klipper's Linux-process MCU. Boards have the STM32 pin
+  names, so vendor configs load unchanged. A world file per printer says which stepper moves what, where endstops trip
+  and which heater warms which sensor.
+- `u1/make_config.py` and `ad5x/prepare.sh` build the configs from the vendors' repositories. All sources are pinned
+  in the `Dockerfile`; no vendor file is copied into this repository.
+- `batch_klippy.py` starts Klipper for the batch check and lists what it adds and why.
+
+Why not `mainsail-crew/virtual-klipper-printer` as it is: its simulated AVR board needs 54 s per simulated second on
+this machine, 10 s when rebuilt with full optimization, and Klipper never connects. Its image is the base here for
+Moonraker, the Python environment and the webcam.
+
+Why not faster: homing depends on the host reacting within milliseconds of board time. At 5x the U1's corner finding
+spreads by up to 10 mm and the AD5X reports an endstop still pressed. At 25x even the stock printer fails to home.
+
+## Recommendation
+
+- **GitHub Actions: the batch check, for `u1` and `ad5x`.** Best value here. Run `--selftest`, then the files the real
+  slicer jobs already produce. It is quick, gave the same verdict on every repeat after a rounding fix (16 of 16 runs
+  of the file that had flipped), and catches the class of mistake that reached a real print on 2026-12-17. Start it as
+  a non-required job: it depends on outside repositories staying available, so publish the images (about 320 MB each)
+  rather than building them per run.
+- **Nightly rig: one live print each on `u1` and `ad5x`.** This covers what batch mode cannot: Print Handy reading real
+  `print_stats`, `zmod_color` and `print_task_config`, tool changes, pause, cancel and completion (pause, resume and
+  cancel were tried on `stock` only so far). Use small files;
+  allow about 20 minutes for the U1 and 10 for the AD5X.
+- **Stock: leave it running for manual tests**, low priority for the nightly. The generic profile is the least likely
+  to break.
+- **Not worth it:** simulavr, clocks faster than real time, and reproducing Flashforge's screen software.

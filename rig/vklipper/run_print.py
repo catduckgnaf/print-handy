@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Upload a G-code file to a virtual printer, start it over the Moonraker API and wait for the end.
 
-    run_print.py http://francium:7130 file.gcode [--timeout 600] [--json]
+    run_print.py http://localhost:7130 file.gcode [--timeout 600] [--json]
 
 Prints what Moonraker reports afterwards (state, durations, history, metadata, Klipper's
 error message and console errors) and exits 0 only when the print completed. Standard library only.
@@ -38,13 +38,15 @@ def status(base):
     return call(base, "/printer/objects/query?print_stats&virtual_sdcard&webhooks&toolhead")["status"]
 
 
-def wait_ready(base, limit=60):
+def wait_ready(base, limit=90):
     end = time.time() + limit
     while True:
         try:
-            if call(base, "/printer/info")["state"] == "ready":
+            info = call(base, "/server/info")
+            if info["klippy_state"] == "ready":
+                time.sleep(3)  # a job started in the first moments is missing from Moonraker's history
                 return
-            problem = call(base, "/printer/info")["state_message"]
+            problem = info["klippy_state"]
         except (OSError, RuntimeError) as exc:
             problem = str(exc)
         if time.time() > end:
