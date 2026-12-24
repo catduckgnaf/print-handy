@@ -1,6 +1,6 @@
 """Print Handy rig: drive the staging bot over Matrix as @driver and check what happened.
 
-Standard library only. Runs on Francium, next to the homeserver, the simulators and the
+Standard library only. Runs on the rig machine, next to the homeserver, the simulators and the
 staging container. A journey is a plain script: say things, answer the bot's numbered
 questions by their choice text, then assert on chat, simulator, Spoolman and logs.
 """

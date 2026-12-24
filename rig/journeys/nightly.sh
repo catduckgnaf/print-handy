@@ -6,16 +6,24 @@ LOG="$RIG/logs/$(date +%Y-%m-%d_%H%M).log"
 mkdir -p "$RIG/logs"
 cd "$RIG/staging" || exit 2
 old=$(docker inspect ph-rig-staging --format '{{.Image}}' 2>/dev/null)
-{
-  docker compose pull -q combined
-  docker compose up -d
-  for i in $(seq 1 40); do
-    [ "$(docker inspect ph-rig-staging --format '{{.State.Health.Status}}' 2>/dev/null)" = healthy ] && break
-    sleep 5
-  done
-  for port in 7125 7126; do curl -s -m 10 -X POST "http://127.0.0.1:$port/_sim/reset" >/dev/null; done
-  sleep 20
-} >>"$LOG" 2>&1
+say() { ( cd "$RIG/journeys" && python3 -c 'import sys, rig; rig.notice(sys.argv[1])' "$1" ) >>"$LOG" 2>&1; }
+# A failed pull or an unhealthy staging stops the run: a pass must mean the newest image was tested.
+if ! docker compose pull -q combined >>"$LOG" 2>&1; then
+  say "Rig nightly: FAILED, the image pull failed, so no journey was run. Log: $LOG"
+  exit 1
+fi
+docker compose up -d >>"$LOG" 2>&1
+healthy=no
+for i in $(seq 1 40); do
+  if [ "$(docker inspect ph-rig-staging --format '{{.State.Health.Status}}' 2>/dev/null)" = healthy ]; then healthy=yes; break; fi
+  sleep 5
+done
+if [ "$healthy" != yes ]; then
+  say "Rig nightly: FAILED, staging did not become healthy on the pulled image, so no journey was run. Log: $LOG"
+  exit 1
+fi
+for port in 7125 7126; do curl -s -m 10 -X POST "http://127.0.0.1:$port/_sim/reset" >/dev/null; done
+sleep 20
 new=$(docker inspect ph-rig-staging --format '{{.Image}}' 2>/dev/null)
 # Drop only the image staging just left, so nightly pulls do not fill the disk.
 [ -n "$old" ] && [ "$old" != "$new" ] && docker rmi "$old" >>"$LOG" 2>&1
@@ -30,7 +38,7 @@ if [ "$status" -eq 0 ]; then
 else
   text="Rig nightly: FAILED on image $rev ($passed passed, exit $status). $failed Log: $LOG"
 fi
-python3 -c 'import sys, rig; rig.notice(sys.argv[1])' "$text" >>"$LOG" 2>&1
+say "$text"
 # Keep a month of logs.
 find "$RIG/logs" -name '*.log' -mtime +30 -delete
 exit $status

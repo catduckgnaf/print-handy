@@ -1,4 +1,11 @@
-"""Journey: filament runs out mid-print on the simulated U1; the bot must say so, and the print must finish after a reload and resume."""
+"""Journey: filament runs out mid-print on the simulated U1; the bot must post a pause alert, and the print must
+finish after a reload and resume.
+
+Whether the alert names the runout as the cause is reported, and enforced only with
+RIG_REQUIRE_RUNOUT_REASON=1: what a real U1 reports on a runout pause is an assumption in the
+simulator, so a hard failure here would not yet say anything about the product.
+"""
+import os
 import pathlib
 import sys
 import time
@@ -24,8 +31,13 @@ def main():
     rig.wait_state(PRINTER, ("paused",), 60)
     paused = chat.wait_for("Print paused:", 90)
     rig.check(True, "bot posted a pause alert after the runout")
-    said_why = any(word in paused["body"].lower() for word in ("filament", "runout", "ran out"))
-    print(f"  note pause alert {'names' if said_why else 'does NOT name'} filament as the reason")
+    # The alert always carries a "Filament: N g" line, so look for the cause outside that line.
+    prose = " ".join(line for line in paused["body"].splitlines() if not line.startswith("Filament:")).lower()
+    said_why = any(word in prose for word in ("filament", "runout", "ran out"))
+    if os.environ.get("RIG_REQUIRE_RUNOUT_REASON") == "1":
+        rig.check(said_why, "pause alert names the filament runout as the cause")
+    else:
+        print(f"  {'ok  ' if said_why else 'GAP '} pause alert names the filament runout as the cause (not enforced)")
     rig.sim_post(PRINTER, "filament", {"slot": 1})
     chat.say("/print-resume")
     chat.answer("Resume Corpus model", "Resume print now", timeout=60)

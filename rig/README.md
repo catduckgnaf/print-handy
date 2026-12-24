@@ -42,7 +42,9 @@ the simulators are reset.
 
 `nightly.sh` pulls the image staging is configured for, recreates staging if it changed, resets the
 simulators, runs every journey, writes a log under `~/ph-rig/logs/` and posts one line with the
-result in the test room. Run it from a systemd user timer.
+result in the test room. If the pull fails or staging does not become healthy, it stops, runs no
+journey and posts a failure, so a pass always means the pulled image was tested. Run it from a
+systemd user timer.
 
 You can log in to the homeserver from the LAN with a desktop Matrix client and use the same room by
 hand. The bot treats you exactly like the scripted tester.
@@ -54,7 +56,7 @@ hand. The bot treats you exactly like the scripted tester.
 | `u1_single_color` | Upload, printer choice in a shared room, color, copies, real slice, start, completion, the ping, and the spool charge matching the start post |
 | `u1_pause_resume` | `/print-pause`, the pause alert, `/print-resume` with its confirmation, finish, full charge |
 | `u1_cancel` | `/print-stop` with its confirmation, no completion post, no charge for a print stopped at the start |
-| `u1_runout` | A filament runout from the simulator, the pause alert, reload, resume, finish |
+| `u1_runout` | A filament runout from the simulator, a pause alert, reload, resume, finish. Whether the alert names the runout is reported as a gap and enforced only with `RIG_REQUIRE_RUNOUT_REASON=1`, because what a real U1 reports on a runout pause is still an assumption in the simulator |
 | `ad5x_single_color` | The single-color flow on the AD5X, including the screen color question, with the printer's own Moonraker charging Spoolman |
 
 A journey answers every question by its number, found from the choice text, never by typing the
