@@ -175,12 +175,12 @@ class _Locked:
             counts[self.key] += 1
             return self
         thread_lock = _thread_lock_for(self.key)
-        started = time.monotonic()
+        started = time.monotonic() if self.limit_thread_wait else None
         if not thread_lock.acquire(timeout=self.wait_s if self.limit_thread_wait else -1):
             raise TimeoutError(f"state file is locked: {self.lock}")
         try:
             self.lock.parent.mkdir(parents=True, exist_ok=True)
-            deadline = (started if self.limit_thread_wait else time.monotonic()) + self.wait_s
+            deadline = (time.monotonic() if started is None else started) + self.wait_s
             while True:
                 try:
                     os.close(os.open(self.lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))

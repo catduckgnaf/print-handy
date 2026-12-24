@@ -221,6 +221,17 @@ def test_other_callers_wait_for_another_thread_without_a_limit(tmp_path, monkeyp
     assert waits == [-1]
 
 
+@pytest.mark.parametrize("limit", [False, True])
+def test_a_free_lock_reads_the_clock_once(tmp_path, monkeypatch, limit):
+    """Tests of other modules hand out a counted list of clock readings while a lock is taken."""
+    reads = []
+    monkeypatch.setattr(state_file, "time", types.SimpleNamespace(
+        monotonic=lambda: reads.append(1) or 100.0, time=time.time, sleep=time.sleep))
+    with state_file.locked(tmp_path / "registry.json", limit_thread_wait=limit):
+        pass
+    assert len(reads) == 1
+
+
 # -- _claim_notification under two processes ------------------------------------
 
 
