@@ -112,13 +112,25 @@ Moonraker, the Python environment and the webcam.
 Why not faster: homing depends on the host reacting within milliseconds of board time. At 5x the U1's corner finding
 spreads by up to 10 mm and the AD5X reports an endstop still pressed. At 25x even the stock printer fails to home.
 
+## In GitHub Actions
+
+`ci.yml` runs the job **Klipper accepts the G-code (real Orca, U1 and AD5X)** on every pull request that runs the full
+suite. It slices the jobs in `slice_samples.py` with the pinned OrcaSlicer, builds the two images, proves the check on
+bad files and genuine recordings (`ci.sh selftest`), then checks the slices (`ci.sh samples`). To add a case, add it to
+`SAMPLES`. Verdicts are in the job summary.
+
+- The self-test fails: the virtual printer or an outside source is broken, not Print Handy's G-code.
+- Only the last step fails: that printer's Klipper would have stopped or skipped something in our file.
+
+It only reports for now: the job turns red, the run still passes, so it cannot block a release. Make it count (drop
+`continue-on-error` and the test that asks for it) once a few weeks of runs have shown no false alarm. The images are
+built in the job and not published, because they contain vendor files.
+
 ## Recommendation
 
-- **GitHub Actions: the batch check, for `u1` and `ad5x`.** Best value here. Run `--selftest`, then the files the real
-  slicer jobs already produce. It is quick, gave the same verdict on every repeat after a rounding fix (16 of 16 runs
-  of the file that had flipped), and catches the class of mistake that reached a real print on 2026-12-17. Start it as
-  a non-required job: it depends on outside repositories staying available, so publish the images (about 320 MB each)
-  rather than building them per run.
+- **GitHub Actions: the batch check, for `u1` and `ad5x`.** Done, see below. Best value here: it is quick, gave the same
+  verdict on every repeat after a rounding fix (16 of 16 runs of the file that had flipped), and catches the class of
+  mistake that reached a real print on 2026-12-17.
 - **Nightly rig: one live print each on `u1` and `ad5x`.** This covers what batch mode cannot: Print Handy reading real
   `print_stats`, `zmod_color` and `print_task_config`, tool changes, pause, cancel and completion (pause, resume and
   cancel were tried on `stock` only so far). Use small files:

@@ -21,7 +21,7 @@ PYTHON = os.environ.get("KLIPPY_PYTHON", "/home/printer/python-env/bin/python")
 DICT = os.environ.get("KLIPPER_DICT", "/rig/klipper.dict")
 LAUNCHER = str(Path(__file__).with_name("batch_klippy.py"))
 ALLOWED = set(os.environ.get("ALLOW_UNKNOWN", "").split())
-NOISE = re.compile(r"^(?:Traceback|  |During handling|\s*$)")
+NOISE = re.compile(r"^(?:Traceback|  |During handling|Exiting|\s*$)|garbage collection|disconnected\. Stopping")
 
 
 def check(config, gcode, timeout=60):
@@ -37,22 +37,27 @@ def check(config, gcode, timeout=60):
         except subprocess.TimeoutExpired:
             return False, timeout, f"no result after {timeout}s"
         took = time.monotonic() - began
-        lines = log.read_text(errors="replace").splitlines() if log.exists() else done.stderr.splitlines()
-    lines = [re.sub(r"^\d\d-\d\d [\d:.]+:", "", line) for line in lines]  # Snapmaker's log time stamps
-    log_text = "\n".join(lines)
-    printed = re.search(r"Exiting \(print time ([\d.]+)s\)", log_text)
+        text = log.read_text(errors="replace") if log.exists() else done.stderr
+    accepted, reason = verdict(done.returncode, text, done.stderr)
+    return accepted, took, reason
+
+
+def verdict(returncode, log, stderr, allowed=ALLOWED):
+    """(accepted, reason) from what Klipper left behind."""
+    lines = [re.sub(r"^\d\d-\d\d [\d:.]+:", "", line) for line in log.splitlines()]  # Snapmaker's log time stamps
+    text = "\n".join(lines)
+    printed = re.search(r"Exiting \(print time ([\d.]+)s\)", text)
     # Klipper only logs a command it does not know and carries on, in batch mode and on a printer
-    unknown = sorted(set(re.findall(r'Unknown command:"([^"]*)"', log_text)) - ALLOWED)
-    if done.returncode == 0 and unknown:
-        return False, took, "unknown command " + ", ".join(unknown)
-    if done.returncode == 0 and printed:
-        return True, took, f"(print time {printed.group(1)}s)"
-    errors = re.findall(r"(?m)^GCODE ERROR: (.*)$", done.stderr)
+    unknown = sorted(set(re.findall(r'Unknown command:"([^"]*)"', text)) - allowed)
+    if returncode == 0 and unknown:
+        return False, "unknown command " + ", ".join(unknown)
+    if returncode == 0 and printed:
+        return True, f"(print time {printed.group(1)}s)"
+    errors = re.findall(r"(?m)^GCODE ERROR: (.*)$", stderr)
     if errors:
-        return False, took, errors[0] + (f" (and {len(errors) - 1} more errors)" if len(errors) > 1 else "")
-    last = [line for line in lines if not NOISE.match(line) and "garbage collection" not in line and "disconnected. Stopping" not in line
-            and not line.startswith("Exiting")][-1:]
-    return False, took, f"exit {done.returncode}: " + "".join(last)
+        return False, errors[0] + (f" (and {len(errors) - 1} more errors)" if len(errors) > 1 else "")
+    last = [line for line in lines if not NOISE.search(line)][-1:]
+    return False, f"exit {returncode}: " + "".join(last)
 
 
 def main():
