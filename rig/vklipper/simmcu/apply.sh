@@ -18,6 +18,8 @@ if [ -d "$tree/src/stm32/phase_stepping" ]; then # Snapmaker's fork
     sed -i 's/e->is_pulse_gpio = args\[3\];/e->is_pulse_gpio = 0;/' "$tree/src/endstop.c"
     grep -q 'is_pulse_gpio = 0;' "$tree/src/endstop.c"
 fi
+# One step per rising edge, which is what simworld.c counts: do not offer stepping on both edges
+sed -i '/^DECL_CONSTANT("STEPPER_STEP_BOTH_EDGE", 1);$/d' "$tree/src/stepper.c"
 # The board clock runs SIM_SPEED times as fast as real time and never runs past an event
 # that is still waiting. Klipper's lateness shutdowns ("Timer too close", "Stepper too far
 # in past", "Rescheduled timer in the past") are off: here they would only report that this
@@ -59,8 +61,8 @@ edit("linux/timer.c",
 """, """    uint32_t t = timespec_to_time(timespec_read());
     if (timer_is_before(TimerInfo.next_due + 100, t))
         t = TimerInfo.next_due + 100;
-    if (timer_is_before(t, TimerInfo.last_read_time))
-        t = TimerInfo.last_read_time;
+    if (!timer_is_before(TimerInfo.last_read_time, t))
+        t = TimerInfo.last_read_time + 1; // code that waits for the clock must see it move
 """),
      ("        next = sched_timer_dispatch();\n",
       "        next = sched_timer_dispatch();\n        TimerInfo.next_due = next;\n"),

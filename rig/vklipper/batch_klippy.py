@@ -19,6 +19,7 @@ import klippy  # noqa: E402
 import gcode  # noqa: E402
 import mcu  # noqa: E402
 import serialhdl  # noqa: E402
+import stepper  # noqa: E402
 from extras import heaters  # noqa: E402
 
 FLAG = "_can_extrude" if "_can_extrude" in open(heaters.__file__).read() else "can_extrude"
@@ -56,6 +57,11 @@ def tell_error(self, msg):
 
 
 gcode.GCodeDispatch._respond_error = tell_error
+# Every probe and homing move runs to its end here, which can be an axis limit give or take one step:
+# without this hundredth of a millimeter the same file passed one run and failed the next
+Rail = getattr(stepper, "GenericPrinterRail", None) or stepper.PrinterRail
+get_range = Rail.get_range
+Rail.get_range = lambda self: (get_range(self)[0] - .01, get_range(self)[1] + .01)
 heaters.Heater.__init__, heaters.Heater.set_temp = cold_init, warm_set_temp
 if not hasattr(mcu, "DummyResponse"):
     # It also heats two toolheads at a time and queues the others until those are hot

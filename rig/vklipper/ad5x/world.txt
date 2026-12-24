@@ -10,6 +10,6 @@ switch mcu:PD2 z 220 999
 # Load cell probe
 switch mcu:!PB3 z -999 0
 heater eboard:PA8 eboard:PA0 8 80
-heater mcu:PB9 mcu:PA0 3 150
+heater mcu:PB9 mcu:PA0 8 150
 # Filament in the head: 0.9 of full scale with filament, 0.5 without. fake_serial.py changes it.
 shared eboard:PA3 0 3700

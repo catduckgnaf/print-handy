@@ -35,7 +35,7 @@ cat > /usr/prog/config/Adventurer5M.json <<'JSON'
  "leftExtruderOffset": {"zProbeOffset": 0.0, "xOffset": 0.0, "yOffset": 0.0, "CutXOffset": 5.0, "CutYOffset": 15.0}}
 JSON
 if [ -n "${1:-}" ]; then # the live printer: Moonraker and Klipper look in printer_data
-    cp /rig/moonraker.conf $conf/
+    cp "$1/config/moonraker.conf" /tmp/moonraker.conf && cp /tmp/moonraker.conf $conf/
     rm -rf "$1/config" "$1/gcodes"
     ln -s $conf "$1/config"
     ln -s /usr/data/gcodes "$1/gcodes"

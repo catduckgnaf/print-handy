@@ -10,8 +10,9 @@ export SIM_WORLD=/rig/config/world.txt SIM_SHM=/dev/shm/simworld SIM_SPEED=${SIM
 sudo mkdir -p "$data"
 sudo chown printer:printer "$data"
 mkdir -p "$data"/{config,logs,gcodes,comms,database}
-rm -f "$SIM_SHM"
+rm -f "$SIM_SHM" # a restart is a power cycle
 cp -r /rig/config/. "$data/config/"
+sed "s|WEBCAM|${WEBCAM:-http://localhost:8110}|" /rig/moonraker.conf > "$data/config/moonraker.conf"
 [ ! -x /rig/config/prepare.sh ] || sudo -E /rig/config/prepare.sh "$data"
 
 conf=/tmp/supervisord.conf
