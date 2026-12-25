@@ -2230,8 +2230,8 @@ def plan_printguard(root, api, now):
     dockerfile = (root / "Dockerfile").read_text(encoding="utf-8")
     dockerfile = replace_exact(
         dockerfile,
-        f"ADD --checksum=sha256:{pin.sha256}",
-        f"ADD --checksum=sha256:{new_sha}",
+        pin.sha256,
+        new_sha,
         "Dockerfile vision-model checksum",
     )
     dockerfile = replace_exact(

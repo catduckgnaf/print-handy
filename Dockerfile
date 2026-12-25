@@ -7,6 +7,7 @@ ARG WITH_ORCA=false
 ARG TARGETARCH
 ENV DEBIAN_FRONTEND=noninteractive
 COPY docker/orca-prebuilt.sh /usr/local/bin/orca-prebuilt
+COPY docker/fetch-verified.sh /usr/local/bin/fetch-verified
 RUN mkdir -p /out && \
     case "$WITH_ORCA" in true|false) ;; *) echo 'WITH_ORCA must be true or false' >&2; exit 2;; esac && \
     if [ "$WITH_ORCA" = true ]; then \
@@ -24,6 +25,7 @@ ARG WITH_GO2RTC=true
 ARG TARGETARCH
 ENV DEBIAN_FRONTEND=noninteractive
 COPY docker/go2rtc-prebuilt.sh /usr/local/bin/go2rtc-prebuilt
+COPY docker/fetch-verified.sh /usr/local/bin/fetch-verified
 RUN mkdir -p /out && \
     case "$WITH_GO2RTC" in true|false) ;; *) echo 'WITH_GO2RTC must be true or false' >&2; exit 2;; esac && \
     if [ "$WITH_GO2RTC" = true ]; then \
@@ -134,6 +136,7 @@ RUN git init . && git remote add origin https://github.com/Donkie/Spoolman.git &
 FROM debian:13-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS bounds-build
 ENV DEBIAN_FRONTEND=noninteractive CARGO_HOME=/opt/cargo RUSTUP_HOME=/opt/rustup \
     PATH=/opt/cargo/bin:/opt/venv/bin:$PATH
+COPY docker/fetch-verified.sh /usr/local/bin/fetch-verified
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 python3-venv build-essential curl ca-certificates && \
     rm -rf /var/lib/apt/lists/* && python3 -m venv /opt/venv && \
@@ -143,9 +146,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       aarch64) target=aarch64-unknown-linux-gnu; sum=e3853c5a252fca15252d07cb23a1bdd9377a8c6f3efa01531109281ae47f841c ;; \
       *) echo "unsupported architecture for the bounds build: $(uname -m)" >&2; exit 1 ;; \
     esac && \
-    curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/rustup-init \
-      "https://static.rust-lang.org/rustup/archive/1.28.2/$target/rustup-init" && \
-    echo "$sum  /tmp/rustup-init" | sha256sum -c - && \
+    sh /usr/local/bin/fetch-verified \
+      "https://static.rust-lang.org/rustup/archive/1.28.2/$target/rustup-init" \
+      "$sum" /tmp/rustup-init && \
     chmod +x /tmp/rustup-init && \
     /tmp/rustup-init -y --profile minimal --default-toolchain 1.99.1 && rm /tmp/rustup-init
 WORKDIR /src
@@ -164,12 +167,18 @@ RUN mkdir -p /out && cd native/bounds && \
 # at run time: PrintGuard Standard (oliverbravery/PrintGuard, weights by Oliver
 # Bravery, used under AGPL-3.0-only; see NOTICE and licenses/),
 # pinned by upstream commit SHA and SHA-256 matching
-# print_handy/runtime/local_vision.py. ADD --checksum verifies the pinned
-# SHA-256 and BuildKit caches the layer.
-FROM scratch AS vision-model
-ADD --checksum=sha256:9265f8fdf80fb07302ff03d0adaa7a3fdb4eda9c21d0f38546870d1ef395e889 \
-    https://raw.githubusercontent.com/oliverbravery/PrintGuard/f7dd456c82339549a518c0ea171fedeec3602a87/models/standard/model.onnx \
-    /printguard-standard.onnx
+# print_handy/runtime/local_vision.py. docker/fetch-verified.sh checks that
+# SHA-256 and tries again when GitHub answers with an error; BuildKit caches
+# the layer. Only the model leaves this stage.
+FROM debian:13-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS vision-model
+ENV DEBIAN_FRONTEND=noninteractive
+COPY docker/fetch-verified.sh /usr/local/bin/fetch-verified
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && \
+    rm -rf /var/lib/apt/lists/* && \
+    sh /usr/local/bin/fetch-verified \
+      https://raw.githubusercontent.com/oliverbravery/PrintGuard/f7dd456c82339549a518c0ea171fedeec3602a87/models/standard/model.onnx \
+      9265f8fdf80fb07302ff03d0adaa7a3fdb4eda9c21d0f38546870d1ef395e889 \
+      /printguard-standard.onnx
 
 FROM debian:13-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS runtime
 ARG WITH_GO2RTC=true

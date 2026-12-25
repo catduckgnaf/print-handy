@@ -369,8 +369,9 @@ class DockerReleaseContract(unittest.TestCase):
                     "e776090e702561546c2efb37f87de89622e966005c461285238417a09b072ec1"):
             with self.subTest(pin=pin):
                 self.assertIn(pin, prebuilt)
-        self.assertIn("sha256sum --check --strict -", prebuilt)
-        self.assertLess(prebuilt.index("sha256sum --check"), prebuilt.index("--appimage-extract"))
+        # The shared download helper checks the digest and is the only way to the file.
+        self.assertIn("sha256sum --check --strict", (ROOT / "docker" / "fetch-verified.sh").read_text())
+        self.assertLess(prebuilt.index("sh /usr/local/bin/fetch-verified"), prebuilt.index("--appimage-extract"))
         self.assertIn("set -eu", prebuilt)
         self.assertIn("--appimage-extract", prebuilt)
         self.assertNotIn("--appimage-extract-and-run", prebuilt)

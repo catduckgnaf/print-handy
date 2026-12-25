@@ -51,7 +51,8 @@ class Go2rtcPrebuiltTests(unittest.TestCase):
         self.assertIn("https://github.com/AlexxIT/go2rtc/releases/download/v${version}/${asset}", helper)
         self.assertIn("set -eu", helper)
         # The digest is verified before the binary is installed anywhere.
-        self.assertLess(helper.index("sha256sum --check --strict"),
+        self.assertIn('"$sha256" "$asset"\n', helper)
+        self.assertLess(helper.index("sh /usr/local/bin/fetch-verified"),
                         helper.index("install -m 0755"))
 
     def test_refuses_other_architectures_before_any_download(self):

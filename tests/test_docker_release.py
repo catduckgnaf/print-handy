@@ -35,7 +35,7 @@ JOBS = ROOT / "docker" / "orca-build-jobs.sh"
 UNRAID = ET.parse(ROOT / "docker" / "unraid" / "print-handy.xml").getroot()
 # Public files a user copies or reads to deploy. All must be sanitized.
 DEPLOYMENT_FILES = [".env.example", "docker-compose.yml", "Dockerfile",
-                    "docker/entrypoint.sh", "docker/orca-build-jobs.sh", "docker/orca-prebuilt.sh", "docker/unraid/print-handy.xml",
+                    "docker/entrypoint.sh", "docker/orca-build-jobs.sh", "docker/orca-prebuilt.sh", "docker/fetch-verified.sh", "docker/unraid/print-handy.xml",
                     "docker/supervise.sh", "docker/healthcheck.py", "config/docker.yaml",
                     "docs/DOCKER.md", "docs/SETTINGS.md", "tests/docker/compose.acceptance.yml"]
 SECRETS = {"DISCORD_BOT_TOKEN", "TELEGRAM_BOT_TOKEN", "MATRIX_ACCESS_TOKEN", "LLM_API_KEY", "OCTOPRINT_API_KEY", "MOONRAKER_API_KEY",
@@ -401,8 +401,9 @@ class OrcaPrebuiltTests(unittest.TestCase):
         self.assertNotIn("2.5.0-beta", helper)
         self.assertNotIn("preview)", helper)
         self.assertIn("set -eu", helper)
-        self.assertIn("sha256sum --check --strict -", helper)
-        self.assertLess(helper.index("sha256sum --check"), helper.index("--appimage-extract"))
+        # docker/fetch-verified.sh checks the digest (tests/test_fetch_verified.py).
+        self.assertIn('"$sha256" "$asset"\n', helper)
+        self.assertLess(helper.index("sh /usr/local/bin/fetch-verified"), helper.index("--appimage-extract"))
         self.assertIn("--appimage-extract", helper)
         self.assertNotIn("--appimage-extract-and-run", helper)
         self.assertNotIn("cmake", helper)
@@ -477,9 +478,9 @@ class OrcaPrebuiltTests(unittest.TestCase):
 
 class RuntimeImageTests(unittest.TestCase):
     def test_every_stage_uses_debian_stable(self):
-        """Debian 13 slim for every stage (Orca, go2rtc, Bambu, Spoolman, bounds, runtime); no stock UID 1000 user, so handy takes 1000."""
+        """Debian 13 slim for every stage (Orca, go2rtc, Bambu, Spoolman, bounds, detector model, runtime); no stock UID 1000 user, so handy takes 1000."""
         self.assertEqual(re.findall(r"^FROM (debian:13-slim)@sha256:[0-9a-f]{64}(?: AS [\w-]+)?$", DOCKERFILE, re.M),
-                         ["debian:13-slim"] * 6)
+                         ["debian:13-slim"] * 7)
         runtime = DOCKERFILE.split(" AS runtime", 1)[1]
         self.assertIn("useradd --uid 1000 --create-home handy", runtime)
         self.assertNotIn("ubuntu", DOCKERFILE)
@@ -487,15 +488,13 @@ class RuntimeImageTests(unittest.TestCase):
     def test_every_base_image_is_pinned_by_one_digest(self):
         """#1196: a tag moves, a digest does not. Every stage, the BuildKit
         syntax frontend and the docker-static job container name their image
-        by digest (tag kept for reading), and the six Debian stages and the
+        by digest (tag kept for reading), and the seven Debian stages and the
         job container share one digest, so a base bump is one change that
         Renovate's dockerfile and github-actions managers make everywhere."""
         digests = set(re.findall(r"^FROM debian:13-slim@(sha256:[0-9a-f]{64})", DOCKERFILE, re.M))
         self.assertEqual(len(digests), 1, digests)
-        # The one scratch stage holds the bundled detector model (#1844); it
-        # pulls no image, so it has no digest to pin.
-        self.assertEqual(len(re.findall(r"^FROM (?!scratch AS vision-model$)", DOCKERFILE, re.M)), 6)
-        self.assertEqual(re.findall(r"^FROM scratch.*$", DOCKERFILE, re.M), ["FROM scratch AS vision-model"])
+        self.assertEqual(len(re.findall(r"^FROM debian:13-slim@sha256:", DOCKERFILE, re.M)), 7)
+        self.assertEqual(len(re.findall(r"^FROM ", DOCKERFILE, re.M)), 7)
         self.assertRegex(DOCKERFILE.splitlines()[0],
                          r"^# syntax=docker/dockerfile:1@sha256:[0-9a-f]{64}$")
         static = (ROOT / ".github" / "workflows" / "docker-static.yml").read_text()
@@ -536,7 +535,7 @@ class NativeBoundsStageTests(unittest.TestCase):
         # The rustup installer is checksum-pinned per architecture, never piped to sh.
         self.assertNotIn("sh.rustup.rs", stage)
         self.assertIn("rustup/archive/1.28.2/$target/rustup-init", stage)
-        self.assertEqual(stage.count("sha256sum -c -"), 1)
+        self.assertIn('"$sum" /tmp/rustup-init && \\\n    chmod +x /tmp/rustup-init', stage)
         self.assertNotIn("cargo", runtime)
         self.assertNotIn("rustup", runtime)
 
