@@ -129,7 +129,18 @@ import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, NamedTuple
+
+# What comes before StartSetup.undo's text in a refusal line; the chat repeats what follows it.
+LEFT_ON_PRINTER = "Left on the printer: "
+
+
+class StartSetup(NamedTuple):
+    """What an adapter's prepare_start did to the printer."""
+    note: str | None = None  # shown in chat with the start
+    # Puts back what prepare_start changed, for a start that certainly never reached the printer. Returns
+    # what may still be set there, or None. It must not raise: the refusal it follows has to stay as it is.
+    undo: Callable[[], str | None] | None = None
 
 
 class MultiColorUnsupported(RuntimeError):
@@ -542,6 +553,15 @@ class PrinterAdapter(ABC):
     @abstractmethod
     def moonraker_start_commands(self, remote_filename: str) -> list[dict[str, Any]]:
         """Moonraker requests, in order, that start a print: [{'method', 'path', 'body'}]."""
+
+    def prepare_start(self, text: str, query: Any, run_gcode: Any) -> StartSetup | None:
+        """Tell the printer what its start request cannot carry; nothing by default.
+
+        Runs on the generic Moonraker route after the upload and before the bed-clear approval is used.
+        ``query(objects)`` returns the status of a Moonraker object query and ``run_gcode(script)`` runs
+        one console command. Returns a StartSetup, or None when nothing was done. Raising refuses the start.
+        """
+        return None
 
     def finalize_output(self, text: str) -> str:
         """The sliced G-code after this printer's own last rewrite; unchanged by default.

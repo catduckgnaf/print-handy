@@ -228,6 +228,15 @@ def test_claimed_start_edits_the_originating_channel(job, tmp_path, monkeypatch)
     assert edits[0][0] == "thread-1" and edits[0][1] == "888"
 
 
+def test_the_warmup_edit_keeps_the_note_of_the_start_post(job, tmp_path, monkeypatch):
+    """#2328: the edit rewrites the whole post, so a warning in it must be written again."""
+    from print_handy.runtime import print_next
+    edits = _claimed_listener(monkeypatch, tmp_path, job, message_id=None)
+    print_next.record_start_message(job.hashed, "777", note="Watch the first layer.")
+    _drive_listener(monkeypatch, job.hashed, ["standby", "printing"], claimed=True)
+    assert len(edits) == 1 and "Watch the first layer." in edits[0][1]
+
+
 def test_claimed_start_edits_existing_message_and_posts_no_second_start(job, tmp_path, monkeypatch):
     edits = _claimed_listener(monkeypatch, tmp_path, job)
     posted = _drive_listener(monkeypatch, job.hashed, ["standby", "printing"], claimed=True)

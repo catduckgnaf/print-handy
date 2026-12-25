@@ -41,7 +41,7 @@ from .gates import (
     require_current_artifact, require_mechanical_limits, screen_z_offset, start_print_settings,
     start_temperature_targets, validate_native_start, validate_saved_mesh_start, yolo_active,
 )
-from ..printers.base import MultiColorUnsupported
+from ..printers.base import LEFT_ON_PRINTER, MultiColorUnsupported, StartSetup
 
 logger = logging.getLogger(__name__)
 
@@ -1719,7 +1719,7 @@ def _start_visibly_running(st, remote, heaters_were_off):
 
 
 START_OUTCOME_MARK = "START READBACK "  # "MAPPED START READBACK " contains it, so one parser reads both
-_OUTCOME_KEYS = ("phase", "outcome", "started", "accepted", "file", "method", "message")
+_OUTCOME_KEYS = ("phase", "outcome", "started", "accepted", "file", "method", "message", "start_note")
 
 
 def _emit_start_outcome(out, mark=START_OUTCOME_MARK, compact=True):
@@ -2668,6 +2668,48 @@ def _consume_bed_clear(job_path, job, gcode, reprint):
     single-use record.
     """
     _claim_bed_clear(job_path, job, gcode, reprint, consume=not yolo_active())
+
+
+def _prepare_printer_start(adapter, st, text):
+    """The adapter's own settings for this start (prepare_start): its StartSetup.
+
+    Nothing has been sent to start yet, so any failure here is a plain refusal.
+    """
+    def query(objects):
+        result = _mr(st, "/printer/objects/query?" + objects).get("result")
+        status = result.get("status") if isinstance(result, dict) else None
+        return status if isinstance(status, dict) else {}  # no status: the adapter reads it as "cannot be told"
+
+    def run_gcode(script):
+        _mr(st, "/printer/gcode/script", data={"script": script})
+
+    try:
+        return adapter.prepare_start(text, query, run_gcode) or StartSetup()
+    except (OSError, RuntimeError, LookupError, TypeError, ValueError, AttributeError) as exc:
+        reason = " ".join(str(exc).split()) if isinstance(exc, RuntimeError) else f"the request failed: {type(exc).__name__}"
+        raise SystemExit(f"REFUSED: the printer could not be set up for this print ({reason}). "
+                         "The file was uploaded, but nothing started.") from exc
+
+
+def _undo_printer_setup(setup):
+    """Undo ``setup`` after a start that certainly never began: the text its refusal must add, or ''.
+
+    Never for an uncertain start: the printer may be printing with these settings.
+    """
+    left = setup.undo() if setup.undo is not None else None
+    return LEFT_ON_PRINTER + left if left else ""
+
+
+def _undo_unsent_setup(setup, exc):
+    """_undo_printer_setup for a start that ends in ``exc`` before its request: ``exc`` keeps its own words."""
+    left = _undo_printer_setup(setup)
+    if not left:
+        return
+    if isinstance(exc, SystemExit) and isinstance(exc.code, str):
+        exc.code = f"{exc.code} {left}"
+        exc.args = (exc.code,)
+    else:
+        exc.add_note(left)  # jobs.cli._print_now_cli adds it to the REFUSED line it writes
 
 
 def _idle_job(st):
@@ -4008,6 +4050,7 @@ def _print_now_locked(target, wait_s=25, accept_default_z_offset=False, reprint=
     upload_path, upload_sha, remote, delivery = _zmod_upload_artifact(adapter, st, g, sha, remote)
     lease=launch_state.acquire(_job_printer_id(job), job_json=job_path, gcode_sha256=sha, remote=remote, observed_file=fn,
                                started_files=lambda: _moonraker_started_files(st))
+    setup = StartSetup()
     try:
         job_before = _idle_job(st)  # again inside the lease: the first read may predate another job's start
         # Yolo owes no single-use button record, but the operator's bed-clear confirmation is never waived.
@@ -4035,6 +4078,7 @@ def _print_now_locked(target, wait_s=25, accept_default_z_offset=False, reprint=
         # Before the display, spool and job card below, so a refusal leaves none of them behind.
         _require_same_idle_job(lambda: _idle_job(st), job_before)
         _claim_start_quietly(remote, job)
+        setup = _prepare_printer_start(adapter, st, text)
         if not _record_toolhead_charge_plan(st, adapter, job, job_path, text):
             # Moonraker charges its active spool while this print runs, like the
             # mapped one-slot route: record that spool's used weight first so
@@ -4047,16 +4091,22 @@ def _print_now_locked(target, wait_s=25, accept_default_z_offset=False, reprint=
         _publish_job_card(st, job, remote, text)
         _publish_cost_estimate_in_background(st, job, remote)  # never delays the send (#1643)
         _consume_bed_clear(job_path, job, g, reprint)  # #1586 phase two: consume just before submitting
-    except BaseException:
+    except BaseException as exc:
         _abandon_leased_upload(lease, remote)
+        _undo_unsent_setup(setup, exc)
         raise
+    start_note = setup.note
     # Baseline for the lost-response reconcile: heater targets seen later prove this start only if every
     # heater was off before it. Read-only; unreadable counts as not proven.
     # The same read is the readback baseline: a reprint's remote name is the previous run's (state
     # complete, same file), so only a change from the status just before the request is evidence.
     start_baseline = _start_baseline(st, native=False)
     heaters_were_off = _baseline_heaters_off(start_baseline)
-    lease.submitting()
+    try:
+        lease.submitting()
+    except BaseException as exc:  # a lost lease: the request below is never sent
+        _undo_unsent_setup(setup, exc)
+        raise
     # #843/#842: the opt-in read-only start recording (PRINT_HANDY_RECORD_STARTS=1); a no-op when off.
     recorder = start_recorder.begin(st, remote, command=f"print/start {remote}", method="print/start",
                                     native=False, delivery=delivery)
@@ -4084,7 +4134,9 @@ def _print_now_locked(target, wait_s=25, accept_default_z_offset=False, reprint=
                                             baseline=start_baseline)
         if out is None:
             recorder.finish("refused", rejection=rejection)
-            raise SystemExit(_rejected_start_message(rejection)) from exc
+            # The one certain refusal after the request: a 4xx answer from a printer that shows no activity.
+            left = _undo_printer_setup(setup)
+            raise SystemExit(_rejected_start_message(rejection) + (f" {left}" if left else "")) from exc
         if out["accepted"]:
             if out.get("print_number") is None:
                 try: out["print_number"] = _assign_print_number(job_path, artifact=g, gcode_sha256=sha)
@@ -4093,6 +4145,8 @@ def _print_now_locked(target, wait_s=25, accept_default_z_offset=False, reprint=
                 out["record_path"] = str(record_start(g, remote, print_number=out.get("print_number")))
             except Exception as record_exc:
                 print(f"WARNING: print start record failed: {record_exc}")
+        if start_note:
+            out["start_note"] = start_note
         print("START SUBMITTED; AWAITING CONFIRMATION " + json.dumps(out), flush=True)
         _emit_start_outcome(out)
         recorder.finish(out.get("outcome") or "unknown", phase=out.get("phase"))
@@ -4108,10 +4162,13 @@ def _print_now_locked(target, wait_s=25, accept_default_z_offset=False, reprint=
     except Exception as exc:
         # The request is out: a transient 503 or a Klippy restart while reading back is neither a
         # traceback nor a refusal. Uncertain, never resubmitted, claim freed for the listener.
-        out = _uncertain_after_submission(lease, remote, exc, method=method)
+        out = _uncertain_after_submission(lease, remote, exc, method=method,
+                                          extra={"start_note": start_note} if start_note else None)
         recorder.finish("unknown", phase=out.get("phase"), message=out.get("message"))
         return out
     if out is not None:
+        if start_note:
+            out["start_note"] = start_note
         print("START SUBMITTED; AWAITING CONFIRMATION " + json.dumps(out), flush=True)
         _emit_start_outcome(out)
         recorder.finish(out.get("outcome") or "unknown", phase=out.get("phase"))
@@ -4155,5 +4212,7 @@ def _print_now_locked(target, wait_s=25, accept_default_z_offset=False, reprint=
     if clock_note:  # a warning, never a blocker: the print already started
         out["clock_warning"] = clock_note
         print(clock_note, flush=True)
+    if start_note:
+        out["start_note"] = start_note
     _emit_start_outcome(out)  # last, so a short tail always carries the phase
     return out

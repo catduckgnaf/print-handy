@@ -2000,8 +2000,9 @@ async def _post_yolo_waivers(adapter, source, metadata, tail, receipt=None, rece
 
 
 def _printer_rejected(raw):
-    """The refusal line of a start the printer itself rejected: the file was uploaded, nothing started."""
-    return str(raw or '').startswith('REFUSED: the printer rejected the start request')
+    """The refusal line of a start the printer did not take: the file was uploaded, nothing started."""
+    return str(raw or '').startswith(('REFUSED: the printer rejected the start request',
+                                      'REFUSED: the printer could not be set up for this print'))
 
 
 def _safe_preupload_refusal(tail):
@@ -2052,6 +2053,13 @@ def _refusal_text(tail):
     if rejected:
         return (f"Didn't start: the printer rejected the start request ({rejected.group(1)}). "
                 "The file is on the printer, but nothing is printing. Fix that, then press Retry.")
+    setup = re.match(r'REFUSED: the printer could not be set up for this print \((.+?)\)\. ', raw)
+    if setup:
+        # The file was uploaded, so this start cannot be retried from its receipt (intake_retry.retryable):
+        # the text names the way that works instead of a Retry that would be refused.
+        return (f"Didn't start: the printer could not be set up for this print ({setup.group(1)}). "
+                "The file is on the printer, but nothing is printing. Check the printer screen, "
+                "then send the model link or file again to retry.")
     targets = {name.casefold(): float(value) for name, value in _HEATER_TARGET.findall(raw) if float(value) > 0}
     if targets:
         heaters = []
@@ -2108,8 +2116,10 @@ def _launch_refusal_text(tail):
 
     "Didn't start:" is itself the launch stage, so the text stays exactly as operators and
     the start-path contracts know it; the classification rides on the receipt's failure record.
+    What the refused start may have left set on the printer (StartSetup.undo) follows on its own line.
     """
-    return _refusal_text(tail)
+    left = _raw_preupload_refusal(tail).partition(printers.base.LEFT_ON_PRINTER)[2]
+    return _refusal_text(tail) + (f'\n{left}' if left else '')
 
 
 def start_unknown_message(tail):
@@ -3447,13 +3457,14 @@ async def _print_gcode_file_intake(event, adapter, root, path, timeout=None, pri
         content = start_unknown_message(tail)
     else:
         content = plain_start_failure(tail)
+    content = print_next.with_start_note(content, tail)
     sent = await adapter.send(chat_id=source.chat_id, metadata=metadata, content=content)
     message_id = getattr(sent, 'message_id', None)
     if remote is not None and message_id and editable:
         try:
             print_next.record_start_message(remote, message_id, chat_id=str(source.chat_id),
                                             thread_id=str(source.thread_id) if source.thread_id else None,
-                                            printer_id=printer_id)
+                                            printer_id=printer_id, note=print_next.start_note(tail))
         except OSError:
             logger.debug("could not record the yolo start message", exc_info=True)
     return {'action': 'skip', 'reason': f'yolo G-code {outcome.status.lower()}'}
@@ -7152,6 +7163,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 # Posted without a button or a Retry question (the force-restart
                 # answer included): say how to retry by resending.
                 message = _no_retry_button(message)
+        message = print_next.with_start_note(message, tail)
         sent = await _deliver_start_result(adapter, source, metadata, message,
                                            start_progress.get('message_id'),
                                            stop_message=start_progress.get('stop_message'))
@@ -7161,7 +7173,7 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 print_next.record_start_message(
                     remote, message_id, chat_id=str(source.chat_id),
                     thread_id=str(source.thread_id) if getattr(source, 'thread_id', None) else None,
-                    printer_id=printer_id)
+                    printer_id=printer_id, note=print_next.start_note(tail))
             except OSError:
                 logger.debug("Best-effort recovery from OSError", exc_info=True)
         if chat_retry:

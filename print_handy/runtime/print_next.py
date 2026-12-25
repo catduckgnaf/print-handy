@@ -406,6 +406,17 @@ def start_outcome(detail: str) -> dict[str, Any]:
     return {}
 
 
+def start_note(detail: str) -> str:
+    """What the printer could not be told before this start (adapter.prepare_start), or ''."""
+    return str(start_outcome(detail).get("start_note") or "")
+
+
+def with_start_note(message: str, detail: str) -> str:
+    """A start post with the start's note, if it has one, on its own line."""
+    note = start_note(detail)
+    return f"{message}\n{note}" if note else message
+
+
 def outcome_unreadable(detail: str) -> bool:
     """Whether the output carries a START READBACK fragment that does not parse (a cut-off or damaged line).
 
@@ -499,7 +510,7 @@ def _fresh_start_messages(rows: Mapping[str, Any], now: float) -> dict[str, Any]
 
 def record_start_message(filename: str, message_id: str, now: float | None = None,
                          chat_id: str | None = None, thread_id: str | None = None,
-                         printer_id: str | None = None) -> None:
+                         printer_id: str | None = None, note: str = "") -> None:
     """Remember the one Discord start message so the listener can edit it after warmup.
 
     The destination it was posted to is recorded alongside the id (#P2-11):
@@ -508,9 +519,12 @@ def record_start_message(filename: str, message_id: str, now: float | None = Non
     channel), not the single configured announcement channel. A start for a
     named printer is kept under that printer (#2036): two printers can start
     the same remote name, and each listener edits its own printer's card.
+    ``note`` (start_note) is kept because that edit rewrites the whole post.
     """
     now = time.time() if now is None else now
     row = {"message_id": str(message_id), "ts": now}
+    if note:
+        row["note"] = str(note)
     channel_id = str(thread_id or chat_id or "") or None
     if channel_id:
         row["channel_id"] = channel_id
@@ -611,6 +625,15 @@ def peek_start_message_target(filename: str, now: float | None = None,
     if ts is None or not 0 <= now - ts < START_MESSAGE_TTL_S:
         return None, None, None
     return (str(row.get("message_id") or "") or None, str(row.get("channel_id") or "") or None, ts)
+
+
+def start_message_note(filename: str, printer_id: str | None = None) -> str:
+    """The note recorded with this printer's start card, or ''. Read before the card is taken."""
+    from .. import instance
+    pid = printer_id or instance.printer_id()
+    with state_file.locked(START_MESSAGES):
+        _map, _key, row = _locate_start_row(_read_start_messages(), filename, pid)
+    return str(row.get("note") or "") if isinstance(row, dict) else ""
 
 
 def consume_start_message(filename: str, message_id: str, ts: float,

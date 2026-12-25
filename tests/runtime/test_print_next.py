@@ -761,7 +761,8 @@ def test_hook_warming_start_registers_message_for_listener_edit(tmp_path):
             S(source=src, text='/print-next ghost', internal=False), gateway))
     assert result['action'] == 'skip'
     # The originating channel rides along so the warmup edit lands there (2.2.5 review, P2-11).
-    assert recorded == [('plate_2.gcode', 'msg-42', {'chat_id': 'c', 'thread_id': None, 'printer_id': None})]
+    assert recorded == [('plate_2.gcode', 'msg-42', {'chat_id': 'c', 'thread_id': None, 'printer_id': None,
+                                                     'note': ''})]
     # #2082: not printing yet, so the post waits for the printer; the listener edits it later.
     assert any(m['content'].startswith('Start accepted, waiting for the printer:') for m in adapter.sent)
     assert not any(m['content'].startswith('Print started') for m in adapter.sent)

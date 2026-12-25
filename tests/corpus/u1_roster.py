@@ -129,6 +129,12 @@ class _Reply(io.BytesIO):
         self.close()
 
 
+def http_error(code, message):
+    """A Moonraker error answer, with its own words in the body."""
+    body = json.dumps({"error": {"code": code, "message": message}}).encode()
+    return urllib.error.HTTPError("http://u1.test:7125", code, "error", Message(), io.BytesIO(body))
+
+
 class SimulatedPrinters:
     """The roster's Moonraker transport, simulated. Everything above it is the production code.
 
@@ -148,6 +154,12 @@ class SimulatedPrinters:
         self.active_spool = None  # what Moonraker's Spoolman component would name; None: no such component
         self.scripts = []   # (host, G-code sent to the console)
         self.refused = []
+        # The U1's print task (#2328). None: a firmware without it. ``task_ignores``: it answers, sets nothing.
+        self.print_task = {"extruders_used": [False] * 4, "auto_bed_leveling": False}
+        self.task_ignores = False
+        self.task_at_start = None
+        self.task_refused = False  # the firmware answers its print task commands with an error, as during a print
+        self.on_start = None  # called for a start request before it is accepted; raises what the caller sees
         self._printing = {}
         self._bed_target = {}
         self._lock = threading.Lock()
@@ -156,7 +168,11 @@ class SimulatedPrinters:
         name = self._printing.get(host)
         heaters = {name_: {"temperature": 25.0, "target": 0.0, "nozzle_diameter": 0.4}
                    for name_ in ("extruder", "extruder1", "extruder2", "extruder3")}
+        task = {} if HOSTS.get(host) != U1 or self.print_task is None else {
+            "gcode": {"commands": {"SET_PRINT_USED_EXTRUDERS": {}, "SET_PRINT_PREFERENCES": {}}},
+            "print_task_config": copy.deepcopy(self.print_task)}
         return {
+            **task,
             "print_stats": {"state": "printing" if name else "standby", "filename": name or "", "message": ""},
             "virtual_sdcard": {"progress": 0.0, "is_active": bool(name), "file_path": name},
             "idle_timeout": {"state": "Printing" if name else "Idle"},
@@ -166,6 +182,23 @@ class SimulatedPrinters:
             "configfile": {"settings": {"extruder": {"nozzle_diameter": 0.4}},
                            "config": {axis: {"position_min": "0", "position_max": "270"}
                                       for axis in ("stepper_x", "stepper_y", "stepper_z")}}, **heaters}
+
+    def _set_print_task(self, host, script):
+        """Snapmaker's two print task commands: each EXTRUDERS list replaces the last one."""
+        heads = re.fullmatch(r"SET_PRINT_USED_EXTRUDERS EXTRUDERS=(\d(?:,\d)*)", script)
+        if not heads and script != "SET_PRINT_PREFERENCES BED_LEVEL=1":
+            return False
+        assert not self._printing.get(host), "the firmware refuses this during a print"
+        if self.task_refused:
+            raise http_error(400, "not allow to set used_extruders during printing!")
+        self.scripts.append((host, script))
+        if not self.task_ignores:
+            if heads:
+                used = {int(head) for head in heads.group(1).split(",")}
+                self.print_task["extruders_used"] = [head in used for head in range(4)]
+            else:
+                self.print_task["auto_bed_leveling"] = True
+        return True
 
     def _refuse(self, method, url):
         self.refused.append((method, url))
@@ -205,11 +238,17 @@ class SimulatedPrinters:
                 name = (body or {}).get("filename") or urllib.parse.parse_qs(parts.query).get("filename", [""])[0]
                 if (host, name) not in [(h, remote) for h, remote, _sha in self.uploads]:
                     self._refuse(method, url)  # a real printer cannot start a file it was never sent
+                if self.on_start is not None:
+                    self.on_start()
                 self.starts.append((host, name))
+                if HOSTS[host] == U1:
+                    self.task_at_start = copy.deepcopy(self.print_task)
                 self._printing[host] = name
                 return _Reply(json.dumps({"result": "ok"}).encode())
             if method == "POST" and parts.path == "/printer/gcode/script":
                 script = str((body or {}).get("script") or "")
+                if HOSTS[host] == U1 and self.print_task is not None and self._set_print_task(host, script):
+                    return _Reply(json.dumps({"result": "ok"}).encode())
                 bed = _BED_HEAT.fullmatch(script)
                 if bed or script.startswith("SET_DISPLAY_TEXT "):  # the bed preheat and the screen's print name
                     self.scripts.append((host, script))

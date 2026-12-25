@@ -3347,7 +3347,10 @@ def announce_warmup_done(filename):
     channel_id = None
     try:
         from . import print_next
+        note = print_next.start_message_note(filename)
         message_id, channel_id = print_next.take_start_message_target(filename)
+        if note:
+            text += "\n" + note
     except Exception as exc:
         warn(f"start message lookup failed file={filename!r}: {exc!r}")
     if not message_id:
