@@ -42,8 +42,9 @@ the simulators are reset.
 
 `nightly.sh` pulls the image staging is configured for, recreates staging if it changed, resets the
 simulators, runs every journey, writes a log under `~/ph-rig/logs/` and posts one line with the
-result in the test room. If the pull fails or staging does not become healthy, it stops, runs no
-journey and posts a failure, so a pass always means the pulled image was tested. Run it from a
+result in the test room. If the pull fails, staging cannot be started, does not become healthy, or is not
+running the pulled image, it stops, runs no journey and posts a failure, so a pass always means the
+pulled image was tested. Run it from a
 systemd user timer.
 
 You can log in to the homeserver from the LAN with a desktop Matrix client and use the same room by

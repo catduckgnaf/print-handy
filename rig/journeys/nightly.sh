@@ -12,7 +12,10 @@ if ! docker compose pull -q combined >>"$LOG" 2>&1; then
   say "Rig nightly: FAILED, the image pull failed, so no journey was run. Log: $LOG"
   exit 1
 fi
-docker compose up -d >>"$LOG" 2>&1
+if ! docker compose up -d >>"$LOG" 2>&1; then
+  say "Rig nightly: FAILED, staging could not be started on the pulled image, so no journey was run. Log: $LOG"
+  exit 1
+fi
 healthy=no
 for i in $(seq 1 40); do
   if [ "$(docker inspect ph-rig-staging --format '{{.State.Health.Status}}' 2>/dev/null)" = healthy ]; then healthy=yes; break; fi
@@ -22,9 +25,16 @@ if [ "$healthy" != yes ]; then
   say "Rig nightly: FAILED, staging did not become healthy on the pulled image, so no journey was run. Log: $LOG"
   exit 1
 fi
+# The healthy container must be running the image that was just pulled, not one left from before.
+want=$(docker image inspect "$(docker compose config --images | sort -u | head -n 1)" --format '{{.Id}}' 2>>"$LOG")
+have=$(docker inspect ph-rig-staging --format '{{.Image}}' 2>>"$LOG")
+if [ -z "$want" ] || [ "$want" != "$have" ]; then
+  say "Rig nightly: FAILED, staging is not running the pulled image, so no journey was run. Log: $LOG"
+  exit 1
+fi
 for port in 7125 7126; do curl -s -m 10 -X POST "http://127.0.0.1:$port/_sim/reset" >/dev/null; done
 sleep 20
-new=$(docker inspect ph-rig-staging --format '{{.Image}}' 2>/dev/null)
+new=$have
 # Drop only the image staging just left, so nightly pulls do not fill the disk.
 [ -n "$old" ] && [ "$old" != "$new" ] && docker rmi "$old" >>"$LOG" 2>&1
 cd "$RIG/journeys" || exit 2
