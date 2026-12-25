@@ -239,7 +239,8 @@ model text). Without that line nothing is ever joined. The joined part must
 pass the same checks (one solid, bed fit with margins, 1 mm outline,
 keep-clear zones, at least 90 % of Option 1's material, one color and
 material, print order and the assembly review). Parts with a gap between them
-are refused as two solids, and leftover screw holes are named, not filled.
+are refused as two solids, and leftover holes are named, not filled. They
+are called screw holes only when the design names a fastener.
 A joined option made this way is never picked on its own: say **"use option
 2"** to choose it.
 

@@ -282,3 +282,16 @@ def test_leftover_screw_holes_are_named_not_filled(tmp_path):
                                   join_runner=_fake_union_runner(box(40, 40, 10)))
     text = "\n".join(out["lines"])
     assert "leftover screw holes (4 M4 screws) are kept as drawn, not filled" in text
+
+
+@pytest.mark.parametrize(("hardware", "names", "note"), [
+    (None, ["cable duct", "base"], "through holes are kept as drawn, not filled"),
+    (None, ["vent hole cover", "base"], "leftover holes are kept as drawn, not filled"),
+    (None, ["screw boss", "base"], "leftover screw holes are kept as drawn, not filled"),
+    ("2 M3 bolts", ["lid", "base"], "leftover screw holes (2 M3 bolts) are kept as drawn, not filled"),
+])
+def test_a_hole_is_called_a_screw_hole_only_when_the_design_names_a_fastener(monkeypatch, hardware, names, note):
+    """The mesh shows that a hole goes through, not what it is for: a cable or air passage is not a screw hole."""
+    monkeypatch.setattr(design_options, "_mesh_has_through_hole", lambda path: True)
+    parts = [{"name": name} for name in names]
+    assert design_options._leftover_holes_note({"path": "joined.stl"}, {"hardware": hardware}, parts, []) == note

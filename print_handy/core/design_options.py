@@ -103,6 +103,8 @@ _AUTO_JOIN_DECISION = (
     "are not checked"
 )
 _HOLE_WORD = re.compile(r"\b(?:screws?|bolts?|nuts?|fasteners?|holes?)\b", re.I)
+_FASTENER_WORD = re.compile(r"\b(?:screws?|bolts?|nuts?|fasteners?)\b", re.I)
+_HOLES_KEPT = "holes are kept as drawn, not filled"
 
 
 def _strict(attempt, strict, text, shape):
@@ -714,17 +716,22 @@ def _mesh_has_through_hole(path: Path) -> bool:
 
 
 def _leftover_holes_note(joined_part, base_option, group_parts, zones) -> str:
-    """Return a note when leftover screw/fastener holes are kept as drawn, else ''."""
+    """Return a note when leftover holes are kept as drawn, else ''.
+
+    They are called screw holes only when the declared hardware or a part or zone name says fastener.
+    A hole the mesh alone shows may be for a cable or for air, so it is named as a through hole.
+    """
     hardware = base_option.get("hardware")
-    if hardware and _HOLE_WORD.search(str(hardware)):
+    if hardware and _FASTENER_WORD.search(str(hardware)):
         return f"leftover screw holes ({hardware}) are kept as drawn, not filled"
-    if any(_HOLE_WORD.search(p["name"]) for p in group_parts):
-        return "leftover screw holes are kept as drawn, not filled"
-    if any(_HOLE_WORD.search(z["name"]) for z in zones):
-        return "leftover screw holes are kept as drawn, not filled"
+    names = [str(hardware or "")] + [p["name"] for p in group_parts] + [z["name"] for z in zones]
+    if any(_FASTENER_WORD.search(name) for name in names):
+        return f"leftover screw {_HOLES_KEPT}"
+    if any(_HOLE_WORD.search(name) for name in names):
+        return f"leftover {_HOLES_KEPT}"
     try:
         if _mesh_has_through_hole(joined_part["path"]):
-            return "leftover screw holes are kept as drawn, not filled"
+            return f"through {_HOLES_KEPT}"
     except Exception as exc:
         logger.debug("joined mesh leftover hole check failed: %r", exc)
         return ""
