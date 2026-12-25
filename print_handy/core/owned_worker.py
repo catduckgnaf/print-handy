@@ -19,7 +19,7 @@ import uuid
 import weakref
 from pathlib import Path
 
-from . import resources
+from . import preview_parallel, resources
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +55,12 @@ class Lane:
     @property
     def slots(self):
         return self._slots() if callable(self._slots) else self._slots
+
+    def held_by_one(self):
+        """True when this lane has one slot, it is taken, and no normal request is waiting for it."""
+        state = self._state.get(asyncio.get_running_loop())
+        return (state is not None and state['count'] == 1 and state['sem'].locked()
+                and state['normal_waiting'] == 0)
 
     @contextlib.asynccontextmanager
     async def slot(self, speculative=False, limit_s=None):
@@ -151,7 +157,6 @@ class Lane:
 # lane: an AI design's model call and its OpenSCAD render never do, so a design in progress does
 # not hold up another printer's slice (only a design's own "Slice it" queues here, as a slice).
 def _slicer_slots():
-    from . import preview_parallel
     return preview_parallel.slicer_slots()
 
 
@@ -164,6 +169,7 @@ _SHUTTING_DOWN = set()
 # stopping the running workers frees lane slots, and a queued run must not
 # spend a freed slot on a new process nothing will stop (P2-51, P2-54).
 _CLOSED = weakref.WeakKeyDictionary()
+_EARLY = weakref.WeakKeyDictionary()  # loops with a worker that started before its lane slot (#2329)
 
 
 def _admission_closed():
@@ -380,79 +386,148 @@ def _refill(warm_argv, cwd):
     task.add_done_callback(_REFILLS.discard)
 
 
-async def run(argv, payload, *, label, lane, cwd=None, record=None, warm_argv=None, speculative=False, limit_s=None):
+def may_start_early(lane):
+    """True when a speculative slice should start now, although ``lane`` is taken (#2329).
+
+    Only one such worker runs at a time, only next to one running step, and only on a host with
+    room for two heavy steps.
+    """
+    return lane.held_by_one() and asyncio.get_running_loop() not in _EARLY and preview_parallel.host_has_room()
+
+
+async def run(argv, payload, *, label, lane, cwd=None, record=None, warm_argv=None, speculative=False, limit_s=None,
+              gate=None):
     """Run argv with payload on stdin; return (stdout, stderr). Raises WorkerError when stopped early.
 
     ``warm_argv`` is the same worker started as a warm spare (#1332). On a
     loop with spares enabled the ready spare serves this step and the next
     spare starts in the background; otherwise ``argv`` starts cold.
+
+    ``gate`` starts a speculative worker before it has a lane slot (see _run_early).
     """
+    if gate is not None:
+        return await _run_early(argv, payload, gate, label=label, lane=lane, cwd=cwd, record=record,
+                                warm_argv=warm_argv)
     end = None if limit_s is None else time.monotonic() + float(limit_s)
     if end is not None and end <= time.monotonic():
         raise WorkerTimeout(f'{label} ran out of time')
     async with lane.slot(speculative=speculative,
                          limit_s=(None if end is None else max(0.0, end - time.monotonic()))):
-        exec_limit = DEADLINE_S if end is None else min(DEADLINE_S, end - time.monotonic())
-        if exec_limit <= 0:
-            raise WorkerTimeout(f'{label} ran out of time')
-        if _admission_closed():
-            raise WorkerError(f'{label} was not started because Print Handy is shutting down')
-        proc = _take_spare(warm_argv, cwd) if warm_argv else None
-        if proc is None:
-            try:
-                proc = await _spawn(argv, cwd)
-            except OSError as exc:
-                # EAGAIN here is the container's PID limit, not a transient hiccup: name it.
-                limit = resources.explain_spawn_failure(exc)
-                if limit is not None:
-                    raise WorkerError(f'{label} could not start: {limit}') from exc
-                raise
-        if warm_argv:
-            _refill(warm_argv, cwd)
-        _LIVE[proc.pid] = proc
-        how, started = None, time.time()
+        return await _execute(argv, payload, label=label, cwd=cwd, record=record, warm_argv=warm_argv, end=end)
+
+
+def _close_gate(gate):
+    try:
+        Path(gate).unlink(missing_ok=True)
+    except OSError:
+        logger.debug("could not remove the slicer gate %s", gate, exc_info=True)
+
+
+def _open_gate(gate):
+    Path(gate).touch()
+
+
+async def _run_early(argv, payload, gate, *, label, lane, cwd, record, warm_argv):
+    """Start the worker now and create the file ``gate`` once ``lane`` has a slot for it (#2329).
+
+    The worker does its own preparation meanwhile and waits for the gate before it starts a slicer
+    (slicer_gate). It keeps the slot until its process group is gone, as every worker does.
+    """
+    loop = asyncio.get_running_loop()
+
+    async def hold_slot():
+        async with lane.slot(speculative=True):
+            _open_gate(gate)
+            await loop.create_future()  # held until cancelled below, after the worker is gone
+
+    _EARLY[loop] = True
+    _close_gate(gate)  # one left behind would let the worker start its slicer too soon
+    holder = work = None
+    try:
+        holder = asyncio.ensure_future(hold_slot())
+        holder.add_done_callback(lambda done: done.cancelled() or done.exception())
+        await asyncio.sleep(0)  # a full queue refuses at once, before a process is started
+        if not holder.done():
+            work = asyncio.ensure_future(_execute(argv, payload, label=label, cwd=cwd, record=record,
+                                                  warm_argv=warm_argv))
+            await asyncio.wait({holder, work}, return_when=asyncio.FIRST_COMPLETED)
+        if work is None or not work.done():
+            holder.result()  # the slot was refused: raises the reason
+        return await work
+    finally:
+        if work is not None and not work.done():
+            work.cancel()
+            await settle(work)
+        if holder is not None:
+            holder.cancel()
+            await settle(holder)
+        _EARLY.pop(loop, None)
+        _close_gate(gate)
+
+
+async def _execute(argv, payload, *, label, cwd, record, warm_argv, end=None):
+    """Start one worker, exchange its request and result, and stop its process group."""
+    exec_limit = DEADLINE_S if end is None else min(DEADLINE_S, end - time.monotonic())
+    if exec_limit <= 0:
+        raise WorkerTimeout(f'{label} ran out of time')
+    if _admission_closed():
+        raise WorkerError(f'{label} was not started because Print Handy is shutting down')
+    proc = _take_spare(warm_argv, cwd) if warm_argv else None
+    if proc is None:
         try:
-            if _admission_closed():
-                # shutdown() began while this process was spawning, after its
-                # snapshot was taken: stop the newcomer here instead.
-                how = await _stop_through_cancel(proc)
-                raise WorkerError(f'{label} was interrupted because Print Handy is shutting down; '
-                                  'nothing from it was kept')
-            if record is not None:
-                _write_record(record, {'state': 'running', 'step': label, 'started_at': started,
-                                       'worker_pid': proc.pid, 'owner': _OWNER})
-            try:
-                out, err = await asyncio.wait_for(_exchange(proc, payload), exec_limit)
-            except asyncio.TimeoutError:
-                how = await _stop_through_cancel(proc)
-                raise WorkerTimeout(f'{label} did not finish within {_span(exec_limit)}; '
-                                    f'its worker {_described(how)}') from None
-            except WorkerError:
-                how = await _stop_through_cancel(proc)
-                raise WorkerError(f'{label} exceeded the {OUTPUT_LIMIT >> 20} MiB output limit; '
-                                  f'its worker {_described(how)}') from None
-            # The worker exited; anything it left in its group is still ours to stop.
-            how = await _stop_through_cancel(proc)
-            if proc.pid in _SHUTTING_DOWN:
-                raise WorkerError(f'{label} was interrupted because Print Handy is shutting down; '
-                                  'nothing from it was kept')
-            return out, err
-        except BaseException:  # cancelled (Stop, discard, shutdown) or anything unexpected
-            if how is None:
-                how = await _stop_through_cancel(proc)
+            proc = await _spawn(argv, cwd)
+        except OSError as exc:
+            # EAGAIN here is the container's PID limit, not a transient hiccup: name it.
+            limit = resources.explain_spawn_failure(exc)
+            if limit is not None:
+                raise WorkerError(f'{label} could not start: {limit}') from exc
             raise
-        finally:
-            _LIVE.pop(proc.pid, None)
-            _SHUTTING_DOWN.discard(proc.pid)
-            if record is not None:
-                try:
-                    if how in (None, 'unconfirmed'):
-                        _write_record(record, {'state': 'stop_unconfirmed', 'step': label, 'started_at': started,
-                                               'worker_pid': proc.pid, 'owner': _OWNER})
-                    else:
-                        record.unlink(missing_ok=True)
-                except OSError:
-                    logger.debug("could not update the worker record %s", record, exc_info=True)
+    if warm_argv:
+        _refill(warm_argv, cwd)
+    _LIVE[proc.pid] = proc
+    how, started = None, time.time()
+    try:
+        if _admission_closed():
+            # shutdown() began while this process was spawning, after its
+            # snapshot was taken: stop the newcomer here instead.
+            how = await _stop_through_cancel(proc)
+            raise WorkerError(f'{label} was interrupted because Print Handy is shutting down; '
+                              'nothing from it was kept')
+        if record is not None:
+            _write_record(record, {'state': 'running', 'step': label, 'started_at': started,
+                                   'worker_pid': proc.pid, 'owner': _OWNER})
+        try:
+            out, err = await asyncio.wait_for(_exchange(proc, payload), exec_limit)
+        except asyncio.TimeoutError:
+            how = await _stop_through_cancel(proc)
+            raise WorkerTimeout(f'{label} did not finish within {_span(exec_limit)}; '
+                                f'its worker {_described(how)}') from None
+        except WorkerError:
+            how = await _stop_through_cancel(proc)
+            raise WorkerError(f'{label} exceeded the {OUTPUT_LIMIT >> 20} MiB output limit; '
+                              f'its worker {_described(how)}') from None
+        # The worker exited; anything it left in its group is still ours to stop.
+        how = await _stop_through_cancel(proc)
+        if proc.pid in _SHUTTING_DOWN:
+            raise WorkerError(f'{label} was interrupted because Print Handy is shutting down; '
+                              'nothing from it was kept')
+        return out, err
+    except BaseException:  # cancelled (Stop, discard, shutdown) or anything unexpected
+        if how is None:
+            how = await _stop_through_cancel(proc)
+        raise
+    finally:
+        _LIVE.pop(proc.pid, None)
+        _SHUTTING_DOWN.discard(proc.pid)
+        if record is not None:
+            try:
+                if how in (None, 'unconfirmed'):
+                    _write_record(record, {'state': 'stop_unconfirmed', 'step': label, 'started_at': started,
+                                           'worker_pid': proc.pid, 'owner': _OWNER})
+                else:
+                    record.unlink(missing_ok=True)
+            except OSError:
+                logger.debug("could not update the worker record %s", record, exc_info=True)
 
 
 async def shutdown():

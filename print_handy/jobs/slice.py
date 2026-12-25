@@ -881,7 +881,8 @@ def _orca_timing(job_path, provenance, **extra):
     """
     split = provenance.get('timing_s') if isinstance(provenance, dict) else None
     split = split if isinstance(split, dict) else {}
-    _timing(job_path, 'orca_finalize_done', **extra, **{k: split[k] for k in ('slicer_s', 'python_s') if k in split})
+    _timing(job_path, 'orca_finalize_done', **extra,
+            **{k: split[k] for k in ('slicer_s', 'python_s', 'slicer_wait_s') if k in split})
     if 'python_s' in split:
         _timing(job_path, 'python_overhead', **extra, python_s=split['python_s'],
                 subphases_s=split.get('python_subphases_s') or {})
@@ -3417,7 +3418,7 @@ def _slice_job(job_path, brim_override=None, copies=None, scale=None, recipe_sha
     # TIMING.jsonl alone.
     _split = (provenance or {}).get('timing_s') or {}
     _timing(job_path, 'orca_finalize_done',
-            **{k: _split[k] for k in ('slicer_s', 'python_s') if k in _split})
+            **{k: _split[k] for k in ('slicer_s', 'python_s', 'slicer_wait_s') if k in _split})
     # #1779: Print Handy's own time around Orca, apart from the slicer, with its measured subphases.
     if 'python_s' in _split:
         _timing(job_path, 'python_overhead', python_s=_split['python_s'],

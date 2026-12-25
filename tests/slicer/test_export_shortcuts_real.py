@@ -1,17 +1,19 @@
-"""Real Orca: two export shortcuts leave the G-code as a fresh export makes it (#2166, #2170; #2230 section 4).
+"""Real Orca: three shortcuts leave the G-code as a plain slice makes it (#2166, #2170, #2329; #2230 section 4).
 
 - #2166: a flagged job's with-supports preview reuses the first slice's geometry export instead of
   exporting again. Its G-code must match a with-supports slice of the same job that exported afresh.
 - #2170: a multi-plate painted job exports plate N+1 while Orca slices plate N. Each plate's G-code
   must match the one-plate-at-a-time loop, where every slice exports its own geometry.
+- #2329: an early first slice prepares its input before it has its turn on the slicer. Its G-code must
+  match a slice that never waited.
 
-Both compare whole files line by line. The only lines left out are the ones Orca writes anew on every
+All compare whole files line by line. The only lines left out are the ones Orca writes anew on every
 run (PER_RUN_LINE), and the Z-Mod checksum over the body those lines are part of, once it is proved to
 be the valid checksum of its own file. Nothing else may differ: a new difference fails and prints the lines.
 
 The model is the synthetic painted torus set of the large painted gate at its small size
 (tests/corpus/large_painted/make_model.py), sliced through ``jobs_slice.slice_job``, the call the
-intake's background slice makes: #2166 for the AD5X and the U1, #2170 for the AD5X. Skipped unless PRINT_HANDY_REAL_SLICER=1 (CI's Slicer
+intake's background slice makes: #2166 and #2329 for the AD5X and the U1, #2170 for the AD5X. Skipped unless PRINT_HANDY_REAL_SLICER=1 (CI's Slicer
 test jobs). Offline: no printer, Spoolman or site is contacted.
 """
 import json
@@ -23,7 +25,7 @@ from pathlib import Path
 import pytest
 
 from print_handy import printers, settings
-from print_handy.core import model_job, orca_adapter, slice_route, source_colors
+from print_handy.core import model_job, orca_adapter, slice_route, slicer_gate, source_colors
 from print_handy.gcode.verify import zmod_md5_valid
 from print_handy.jobs import filament as jobs_filament
 from print_handy.jobs import slice as jobs_slice
@@ -217,3 +219,29 @@ def test_overlapped_plate_exports_leave_each_painted_plate_gcode_unchanged(slice
 
     for plate, (a, b) in enumerate(zip(overlapped, serial, strict=True), 1):
         assert_same_gcode(a, b, f"painted plate {plate}, overlapped export against one plate at a time")
+
+
+@pytest.mark.parametrize("state", ["ad5x", "u1"], indirect=True)
+def test_a_slice_that_waited_for_its_turn_matches_one_that_did_not(slicer_work, state, monkeypatch):
+    """#2329: the early slice exports and writes its profiles first, then waits for the slicer."""
+    plain_path = write_job(slicer_work / "plain", state)
+    plain = slice_one(plain_path)
+
+    early_path = write_job(slicer_work / "early", state,
+                           source=json.loads(plain_path.read_text())["downloaded_file"])
+    turn = slicer_work / "turn"
+    pauses = []
+
+    def pause():
+        assert list(early_path.parent.rglob("geometry.3mf")), "the input is ready before the wait"
+        pauses.append(1)
+        turn.touch()
+
+    monkeypatch.setattr(slicer_gate, "_pause", pause)
+    slicer_gate.use(turn)
+    try:
+        early = slice_one(early_path)
+    finally:
+        slicer_gate.use(None)
+    assert pauses == [1]
+    assert_same_gcode(plain, early, "a slice that waited for its turn against one that did not")

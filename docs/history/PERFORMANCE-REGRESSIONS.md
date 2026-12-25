@@ -43,6 +43,13 @@ add an entry whenever a slowdown is reported or found (#1392).
 
 Newest first. "Guard" is what fails if it comes back; "none" is a known gap.
 
+### Unreleased: the early first slice stood still while the bed fit check had the slicer (#2329)
+- **Seen:** the large painted gate on `c8fc7faa5`, U1, real Orca, two runs. The color question was on screen at 3.98 and 4.22 s, and the early first slice began at 6.24 s in both. It then spent 3.3 s of its own time, 2.5 s of it on the package export.
+- **Cause:** a slice worker took the slicer lane before it started. The bed fit check held that lane, which has one slot with Flatpak Orca. So work that needs no slicer waited for the slicer.
+- **Fix:** when one step holds the lane and the host has room for two heavy steps (4 CPUs, 4 GiB), the early slice starts at once and prepares its input. It waits for its lane slot only before it starts the slicer (`slicer_gate`). Slicer runs still never overlap. The wait is recorded as `slicer_wait_s` and is not part of `slicer_s` or `python_s`.
+- **Guard:** `tests/pipeline/test_early_slice_prepares_while_waiting_2329.py` (order, stop, other answers, a dead worker, a small host, the same slicer input) and `test_a_slice_that_waited_for_its_turn_matches_one_that_did_not` (the same G-code from real Orca).
+- **Lesson:** a queue for one tool should hold back the step that uses the tool, not the preparation before it.
+
 ### Unreleased: the 3MF for the slicer was compressed twice after the export
 - **Seen:** on a developer PC with the synthetic painted Bambu project of `tests/corpus/large_painted` and a stand-in slicer, the steps in `slice_model` between the finished geometry and the slicer took 2.05 to 2.16 s at 800,000 triangles and 0.60 to 0.72 s at 200,000 (two runs each). A foreign project sliced as it is took 2.26 to 3.18 s at 800,000 (three runs). The mesh was read whole three times and written whole twice. A 3MF without project settings was read once and never written.
 - **Cause:** `sanitize_project_settings` and `adopt_job_settings` run one after the other on the same private copy. Both change only small settings members, and each rewrote the archive, so the unchanged mesh was unpacked and compressed again for each.
