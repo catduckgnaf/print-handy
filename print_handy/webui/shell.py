@@ -748,8 +748,8 @@ def _nav_path(path):
     """Path the header matches against.
 
     ``GET /designs`` redirects to ``/chat?view=design`` (#1817). That page
-    is still the Designs destination, so the Designs page strip (sliced
-    files, workflow) stays on it. A plain ``/chat`` page is not that
+    is still the Designs destination, so the Designs page strip (chat,
+    convert) stays on it. A plain ``/chat`` page is not that
     destination and does not show the strip.
     """
     text = str(path or "")
