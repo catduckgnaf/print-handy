@@ -8,12 +8,16 @@ name: Intake overlap evidence
 # #2165 / #2217: the same job also times "Use these colors" -> Ready on the pre-#2177 baseline and on this
 # head for a person who looks at the proposal for 0, 10 and 40 s (compare_think_time.py). The gate's own
 # pair in ci.yml answers at once, which leaves the early slice nothing to overlap; it is unchanged.
+#
+# #2330: the before and head legs are also compared with each other (compare_first_wait.py): how much sooner
+# the first question comes today. That is a separate result; the frozen comparison keeps its own verdict.
 on:
   pull_request:
     paths:
       - '.github/workflows/intake-overlap-evidence.yml'
       - 'scripts/bench/elf_ready_bench.py'
       - 'tests/corpus/large_painted/compare_first_question.py'
+      - 'tests/corpus/large_painted/compare_first_wait.py'
       - 'tests/corpus/large_painted/compare_think_time.py'
   workflow_dispatch:
 
@@ -127,6 +131,11 @@ jobs:
       - name: Compare the pairs
         run: |
           python -m tests.corpus.large_painted.compare_first_question first-question --head "$(git rev-parse HEAD)" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --summary "$GITHUB_STEP_SUMMARY"
+      - name: Compare this head's wait with the baseline
+        if: ${{ !cancelled() }}
+        run: |
+          python -m tests.corpus.large_painted.compare_first_wait first-question --head "$(git rev-parse HEAD)" \
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --summary "$GITHUB_STEP_SUMMARY"
       - name: Compare the think-time pairs
         if: ${{ !cancelled() }}
