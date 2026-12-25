@@ -1,10 +1,11 @@
 """docker/fetch-verified.sh: every checksummed download of the image build.
 
-On 2026-12-25 eight image builds failed with "digest mismatch", a different
-digest each time, and one with "invalid response status 503": GitHub answered
-the detector model's download with an error, and a Dockerfile
-``ADD --checksum`` has no retry setting and, in the BuildKit of Docker 28, hashes
-the body without looking at the HTTP status. These tests run the real
+On 2026-12-25 eight image builds failed on the detector model with "digest
+mismatch", a different digest each time, and a ninth with "invalid response
+status 503". The model came from a Dockerfile ``ADD --checksum``, which has no
+retry setting and, in the BuildKit of Docker 28, hashes the body of an HTTP
+error without looking at the status, so an error page reads as a changed file.
+These tests run the real
 script with the real curl against a local server.
 """
 import hashlib
