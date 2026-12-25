@@ -318,8 +318,24 @@ def _entry_connection_rows(state, *, model, writable_shape):
     return rows
 
 
+def _as_saved(data, printer_id, environ):
+    """The settings as the files hold them now, or ``data`` when they cannot be read or lack the printer.
+
+    The server keeps the settings it started with until a restart. Compared
+    with those, an edit put back before the restart looked like no change,
+    and the page went on showing the value from before the edit.
+    """
+    try:
+        saved = settings.load(environ=environ)
+        settings.by_id(printer_id, saved)
+    except settings.SettingsError:
+        return data
+    return saved
+
+
 def build_model(data, printer_id, *, environ=None):
-    """The PageModel for one printer of loaded settings ``data``."""
+    """The PageModel for one printer, with the values saved now (``data`` is what the server runs with)."""
+    data = _as_saved(data, printer_id, environ)
     entry_state = config_api.printer_entry_state(data, printer_id, environ=environ)
     model, view = _model_of(data, printer_id)
     is_default = printer_id == settings.default_printer_id(data)
@@ -784,6 +800,7 @@ def save(data, printer_id, form, *, environ=None, confirmed=()):
     warnings) after a write. Nothing is written unless every part of
     the submission validates first.
     """
+    data = _as_saved(data, printer_id, environ)
     model = build_model(data, printer_id, environ=environ)
     entry_changes, catalog_changes, submitted, errors, legacy_hw_changes = _parse_submission_full(form, model)
     if errors:
