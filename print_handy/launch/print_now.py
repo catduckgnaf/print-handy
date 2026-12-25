@@ -2696,7 +2696,8 @@ def _require_same_idle_job(read_job, before):
     except (OSError, RuntimeError, LookupError, TypeError, ValueError, AttributeError) as exc:
         raise SystemExit("REFUSED: the printer could not be checked again after the upload "
                          f"({type(exc).__name__}), so the start was not sent. Nothing started.") from exc
-    if before and now and not start_truth._same_job(now, before):
+    # An empty read is compared like any other: an empty baseline is not a reason to skip the check.
+    if not start_truth._same_job(now or {}, before or {}):
         raise SystemExit(JOB_CHANGED_REFUSAL)
 
 

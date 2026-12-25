@@ -195,6 +195,15 @@ def test_a_job_run_after_the_upload_check_leaves_no_start_announced(monkeypatch,
         effect.assert_not_called()
 
 
+@pytest.mark.parametrize("before", [{}, None])
+def test_an_empty_job_read_before_the_upload_does_not_skip_the_check(before):
+    """A printer that named no last job before the upload still must not have run one during it."""
+    ran = {"state": "complete", "filename": "other.gcode", "total_duration": 60.0}
+    with pytest.raises(SystemExit, match="REFUSED: .*last job changed.*othing started"):
+        launch_print_now._require_same_idle_job(lambda: ran, before)
+    launch_print_now._require_same_idle_job(lambda: before, before)  # nothing ran: no refusal
+
+
 def test_generic_readiness_comes_from_the_adapter(monkeypatch, rig, tmp_path):
     use_model(monkeypatch, "klipper.generic")
     fake, gcode = rig
