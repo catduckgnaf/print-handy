@@ -99,16 +99,23 @@ def test_a_setup_refusal_does_not_promise_a_retry_it_cannot_give():
     assert not intake_retry.retryable(receipt)
 
 
+@pytest.mark.parametrize("lost", [print_task.PREFERENCES, print_task.USED_HEADS])
 @pytest.mark.parametrize(("used", "restored"), [
     ((False, True, False, False), ["SET_PRINT_USED_EXTRUDERS EXTRUDERS=1"]),
     ((False,) * 4, []),
 ])
-def test_a_failure_after_the_head_flags_were_written_says_they_may_remain(used, restored):
-    """The firmware cannot clear the flags alone: earlier flags are sent again, and the refusal names the rest."""
-    firmware = Firmware(used=used)
+def test_a_failure_after_the_head_flags_were_written_says_they_may_remain(used, restored, lost):
+    """The firmware cannot clear the flags alone: earlier flags are sent again, and the refusal names the rest.
+
+    ``lost`` is the request whose reply never arrives; the flag write itself can be the one, after it applied.
+    """
+    firmware, failed = Firmware(used=used), []
 
     def run(script):
-        if script.startswith(print_task.PREFERENCES):
+        if script.startswith(lost) and not failed:
+            if lost == print_task.USED_HEADS:
+                firmware.run(script)  # applied, then the reply is lost
+            failed.append(script)
             raise OSError("connection lost")
         firmware.run(script)
     with pytest.raises(RuntimeError, match="the request failed: OSError. The toolhead flags sent for this print may"):

@@ -56,8 +56,9 @@ def prepare(text, count, query, run_gcode):
         return UNSUPPORTED_NOTE
     if not heads:
         return _finish(heads, query, run_gcode)
-    run_gcode(f"{USED_HEADS} EXTRUDERS={','.join(str(head) for head in heads)}")
     try:
+        # Inside the guard: a reply lost after the firmware applied the flags must reach the same recovery.
+        run_gcode(f"{USED_HEADS} EXTRUDERS={','.join(str(head) for head in heads)}")
         return _finish(heads, query, run_gcode)
     except Exception as exc:
         reason = (" ".join(str(exc).split()) if isinstance(exc, RuntimeError)
