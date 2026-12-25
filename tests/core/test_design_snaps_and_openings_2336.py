@@ -102,6 +102,21 @@ def test_mismatched_snap_size_goes_back_to_design_model(tmp_path):
     with pytest.raises(ValueError, match="not a readable snap line"):
         design.design_assembly(malformed, design.design_parts(malformed))
 
+    # A part number with no colon and no sizes is still meant as a declaration, so it is
+    # rejected too, with or without sizes after it.
+    plain = multi([("snap arm", (20, 5, 1)), ("base", (20, 20, 5))])
+    for line in ("// Snap 1", "// Snap 1 ", "// snaps 2", "// Snap 1 length=20; thickness=1"):
+        bare = plain.replace("part = 0;", f"{line}\npart = 0;", 1)
+        with pytest.raises(ValueError, match="not a readable snap line"):
+            design.design_assembly(bare, design.design_parts(bare))
+
+    # A comment that only talks about a snap is prose, not a declaration.
+    for line in ("// Snap 1 hooks under the lid lip", "// Snap arms flex outward",
+                 "// snap-fit lid, see part 2"):
+        prose = plain.replace("part = 0;", f"{line}\npart = 0;", 1)
+        assembly = design.design_assembly(prose, design.design_parts(prose))
+        assert not any("snaps" in entry for entry in assembly["parts"].values())
+
 
 def test_declared_snap_strain_both_sides_of_limit_and_material_limits(tmp_path):
     arm = write_binary_stl(box(20, 5, 1), tmp_path / "arm.stl")

@@ -1069,8 +1069,12 @@ _RACK_LINE = re.compile(r"^[ \t]*//[ \t]*rack[ \t]+units[ \t]*:[ \t]*(.*?)[ \t]*
 # declaration whether or not it is well formed.
 _RACK_ATTEMPT = re.compile(r"^[ \t]*//[ \t]*rack[ \t_-]*(?:units?|size|height)\b[^\r\n]*$", re.I | re.M)
 _SNAP_LINE = re.compile(r"^[ \t]*//[ \t]*snap[ \t]+(\d+)[ \t]*:[ \t]*(.*?)[ \t]*$", re.I | re.M)
+# A comment that opens with "snap" is meant as a declaration when it is a part number alone
+# ("// Snap 1"), a part number and a colon, or names a snap size with "="; a comment that
+# carries on in words after the number ("// Snap 1 hooks under the lid") is prose.
 _SNAP_ATTEMPT = re.compile(
-    r"^[ \t]*//[ \t]*snaps?(?:[ \t]+\d+[ \t]*:|[^\r\n]*\b(?:length|thickness|deflection)[ \t]*=)[^\r\n]*$",
+    r"^[ \t]*//[ \t]*snaps?(?:[ \t]+\d+[ \t]*(?::[^\r\n]*)?"
+    r"|[^\r\n]*\b(?:length|thickness|deflection)[ \t]*=[^\r\n]*)$",
     re.I | re.M)
 _ASSEMBLY_KEYS = {"translate": "translate_mm", "rotate": "rotate_deg"}
 _SNAP_NUM_KEYS = {"length": "length_mm", "thickness": "thickness_mm", "deflection": "deflection_mm"}
