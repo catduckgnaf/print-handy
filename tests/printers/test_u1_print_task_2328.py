@@ -97,3 +97,20 @@ def test_a_setup_refusal_does_not_promise_a_retry_it_cannot_give():
     receipt = {"status": "START_REFUSED", "uploaded": prepared_intake._printer_rejected(raw), "started": False,
                "start_refusal_detail": raw, "retry_target": {"gcode": "a.gcode", "gcode_sha256": "0" * 64}}
     assert not intake_retry.retryable(receipt)
+
+
+@pytest.mark.parametrize(("used", "restored"), [
+    ((False, True, False, False), ["SET_PRINT_USED_EXTRUDERS EXTRUDERS=1"]),
+    ((False,) * 4, []),
+])
+def test_a_failure_after_the_head_flags_were_written_says_they_may_remain(used, restored):
+    """The firmware cannot clear the flags alone: earlier flags are sent again, and the refusal names the rest."""
+    firmware = Firmware(used=used)
+
+    def run(script):
+        if script.startswith(print_task.PREFERENCES):
+            raise OSError("connection lost")
+        firmware.run(script)
+    with pytest.raises(RuntimeError, match="the request failed: OSError. The toolhead flags sent for this print may"):
+        print_task.prepare("T0\nG1 X1 E1", 4, firmware.query, run)
+    assert firmware.scripts == ["SET_PRINT_USED_EXTRUDERS EXTRUDERS=0"] + restored
