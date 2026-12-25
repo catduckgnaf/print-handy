@@ -317,6 +317,8 @@ def _links(cut, edges, planes, depths, close):
 def _carried(planes, links):
     """The strands of each plane that material reaches from the first plane, as sets of numbers."""
     nearest = min(off for _area, off, _pieces_ in planes[0])
+    if nearest > END_TIE_MM:
+        raise SectionError("the material does not meet the path at its end")
     reached = [{i for i, strand in enumerate(planes[0]) if strand[1] <= nearest + END_TIE_MM}]
     for pairs in links:
         reached.append({after for before, after in pairs if before in reached[-1]})

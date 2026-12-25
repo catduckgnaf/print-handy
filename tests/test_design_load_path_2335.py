@@ -134,6 +134,11 @@ def test_a_path_that_ends_in_a_pin_hole_counts_both_sides_of_it():
     assert smallest(part, start=(30, 20, 5), end=(100, 20, 5))[0] == pytest.approx(280, rel=0.001)
 
 
+def test_a_path_far_from_material_is_not_measured_as_its_section():
+    with pytest.raises(design_sections.SectionError, match="does not meet the path at its end"):
+        smallest(box(100, 10, 10, (0, 30, 0)))
+
+
 def test_a_rib_that_stops_on_the_way_is_not_counted():
     def filled(i, j, k):
         return [True, i != 3, i == 1, i >= 1][j]
