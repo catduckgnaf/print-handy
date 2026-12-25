@@ -20,6 +20,7 @@ from print_handy.core import model_job, spoolman_client
 from print_handy.jobs import common as jobs_common
 from print_handy.jobs import store as jobs_store
 from print_handy.launch import print_now as launch_print_now
+from print_handy.runtime import moonraker_discord_announcements as announcements
 from print_handy.runtime import print_records
 
 from tests.bound_names import patch_bound
@@ -224,3 +225,65 @@ def test_an_ad5x_mapped_job_on_a_slot_that_is_not_active_charges_that_slot(mappe
     with mock.patch.object(model_job.printers, "current",
                            return_value=mock.Mock(multi_slot=True, native_or_none=native)):
         assert _finish(monkeypatch, tmp_path, jp, g, saved[-1], spools) == [(FIRST, 0.65)]
+
+
+# ------------------------------------------------ the print's record names the same spool
+
+def _record(monkeypatch, tmp_path):
+    """The completed print's record, written as the announcer writes it on a printer with no Spoolman link."""
+    def get_json(path, *a, **kw):
+        raise HTTPError("http://printer.invalid" + path, 404, "Not Found", None, None)
+    monkeypatch.setattr(announcements, "get_json", get_json)
+    context = print_records.load_context(FILE, path=tmp_path / "print_handy_context.json")
+    monkeypatch.setattr(announcements, "load_context", lambda key: dict(context))
+    written = []
+    monkeypatch.setattr(announcements, "write_completed_record", lambda data: written.append(data) or {})
+    announcements.record_completion(FILE, FILE, {"state": "complete", "filament_used": 216.0,
+                                                 "print_duration": 60.0})
+    return written[0]
+
+
+@pytest.mark.parametrize(("slots", "spool", "material"), [
+    ({1: FIRST, 2: SECOND}, SECOND, "PETG"),
+    ({1: FIRST}, None, None),  # toolhead 2 has no spool recorded: none is named, not toolhead 1's
+])
+def test_a_u1_print_on_toolhead_2_is_recorded_on_its_spool(printer, monkeypatch, tmp_path, spools,  # noqa: F811
+                                                           slots, spool, material):
+    state = _state(FIRST, slots)
+    if 2 in slots:
+        state["filament_slots"]["2"].update(material="PETG", name="Blue")
+    _run(printer, monkeypatch, tmp_path, spools, U1, state, "T1\nG1 X1 E1\n", [0.0, 0.65])
+    record = _record(monkeypatch, tmp_path)
+    assert (record["spoolman_spool_id"], record["filament_material"]) == (spool, material)
+    assert record["filament_color"] == ("Blue" if spool else None)
+
+
+def test_two_spools_without_a_spoolman_id_are_not_taken_for_the_same_one(printer, monkeypatch, tmp_path,  # noqa: F811
+                                                                        spools):
+    state = _state(FIRST, {1: None, 2: None})
+    state["spool"].update(spoolman_id=None, name="Black")
+    state["filament_slots"]["2"].update(material="PETG", name="Blue")
+    _run(printer, monkeypatch, tmp_path, spools, U1, state, "T1\nG1 X1 E1\n", [0.0, 0.65])
+    record = _record(monkeypatch, tmp_path)
+    assert (record["spoolman_spool_id"], record["filament_material"], record["filament_color"]) == (
+        None, "PETG", "Blue")
+
+
+def test_a_u1_print_on_two_toolheads_is_recorded_on_neither_spool_alone(printer, monkeypatch, tmp_path,  # noqa: F811
+                                                                       spools):
+    state = _state(FIRST, {1: FIRST, 2: SECOND})
+    _run(printer, monkeypatch, tmp_path, spools, U1, state, "T0\nG1 X1 E1\nT1\nG1 X2 E1\n", [0.4, 0.25])
+    record = _record(monkeypatch, tmp_path)
+    assert (record["spoolman_spool_id"], record["filament_material"]) == (None, "PLA")
+
+
+@pytest.mark.parametrize(("model", "body", "fields", "spool"), [
+    (U1, "T0\nG1 X1 E1\n", {}, FIRST),
+    (AD5X, "G1 X1 E1\n", {"filament_selection": {"slot": 2, "material": "PLA"}}, SECOND),
+    (KLIPPER, "G1 X1 E1\n", {"filament_selection": {"slot": 1, "material": "PLA"}}, FIRST),
+])
+def test_other_one_spool_prints_are_recorded_on_the_spool_they_use(printer, monkeypatch, tmp_path,  # noqa: F811
+                                                                  spools, model, body, fields, spool):
+    state = _state(FIRST, {1: FIRST, 2: SECOND} if model != KLIPPER else {})
+    _run(printer, monkeypatch, tmp_path, spools, model, state, body, [0.65], **fields)
+    assert _record(monkeypatch, tmp_path)["spoolman_spool_id"] == spool

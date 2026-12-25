@@ -75,13 +75,15 @@ def design_view(handler, issue=True):
     posts, so the thread holds the design conversation and nothing else.
     """
     from ..bot import web
-    base = handler._chat_view(issue)
+    handler._chat_view(issue)
     nonce = getattr(handler, "_new_design_thread", None)
     if nonce is None:
         nonce = handler._cookie_value(DESIGN_COOKIE)
         if not _DESIGN_NONCE.fullmatch(nonce or ""):
             nonce = ""
-    return handler._chat_service().view(web.design_scope(base.scope, nonce), shared=False)
+    # The browser's own scope, also while one of its side conversations is open: that one has no
+    # design threads, and its empty scope would be the transcript every browser reads.
+    return handler._chat_service().view(web.design_scope(handler._chat_browser_scope, nonce), shared=False)
 
 
 def _design_cookie_headers(handler):

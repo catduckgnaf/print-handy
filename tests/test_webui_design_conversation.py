@@ -597,3 +597,22 @@ def test_a_stale_design_answer_stays_on_the_unified_design_view(server, flow_cfg
     after = current_session(flow_cfg, browser)
     assert after["id"] == session["id"] and after["status"] == "awaiting_revision"
     assert thread_text(browser.page("/chat?view=design")) == before
+
+
+def test_a_design_asked_for_from_a_side_conversation_stays_in_this_browser(server, pipeline):
+    """After New chat the design thread is still the browser's own, never the one every browser reads."""
+    mine, other = Browser(server), Browser(server)
+    mine.page("/chat")
+    mine.post("/chat/conversations", conv="new")
+    assert mine.cookies["webui_chat_conv"]
+    mine.say(DESCRIPTION)
+    open_question(server, mine)
+    assert DESCRIPTION in mine.page()
+    other.page("/chat")
+    # (The design page itself lists every design by name, for every browser.)
+    for path in ("/chat", "/chat/state", "/chat/state?view=design"):
+        assert DESCRIPTION not in other.page(path)
+    # The same thread is there from the main chat, and Clear history has no copy to miss.
+    mine.post("/chat/conversations", conv="main")
+    assert DESCRIPTION in mine.page()
+    assert DESCRIPTION not in mine.page("/chat")

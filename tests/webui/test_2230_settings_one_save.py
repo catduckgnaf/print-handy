@@ -13,6 +13,7 @@ from urllib.parse import parse_qsl, urlencode
 import pytest
 
 from print_handy import settings
+from print_handy.core import build_plate
 from print_handy.webui import catalog, printer_settings, walkthrough
 from print_handy.webui import config as config_api
 from tests import test_webui_config_page as config_page
@@ -260,6 +261,43 @@ def test_printer_editor_saves_through_the_one_endpoint(editor):
         code, page = editor.request(port, "POST", "/config/save", body=urlencode(form),
                                     headers=editor_page.FORM_HEADERS)
         assert code == 200 and "Restart required" in page
+
+
+@pytest.mark.parametrize(("extra", "printer_id", "prefix"), [
+    (editor_page.ZMOD, None, "printer"), (editor_page.ROSTER, "ad5x", "entry")])
+def test_a_saved_printer_edit_can_be_put_back_before_a_restart(editor, extra, printer_id, prefix):
+    """The server still runs with the settings it started with; the file holds the edit."""
+    with tempfile.TemporaryDirectory() as tmp:
+        port, local, environ = editor.start(tmp, extra)
+
+        def fields():
+            _code, body, _csrf = editor.get_page(port, printer_id)
+            return dict(_printer_form(body))
+
+        def save(**changes):
+            _code, body, _csrf = editor.get_page(port, printer_id)
+            code, answer = editor.request(port, "POST", "/config/save", headers=JSON_HEADERS,
+                                          body=urlencode(_printer_form(body, **changes)))
+            assert code == 200, answer
+            return json.loads(answer)["changed"]
+
+        def saved():
+            data = settings.load(local=local, environ=environ)
+            view = settings.view_for(printer_id, data) if printer_id else data
+            return [float(side) for side in view["printer"]["bed_mm"]], build_plate.plate_temps_from_config(view)
+
+        bed_x, bed_y, pla = f"{prefix}.bed_mm_x", f"{prefix}.bed_mm_y", f"{prefix}.plate_temps.PLA"
+        first, start = fields(), saved()
+        assert first[pla] == ""
+        assert save(**{bed_x: "200", bed_y: "190", pla: "50"})
+        assert saved() == ([200.0, 190.0], {"PLA": 50})
+        # The page shows what is saved, and putting the first values back is a change.
+        shown = fields()
+        assert (shown[bed_x], shown[bed_y], shown[pla]) == ("200", "190", "50")
+        assert save(**{bed_x: first[bed_x], bed_y: first[bed_y], pla: ""})
+        assert saved() == start
+        # Saving the page as it stands writes nothing.
+        assert not save()
 
 
 def test_printer_editor_refusals_and_questions_answer_the_script(editor):
