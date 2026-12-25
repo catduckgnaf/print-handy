@@ -19,6 +19,7 @@ _LINE_SHIFT = 0.0137
 MAX_PLANES = 384   # one plane between corners at most this share of the path apart; wide steps get three
 TOUCH_MM = 0.05   # sections of two parts this close count as one piece
 END_TIE_MM = 1.0  # at an end of the path, strands about equally near it are all on it (a pin hole)
+END_NEAR_MM = 5.0  # an end of the path farther than this beside the material is not on it
 SLANT = 2.0       # around a corner, material may move this many times the step between two planes
 CHUNK = 512       # points compared at once, so a detailed outline does not fill the memory
 
@@ -314,10 +315,23 @@ def _links(cut, edges, planes, depths, close):
             if any(joined(p, q) for p in one[2] for q in other[2])}
 
 
-def _carried(planes, links):
-    """The strands of each plane that material reaches from the first plane, as sets of numbers."""
+def _among(strands):
+    """Whether the path runs between these strands, as in the middle of a pin hole, not beside them."""
+    import numpy as np
+    points = np.concatenate([loop for _area, _off, joined in strands for piece in joined for loop in piece[1]])
+    turns = np.sort(np.arctan2(points[:, 1], points[:, 0]))
+    return bool(np.diff(turns, append=turns[0] + 2 * math.pi).max() < math.pi)
+
+
+def _carried(planes, links, end):
+    """The strands of each plane that material reaches from the first plane, as sets of numbers.
+
+    Raises :class:`SectionError` when the path's ``end`` there is beside the material, not on it.
+    """
     nearest = min(off for _area, off, _pieces_ in planes[0])
     reached = [{i for i, strand in enumerate(planes[0]) if strand[1] <= nearest + END_TIE_MM}]
+    if nearest > END_NEAR_MM and not _among([planes[0][i] for i in reached[0]]):
+        raise SectionError(f"the {end} of the path is {nearest:.0f} mm away from any material")
     for pairs in links:
         reached.append({after for before, after in pairs if before in reached[-1]})
     return reached
@@ -346,7 +360,8 @@ def smallest_section(solids, start, end, expired=lambda: False):
     ``solids`` are :func:`placed_triangles` arrays of closed solids and the
     planes stand across the straight line from ``start`` to ``end``. Material
     counts when it runs from one end to the other, also where it splits around
-    a hole. The distance is None when a plane met no material, and the area is then 0.
+    a hole. Each end must be on the material, near it or in a hole through it.
+    The distance is None when a plane met no material, and the area is then 0.
     Raises TimeoutError once ``expired()``.
     """
     import numpy as np
@@ -374,8 +389,8 @@ def smallest_section(solids, start, end, expired=lambda: False):
         links.append(_links(cut, edges, pair, depths_, close))
     # Strands around a hole split and meet again, so both ends reach them. A rib that
     # stops on the way is reached from one end only and carries nothing across.
-    there = _carried(planes, links)
-    back = _carried(planes[::-1], [{(j, i) for i, j in pairs} for pairs in links[::-1]])[::-1]
+    there = _carried(planes, links, "start")
+    back = _carried(planes[::-1], [{(j, i) for i, j in pairs} for pairs in links[::-1]], "end")[::-1]
     best, away = None, 0.0
     for depth, strands, numbers in zip(where, planes, map(set.intersection, there, back), strict=True):
         if not numbers:
