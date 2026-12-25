@@ -202,6 +202,7 @@ together and what must be kept:
 // Keep clear rear ports: [95, 10, 2] to [120, 30, 8]
 // Screw left ear: at=[10, 20, 8]; direction=-z; diameter=4.3; length=12
 // Vent rear intake: [5, 0, 5] to [45, 3, 25]; through=y
+// Load path shelf: [0, 0, 10] to [120, 0, 10]
 // Working temperature: 60 C
 // Requires: load path, heat
 // Print 1: color=black; material=PETG; supports=none; brim=5
@@ -269,6 +270,18 @@ open area than Option 1 is not picked on its own; more open area never makes
 an option win. A vent that could not be measured is named, and leaves the
 choice to you as well. Slats that block the straight view count as closed, even
 if air can pass around them. Reference parts are not counted.
+
+`// Load path <name>:` runs straight from where a load sits to where it is held,
+in mm in the assembled position. At most 8 are read. For each option the
+reply gives the smallest section on the way: planes across the path are cut
+through the printed parts, and the material that runs from one end to the
+other is measured, on both sides of a hole and along a slanted brace too.
+Material that turns back on the way cannot be measured like this, and neither
+can a path that starts or ends more than 5 mm beside the material. The reply
+says so. An option whose smallest section is over 2 % smaller than Option 1's,
+or whose material lies over 1 mm farther from the path, is not picked on its
+own. A larger section never makes an option win. A path that could not be
+measured leaves the choice to you as well.
 
 `// Working temperature: 60 C` is the temperature the part must work at. The
 reply warns when a part's filament softens below it, or at most 10 C above it,
@@ -342,6 +355,11 @@ Limits:
   the screw head and a tool is not checked.
 - The open area of a declared vent is a measured shape, counted on a grid. It
   says nothing about how much air flows or how cool anything stays.
+- The smallest section on a load path is an area. It does not show what load a
+  part can carry. Parts that touch count as one section, so a joint between
+  them is not judged, and neither is the layer direction. On a very detailed
+  part the planes are up to 1/384 of the path's length apart, so a groove
+  narrower than that can be missed.
 - The working temperature check looks at the filament only. It does not show
   that a part keeps its shape under load, or is safe near heat.
 - A zone is reported as clear only when every part has a declared place and
