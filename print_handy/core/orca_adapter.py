@@ -5099,13 +5099,17 @@ def gcode_printed_hull(gcode_text: str, *, half_line_width_mm: float = 0.21) -> 
     """Normalized XY convex hull of all printed extrusions (including supports and brim).
 
     Excludes untyped start/end moves, custom G-code, skirts, and prime/wipe towers.
-    Handles both relative (M83) and absolute (M82) extrusion and G2/G3 arcs.
+    Handles both relative (M83) and absolute (M82) extrusion and G2/G3 arcs. Positions are
+    kept in machine coordinates: a ``G92 X``/``G92 Y`` renames the point the nozzle is at
+    without moving it, so the offset it sets is added to every later X or Y word.
     """
     current_type = ''
     relative_e = True
     last_e = 0.0
     pos_x = None
     pos_y = None
+    off_x = 0.0
+    off_y = 0.0
     detected_widths = {}
     points = []
 
@@ -5144,9 +5148,15 @@ def gcode_printed_hull(gcode_text: str, *, half_line_width_mm: float = 0.21) -> 
                 if axis == 'E':
                     last_e = val
                 elif axis == 'X':
-                    pos_x = val
+                    if pos_x is None:
+                        pos_x = val + off_x
+                    else:
+                        off_x = pos_x - val
                 elif axis == 'Y':
-                    pos_y = val
+                    if pos_y is None:
+                        pos_y = val + off_y
+                    else:
+                        off_y = pos_y - val
             continue
         move = _GCODE_MOVE_RE.match(code_part)
         if not move:
@@ -5156,8 +5166,8 @@ def gcode_printed_hull(gcode_text: str, *, half_line_width_mm: float = 0.21) -> 
         for axis, num in _GCODE_WORD_RE.findall(move.group(2)):
             words[axis.upper()] = float(num)
         prev_x, prev_y = pos_x, pos_y
-        new_x = words.get('X', prev_x)
-        new_y = words.get('Y', prev_y)
+        new_x = words['X'] + off_x if 'X' in words else prev_x
+        new_y = words['Y'] + off_y if 'Y' in words else prev_y
         extruding = False
         if 'E' in words:
             e_val = words['E']
@@ -5178,13 +5188,22 @@ def gcode_printed_hull(gcode_text: str, *, half_line_width_mm: float = 0.21) -> 
                 if radius > 1e-6:
                     a0 = math.atan2(prev_y - cy, prev_x - cx)
                     a1 = math.atan2(new_y - cy, new_x - cx)
-                    da = (a1 - a0) % (2.0 * math.pi)
-                    if da == 0.0:
-                        da = 2.0 * math.pi
-                    sweep = (da - 2.0 * math.pi) if cmd == 'G2' else da
-                    for step in range(1, 9):
-                        ang = a0 + sweep * (step / 9.0)
+                    turn = 2.0 * math.pi
+                    # G3 runs counterclockwise and G2 clockwise; the same start and end
+                    # point is a full circle either way.
+                    sweep = ((a1 - a0) % turn or turn) if cmd == 'G3' else -((a0 - a1) % turn or turn)
+                    steps = max(2, math.ceil(abs(sweep) / math.radians(10.0)))
+                    for step in range(1, steps):
+                        ang = a0 + sweep * (step / steps)
                         points.append((cx + radius * math.cos(ang), cy + radius * math.sin(ang)))
+                    # The points furthest out along X and Y set the hull's size, so each one
+                    # the arc passes through is added exactly instead of being cut off
+                    # between two samples.
+                    for quarter in range(4):
+                        ang = quarter * math.pi / 2.0
+                        along = (ang - a0) % turn if sweep > 0 else (a0 - ang) % turn
+                        if along <= abs(sweep):
+                            points.append((cx + radius * math.cos(ang), cy + radius * math.sin(ang)))
         pos_x, pos_y = new_x, new_y
 
     if not points:

@@ -200,9 +200,39 @@ def test_gcode_printed_hull_includes_supports_and_brim_and_excludes_skirt_purge_
     assert max(ys) == pytest.approx(40.4, abs=0.05)
 
 
+def test_gcode_printed_hull_keeps_machine_position_across_g92_xy():
+    # G92 X0 Y0 at (100, 50) renames that point; it does not move the nozzle. The
+    # next moves to X10 and Y20 therefore print at machine X110 and Y70.
+    gcode = "\n".join([
+        "M83",
+        ";TYPE:Outer wall",
+        "G1 X90 Y50 F6000",
+        "G1 X100 Y50 E1",
+        "G92 X0 Y0",
+        "G1 X10 Y0 E1",
+        "G1 X10 Y20 E1",
+    ])
+    hull = orca_adapter.gcode_printed_hull(gcode, half_line_width_mm=0.2)
+    # X spans 90..110 and Y spans 50..70, plus 0.2 on each side.
+    assert max(p[0] for p in hull) == pytest.approx(20.4, abs=0.01)
+    assert max(p[1] for p in hull) == pytest.approx(20.4, abs=0.01)
+
+    # A clockwise full circle (G2 back to its start) is counted whole.
+    circle = "\n".join([
+        "M83",
+        ";TYPE:Outer wall",
+        "G1 X70 Y55 F6000",
+        "G2 X70 Y55 I5 J0 E1",
+    ])
+    hull = orca_adapter.gcode_printed_hull(circle, half_line_width_mm=0.2)
+    assert max(p[0] for p in hull) == pytest.approx(10.4, abs=0.01)
+    assert max(p[1] for p in hull) == pytest.approx(10.4, abs=0.01)
+
+
 def test_loaded_filament_is_used_when_clear_and_default_when_unclear():
-    cfg = {"printer": {"model": "flashforge.ad5x"}}
-    default_path = printers.get("flashforge.ad5x", cfg).templates_dir() / "filament.json"
+    templates = printers.get("flashforge.ad5x").templates_dir()
+    cfg = {"printer": {"model": "flashforge.ad5x"}, "orca": {"templates": templates}}
+    default_path = templates / "filament.json"
     default_mat = json.loads(default_path.read_text(encoding="utf-8"))["filament_type"][0]
 
     # Single active spool: unambiguous.
