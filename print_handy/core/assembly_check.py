@@ -1477,7 +1477,7 @@ def _sideways_holes(tris) -> list[dict[str, Any]]:
             continue
         vmap: dict[tuple[float, float, float], list[int]] = {}
         by_idx = {}
-        for pos, (idx, tri, n, c) in enumerate(candidates):
+        for pos, (_idx, tri, n, c) in enumerate(candidates):
             by_idx[pos] = (tri, n, c)
             for pt in tri:
                 key = (round(pt[0], 3), round(pt[1], 3), round(pt[2], 3))
