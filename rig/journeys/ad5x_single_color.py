@@ -2,7 +2,7 @@
 
 Covers: file intake, shared-room printer choice, color and copies questions, slice with the
 real slicer, start, the started and complete posts, the completion ping, and the spool charge.
-Needs: spool 1 loaded on U1 slot 1 (`/spool change 1 1`), simulator idle.
+Needs: spool 2 loaded on AD5X slot 1 (`/spool change 1 2`), simulator idle.
 """
 import pathlib
 import re
