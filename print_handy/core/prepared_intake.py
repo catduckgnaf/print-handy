@@ -2055,8 +2055,11 @@ def _refusal_text(tail):
                 "The file is on the printer, but nothing is printing. Fix that, then press Retry.")
     setup = re.match(r'REFUSED: the printer could not be set up for this print \((.+?)\)\. ', raw)
     if setup:
+        # The file was uploaded, so this start cannot be retried from its receipt (intake_retry.retryable):
+        # the text names the way that works instead of a Retry that would be refused.
         return (f"Didn't start: the printer could not be set up for this print ({setup.group(1)}). "
-                "The file is on the printer, but nothing is printing. Check the printer screen, then press Retry.")
+                "The file is on the printer, but nothing is printing. Check the printer screen, "
+                "then send the model link or file again to retry.")
     targets = {name.casefold(): float(value) for name, value in _HEATER_TARGET.findall(raw) if float(value) > 0}
     if targets:
         heaters = []

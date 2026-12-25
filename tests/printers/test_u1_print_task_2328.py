@@ -84,3 +84,16 @@ def test_no_other_printer_is_sent_anything_before_its_start(model):
     adapter = printers.get(model, printers.model(model).defaults())
     assert type(adapter).prepare_start is PrinterAdapter.prepare_start
     assert adapter.prepare_start("T0", None, None) is None
+
+
+def test_a_setup_refusal_does_not_promise_a_retry_it_cannot_give():
+    """The file is on the printer after this refusal, so its receipt cannot be retried: the text must not say Retry."""
+    from print_handy.core import intake_retry, prepared_intake
+    raw = ("REFUSED: the printer could not be set up for this print (it did not turn the bed mesh on). "
+           "The file was uploaded, but nothing started.")
+    text = prepared_intake._refusal_text(raw)
+    assert "it did not turn the bed mesh on" in text and "Retry" not in text
+    assert text.endswith("then send the model link or file again to retry.")
+    receipt = {"status": "START_REFUSED", "uploaded": prepared_intake._printer_rejected(raw), "started": False,
+               "start_refusal_detail": raw, "retry_target": {"gcode": "a.gcode", "gcode_sha256": "0" * 64}}
+    assert not intake_retry.retryable(receipt)
