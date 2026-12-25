@@ -202,6 +202,7 @@ together and what must be kept:
 // Keep clear rear ports: [95, 10, 2] to [120, 30, 8]
 // Screw left ear: at=[10, 20, 8]; direction=-z; diameter=4.3; length=12
 // Vent rear intake: [5, 0, 5] to [45, 3, 25]; through=y
+// Working temperature: 60 C
 // Requires: load path, heat
 // Print 1: color=black; material=PETG; supports=none; brim=5
 // Print 2: after=[1]
@@ -269,6 +270,14 @@ an option win. A vent that could not be measured is named, and leaves the
 choice to you as well. Slats that block the straight view count as closed, even
 if air can pass around them. Reference parts are not counted.
 
+`// Working temperature: 60 C` is the temperature the part must work at. The
+reply warns when a part's filament softens below it, or at most 10 C above it,
+and names the source: the glass transition temperature
+in OrcaSlicer's Generic profile for that filament. The filament is the one on
+the part's `Print` line, or the printer's when only one kind is loaded. A part
+whose filament is not known, or has no such temperature, is said to be
+unchecked. Test coupons and reference parts are left out.
+
 `// May join: [2, 3]` lets Print Handy offer one more option by unioning
 those touching exported parts in their declared places with OpenSCAD (never
 model text). Without that line nothing is ever joined. The joined part must
@@ -333,6 +342,8 @@ Limits:
   the screw head and a tool is not checked.
 - The open area of a declared vent is a measured shape, counted on a grid. It
   says nothing about how much air flows or how cool anything stays.
+- The working temperature check looks at the filament only. It does not show
+  that a part keeps its shape under load, or is safe near heat.
 - A zone is reported as clear only when every part has a declared place and
   none is in it. An `open=` box is tested 0.05 mm in from its declared sides.
   Reference geometry in the way is a note, not a failure. An opening the design
