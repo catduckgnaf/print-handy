@@ -65,6 +65,10 @@ def extruded(points, triangles, width=10):
     (LOAD.replace("shelf:", "shelf"), "is not readable"),
     (LOAD + "; force=20", "is not readable"),
     ("// Load path shelf: [0, 20, 5]", "is not readable"),
+    ("// Load path shelf: 0, 20, 5 to 100, 20, 5", "is not readable"),
+    ("// Load path shelf: (0, 20, 5) to (100, 20, 5)", "is not readable"),
+    ("// Load path shelf: from 0, 20, 5 to the wall", "is not readable"),
+    ("// Load path shelf 0 20 5 to 100 20 5", "is not readable"),
     (LOAD.replace("[0, 20, 5]", "[0, 20]"), "needs two points"),
     (LOAD.replace("[100, 20, 5]", "[0, 20, 5]"), "must run at least 1 mm"),
     (LOAD + "\n" + LOAD.replace("shelf", "Shelf"), "appears twice"),
@@ -77,6 +81,7 @@ def test_a_malformed_load_path_line_is_refused_with_the_reason(line, needle):
 
 @pytest.mark.parametrize("line", [
     "// Load path runs through the shelf", "// Load path: the left arm", "// Load: 2 kg",
+    "// Load path: 2 kg goes down through part 3", "// Load path goes from the shelf to the wall",
 ])
 def test_an_ordinary_comment_about_loads_is_not_a_declaration(line):
     source = declare(TWO_WAYS, line)

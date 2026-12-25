@@ -163,10 +163,12 @@ _VENT_ATTEMPT = re.compile(
 _LOAD_SHAPE = "// Load path <name>: [x0, y0, z0] to [x1, y1, z1]"
 _LOAD = re.compile(r"^[ \t]*//[ \t]*load[ \t]+path[ \t]+([^\s:\[][^:\[\r\n]{0,59}?)[ \t]*:[ \t]*"
                    r"(\[[^\]\r\n]*\])[ \t]*to[ \t]*(\[[^\]\r\n]*\])[ \t]*$", re.I | re.M)
-# A point after the colon, or two points, is meant as the declaration; other words are prose.
+# A point after the colon, or two points, with or without brackets, is meant as the declaration;
+# other words are prose.
 _LOAD_ATTEMPT = re.compile(
-    r"^[ \t]*//[ \t]*load[ \t]+paths?(?=[ \t:;])[^\r\n]*?(?::[ \t]*\[|\][ \t]*to[ \t]*\[)[^\r\n]*",
-    re.I | re.M)
+    r"^[ \t]*//[ \t]*load[ \t]+paths?(?=[ \t:;=\d\[(])[^\r\n]*?"
+    r"(?::[ \t]*[\[({]|\][ \t]*to[ \t]*\[|[:=][^\r\n]*\d[ \t]*,[ \t]*-?\d"
+    r"|\d[ \t]*(?:mm)?[)\]]?[ \t]*to[ \t]*[(\[]?-?\d)[^\r\n]*", re.I | re.M)
 _HEAT_SHAPE = "// Working temperature: 60 C"
 _HEAT = re.compile(r"^[ \t]*//[ \t]*working[ \t]+temperature[ \t]*:[ \t]*(-?\d+(?:\.\d+)?)[ \t]*"
                    r"(?:\u00b0[ \t]*)?C[ \t]*$", re.I | re.M)
