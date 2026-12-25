@@ -1,0 +1,19 @@
+# Print Handy test rig: staging on Matrix against the simulators. Not a real install.
+# Copy to settings.yaml, then replace RIG_HOST with the rig machine address and ROOM_ID with the room
+# id that matrix/bootstrap.py prints.
+bot:
+  platform: matrix
+matrix:
+  homeserver_url: "http://RIG_HOST:8008"
+  room_id: "ROOM_ID"
+  allowed_user_ids: "@catduck:ph-rig.test, @driver:ph-rig.test"
+  approval_user_id: "@catduck:ph-rig.test, @driver:ph-rig.test"
+printers:
+  - id: sim-ad5x
+    name: Sim AD5X
+    model: flashforge.ad5x
+    moonraker_url: http://RIG_HOST:7125
+  - id: sim-u1
+    name: Sim U1
+    model: snapmaker.u1
+    moonraker_url: http://RIG_HOST:7126

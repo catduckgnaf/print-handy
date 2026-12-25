@@ -1,0 +1,7 @@
+services:
+  combined:
+    container_name: ph-rig-staging
+    volumes:
+      - ./settings.yaml:/data/.config/print-handy/settings.yaml:ro
+    ports:
+      - "7912:8000"  # the AD5X simulator charges this Spoolman, as a ZMod Moonraker does
