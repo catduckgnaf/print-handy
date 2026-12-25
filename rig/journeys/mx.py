@@ -18,7 +18,7 @@ def show(after=None, n=30):
         if seen:
             c = e["content"]; who = "BOT" if e["sender"] == BOT else e["sender"].split(":")[0]
             edit = " (edit)" if c.get("m.relates_to", {}).get("rel_type") == "m.replace" else ""
-            print(f"--- {who}{edit} [{c.get("msgtype")}]\n{c.get("body", "")}")
+            print(f"--- {who}{edit} [{c.get('msgtype')}]\n{c.get('body', '')}")
         if e["event_id"] == after: seen = True
 def settle(after, wait):
     last, end = None, time.time() + wait
