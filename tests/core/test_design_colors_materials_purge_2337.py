@@ -1,16 +1,19 @@
 """Design review checks for declared colors, materials and prime towers (#2337)."""
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
 
 from print_handy.core import assembly_check as ac
-from print_handy.core import design_options, printer_state, projects
+from print_handy.core import design_options, projects
 
 from tests.core.test_assembly_adversarial_2230 import box, only, verdicts, write
 from tests.test_design_assembly_review_2230 import (
     design_env,  # noqa: F401
+    multi,
     slice_it,
 )
+from tests.test_design_options_2230 import declare
 
 AD5X_BED = (220, 220, 220)
 U1_BED = (270, 270, 270)
@@ -66,17 +69,9 @@ def test_too_many_filaments_fails_with_both_numbers(tmp_path, model, bed, limit,
 
 def test_design_handoff_blocks_when_declared_colors_exceed_printer_capacity(design_env):  # noqa: F811
     design_env["printer"]["model"] = "flashforge.ad5x"
-    source = "\n".join([
-        "// Part: Five-color sign",
-        "// Size: 80 x 40 x 10 mm",
-        "// Parts: plate, frame",
-        "// Print 1: color=red, green, blue, yellow, white; material=PLA",
-        "part = 0;",
-        "if (part == 0 || part == 1) cube([40, 40, 5]);",
-        "if (part == 0 || part == 2) cube([40, 40, 5]);",
-    ]) + "\n"
-    with mock.patch.object(printer_state, "load", return_value=_hw("PLA")):
-        run = slice_it(source)
+    source = declare(multi([("plate", (40, 40, 5)), ("frame", (40, 40, 5))]),
+                     "// Print 1: color=red, green, blue, yellow, white; material=PLA")
+    run = slice_it(source, state_load=mock.Mock(return_value=_hw("PLA")))
     assert run.handed is None
     assert "FAIL [plate.stl]: needs 5 filaments at once, but this printer has 4 slots" in run.text
 
@@ -123,17 +118,12 @@ def test_missing_or_unreadable_hardware_record_is_not_checked(tmp_path, state, e
 
 def test_design_handoff_reports_unreadable_hardware_record_as_not_checked(design_env):  # noqa: F811
     design_env["printer"]["model"] = "flashforge.ad5x"
-    source = "\n".join([
-        "// Part: Two-part clip",
-        "// Size: 80 x 40 x 10 mm",
-        "// Parts: base, cap",
-        "// Print 1: material=PETG",
-        "part = 0;",
-        "if (part == 0 || part == 1) cube([40, 40, 5]);",
-        "if (part == 0 || part == 2) cube([40, 40, 5]);",
-    ]) + "\n"
-    with mock.patch.object(printer_state, "load", side_effect=FileNotFoundError("missing")):
-        run = slice_it(source)
+    source = declare(multi([("base", (40, 40, 5)), ("cap", (40, 40, 5))]),
+                     "// Print 1: material=PETG")
+    # The review's read of the hardware record fails; the later read for intake works.
+    load = mock.Mock(side_effect=[FileNotFoundError("missing"), SimpleNamespace()])
+    run = slice_it(source, state_load=load)
+    assert load.call_count == 2
     assert "not checked: hardware record missing or unreadable" in run.text
     assert "is not loaded on the printer" not in run.text
 

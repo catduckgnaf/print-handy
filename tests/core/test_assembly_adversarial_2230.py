@@ -342,7 +342,9 @@ def test_colors_materials_and_purge_are_checked_only_when_declared(tmp_path):
         paths, a={"material": "PLA", "color": "#FF0000"},
         b={"material": "PETG", "color": "#0000FF", "purge_mm3": 9000}))
     assert verdicts(mixed) == []
-    assert_not_checked(mixed, "materials", "slicer_clearance")
+    # The materials line now says what was and was not checked, so it is read below
+    # instead of being held to the fixed wording.
+    assert_not_checked(mixed, "slicer_clearance")
     note = next(f.message for f in mixed
                 if f.code == "not_checked" and f.evidence["aspect"] == "materials")
     assert "not checked: hardware record missing or unreadable" in note
