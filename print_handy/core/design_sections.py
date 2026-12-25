@@ -359,7 +359,11 @@ def _on_end(strands, bodies, end):
     if nearest <= TOUCH_MM:
         return {first}
     near = {i for i, strand in enumerate(strands) if strand[1] <= nearest + END_TIE_MM}
-    out = {i for i in near if bodies[i] == bodies[first]}
+    # A shared body ID only proves these strands connect somewhere in the
+    # model. Count a nearby strand at the endpoint only when the path runs
+    # between the strands there, as it does through a hole.
+    joined = {i for i in near if bodies[i] == bodies[first]}
+    out = joined if len(joined) == 1 or _among([strands[i] for i in joined]) else {first}
     if nearest > END_NEAR_MM and not _among([strands[i] for i in out]):
         raise SectionError(f"the {end} of the path is {nearest:.0f} mm away from any material")
     if any(strands[i][1] <= nearest + TOUCH_MM for i in near - out):

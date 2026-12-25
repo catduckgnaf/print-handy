@@ -161,6 +161,14 @@ def test_a_nearby_disconnected_strand_is_not_tied_into_the_section():
     assert smallest(near, farther, start=(0, 0, 5), end=(100, 0, 5))[0] == pytest.approx(2)
 
 
+def test_a_nearby_strand_joined_farther_along_is_not_tied_at_the_endpoint():
+    # The bars share a body through a bridge from x=20 to x=40, but the path
+    # starts beside one bar rather than between the bars at its endpoint.
+    joined = cells([0, 20, 40, 100], [0, 0.2, 0.8, 1.0], [0, 10],
+                   lambda i, j, k: i == 1 or j in (0, 2))
+    assert smallest(joined, start=(0, -0.2, 5), end=(100, -0.2, 5))[0] == pytest.approx(2)
+
+
 def test_a_path_far_from_material_is_not_measured_as_its_section():
     with pytest.raises(design_sections.SectionError, match="the start of the path is 25 mm away"):
         smallest(box(100, 10, 10, (0, 30, 0)))
