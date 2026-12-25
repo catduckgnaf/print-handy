@@ -233,6 +233,17 @@ given:
   declared placement, and nothing is left that geometry cannot show. Any
   `Requires` item, and any rack mount's load path, is such a thing.
 
+`// May join: [2, 3]` lets Print Handy offer one more option by unioning
+those touching exported parts in their declared places with OpenSCAD (never
+model text). Without that line nothing is ever joined. The joined part must
+pass the same checks (one solid, bed fit with margins, 1 mm outline,
+keep-clear zones, at least 90 % of Option 1's material, one color and
+material, print order and the assembly review). Parts with a gap between them
+are refused as two solids, and leftover holes are named, not filled. They
+are called screw holes only when the design names a fastener.
+A joined option made this way is never picked on its own: say **"use option
+2"** to choose it.
+
 An option stopped only by the last point is yours to choose: say **"use
 option 2"** on the design before Slice it ("use option auto" clears it). That
 needs no model call. A chosen option that fails one of the other checks is
@@ -251,9 +262,10 @@ reply says so; test coupons are left out. All pictures together get 10 seconds.
 
 Limits:
 
-- **The comparison never makes geometry.** A joined part exists only when the
-  design model drew it. Print Handy does not fuse, cut or tip parts over; it
-  tries flat turns on the bed only.
+- **Without `// May join:`, the comparison never makes geometry.** With
+  `// May join:`, Print Handy only unions the listed exported parts in their
+  declared places with OpenSCAD (never filling gaps, cutting or tipping parts
+  over); it tries flat turns on the bed only.
 - **Plates are provisional.** They use part outlines (convex hulls), the
   printer's margins, spacing and bed exclusion zones, and the declared brim,
   colors (room for a prime tower) and slicer supports (a fixed 5 mm allowance).
