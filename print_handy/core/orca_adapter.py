@@ -22,7 +22,7 @@ from .. import logs, printers, settings
 from ..printers.base import start_code_problems
 from . import author_settings, compat_registry, mesh_fast, painted_geometry, resources, slice_warnings, source_colors
 from .compact_geometry import IndexedTriangles
-from . import slice_guard as sg
+from . import slice_guard as sg, slicer_gate
 from .slice_guard import pre_slice, post_slice
 from .slice_failure import SliceFailure
 from .failure_report import slicer_evidence
@@ -100,6 +100,7 @@ def _check_flash_studio_cli(command):
     required = {arg.split('=', 1)[0] for arg in command[1:] if arg.startswith('--')}
     supported = _FLASH_STUDIO_CLI_CACHE.get(cache_key)
     if supported is None:
+        slicer_gate.wait()
         try:
             help_result = subprocess.run([str(executable), '--help'], capture_output=True, text=True, timeout=30)
         except (OSError, subprocess.TimeoutExpired) as exc:
@@ -1375,6 +1376,7 @@ def _spawn_slicer(command, *, timeout, cwd):
     subprocess.run kills the slicer before it raises, which frees its threads, so the PID count is
     sampled by a timer just before the timeout, while they are still alive.
     """
+    slicer_gate.wait()
     sampled = []
     timer = threading.Timer(max(timeout - min(1.0, timeout * 0.1), 0),
                             lambda: sampled.append(resources.pid_limit_error()))
@@ -1454,6 +1456,7 @@ def _run_slicer(command, name, folder, timing_sink=None):
     split orca_begin -> orca_finalize_done into slicer time vs the Python
     finalize/guard time around it.
     """
+    slicer_gate.wait()  # before the clock starts: a wait for the slicer is not slicer time (#2329)
     started = time.monotonic()
     logger.info('%s run started folder=%s', name, folder)
     try:
@@ -2101,6 +2104,7 @@ _orig_export_per_part_for_slice = export_per_part_for_slice
 @source_colors.inventory_scope()
 def slice_model(source, folder, state, brim=None, first_layer=False, color_decisions=None, preserve_layout=False, filament_slot=None, item_shifts=None, fit_by_object=None, copies=None, scale=None, rotation=None, supports=None, object_ids=None, adapter=None, brim_policy=None, edits=None, towerless=False, printer_id=None, preexported=None):
     _slice_started = time.monotonic()
+    _gate_waited = slicer_gate.waited_s()
     _slicer_runs = []  # elapsed seconds of each slicer subprocess, for the provenance timing split (#952)
     source, folder = Path(source), Path(folder)
     # An explicit adapter (a job prepared for another model) brings its own templates; the default keeps TEMPLATES.
@@ -3785,7 +3789,8 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
         from .remap_integrity import sliced_plates
         selected_plates = sliced_plates(source, object_ids)
     _source_digest, _gcode_digest = digest(source), digest(output)
-    _python_s = max(0.0, time.monotonic() - _slice_started - _slicer_s)
+    _slicer_wait_s = slicer_gate.waited_s() - _gate_waited
+    _python_s = max(0.0, time.monotonic() - _slice_started - _slicer_s - _slicer_wait_s)
     # Include unattributed postprocessing, retries and fallback setup. Measuring
     # the remainder keeps new work visible without changing any guard.
     _sub['other_s'] = max(0.0, _python_s - sum(_sub.values()))
@@ -3796,6 +3801,8 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
                     # assembly, finalize, the post-slice guard reads).
                     'timing_s': {'slicer_s': round(_slicer_s, 3),
                                  'python_s': round(_python_s, 3),
+                                 # Only an early slice that waited for its turn has this (#2329).
+                                 **({'slicer_wait_s': round(_slicer_wait_s, 3)} if _slicer_wait_s else {}),
                                  'python_subphases_s': {k: round(v, 3) for k, v in _sub.items()}},
                     # The temperatures this artifact was sliced at, preserved so a
                     # later verify checks against them instead of re-resolving

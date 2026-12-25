@@ -63,13 +63,9 @@ def _orca_command(cfg):
     return list(((cfg.get('orca') or {}).get('command')) or [])
 
 
-def enabled(cpu_count='unset', cfg=None, budget='unset', mem_gib='unset'):
-    """True when this host runs the two preview slices concurrently."""
-    from .. import settings
+def host_has_room(cpu_count='unset', budget='unset', mem_gib='unset'):
+    """True when the CPUs, the CPU quota and the memory allow two heavy steps at once."""
     from . import resources
-    cfg = settings.current() if cfg is None else cfg
-    if (cfg.get('slicer') or {}).get('parallel_preview', True) is not True:
-        return False
     cpus = os.cpu_count() if cpu_count == 'unset' else cpu_count
     if not isinstance(cpus, int) or cpus < MIN_CPUS:
         return False  # unknown or small host: serial
@@ -77,7 +73,16 @@ def enabled(cpu_count='unset', cfg=None, budget='unset', mem_gib='unset'):
     if limit is not None and limit < MIN_CPUS:
         return False
     mem = _memory_limit_gib() if mem_gib == 'unset' else mem_gib
-    if mem is not None and mem < MIN_MEMORY_GIB:
+    return mem is None or mem >= MIN_MEMORY_GIB
+
+
+def enabled(cpu_count='unset', cfg=None, budget='unset', mem_gib='unset'):
+    """True when this host runs the two preview slices concurrently."""
+    from .. import settings
+    cfg = settings.current() if cfg is None else cfg
+    if (cfg.get('slicer') or {}).get('parallel_preview', True) is not True:
+        return False
+    if not host_has_room(cpu_count, budget, mem_gib):
         return False
     command = _orca_command(cfg)
     return not (command and Path(command[0]).name == 'flatpak')

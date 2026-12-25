@@ -28,6 +28,7 @@ def _timing(job_path, stage, at=None, **extra):
     the slicer subprocess **plus** finalize and the post-slice guards —
     with the split recorded as ``slicer_s``/``python_s`` extras on
     ``orca_finalize_done`` (and as ``timing_s`` in the slice provenance);
+    an early slice that waited for the slicer adds ``slicer_wait_s`` (#2329);
     ``verify_begin`` -> ``verify_done`` is ``_verify_routed``; packaging
     has no marker of its own (on the ZMod upload route it sits between
     ``preflight_verify_done`` and ``upload_begin``, mixed with approval

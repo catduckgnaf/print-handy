@@ -259,18 +259,24 @@ async def _heavy(func, *args, _limit_s=None, _speculative=None, **kwargs):
     if not real:
         return await owned_worker.in_thread(func, *args, **kwargs)
     from ..core import spoolman_client
-    payload = json.dumps({'module': short, 'func': name, 'args': [_plain_json(a) for a in args],
-                          'kwargs': {k: _plain_json(v) for k, v in kwargs.items()},
-                          'log_context': logs.bound_context(),
-                          'spool_scope_file': spoolman_client.active_scope_file()}).encode()
+    request = {'module': short, 'func': name, 'args': [_plain_json(a) for a in args],
+               'kwargs': {k: _plain_json(v) for k, v in kwargs.items()},
+               'log_context': logs.bound_context(),
+               'spool_scope_file': spoolman_client.active_scope_file()}
     slicer = (short, name) in _SLICER_STEPS
     # A slice worker leaves a record in its intake folder, so a restart mid-slice can be explained.
     record = Path(args[0]).parent / owned_worker.RECORD if (short, name) == ('jobs.slice', 'slice_job') else None
     speculative = (slicer and SPECULATIVE_SLICE.get()) if _speculative is None else bool(_speculative)
+    early = {}
+    if record is not None and speculative and _limit_s is None and owned_worker.may_start_early(owned_worker.SLICER):
+        # The bed fit check usually still holds the slicer here. The slice prepares its input now and
+        # waits for the slicer only when it needs it (#2329).
+        early['gate'] = record.with_name('SLICER_TURN')
+        request['slicer_gate'] = str(early['gate'])
     out, err = await owned_worker.run(
-        _worker_argv(), payload, label=_STEP_LABELS.get(name, name),
+        _worker_argv(), json.dumps(request).encode(), label=_STEP_LABELS.get(name, name),
         lane=owned_worker.SLICER if slicer else owned_worker.GENERAL, cwd=str(settings.ROOT), record=record,
-        warm_argv=_worker_argv(warm=True), speculative=speculative, limit_s=_limit_s)
+        warm_argv=_worker_argv(warm=True), speculative=speculative, limit_s=_limit_s, **early)
     _forward_worker_log_lines(err)
     try:
         reply = json.loads(out.decode().rstrip().rsplit('\n', 1)[-1])

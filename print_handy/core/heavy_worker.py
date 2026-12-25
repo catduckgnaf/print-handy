@@ -75,6 +75,10 @@ def main(argv=None):
     context = request.get('log_context')
     if isinstance(context, dict):
         logs.bind(**{str(key): value for key, value in context.items()})
+    gate = request.get('slicer_gate')
+    if isinstance(gate, str) and gate:
+        from print_handy.core import slicer_gate
+        slicer_gate.use(gate)
     key = (request['module'], request['func'])
     if key not in ALLOWED:
         raise SystemExit(f'not an offloadable step: {key}')
