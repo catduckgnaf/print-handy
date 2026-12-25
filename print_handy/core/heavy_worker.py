@@ -16,7 +16,7 @@ ALLOWED = {
     ('jobs.sources', 'printables_download'), ('jobs.sources', 'thingiverse_download'),
     ('source_colors', 'inventory'), ('support_clearance', 'safe_analyze'),
     ('orca_adapter', 'orca_plate_capacity'), ('orca_adapter', 'fit_options'),
-    ('orca_adapter', 'largest_fitting_fraction'),
+    ('orca_adapter', 'largest_fitting_fraction'), ('orca_adapter', 'measure_support_footprint'),
     ('jobs.slice', 'per_part_fit_options'), ('plate_merge', 'full_size_split_possible'),
     ('geometry_layout', 'inspect_geometry'), ('geometry_layout', 'arrange_and_export'),
     ('geometry_layout', 'probe_single_plate_rearrange'), ('jobs.slice', 'full_size_one_plate'),

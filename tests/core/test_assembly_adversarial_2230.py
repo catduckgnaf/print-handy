@@ -141,9 +141,18 @@ def test_the_generated_solids_are_sound(tmp_path):
     (221, [("fail", "exceeds_bed", "tray.stl")]),
 ])
 def test_a_brim_or_purge_tower_over_an_exclusion_is_never_called_clear(tmp_path, side, expected):
-    findings = ac.review(write(tmp_path, tray=box(side, side, 5), arm=box(50, 50, 5)), bed_mm=BED)
+    paths = write(tmp_path, tray=box(side, side, 5), arm=box(50, 50, 5))
+    findings = ac.review(paths, bed_mm=BED)
     assert verdicts(findings) == expected
     assert_not_checked(findings, "slicer_clearance")
+    # With a declared exclusion zone that blocks the tray's brim, review fails and names both.
+    if side == 205:
+        blocked = ac.review(
+            paths, bed_mm=BED, exclusions=[(0, 0, 12, 220)],
+            declarations={"tray.stl": {"brim_mm": 5}})
+        fail = only(blocked, "exclusion_zone_blocked")
+        assert fail.level == "fail" and fail.part == "tray.stl"
+        assert "[0, 0] to [12, 220] mm" in fail.message
 
 
 def test_a_part_that_only_fits_turned_over_fails_as_exported(tmp_path):
@@ -158,22 +167,35 @@ def test_a_part_that_only_fits_turned_over_fails_as_exported(tmp_path):
 
 
 def test_a_hole_that_prints_differently_lying_down_is_not_judged(tmp_path):
-    """The same plate with a hole, flat and on edge: the checker sees no
-    difference and says it did not look."""
+    """Undeclared parts stay unchecked; a declared print orientation warns on sideways holes."""
     def drilled(i, j, k):
         return not (i == j == 1)
     flat = cells([0, 20, 26, 46], [0, 20, 26, 46], [0, 5], drilled)
     upright = [[(x, z, y) for x, y, z in tri][::-1] for tri in flat]
-    findings = ac.review(write(tmp_path, flat=flat, upright=upright), bed_mm=BED)
+    paths = write(tmp_path, flat=flat, upright=upright)
+    findings = ac.review(paths, bed_mm=BED)
     assert verdicts(findings) == []
     assert_not_checked(findings, "print_orientation", "openings")
+    oriented = ac.review(paths, bed_mm=BED, declarations={
+        "flat.stl": {"print_orientation": [0, 0, 0]},
+        "upright.stl": {"print_orientation": [0, 0, 0]},
+    })
+    assert ("warn", "orientation_side_hole", "upright.stl") in verdicts(oriented)
+    assert ("warn", "orientation_support_needed", "upright.stl") in verdicts(oriented)
+    assert [f for f in oriented if f.part == "flat.stl" and f.level == "warn"] == []
 
 
 def test_parts_that_fit_one_at_a_time_are_not_said_to_share_a_plate(tmp_path):
-    findings = ac.review(write(tmp_path, a=box(200, 200, 5), b=box(200, 200, 5)), bed_mm=BED)
+    paths = write(tmp_path, a=box(200, 200, 5), b=box(200, 200, 5))
+    findings = ac.review(paths, bed_mm=BED)
     assert verdicts(findings) == []
     assert [f.part for f in findings if f.code == "bed_fit"] == ["a.stl", "b.stl"]
+    packing = only(findings, "plate_packing")
+    assert packing.evidence["plates"] == 2
+    assert "2 plates" in ac.summary_text(findings)
     assert_not_checked(findings, "plate_packing")
+    together = ac.review(paths, bed_mm=BED, print_together=True)
+    assert ("fail", "cannot_print_together", None) in verdicts(together)
 
 
 @pytest.mark.parametrize("offset", [(20, 20, 0), (20, 20, 20)])

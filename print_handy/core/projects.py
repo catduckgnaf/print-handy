@@ -350,6 +350,11 @@ def from_files(intake_id: str, source_kind: str, sources: list[dict],
             component["snaps"] = validate_snaps(row["snaps"])
         if isinstance(row.get("print"), dict) and row["print"]:
             component["print"] = dict(row["print"])
+        if row.get("print_orientation") is not None:
+            component["print_orientation"] = (
+                list(row["print_orientation"])
+                if isinstance(row["print_orientation"], (list, tuple))
+                else row["print_orientation"])
         for key in ("material", "materials", "color", "colors"):
             if row.get(key) is not None:
                 component[key] = list(row[key]) if isinstance(row[key], (list, tuple)) else row[key]
@@ -389,6 +394,7 @@ def from_design(intake_id: str, sources: list[dict], design: dict,
         name = str(source.get("name") or Path(str(source.get("downloaded_file") or "")).name)
         declared = {key: rows[name][key]
                     for key in ("role", "assembly_transform", "snaps", "print",
+                                "print_orientation",
                                 "material", "materials", "color", "colors")
                     if name in rows and rows[name].get(key) is not None
                     and source.get(key) is None}
@@ -402,6 +408,8 @@ def from_design(intake_id: str, sources: list[dict], design: dict,
         if component["name"] in declared:
             component["design_part"] = declared[component["name"]]
     project["design"] = {"session_id": str(design["session_id"]), "turn": design.get("turn")}
+    if design.get("print_together"):
+        project["print_together"] = [list(grp) for grp in design["print_together"]]
     return project
 
 

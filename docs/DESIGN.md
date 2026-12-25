@@ -272,11 +272,21 @@ Limits:
   over); it tries flat turns on the bed only.
 - **Plates are provisional.** They use part outlines (convex hulls), the
   printer's margins, spacing and bed exclusion zones, and the declared brim,
-  colors (room for a prime tower) and slicer supports (a fixed 5 mm allowance).
+  colors (room for a prime tower) and slicer supports. When any part asks for
+  slicer supports, Print Handy checks plans at 0, 5 and 15 mm of support room.
+  When all three give the same plates, no slice runs and supports stay an
+  assumed 5 mm. When they differ, Print Handy slices only the
+  `supports=slicer` parts alone (using the loaded filament, or the printer's
+  default when unclear) inside the 30-second comparison limit and behind any
+  active slice on the slicer lane, then replans using the printed outline
+  (supports and brim included). If that slice fails or times out, the 5 mm
+  provisional plan and Option 1 are kept. Prime tower room stays an assumed
+  configured square, because a single-part slice has no color changes. The
+  reply says whether supports and the prime tower were measured or assumed.
   A skirt is counted when the printer's own slicer profile turns one on; if
   that cannot be read, the reply says no room is kept for it. Loops the slicer
-  adds for a minimum skirt length are not counted. Nothing has been sliced, so
-  real supports and purge are unknown.
+  adds for a minimum skirt length are not counted. Purge amount is unknown
+  until slicing.
   Intake arranges the parts again and the slicer decides; intake does not
   read the declared color, material or print order, so choose and start them
   as listed. The search is bounded, so it finds few plates, not provably the
@@ -309,38 +319,48 @@ the declarations above. The result is posted in the chat:
   same part twice, one part file holding loose bodies that do not touch,
   coordinates too far from the origin to be exact, placed parts that
   overlap, a printable part that needs more filaments at once than the
-  target printer can use (with both numbers given), or fewer than two
+  target printer can use (with both numbers given), a part whose brim,
+  prime tower or measured support room cannot be placed clear of a printer
+  bed exclusion zone (naming the part and the zone), parts declared with
+  `// Print together: [1, 2]` that cannot share one plate, or fewer than two
   structural printed parts each stop it. Test coupons and reference geometry
   do not count as structural parts, and reference geometry is not checked
   for filament count, loaded materials or prime tower fit.
 - **Warnings and what was not checked are listed, not hidden.** A bed
   margin under 5 mm, a rack ear declared with no rack size, a placement
-  declared for only some parts, and a build height the printer's settings
-  do not give are warnings. Declared cantilever snaps are checked with the
+  declared for only some parts, a build height the printer's settings do
+  not give, an exclusion-zone conflict caused only by the assumed 5 mm
+  support room (not measured), and holes lying on their side or faces
+  newly needing support in a declared `orientation=[rx, ry, rz]` are
+  warnings. Needing more than one plate is noted with the provisional plate
+  count (it fails only when `// Print together:` asks to keep those parts
+  on one plate). Declared cantilever snaps are checked with the
   straight-snap formula `1.5 × thickness × deflection / length²` against a
   material strain limit with its named source; over the limit is a warning,
   and a snap under the limit is never called strong enough (layer direction,
-  root fillets and repeated flexing are not included). Placed parts are also
-  searched within the review's work limits for undeclared recesses or
-  through holes completely covered by a neighbor; those are reported as
-  "possibly covered" warnings with the part, place, neighbor and a suggested
-  `// Keep clear` line, and never stop the handoff on their own. Open or
-  partly covered holes are not flagged, and if the search hits the work
-  limit early the review says so. When a design declares colors or
-  materials, the review also warns if a declared material is not loaded on
-  the target printer, if one part mixes materials whose nozzle or bed
-  temperatures differ beyond the multicolor tolerance (giving the
-  temperatures), or if a part needs a prime tower that does not fit next to
-  it on the bed. When a prime tower does fit, a note says so. Purge amount
-  always stays "not known until slicing", color matching is not checked, and
-  a missing or unreadable hardware record leaves loaded materials listed as
-  not checked rather than passed. A design that declares no colors or
-  materials keeps the existing "colors, materials and purge" not-checked
-  note. Parts with no declared placement are named as not checked for
-  collisions. Every reply also lists what no check measures (strength, heat
-  and creep, brim and purge tower clearance, plate packing, supports,
-  whether openings are intended to be open, joints, and the remaining
-  material/color/purge items), so it stays unproven.
+  root fillets and repeated flexing are not included). A declared snap that
+  could not be measured on the part is reported as unchecked, never as a
+  match. Placed parts are also searched within the review's work limits for
+  undeclared recesses or through holes completely covered by a neighbor;
+  those are reported as "possibly covered" warnings with the part, place,
+  neighbor and a suggested `// Keep clear` line, and never stop the handoff
+  on their own. Open or partly covered holes are not flagged, and if the
+  search hits the work limit early the review says so. When a design
+  declares colors or materials, the review also warns if a declared
+  material is not loaded on the target printer, if one part mixes materials
+  whose nozzle or bed temperatures differ beyond the multicolor tolerance
+  (giving the temperatures), or if a part needs a prime tower that does not
+  fit next to it on the bed. When a prime tower does fit, a note says so.
+  Purge amount always stays "not known until slicing", color matching is
+  not checked, and a missing or unreadable hardware record leaves loaded
+  materials listed as not checked rather than passed. A design that
+  declares no colors or materials keeps the existing "colors, materials and
+  purge" not-checked note. Parts with no declared placement are named as
+  not checked for collisions. Every reply also lists what no check measures
+  (strength, heat and creep, skirt loops and undeclared brim/purge
+  tower/exclusion zones, final slicer plate packing, real slicer supports
+  and hole tolerances, whether openings are intended to be open, joints,
+  and the remaining material/color/purge items), so it stays unproven.
 - **Reference geometry is reviewed but never handed over**, so it cannot
   be sliced.
 - **It is a geometry check only.** The reply says so every time: a clean

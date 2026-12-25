@@ -2227,6 +2227,7 @@ def multipart_handoff(root, session):
         options = design_options.read_options(source_text, names)
     except ValueError as exc:
         raise DesignError(f"the design's assembly declarations are not valid: {exc}") from None
+    row_by_index = {row["index"]: row for row in rows}
     for row in rows:
         part_decl = declared["parts"].get(row["index"]) or {}
         if part_decl.get("snaps"):
@@ -2242,20 +2243,28 @@ def multipart_handoff(root, session):
         print_decl = options["print"].get(row["index"])
         if print_decl:
             row["print"] = dict(print_decl)
+            if print_decl.get("orientation_deg") is not None:
+                row["print_orientation"] = list(print_decl["orientation_deg"])
+    if options.get("print_together"):
+        record["print_together"] = [
+            [row_by_index[i]["file"] for i in grp if i in row_by_index]
+            for grp in options["print_together"]
+        ]
     if declared["rack_units"]:
         record["rack_units"] = declared["rack_units"]
     # Build options and what they must keep: plan_multipart_handoff resolves
     # these to one option's files, and the assembly review refuses a record
     # on which they are still open.
     if (len(options["options"]) > 1 or options["options"][0]["joints"] is not None
-            or options["options"][0]["hardware"] or options["print"] or options["keep_clear"]
+            or options["options"][0]["hardware"] or options["print"]
+            or options.get("print_together") or options["keep_clear"]
             or options["requires"] or options["may_join"]):
         record["design_options"] = dict(options, missing=session.get("skipped_parts") or [])
     return paths, record
 
 
-def plan_multipart_handoff(root, session, paths, record, *, cfg, hardware_state=None,
-                           hardware_state_error=None) -> dict:
+def plan_multipart_handoff(root, session, paths, record, *, cfg, state=None,
+                           measure_part=None, hardware_state_error=None) -> dict:
     """Compare the design's build options and keep the one to hand over (#2230, G).
 
     Runs between :func:`multipart_handoff` and
@@ -2266,9 +2275,9 @@ def plan_multipart_handoff(root, session, paths, record, *, cfg, hardware_state=
     picture of each option assembled; ``previews`` lists those pictures.
     """
     plan = design_options.minimize(
-        paths, record, cfg=cfg,
+        paths, record, cfg=cfg, state=state, measure_part=measure_part,
         review=lambda files, rows: review_multipart_handoff(
-            files, rows, cfg=cfg, hardware_state=hardware_state,
+            files, rows, cfg=cfg, hardware_state=state,
             hardware_state_error=hardware_state_error))
     folder, stem = _session_path(Path(root), session["id"]), f"part-plan-turn-{session['turns']}"
     lines, plan["previews"] = design_options.assembled_previews(
@@ -2288,7 +2297,7 @@ ASSEMBLY_REVIEW_LIMITS = ("This is a geometry check only: it does not show the p
 
 
 def review_multipart_handoff(paths, record, *, cfg, hardware_state=None,
-                             hardware_state_error=None) -> dict:
+                             hardware_state_error=None, plate_plan=None) -> dict:
     """The assembly review a multi-part design must pass before intake sees it.
 
     ``paths`` and ``record`` are :func:`multipart_handoff`'s: the final
@@ -2338,7 +2347,9 @@ def review_multipart_handoff(paths, record, *, cfg, hardware_state=None,
         [{"name": p.name, "downloaded_file": str(p)} for p in paths], record)
     findings = assembly_check.review(paths, bed_mm=bed, rack_units=record.get("rack_units"),
                                      project=project, cfg=cfg, hardware_state=hardware_state,
-                                     hardware_state_error=hardware_state_error)
+                                     hardware_state_error=hardware_state_error,
+                                     plate_plan=plate_plan,
+                                     print_together=record.get("print_together"))
     if volume is None:
         findings = [f for f in findings if f.code not in ("bed_fit", "bed_margin_unproven")]
     order = {"fail": 0, "warn": 1, "info": 2}

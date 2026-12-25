@@ -5071,3 +5071,343 @@ def fit_options(source: Path, state: dict, brim_override=None) -> dict:
         except (RuntimeError, OSError, zipfile.BadZipFile, KeyError, ValueError):
             result['parts'] = []
     return result
+
+
+_SUPPORT_EXCLUDE_TYPES = frozenset({'custom', 'skirt', 'prime tower', 'wipe tower'})
+_GCODE_MOVE_RE = re.compile(r'^(G[0123])\b(.*)$', re.I)
+_GCODE_G92_RE = re.compile(r'^G92\b(.*)$', re.I)
+_GCODE_WORD_RE = re.compile(r'([XYEIJ])([-+]?(?:\d+\.?\d*|\.\d+))', re.I)
+_GCODE_WIDTH_RE = re.compile(
+    r'^;\s*(outer_wall_line_width|initial_layer_line_width)\s*=\s*([-+]?(?:\d+\.?\d*|\.\d+))\s*$',
+    re.I,
+)
+
+
+def _canonical_hull(points):
+    """Convex hull shifted to (0, 0), rounded to 0.001 mm, starting at its smallest vertex."""
+    pts = [(round(float(x), 3), round(float(y), 3)) for x, y in _hull(points)]
+    if not pts:
+        return []
+    lo_x = min(p[0] for p in pts)
+    lo_y = min(p[1] for p in pts)
+    shifted = [(round(x - lo_x, 3), round(y - lo_y, 3)) for x, y in pts]
+    start = min(range(len(shifted)), key=lambda i: shifted[i])
+    return shifted[start:] + shifted[:start]
+
+
+def gcode_printed_hull(gcode_text: str, *, half_line_width_mm: float = 0.21) -> list[tuple[float, float]]:
+    """Normalized XY convex hull of all printed extrusions (including supports and brim).
+
+    Excludes untyped start/end moves, custom G-code, skirts, and prime/wipe towers.
+    Handles both relative (M83) and absolute (M82) extrusion and G2/G3 arcs. Positions are
+    kept in machine coordinates: a ``G92 X``/``G92 Y`` renames the point the nozzle is at
+    without moving it, so the offset it sets is added to every later X or Y word.
+    """
+    current_type = ''
+    relative_e = True
+    last_e = 0.0
+    pos_x = None
+    pos_y = None
+    off_x = 0.0
+    off_y = 0.0
+    detected_widths = {}
+    points = []
+
+    for raw in gcode_text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith(';'):
+            if line.upper().startswith(';TYPE:'):
+                current_type = line.split(':', 1)[1].strip().casefold()
+            else:
+                width_match = _GCODE_WIDTH_RE.match(line)
+                if width_match:
+                    try:
+                        val = float(width_match.group(2))
+                    except ValueError:
+                        val = 0.0
+                    if math.isfinite(val) and val > 0:
+                        detected_widths[width_match.group(1).casefold()] = val
+            continue
+        code_part = line.split(';', 1)[0].strip()
+        if not code_part:
+            continue
+        upper = code_part.upper()
+        if upper == 'M83' or upper.startswith('M83 '):
+            relative_e = True
+            continue
+        if upper == 'M82' or upper.startswith('M82 '):
+            relative_e = False
+            continue
+        g92 = _GCODE_G92_RE.match(code_part)
+        if g92:
+            for axis, num in _GCODE_WORD_RE.findall(g92.group(1)):
+                axis = axis.upper()
+                val = float(num)
+                if axis == 'E':
+                    last_e = val
+                elif axis == 'X':
+                    if pos_x is None:
+                        pos_x = val + off_x
+                    else:
+                        off_x = pos_x - val
+                elif axis == 'Y':
+                    if pos_y is None:
+                        pos_y = val + off_y
+                    else:
+                        off_y = pos_y - val
+            continue
+        move = _GCODE_MOVE_RE.match(code_part)
+        if not move:
+            continue
+        cmd = move.group(1).upper()
+        words = {}
+        for axis, num in _GCODE_WORD_RE.findall(move.group(2)):
+            words[axis.upper()] = float(num)
+        prev_x, prev_y = pos_x, pos_y
+        new_x = words['X'] + off_x if 'X' in words else prev_x
+        new_y = words['Y'] + off_y if 'Y' in words else prev_y
+        extruding = False
+        if 'E' in words:
+            e_val = words['E']
+            if relative_e:
+                extruding = e_val > 1e-9
+            else:
+                extruding = e_val > last_e + 1e-9
+            last_e = e_val
+        if (extruding and current_type and current_type not in _SUPPORT_EXCLUDE_TYPES
+                and prev_x is not None and prev_y is not None
+                and new_x is not None and new_y is not None):
+            points.append((prev_x, prev_y))
+            points.append((new_x, new_y))
+            if cmd in ('G2', 'G3') and ('I' in words or 'J' in words):
+                cx = prev_x + words.get('I', 0.0)
+                cy = prev_y + words.get('J', 0.0)
+                radius = math.hypot(prev_x - cx, prev_y - cy)
+                if radius > 1e-6:
+                    a0 = math.atan2(prev_y - cy, prev_x - cx)
+                    a1 = math.atan2(new_y - cy, new_x - cx)
+                    turn = 2.0 * math.pi
+                    # G3 runs counterclockwise and G2 clockwise; the same start and end
+                    # point is a full circle either way.
+                    sweep = ((a1 - a0) % turn or turn) if cmd == 'G3' else -((a0 - a1) % turn or turn)
+                    steps = max(2, math.ceil(abs(sweep) / math.radians(10.0)))
+                    for step in range(1, steps):
+                        ang = a0 + sweep * (step / steps)
+                        points.append((cx + radius * math.cos(ang), cy + radius * math.sin(ang)))
+                    # The points furthest out along X and Y set the hull's size, so each one
+                    # the arc passes through is added exactly instead of being cut off
+                    # between two samples.
+                    for quarter in range(4):
+                        ang = quarter * math.pi / 2.0
+                        along = (ang - a0) % turn if sweep > 0 else (a0 - ang) % turn
+                        if along <= abs(sweep):
+                            points.append((cx + radius * math.cos(ang), cy + radius * math.sin(ang)))
+        pos_x, pos_y = new_x, new_y
+
+    if not points:
+        raise RuntimeError('sliced G-code contained no printed outline')
+    width = detected_widths.get('outer_wall_line_width') or detected_widths.get('initial_layer_line_width')
+    radius = float(half_line_width_mm)
+    if width is not None and half_line_width_mm == 0.21:
+        radius = width / 2.0
+    base_hull = _hull(points)
+    expanded = []
+    for x, y in base_hull:
+        expanded.extend(((x - radius, y - radius), (x + radius, y - radius),
+                         (x + radius, y + radius), (x - radius, y + radius)))
+    return _canonical_hull(expanded)
+
+
+def _support_templates_dir(cfg):
+    """Return ``(adapter_or_none, templates_path)`` for support-room measurement."""
+    model_key = ((cfg or {}).get('printer') or {}).get('model')
+    adapter = None
+    if model_key:
+        try:
+            adapter = printers.get(model_key, cfg)
+        except Exception as exc:
+            logger.debug('could not load printer adapter %r for support measurement: %r', model_key, exc)
+            adapter = None
+    templates_raw = ((cfg or {}).get('orca') or {}).get('templates')
+    if templates_raw:
+        templates_dir = Path(templates_raw)
+    elif adapter is not None:
+        templates_dir = adapter.templates_dir()
+    else:
+        templates_dir = None
+    if templates_dir is None or not (templates_dir / 'filament.json').is_file():
+        raise RuntimeError("the printer's slicer profile is not configured")
+    return adapter, templates_dir
+
+
+def resolve_support_measurement_filament(cfg, state=None, *, declared_material=None) -> dict:
+    """Pick the loaded filament when unambiguous, else the printer's default template."""
+    from . import filament_families, printer_state
+    adapter, templates_dir = _support_templates_dir(cfg)
+    default_path = templates_dir / 'filament.json'
+    default_data = json.loads(default_path.read_text(encoding='utf-8'))
+    raw_default = default_data.get('filament_type')
+    default_material = str((raw_default[0] if isinstance(raw_default, list) and raw_default else raw_default) or 'PLA')
+    fallback = {'source': 'printer_default', 'material': default_material,
+                'template_path': default_path, 'profile': None}
+
+    loaded = None
+    spool_material = None
+    if isinstance(state, dict):
+        slots = state.get('filament_slots') if isinstance(state.get('filament_slots'), dict) else {}
+        slot_materials = [
+            row['material'].strip()
+            for row in slots.values()
+            if isinstance(row, dict) and isinstance(row.get('material'), str) and row['material'].strip()
+        ]
+        spool = state.get('spool') if isinstance(state.get('spool'), dict) else {}
+        if isinstance(spool.get('material'), str) and spool['material'].strip():
+            spool_material = spool['material'].strip()
+        if declared_material:
+            candidates = slot_materials if slot_materials else ([spool_material] if spool_material else [])
+            for mat in candidates:
+                if printer_state.same_material(mat, declared_material):
+                    loaded = mat
+                    break
+        elif slot_materials:
+            first = slot_materials[0]
+            if all(printer_state.same_material(mat, first) for mat in slot_materials[1:]):
+                loaded = first
+        elif spool_material:
+            loaded = spool_material
+
+    if not loaded:
+        return fallback
+
+    try:
+        filament_template = (adapter.filament_template(templates_dir, loaded)
+                             if adapter is not None else default_path)
+        template_data = json.loads(Path(filament_template).read_text(encoding='utf-8'))
+    except Exception as exc:
+        logger.debug('could not load filament template for %r: %r', loaded, exc)
+        return fallback
+
+    nozzle_temp = None
+    temps_c = state.get('temps_c') if isinstance(state, dict) and isinstance(state.get('temps_c'), dict) else {}
+    raw_nozzle = temps_c.get('nozzle')
+    if (spool_material and printer_state.same_material(spool_material, loaded)
+            and not isinstance(raw_nozzle, bool) and isinstance(raw_nozzle, (int, float))
+            and math.isfinite(float(raw_nozzle)) and 0 < float(raw_nozzle) <= 300):
+        nozzle_temp = float(raw_nozzle)
+    else:
+        try:
+            _family, resolved, _sources = printer_state.resolve_material_temperatures(loaded, {}, config=cfg)
+            nozzle_temp = float(resolved['nozzle'])
+        except Exception as exc:
+            logger.debug('could not resolve material temperatures for %r: %r', loaded, exc)
+            raw_tmpl_nozzle = template_data.get('nozzle_temperature')
+            candidate = raw_tmpl_nozzle[0] if isinstance(raw_tmpl_nozzle, list) and raw_tmpl_nozzle else raw_tmpl_nozzle
+            try:
+                val = float(candidate)
+                if math.isfinite(val) and 0 < val <= 300:
+                    nozzle_temp = val
+            except (TypeError, ValueError):
+                nozzle_temp = None
+
+    data, _note = filament_families.apply_family_overrides(template_data, loaded, nozzle_temp)
+    data['filament_type'] = [loaded]
+    if nozzle_temp is not None:
+        temp_text = f'{nozzle_temp:g}'
+        data['nozzle_temperature'] = [temp_text]
+        data['nozzle_temperature_initial_layer'] = [temp_text]
+    return {'source': 'loaded', 'material': loaded,
+            'template_path': Path(filament_template), 'profile': data}
+
+
+def measure_support_footprint(part_path, *, cfg, state=None, brim_mm=0.0,
+                              declared_material=None, timeout=30.0) -> dict:
+    """Slice one part alone with supports enabled and return its printed XY hull."""
+    from . import design, geometry_layout
+    part_path = Path(part_path)
+    _adapter, templates_dir = _support_templates_dir(cfg)
+    for name in ('machine.json', 'process.json', 'filament.json'):
+        if not (templates_dir / name).is_file():
+            raise RuntimeError("the printer's slicer profile is not configured")
+    filament_info = resolve_support_measurement_filament(
+        cfg, state=state, declared_material=declared_material)
+
+    # Flatpak Orca has a private /tmp, so stage work inside the part's folder.
+    with tempfile.TemporaryDirectory(prefix='.support-measure-', dir=part_path.parent) as work_str:
+        work = Path(work_str)
+        out_dir = work / 'out'
+        out_dir.mkdir()
+        machine = json.loads((templates_dir / 'machine.json').read_text(encoding='utf-8'))
+        volume = design.build_volume(cfg)
+        if volume is not None:
+            bx, by = float(volume[0]), float(volume[1])
+            machine['printable_area'] = ['0x0', f'{bx:g}x0', f'{bx:g}x{by:g}', f'0x{by:g}']
+            if volume[2]:
+                machine['printable_height'] = f'{float(volume[2]):g}'
+        process = json.loads((templates_dir / 'process.json').read_text(encoding='utf-8'))
+        apply_supports_decision(process, True, lambda: False)
+        process.setdefault('support_type', 'tree(auto)')
+        process['skirt_loops'] = '0'
+        process['enable_prime_tower'] = '0'
+        brim = float(brim_mm or 0.0)
+        if brim > 0.0:
+            process['brim_type'] = 'outer_only'
+            process['brim_width'] = f'{brim:g}'
+        else:
+            process['brim_type'] = 'no_brim'
+            process['brim_width'] = '0'
+
+        machine_path = work / 'machine.json'
+        process_path = work / 'process.json'
+        filament_path = work / 'filament.json'
+        machine_path.write_text(json.dumps(machine, indent=2, sort_keys=True), encoding='utf-8')
+        process_path.write_text(json.dumps(process, indent=2, sort_keys=True), encoding='utf-8')
+        if filament_info['profile'] is not None:
+            filament_path.write_text(
+                json.dumps(filament_info['profile'], indent=2, sort_keys=True), encoding='utf-8')
+        else:
+            shutil.copyfile(filament_info['template_path'], filament_path)
+
+        cmd = [
+            *ORCA_COMMAND,
+            '--load-settings', f'{machine_path};{process_path}',
+            '--load-filaments', str(filament_path),
+            '--arrange', '1', '--orient', '0', '--ensure-on-bed',
+            '--allow-newer-file', '--slice', '0',
+            '--outputdir', str(out_dir),
+            str(part_path),
+        ]
+        try:
+            result = _spawn_slicer(cmd, timeout=max(1.0, float(timeout)), cwd=out_dir)
+        except subprocess.TimeoutExpired as exc:
+            raise TimeoutError('support room slice timed out') from exc
+        if result.returncode != 0:
+            raise RuntimeError(f'support room slice failed ({result.returncode})')
+        gcode_path = out_dir / 'plate_1.gcode'
+        if not gcode_path.is_file():
+            candidates = sorted(out_dir.glob('*.gcode'))
+            gcode_path = candidates[0] if candidates else None
+        if gcode_path is None or not gcode_path.is_file() or gcode_path.stat().st_size == 0:
+            raise RuntimeError('support room slice produced no G-code')
+        hull = gcode_printed_hull(gcode_path.read_text(encoding='utf-8', errors='replace'))
+
+    stl_hull = _canonical_hull(geometry_layout._xy_hull(read_stl_triangles(part_path)))
+    if stl_hull:
+        gw = max(p[0] for p in hull) - min(p[0] for p in hull)
+        gd = max(p[1] for p in hull) - min(p[1] for p in hull)
+        sw = max(p[0] for p in stl_hull) - min(p[0] for p in stl_hull)
+        sd = max(p[1] for p in stl_hull) - min(p[1] for p in stl_hull)
+        if gw < sw or gd < sd:
+            gcx = (min(p[0] for p in hull) + max(p[0] for p in hull)) / 2.0
+            gcy = (min(p[1] for p in hull) + max(p[1] for p in hull)) / 2.0
+            scx = (min(p[0] for p in stl_hull) + max(p[0] for p in stl_hull)) / 2.0
+            scy = (min(p[1] for p in stl_hull) + max(p[1] for p in stl_hull)) / 2.0
+            shifted_stl = [(x - scx + gcx, y - scy + gcy) for x, y in stl_hull]
+            hull = _canonical_hull([*hull, *shifted_stl])
+
+    return {
+        'hull': [[round(x, 3), round(y, 3)] for x, y in hull],
+        'filament_source': filament_info['source'],
+        'filament_material': filament_info['material'],
+    }
