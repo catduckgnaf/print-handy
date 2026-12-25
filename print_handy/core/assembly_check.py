@@ -1606,7 +1606,9 @@ def _plan_part_entry(index: int, part: PartReport, plan_hulls: dict) -> dict[str
         "supports": decl.get("supports") or "",
         "colors": list(decl.get("colors") or ()),
         "materials": list(decl.get("materials") or ()),
-        "after": list(decl.get("after") or ()),
+        # The declared print order names parts by their number in the design, which the
+        # review does not have, so its own plate count leaves the order out.
+        "after": [],
     }
     if decl.get("material"):
         p_info["material"] = decl["material"]

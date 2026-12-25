@@ -37,14 +37,20 @@ def test_brim_and_prime_tower_blocked_by_exclusion_fail_with_part_and_zone(tmp_p
     assert "brim" in fail.message
     assert "[0, 0] to [25, 220] mm" in fail.message
 
-    # Same for a prime tower on a multicolor part.
+    # Same for a prime tower on a multicolor part. This tray leaves room for the tower
+    # on an open bed, so the zone is what takes that room away.
+    narrow = write(tmp_path / "tower", tray=box(120, 185, 5), arm=box(50, 50, 5))
+    open_bed = ac.review(narrow, bed_mm=BED,
+                         declarations={"tray.stl": {"colors": ["red", "blue"]}})
+    assert [f for f in open_bed if f.code == "exclusion_zone_blocked"] == []
+    assert only(open_bed, "prime_tower_needed").part == "tray.stl"
     tower_findings = ac.review(
-        paths, bed_mm=BED, exclusions=zone,
+        narrow, bed_mm=BED, exclusions=[(0.0, 0.0, 85.0, 220.0)],
         declarations={"tray.stl": {"colors": ["red", "blue"]}})
     tower_fail = only(tower_findings, "exclusion_zone_blocked")
     assert tower_fail.level == "fail" and tower_fail.part == "tray.stl"
     assert "prime tower" in tower_fail.message
-    assert "[0, 0] to [25, 220] mm" in tower_fail.message
+    assert "[0, 0] to [85, 220] mm" in tower_fail.message
 
 
 def test_assumed_support_room_warns_while_measured_support_room_fails(tmp_path):
