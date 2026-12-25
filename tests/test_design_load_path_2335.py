@@ -83,6 +83,7 @@ def test_a_malformed_load_path_line_is_refused_with_the_reason(line, needle):
 @pytest.mark.parametrize("line", [
     "// Load path runs through the shelf", "// Load path: the left arm", "// Load: 2 kg",
     "// Load path: 2 kg goes down through part 3", "// Load path goes from the shelf to the wall",
+    "// Load path note: keep the shelf thick", "// Load paths used below: shelf and hook",
 ])
 def test_an_ordinary_comment_about_loads_is_not_a_declaration(line):
     source = declare(TWO_WAYS, line)
