@@ -27,6 +27,9 @@ What it does and does not decide:
 * The open area of a ``// Vent`` is measured straight through it and compared
   with Option 1. Less of it leaves the choice to the person. It is an area,
   not airflow.
+* The smallest section along a declared ``// Load path`` is compared with
+  Option 1. Less of it leaves the choice to the person. It is an area, never a
+  statement about strength.
 * A declared ``// Working temperature`` is compared with where each part's
   filament softens, from a named source. It is a warning about the filament,
   never a statement that a part is safe near heat.
@@ -100,6 +103,9 @@ MAX_VENTS = 24
 VENT_END_SLACK_MM = 0.01    # a part flush with the end of a vent's box is not in it
 # The area is counted on a grid, so a smaller loss than this share is not told apart.
 VENT_AREA_SHARE = 0.02
+MAX_LOAD_PATHS = 8
+LOAD_SECTION_SHARE = 0.02   # less loss than this can come from how a curve is drawn
+LOAD_OFF_MM = 1.0           # material this much farther from the path than in Option 1 is named
 WORKING_TEMPERATURE_C = (0.0, 300.0)
 HEAT_MARGIN_C = 10.0        # a filament that softens this close above the working temperature is named
 
@@ -154,6 +160,13 @@ _VENT = re.compile(r"^[ \t]*//[ \t]*vent[ \t]+([^\s:\[][^:\[\r\n]{0,59}?)[ \t]*:
 _VENT_ATTEMPT = re.compile(
     r"^[ \t]*//[ \t]*vents?(?=[ \t:;])[^\r\n]*?(?::[ \t]*\[|\][ \t]*to[ \t]*\[|\bthrough[ \t]*=)"
     r"[^\r\n]*", re.I | re.M)
+_LOAD_SHAPE = "// Load path <name>: [x0, y0, z0] to [x1, y1, z1]"
+_LOAD = re.compile(r"^[ \t]*//[ \t]*load[ \t]+path[ \t]+([^\s:\[][^:\[\r\n]{0,59}?)[ \t]*:[ \t]*"
+                   r"(\[[^\]\r\n]*\])[ \t]*to[ \t]*(\[[^\]\r\n]*\])[ \t]*$", re.I | re.M)
+# A point after the colon, or two points, is meant as the declaration; other words are prose.
+_LOAD_ATTEMPT = re.compile(
+    r"^[ \t]*//[ \t]*load[ \t]+paths?(?=[ \t:;])[^\r\n]*?(?::[ \t]*\[|\][ \t]*to[ \t]*\[)[^\r\n]*",
+    re.I | re.M)
 _HEAT_SHAPE = "// Working temperature: 60 C"
 _HEAT = re.compile(r"^[ \t]*//[ \t]*working[ \t]+temperature[ \t]*:[ \t]*(-?\d+(?:\.\d+)?)[ \t]*"
                    r"(?:\u00b0[ \t]*)?C[ \t]*$", re.I | re.M)
@@ -319,6 +332,24 @@ def _read_vents(text):
     return out
 
 
+def _read_load_paths(text):
+    """[{"name", "from", "to"}] of the '// Load path' lines."""
+    out = []
+    for name, start, end in _LOAD.findall(text):
+        name = " ".join(name.split())
+        where = f"the '// Load path {name}:' line"
+        needs = "two points like [0, 0, 10] to [120, 0, 10]"
+        row = {"name": name, "from": _corner(start, where, needs), "to": _corner(end, where, needs)}
+        if math.dist(row["from"], row["to"]) < 1.0:
+            raise ValueError(f"{where} must run at least 1 mm, from where the load sits to where it is held")
+        if name.casefold() in {path["name"].casefold() for path in out}:
+            raise ValueError(f"{where} appears twice; give every load path its own name")
+        out.append(row)
+    if len(out) > MAX_LOAD_PATHS:
+        raise ValueError(f"at most {MAX_LOAD_PATHS} '// Load path' lines are checked")
+    return out
+
+
 def _read_heat(text):
     """The declared working temperature in C, or None."""
     found = [float(value) for value in _HEAT.findall(text)]
@@ -358,7 +389,8 @@ def read_options(source, names) -> dict:
     "use": int | None, "print": {part: {...}}, "keep_clear": [{"name", "lo",
     "hi", "open": "+x".."-z" | None}], "requires": [text], "screws": [{"name",
     "at", "direction", "diameter", "length"}], "vents": [{"name", "lo", "hi",
-    "through": "x" | "y" | "z"}], "working_temperature_c": float | None}``. Without ``// Option N:`` lines there is one
+    "through": "x" | "y" | "z"}], "working_temperature_c": float | None,
+    "load_paths": [{"name", "from", "to"}]}``. Without ``// Option N:`` lines there is one
     option holding every part. Raises ValueError in words the model can act on;
     a line that is meant as a declaration is refused, never skipped.
     """
@@ -367,7 +399,7 @@ def read_options(source, names) -> dict:
     out = {"options": [{"number": 1, "parts": everything, "joints": None, "hardware": None}],
            "use": None, "print": {}, "print_together": [], "keep_clear": [], "requires": [],
            "may_join": [], "screws": [], "vents": [],
-           "working_temperature_c": None}
+           "working_temperature_c": None, "load_paths": []}
     if not names:
         return out
     _strict(_OPTION_ATTEMPT, _OPTION, text,
@@ -381,6 +413,7 @@ def read_options(source, names) -> dict:
     _strict(_SCREW_ATTEMPT, _SCREW, text, _SCREW_SHAPE)
     _strict(_VENT_ATTEMPT, _VENT, text, _VENT_SHAPE)
     _strict(_HEAT_ATTEMPT, _HEAT, text, _HEAT_SHAPE)
+    _strict(_LOAD_ATTEMPT, _LOAD, text, _LOAD_SHAPE)
 
     found = {}
     for number_text, body in _OPTION.findall(text):
@@ -456,6 +489,7 @@ def read_options(source, names) -> dict:
     out["screws"] = _read_screws(text)
     out["vents"] = _read_vents(text)
     out["working_temperature_c"] = _read_heat(text)
+    out["load_paths"] = _read_load_paths(text)
     for line in _REQUIRES.findall(text):
         for item in _words(line):
             if item.casefold() not in {r.casefold() for r in out["requires"]}:
@@ -1086,30 +1120,33 @@ def _open_area(vent, solids):
     return round(count * cell, 1)
 
 
-def _check_vents(parts, vents, expired):
-    """[{"name", "open_mm2" or None, "why"}] for one option's placed parts.
-
-    Reference geometry and coupons are left out: they are not printed parts of
-    the assembly.
-    """
+def _placed_solids(parts):
+    """(placed triangles of each printed part, why they cannot be measured or '')."""
     from . import assembly_check, design_sections
-    if not vents:
-        return []
-    printed, why, solids = _structural(parts), "", []
+    printed = _structural(parts)
     loose = [p["name"] for p in printed if p["report"].transform is None]
     unsure = [p["name"] for p in printed
               if not (assembly_check._closed(p["report"].info)
                       and assembly_check._resolved(p["report"])
                       and int(p["report"].info.get("shell_count") or 1) == 1)]
     if sum(p["faces"] for p in parts) > MAX_OPTION_FACES:
-        why = "the parts have too many faces"
-    elif loose:
-        why = f"no declared place for {', '.join(loose)}"
-    elif unsure:
-        why = f"{', '.join(unsure)} is not one closed solid"
-    else:
-        solids = [design_sections.placed_triangles(p) for p in printed]
-    rows = []
+        return [], "the parts have too many faces"
+    if loose:
+        return [], f"no declared place for {', '.join(loose)}"
+    if unsure:
+        return [], f"{', '.join(unsure)} is not one closed solid"
+    return [design_sections.placed_triangles(p) for p in printed], ""
+
+
+def _check_vents(parts, vents, expired):
+    """[{"name", "open_mm2" or None, "why"}] for one option's placed parts.
+
+    Reference geometry and coupons are left out: they are not printed parts of
+    the assembly.
+    """
+    if not vents:
+        return []
+    (solids, why), rows = _placed_solids(parts), []
     for vent in vents:
         late = "" if why or not expired() else "the time limit for comparing options ran out"
         rows.append({"name": vent["name"], "why": why or late,
@@ -1144,6 +1181,65 @@ def _vent_line(result, base):
                   else f" ({row['open_mm2'] - was:+g} mm2 against Option 1)")
         out.append(f"{row['name']} {row['open_mm2']:g} mm2{change}")
     return "Vent open area, straight through: " + "; ".join(out) + "." if out else ""
+
+
+def _check_load_paths(parts, paths, expired):
+    """[{"name", "section_mm2" or None, "at_mm", "off_mm", "why"}] for one option's placed parts."""
+    from . import design_sections
+    if not paths:
+        return []
+    (solids, why), rows = _placed_solids(parts), []
+    for path in paths:
+        row = {"name": path["name"], "section_mm2": None, "at_mm": None, "off_mm": None, "why": why}
+        rows.append(row)
+        if why:
+            continue
+        try:
+            area, at, off = design_sections.smallest_section(solids, path["from"], path["to"], expired)
+        except TimeoutError:
+            row["why"] = "the time limit for comparing options ran out"
+        except design_sections.SectionError as exc:
+            row["why"] = str(exc)
+        else:
+            row.update(section_mm2=round(area, 1), at_mm=round(at, 1),
+                       off_mm=None if off is None else round(off, 2))
+    return rows
+
+
+def _load_losses(rows, base_rows):
+    """What the person must decide about an option's declared load paths."""
+    out = []
+    for row, was in zip(rows, base_rows, strict=True):
+        name, now, before = f"the load path '{row['name']}'", row["section_mm2"], was["section_mm2"]
+        if now is None:
+            out.append(f"{name} was not checked: {row['why']}")
+        elif before is None:
+            out.append(f"{name} was not compared: {was['why']} (Option 1)")
+        elif now < before * (1.0 - LOAD_SECTION_SHARE):
+            out.append(f"{name} has a smaller section: {now:g} mm2 at its smallest, {before:g} mm2 "
+                       "in Option 1")
+        elif row["off_mm"] is not None and was["off_mm"] is not None \
+                and row["off_mm"] > was["off_mm"] + LOAD_OFF_MM:
+            out.append(f"the material along {name} is up to {row['off_mm']:g} mm away from it, "
+                       f"{was['off_mm']:g} mm in Option 1")
+    return out
+
+
+def _load_line(result, base):
+    """The smallest sections of one option, or ''."""
+    before = {row["name"]: row["section_mm2"] for row in base.get("load_paths") or []}
+    out = []
+    for row in result.get("load_paths") or []:
+        now, was = row["section_mm2"], before.get(row["name"])
+        if now is None:
+            out.append(f"{row['name']} not checked ({row['why']})")
+            continue
+        change = ("" if result is base or was is None
+                  else f" ({now - was:+g} mm2 against Option 1)")
+        out.append(f"{row['name']} {now:g} mm2, {row['at_mm']:g} mm from its start{change}"
+                   if now else f"{row['name']} has a gap {row['at_mm']:g} mm from its start{change}")
+    return ("Smallest section on the load path: " + "; ".join(out)
+            + ". Joints between parts are not judged." if out else "")
 
 
 def _check_heat(parts, temperature, state):
@@ -1224,6 +1320,7 @@ def _describe(option, parts, bed, bed_problem):
             "steep_overhang_cm2": round(sum(p["overhang"] for p in printed) / 100.0, 2),
             "assembled_mm": _assembled(parts), "rejected": [], "needs_decision": [], "notes": [],
             "clear_zones": [], "screws": [], "vents": [], "heat": [],
+            "load_paths": [],
             "measured": [{"index": p["index"], "name": p["name"], "role": p["role"],
                           "file": p["path"].name, "sha256": p["sha256"],
                           "dimensions_mm": list(p["dims"]), "volume_mm3": p["volume"],
@@ -1390,6 +1487,8 @@ def _compare(option, base, parts, base_parts, *, declared, record, review, expir
     decision += _screw_texts(option)
     option["vents"] = _check_vents(parts, declared.get("vents") or [], expired)
     decision += _vent_losses(option["vents"], base["vents"])
+    option["load_paths"] = _check_load_paths(parts, declared.get("load_paths") or [], expired)
+    decision += _load_losses(option["load_paths"], base["load_paths"])
     temperature = declared.get("working_temperature_c")
     option["heat"] = _check_heat(parts, temperature, state)
     decision += _heat_losses(option["heat"], base["heat"], temperature)
@@ -1636,6 +1735,7 @@ def minimize(paths, record, *, cfg, review, clock=time.monotonic, state=None,
             result["screws"], notes = _check_screws(parts, declared.get("screws") or [], expired)
             result["notes"] += notes
             result["vents"] = _check_vents(parts, declared.get("vents") or [], expired)
+            result["load_paths"] = _check_load_paths(parts, declared.get("load_paths") or [], expired)
             result["heat"] = _check_heat(parts, declared.get("working_temperature_c"), state)
             zones = declared["keep_clear"]
             if zones and sum(p["faces"] for p in parts) > MAX_OPTION_FACES:
@@ -1819,9 +1919,8 @@ def minimize(paths, record, *, cfg, review, clock=time.monotonic, state=None,
                          "out.")
         if holes:
             lines.append("Screw holes: " + "; ".join(holes) + ".")
-        vents = _vent_line(result, results[0])
-        if vents:
-            lines.append(vents)
+        lines += [text for text in (_vent_line(result, results[0]), _load_line(result, results[0]))
+                  if text]
         lines += [f"Note: {note}." for note in result["notes"]]
     if why:
         lines.append(why)
@@ -1888,6 +1987,7 @@ def minimize(paths, record, *, cfg, review, clock=time.monotonic, state=None,
                      "screws": declared.get("screws") or [],
                      "vents": declared.get("vents") or [],
                      "working_temperature_c": declared.get("working_temperature_c"),
+                     "load_paths": declared.get("load_paths") or [],
                      "options": results}}
 
 

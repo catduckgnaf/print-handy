@@ -1,0 +1,197 @@
+"""The smallest section on a declared load path, compared between options (#2335, the load path item).
+
+Driven through the production entry point like tests/test_design_screw_holes_2335.py.
+No OpenSCAD, slicer, chat platform or printer is used.
+"""
+import asyncio
+import math
+import re
+import shutil
+from unittest import mock
+
+import numpy as np
+import pytest
+
+from print_handy.core import design, design_options, design_sections
+
+from tests import test_design_assembly_review_2230 as review_tests
+from tests.core.test_assembly_adversarial_2230 import box, cells
+from tests.test_design_assembly_adversarial_2230 import exports
+from tests.test_design_assembly_review_2230 import handed_names, runner, slice_it
+from tests.test_design_options_2230 import JOINED, SAFE, TWO_WAYS, declare, plan_post, saved_plan
+from tests.test_design_screw_holes_2335 import drilled
+
+design_env = review_tests.design_env
+
+# Through the middle of the strip of TWO_WAYS, whose section is 40 x 10 mm everywhere.
+LOAD = "// Load path shelf: [0, 20, 5] to [100, 20, 5]"
+WITH_LOAD = declare(TWO_WAYS, LOAD)
+
+
+def necked(x0, x1, width=20):
+    """The 40 x 40 x 10 mm joined block with a narrower neck from x0 to x1."""
+    side = (40 - width) / 2
+    return cells([0, x0, x1, 40], [0, side, 40 - side, 40], [0, 10], lambda i, j, k: i != 1 or j == 1)
+
+
+def strip(cfg, part4, source=WITH_LOAD):
+    return slice_it(source, before_slice=exports(cfg, part4=part4))
+
+
+def sections(run):
+    return [option["load_paths"][0]["section_mm2"] for option in saved_plan(run)["options"]]
+
+
+def smallest(*solids, start=(0, 5, 5), end=(100, 5, 5)):
+    return design_sections.smallest_section([np.asarray(s, dtype=float) for s in solids], start, end)
+
+
+# ------------------------------------------------ the declaration
+
+@pytest.mark.parametrize("line, needle", [
+    (LOAD.replace(" shelf:", ":"), "is not readable"),
+    (LOAD.replace("shelf:", "shelf"), "is not readable"),
+    (LOAD + "; force=20", "is not readable"),
+    ("// Load path shelf: [0, 20, 5]", "is not readable"),
+    (LOAD.replace("[0, 20, 5]", "[0, 20]"), "needs two points"),
+    (LOAD.replace("[100, 20, 5]", "[0, 20, 5]"), "must run at least 1 mm"),
+    (LOAD + "\n" + LOAD.replace("shelf", "Shelf"), "appears twice"),
+    ("\n".join(LOAD.replace("shelf", f"p{n}") for n in range(9)), "at most 8"),
+])
+def test_a_malformed_load_path_line_is_refused_with_the_reason(line, needle):
+    source = declare(TWO_WAYS, line)
+    assert needle in design._parts_problem(source, design.design_parts(source))
+
+
+@pytest.mark.parametrize("line", [
+    "// Load path runs through the shelf", "// Load path: the left arm", "// Load: 2 kg",
+])
+def test_an_ordinary_comment_about_loads_is_not_a_declaration(line):
+    source = declare(TWO_WAYS, line)
+    names = design.design_parts(source)
+    assert design._parts_problem(source, names) == ""
+    assert design_options.read_options(source, names)["load_paths"] == []
+
+
+def test_a_malformed_load_path_line_goes_back_to_the_design_model(tmp_path):
+    calls = []
+
+    def complete(messages):
+        calls.append(messages)
+        return WITH_LOAD.replace(" shelf:", ":") if len(calls) == 1 else WITH_LOAD
+
+    engine = design.DesignEngine(tmp_path / "cache", complete, runner=runner,
+                                 preview=lambda stl: None,
+                                 cfg={"printer": {"bed_mm": [220, 220]},
+                                      "design": {"repair_attempts": 1}})
+    result = asyncio.run(engine.run_turn(engine.start_session("o", "c", "a strip"), "a strip"))
+    assert len(calls) == 2
+    assert "// Load path <name>: [x0, y0, z0] to [x1, y1, z1]" in str(calls[1])
+    assert LOAD in result["scad"]
+
+
+# ------------------------------------------------ known shapes
+
+def test_a_bar_and_a_groove_thinner_than_any_grid():
+    assert smallest(box(100, 10, 10)) == (pytest.approx(100), pytest.approx(0, abs=0.01), 0.0)
+    groove = cells([0, 60, 60.4, 100], [0, 10], [0, 2, 10], lambda i, j, k: i != 1 or k == 0)
+    area, at, _off = smallest(groove)
+    assert (area, at) == (pytest.approx(20), pytest.approx(60.2, abs=0.21))
+
+
+def test_a_round_hole_takes_its_width_from_the_section():
+    area, at, off = smallest(drilled((100, 40, 10), (30, 20), [(12, 0)]), start=(0, 20, 5), end=(100, 20, 5))
+    assert (area, at) == (pytest.approx(280, rel=0.001), pytest.approx(30, abs=0.01))
+    assert off == pytest.approx(6, abs=0.01)  # the path crosses the hole
+
+
+def test_a_turned_bar_is_cut_across_its_path():
+    turn = math.radians(30)
+    c, s = math.cos(turn), math.sin(turn)
+    turned = [[(x * c - z * s, y, x * s + z * c) for x, y, z in tri] for tri in box(100, 10, 10)]
+    start, end = [(x * c - 5 * s, 5, x * s + 5 * c) for x in (1, 99)]
+    assert smallest(turned, start=start, end=end)[0] == pytest.approx(100, rel=0.001)
+
+
+def test_only_the_material_on_the_path_and_what_touches_it_is_measured():
+    arm = cells([0, 70, 80, 100], [0, 4, 10], [0, 10], lambda i, j, k: i != 1 or j == 0)
+    # A block beside the arm's neck would hide it if everything in the plane were added up.
+    assert smallest(arm, box(40, 40, 10, (60, 30, 0)))[0] == pytest.approx(40)
+    assert smallest(box(100, 10, 10), box(100, 10, 10, (0, 10, 0)))[0] == pytest.approx(200)
+
+
+def test_a_tube_is_measured_without_its_hollow_and_a_gap_is_no_section():
+    tube = cells([0, 100], [0, 3, 7, 10], [0, 3, 7, 10], lambda i, j, k: not (j == k == 1))
+    assert smallest(tube)[0] == pytest.approx(84)
+    area, at, off = smallest(box(40, 10, 10), box(40, 10, 10, (60, 0, 0)))
+    assert area == 0 and 40 < at < 60 and off is None
+
+
+def test_an_open_cut_is_refused_not_guessed():
+    bar = box(100, 10, 10)
+    side = next(i for i, tri in enumerate(bar) if len({p[0] for p in tri}) > 1)
+    with pytest.raises(design_sections.SectionError):
+        smallest(bar[:side] + bar[side + 1:])
+
+
+# ------------------------------------------------ the comparison
+
+def test_an_option_with_the_same_section_is_still_chosen_as_before(design_env):
+    run = slice_it(WITH_LOAD)
+    assert handed_names(run) == JOINED
+    assert sections(run) == [pytest.approx(400), pytest.approx(400)]
+    post = plan_post(run)
+    assert "Smallest section on the load path: shelf 400 mm2" in post
+    assert "Joints between parts are not judged." in post
+    assert "Not measured for any option: strength" in post
+
+
+def test_a_smaller_section_is_reported_and_left_to_the_person(design_env):
+    run = strip(design_env, necked(10, 20))
+    assert handed_names(run) == SAFE
+    assert sections(run) == [pytest.approx(400), pytest.approx(200)]
+    post = plan_post(run)
+    assert "Not used on its own: the load path 'shelf' has a smaller section: 200 mm2 at its smallest, " \
+           "400 mm2 in Option 1" in post
+    assert "(-200 mm2 against Option 1)" in post and 'say "use option 2"' in post
+    assert not re.search(r"\b(strong|strong enough|safe|will hold)\b", post, re.I)
+    assert saved_plan(run)["options"][1]["rejected"] == []
+    shutil.rmtree(run.folder)
+    run = strip(design_env, necked(10, 20), declare(WITH_LOAD, "// Use option: 2"))
+    assert handed_names(run) == JOINED
+    assert "has a smaller section" in plan_post(run)
+
+
+def test_material_that_moved_away_from_the_path_is_named():
+    was = {"name": "shelf", "section_mm2": 100.0, "at_mm": 0.0, "off_mm": 0.0, "why": ""}
+    assert design_options._load_losses([dict(was, off_mm=0.9)], [was]) == []
+    assert "up to 25 mm away from it, 0 mm in Option 1" in \
+        design_options._load_losses([dict(was, section_mm2=400.0, off_mm=25.0)], [was])[0]
+
+
+# ------------------------------------------------ not measured is never kept
+
+@pytest.mark.parametrize("limit, value, why", [
+    ("print_handy.core.design_options.MAX_OPTION_FACES", 10, "the parts have too many faces"),
+    ("print_handy.core.design_options.TIME_LIMIT_S", -1.0,
+     "the time limit for comparing options ran out"),
+])
+def test_a_load_path_past_a_limit_is_said_to_be_unchecked(design_env, limit, value, why):
+    with mock.patch(limit, value):
+        run = slice_it(WITH_LOAD)
+    assert handed_names(run) == SAFE
+    assert f"shelf not checked ({why})" in plan_post(run)
+
+
+def test_a_part_with_no_declared_place_leaves_the_load_path_unchecked(design_env):
+    run = slice_it(WITH_LOAD.replace("// Assembly 4: translate=[60, 0, 0]\n", ""))
+    assert handed_names(run) == SAFE
+    assert "the load path 'shelf' was not checked: no declared place for joined block" in plan_post(run)
+
+
+def test_without_a_load_path_line_the_reply_still_says_strength_is_not_checked(design_env):
+    run = slice_it(TWO_WAYS)
+    assert handed_names(run) == JOINED
+    assert "Not measured for any option: strength" in plan_post(run)
+    assert "load path" not in plan_post(run)
+    assert saved_plan(run)["load_paths"] == []

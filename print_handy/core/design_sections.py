@@ -3,14 +3,25 @@
 A grid of parallel lines is laid over a rectangle and every triangle is drawn
 onto it, so an area is a count of grid cells. The build option comparison uses
 this for the open area of a declared vent. It measures shape only.
+
+The smallest section along a declared load path is cut exactly instead: each
+plane across the path is followed around the triangles it meets, so a thin wall
+is not lost between grid lines.
 """
 from __future__ import annotations
 
+import itertools
 import math
 
 GRID_CELLS = 256  # along the longer side of the rectangle
 # Moves the lines off the round coordinates designs are drawn on.
 _LINE_SHIFT = 0.0137
+MAX_PLANES = 384
+TOUCH_MM = 0.05   # sections of two parts this close count as one piece
+
+
+class SectionError(ValueError):
+    """A plane's cut through a part does not close, so its area is not known."""
 
 
 def placed_triangles(part):
@@ -80,4 +91,175 @@ def look_along(triangles, us, vs, start, stop):
     return inside, crossed
 
 
-__all__ = ["GRID_CELLS", "grid", "look_along", "placed_triangles"]
+def _welded(triangles):
+    """(points, corner numbers of each triangle) with equal corners made one."""
+    import numpy as np
+    points, numbers = np.unique(np.round(triangles.reshape(-1, 3), 4), axis=0, return_inverse=True)
+    corners = numbers.reshape(-1, 3)
+    whole = ((corners[:, 0] != corners[:, 1]) & (corners[:, 1] != corners[:, 2])
+             & (corners[:, 2] != corners[:, 0]))
+    return points, corners[whole]
+
+
+def _loops(points, corners, depth):
+    """The closed outlines, as (n, 2) arrays, where a plane cuts one closed solid.
+
+    ``points`` are (u, v, depth). An outline around material runs
+    counterclockwise and one around a hole clockwise.
+    """
+    import numpy as np
+    above = points[:, 2] > depth
+    side = above[corners]
+    cut = side.any(axis=1) & ~side.all(axis=1)
+    corners, side = corners[cut], side[cut]
+    if not len(corners):
+        return []
+    after, side_after = np.roll(corners, -1, axis=1), np.roll(side, -1, axis=1)
+    row = np.arange(len(corners))
+    down, up = np.argmax(side & ~side_after, axis=1), np.argmax(~side & side_after, axis=1)
+    # Each crossed edge is (its corner below, its corner above), the same from both triangles.
+    start = np.stack((after[row, down], corners[row, down]), axis=1)
+    end = np.stack((corners[row, up], after[row, up]), axis=1)
+    low, high = points[start[:, 0]], points[start[:, 1]]
+    share = ((depth - low[:, 2]) / (high[:, 2] - low[:, 2]))[:, None]
+    places = low[:, :2] + share * (high[:, :2] - low[:, :2])
+    number = {tuple(edge): i for i, edge in enumerate(start.tolist())}
+    follow = [number.get(tuple(edge)) for edge in end.tolist()]
+    if len(number) != len(start) or None in follow or len(set(follow)) != len(follow):
+        raise SectionError("a cut through the part does not close")
+    out, seen = [], [False] * len(follow)
+    for first in range(len(follow)):
+        loop, at = [], first
+        while not seen[at]:
+            seen[at] = True
+            loop.append(at)
+            at = follow[at]
+        if loop:
+            out.append(places[loop])
+    return out
+
+
+def _signed_area(loop):
+    import numpy as np
+    ahead = np.roll(loop, -1, axis=0)
+    return float((loop[:, 0] * ahead[:, 1] - ahead[:, 0] * loop[:, 1]).sum()) / 2.0
+
+
+def _around(loop, point):
+    """Whether an outline goes around a point."""
+    import numpy as np
+    ahead = np.roll(loop, -1, axis=0)
+    spans = (loop[:, 1] > point[1]) != (ahead[:, 1] > point[1])
+    a, b = loop[spans], ahead[spans]
+    u = a[:, 0] + (point[1] - a[:, 1]) * (b[:, 0] - a[:, 0]) / (b[:, 1] - a[:, 1])
+    return bool((u > point[0]).sum() % 2)
+
+
+def _distance(points, loop):
+    """The least distance from any of the points to an outline."""
+    import numpy as np
+    way = np.roll(loop, -1, axis=0) - loop
+    size = np.maximum((way ** 2).sum(axis=1), 1e-18)
+    offset = points[:, None, :] - loop[None, :, :]
+    share = np.clip((offset * way).sum(axis=2) / size, 0.0, 1.0)
+    return float(np.sqrt(((offset - share[:, :, None] * way) ** 2).sum(axis=2)).min())
+
+
+def _pieces(loops):
+    """[(area, [outline, its holes...])] of one solid's cut."""
+    areas = [_signed_area(loop) for loop in loops]
+    if sum(areas) < 0:  # a mesh drawn inside out
+        areas = [-area for area in areas]
+    pieces = [[area, [loop]] for area, loop in zip(areas, loops, strict=True) if area > 0]
+    for area, loop in zip(areas, loops, strict=True):
+        if area < 0:
+            around = [piece for piece in pieces if _around(piece[1][0], loop[0])]
+            if not around:
+                raise SectionError("a cut through the part has a hole outside its outline")
+            piece = min(around, key=lambda p: abs(_signed_area(p[1][0])))
+            piece[0] += area
+            piece[1].append(loop)
+    return pieces
+
+
+def _touch(one, other):
+    a, b = one[1][0], other[1][0]
+    if ((a.min(axis=0) - TOUCH_MM > b.max(axis=0)).any()
+            or (b.min(axis=0) - TOUCH_MM > a.max(axis=0)).any()):
+        return False
+    return any(min(_distance(p, q), _distance(q, p)) <= TOUCH_MM for p in one[1] for q in other[1])
+
+
+def _section(solids, depth):
+    """(area, distance from the path) of the material nearest the path in one plane.
+
+    Pieces that touch it, of the same part or another, belong to it. (0, None)
+    when the plane meets no material.
+    """
+    import numpy as np
+    pieces = [piece for points, corners in solids for piece in _pieces(_loops(points, corners, depth))]
+    if not pieces:
+        return 0.0, None
+    path = np.zeros((1, 2))
+
+    def off(piece):
+        if sum(_around(loop, path[0]) for loop in piece[1]) % 2:
+            return 0.0
+        return min(_distance(path, loop) for loop in piece[1])
+
+    offs = [off(piece) for piece in pieces]
+    first = offs.index(min(offs))
+    joined, rest = [pieces[first]], pieces[:first] + pieces[first + 1:]
+    for piece in joined:  # grows while it is read
+        touching = [other for other in rest if _touch(piece, other)]
+        rest = [other for other in rest if not any(other is found for found in touching)]
+        joined += touching
+    return sum(piece[0] for piece in joined), offs[first]
+
+
+def _planes(depths, length):
+    """The depths to cut at: beside and between the corners, where a section can be smallest."""
+    import numpy as np
+    inner = depths[(depths > 0) & (depths < length)]
+    levels = np.unique(np.round(np.concatenate(([0.0, length], inner)), 3))
+    spans = [(a, b) for a, b in itertools.pairwise(levels.tolist()) if b - a > 0.002]
+    if len(spans) > MAX_PLANES:
+        return ((np.arange(MAX_PLANES) + 0.5) * length / MAX_PLANES).tolist()
+    middles = [(a + b) / 2.0 for a, b in spans]
+    if 3 * len(spans) > MAX_PLANES:
+        return middles
+    return sorted([*middles, *(a + 0.001 for a, _b in spans), *(b - 0.001 for _a, b in spans)])
+
+
+def smallest_section(solids, start, end, expired=lambda: False):
+    """(area in mm2, how far along it is, greatest distance of the material from the path).
+
+    ``solids`` are :func:`placed_triangles` arrays of closed solids and the
+    planes stand across the straight line from ``start`` to ``end``. The
+    distance is None when a plane met no material, and the area is then 0.
+    Raises TimeoutError once ``expired()``.
+    """
+    import numpy as np
+    start = np.asarray(start, dtype=float)
+    way = np.asarray(end, dtype=float) - start
+    length = float(np.sqrt((way ** 2).sum()))
+    way /= length
+    u = np.cross(np.eye(3)[int(np.argmin(np.abs(way)))], way)
+    u /= np.sqrt((u ** 2).sum())
+    frame = np.stack((u, np.cross(way, u), way), axis=1)
+    cut = [_welded((triangles - start) @ frame) for triangles in solids]
+    depths = np.concatenate([points[:, 2] for points, _corners in cut]) if cut else np.zeros(0)
+    best, away = None, 0.0
+    for depth in _planes(depths, length):
+        if expired():
+            raise TimeoutError
+        area, off = _section(cut, depth)
+        if off is None:
+            return 0.0, depth, None
+        away = max(away, off)
+        if best is None or area < best[0] - 1e-6:
+            best = area, depth
+    return best[0], best[1], away
+
+
+__all__ = ["GRID_CELLS", "SectionError", "grid", "look_along", "placed_triangles", "smallest_section"]

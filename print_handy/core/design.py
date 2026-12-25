@@ -887,6 +887,8 @@ _SYSTEM_PROMPT = (
     "For each vent whose open area matters add '// Vent <name>: [5, 0, 5] to [45, 3, 25]; "
     "through=y' (mm in the assembly: a box around the vent, through the whole wall; through: the "
     "axis the air moves along, x, y or z). "
+    "For each load the assembly carries add '// Load path <name>: [0, 0, 10] to [120, 0, 10]' (mm in "
+    "the assembly: from where the load sits to where it is held, both ends in the material). "
     "When the part must work somewhere warm add '// Working temperature: 60 C' (once, in C). "
     "Add '// Requires: load path, heat' for what a shape alone cannot "
     "show. Where a part needs it add '// Print N: color=black; material=PETG; "
@@ -2268,7 +2270,8 @@ def multipart_handoff(root, session):
             or options["options"][0]["hardware"] or options["print"]
             or options.get("print_together") or options["keep_clear"]
             or options["requires"] or options["may_join"] or options["screws"]
-            or options["vents"] or options["working_temperature_c"] is not None):
+            or options["vents"] or options["load_paths"]
+            or options["working_temperature_c"] is not None):
         record["design_options"] = dict(options, missing=session.get("skipped_parts") or [])
     return paths, record
 
