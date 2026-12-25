@@ -2165,6 +2165,9 @@ def multipart_handoff(root, session):
         raise DesignError(f"the design's assembly declarations are not valid: {exc}") from None
     for row in rows:
         row.update(declared["parts"].get(row["index"]) or {})
+        print_decl = options["print"].get(row["index"])
+        if print_decl:
+            row["print"] = dict(print_decl)
     if declared["rack_units"]:
         record["rack_units"] = declared["rack_units"]
     # Build options and what they must keep: plan_multipart_handoff resolves
@@ -2177,7 +2180,8 @@ def multipart_handoff(root, session):
     return paths, record
 
 
-def plan_multipart_handoff(root, session, paths, record, *, cfg) -> dict:
+def plan_multipart_handoff(root, session, paths, record, *, cfg, hardware_state=None,
+                           hardware_state_error=None) -> dict:
     """Compare the design's build options and keep the one to hand over (#2230, G).
 
     Runs between :func:`multipart_handoff` and
@@ -2189,7 +2193,9 @@ def plan_multipart_handoff(root, session, paths, record, *, cfg) -> dict:
     """
     plan = design_options.minimize(
         paths, record, cfg=cfg,
-        review=lambda files, rows: review_multipart_handoff(files, rows, cfg=cfg))
+        review=lambda files, rows: review_multipart_handoff(
+            files, rows, cfg=cfg, hardware_state=hardware_state,
+            hardware_state_error=hardware_state_error))
     folder, stem = _session_path(Path(root), session["id"]), f"part-plan-turn-{session['turns']}"
     lines, plan["previews"] = design_options.assembled_previews(plan["plan"], paths, folder, stem)
     plan["lines"] += lines
@@ -2206,7 +2212,8 @@ ASSEMBLY_REVIEW_LIMITS = ("This is a geometry check only: it does not show the p
                           "print.")
 
 
-def review_multipart_handoff(paths, record, *, cfg) -> dict:
+def review_multipart_handoff(paths, record, *, cfg, hardware_state=None,
+                             hardware_state_error=None) -> dict:
     """The assembly review a multi-part design must pass before intake sees it.
 
     ``paths`` and ``record`` are :func:`multipart_handoff`'s: the final
@@ -2255,7 +2262,8 @@ def review_multipart_handoff(paths, record, *, cfg) -> dict:
         f"design-{record['session_id']}-turn-{record.get('turn')}",
         [{"name": p.name, "downloaded_file": str(p)} for p in paths], record)
     findings = assembly_check.review(paths, bed_mm=bed, rack_units=record.get("rack_units"),
-                                     project=project)
+                                     project=project, cfg=cfg, hardware_state=hardware_state,
+                                     hardware_state_error=hardware_state_error)
     if volume is None:
         findings = [f for f in findings if f.code not in ("bed_fit", "bed_margin_unproven")]
     order = {"fail": 0, "warn": 1, "info": 2}

@@ -118,10 +118,11 @@ def design_env(tmp_path):
     _config.set_override(previous)
 
 
-def slice_it(reply, *, before_slice=None, routed=None, review=None):
+def slice_it(reply, *, before_slice=None, routed=None, review=None, state_load=None):
     """One design message, one rendered turn, Slice it. Returns an object with
     what the chat was told (``sent``), what intake was handed (``handed``, one
-    event or none), the dispatch result and the checker calls."""
+    event or none), the dispatch result and the checker calls. ``state_load``
+    stands in for reading the printer's hardware record."""
     adapter = FakeAdapter()
     handed = []
 
@@ -150,7 +151,8 @@ def slice_it(reply, *, before_slice=None, routed=None, review=None):
             mock.patch.object(plugin, "_routed_printer_id", return_value=routed), \
             mock.patch.object(plugin, "_undecided_printer_ids", return_value=None), \
             mock.patch.object(prepared_intake, "prepare_link", side_effect=fake_prepare), \
-            mock.patch.object(printer_state, "load", return_value=S()), \
+            mock.patch.object(printer_state, "load",
+                              state_load or mock.Mock(return_value=S())), \
             mock.patch.object(assembly_check, "review", spy):
         out = asyncio.run(plugin.design_dispatch(event, gateway))
     assert len(handed) <= 1

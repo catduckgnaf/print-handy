@@ -481,12 +481,21 @@ async def _design_handoff(event, gateway, adapter, session, stl_path):
         # printed on. The review reads the files the comparison chose.
         try:
             target_cfg = _design_printer_cfg(pid)
+            try:
+                target_state = printer_state.load(**_pkw(pid))
+                state_error = None
+            except Exception as exc:
+                logger.debug('could not load hardware record for design review: %r', exc)
+                target_state = None
+                state_error = str(exc) or type(exc).__name__
             plan = await asyncio.to_thread(
                 _design.plan_multipart_handoff, _design_root(_config.cfg()), session, part_paths,
-                record, cfg=target_cfg)
+                record, cfg=target_cfg, hardware_state=target_state,
+                hardware_state_error=state_error)
             part_paths, record = plan['paths'], plan['record']
             review = await asyncio.to_thread(
-                _design.review_multipart_handoff, part_paths, record, cfg=target_cfg)
+                _design.review_multipart_handoff, part_paths, record, cfg=target_cfg,
+                hardware_state=target_state, hardware_state_error=state_error)
         except Exception:
             logger.exception('design assembly review failed')
             _design.mark_waiting(_design_root(_config.cfg()), session['id'], handed_off=True)
