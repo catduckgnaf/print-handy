@@ -85,8 +85,13 @@ _USE = re.compile(r"^[ \t]*//[ \t]*use[ \t]+option[ \t]*:[ \t]*(\d+)[ \t]*$", re
 _USE_ATTEMPT = re.compile(r"^[ \t]*//[ \t]*use[ \t]+option\b[^\r\n]*$", re.I | re.M)
 _PRINT = re.compile(r"^[ \t]*//[ \t]*print[ \t]+(\d+)[ \t]*:[ \t]*(.*?)[ \t]*$", re.I | re.M)
 _PRINT_ATTEMPT = re.compile(
-    r"^[ \t]*//[ \t]*print\b(?:[ \t]*\d+[ \t]*:|[^\r\n]*\b(?:colou?rs?|materials?|supports?|brim|after)"
+    r"^[ \t]*//[ \t]*print\b(?:[ \t]*\d+[ \t]*:|[^\r\n]*\b(?:colou?rs?|materials?|supports?|brim|after|orientation)"
     r"[ \t]*[=:])[^\r\n]*$", re.I | re.M)
+_PRINT_TOGETHER = re.compile(r"^[ \t]*//[ \t]*print[ \t]+together[ \t]*:[ \t]*(.*?)[ \t]*$", re.I | re.M)
+# "Print together" alone, or followed by a colon, "=", a bracket or a number, is meant as the
+# declaration; a comment that carries on in words ("// Print together with the lid") is prose.
+_PRINT_TOGETHER_ATTEMPT = re.compile(
+    r"^[ \t]*//[ \t]*print[ \t]+together[ \t]*(?:[:=\[\d][^\r\n]*)?$", re.I | re.M)
 _ZONE = re.compile(r"^[ \t]*//[ \t]*keep[ \t-]+clear[ \t]+([^:\[\r\n]{1,60}?)[ \t]*:[ \t]*"
                    r"(\[[^\]\r\n]*\])[ \t]*to[ \t]*(\[[^\]\r\n]*\])"
                    r"(?:[ \t]*;[ \t]*open[ \t]*=[ \t]*([+-][xyz]))?[ \t]*$", re.I | re.M)
@@ -173,7 +178,7 @@ def _read_print(text, count):
                              f"parts 1 to {count}")
         if index in out:
             raise ValueError(f"part {index} has two '// Print {index}:' lines; declare it once")
-        fields = _fields(body, where, ("color", "material", "supports", "brim", "after"))
+        fields = _fields(body, where, ("color", "material", "supports", "brim", "after", "orientation"))
         row = {}
         if "color" in fields:
             row["colors"] = _words(fields["color"])
@@ -200,6 +205,9 @@ def _read_print(text, count):
             row["after"] = _part_numbers(fields["after"], f"{where} after=", count)
             if index in row["after"]:
                 raise ValueError(f"{where} makes part {index} wait for itself")
+        if "orientation" in fields:
+            angles = _corner(fields["orientation"], f"{where} orientation=")
+            row["orientation_deg"] = angles
         out[index] = row
     return out
 
@@ -236,14 +244,16 @@ def read_options(source, names) -> dict:
     text, count = str(source or ""), len(names)
     everything = list(range(1, count + 1))
     out = {"options": [{"number": 1, "parts": everything, "joints": None, "hardware": None}],
-           "use": None, "print": {}, "keep_clear": [], "requires": [], "may_join": []}
+           "use": None, "print": {}, "print_together": [], "keep_clear": [], "requires": [],
+           "may_join": []}
     if not names:
         return out
     _strict(_OPTION_ATTEMPT, _OPTION, text,
             "// Option N: parts=[1, 2]; joints=2; hardware=4 M4 screws")
     _strict(_USE_ATTEMPT, _USE, text, "// Use option: N")
     _strict(_PRINT_ATTEMPT, _PRINT, text,
-            "// Print N: color=black; material=PETG; supports=none; brim=5; after=[1]")
+            "// Print N: color=black; material=PETG; supports=none; brim=5; after=[1]; orientation=[0, 0, 0]")
+    _strict(_PRINT_TOGETHER_ATTEMPT, _PRINT_TOGETHER, text, "// Print together: [1, 2]")
     _strict(_ZONE_ATTEMPT, _ZONE, text, "// Keep clear <name>: [x0, y0, z0] to [x1, y1, z1]; open=+z")
     _strict(_MAY_JOIN_ATTEMPT, _MAY_JOIN, text, "// May join: [2, 3]")
 
@@ -324,6 +334,16 @@ def read_options(source, names) -> dict:
                 out["requires"].append(item)
     if len(out["requires"]) > MAX_REQUIREMENTS:
         raise ValueError(f"at most {MAX_REQUIREMENTS} '// Requires:' items are kept; combine some")
+    option_one = set(out["options"][0]["parts"])
+    for body in _PRINT_TOGETHER.findall(text):
+        group = _part_numbers(body, "the '// Print together:' line", count)
+        if len(group) < 2:
+            raise ValueError("the '// Print together:' line needs at least two part numbers like [1, 2]")
+        for number in group:
+            if number not in option_one:
+                raise ValueError(f"the '// Print together:' line names part {number}, "
+                                 "which Option 1 does not print")
+        out["print_together"].append(sorted(group))
     return out
 
 
@@ -1334,7 +1354,18 @@ def minimize(paths, record, *, cfg, review, clock=time.monotonic, state=None,
                                                if support_mode == "measured" else None),
                          "prime_tower": "assumed",
                          "prime_tower_mm": bed["tower"] if bed else None,
+                         "part_hulls": ({measured[i]["path"].name: measured[i]["measured_hull"]
+                                         for i in sorted(measured)
+                                         if measured[i].get("measured_hull")}
+                                        if support_mode == "measured" else {}),
                          "sliced": support_mode == "measured"},
+                     "print_together": [[files[p][0].name for p in grp if p in files]
+                                        for grp in declared.get("print_together") or []],
+                     # The chosen option's plates by file name, which is how the review
+                     # knows its parts; the plates above name parts as the design does.
+                     "chosen_plate_files": [[files[p["index"]][0].name for p in plate["parts"]
+                                             if p["index"] in files]
+                                            for plate in chosen.get("plates") or []],
                      "keep_clear": declared["keep_clear"], "requires": declared["requires"],
                      "may_join": declared.get("may_join") or [],
                      "options": results}}

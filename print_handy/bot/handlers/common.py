@@ -516,7 +516,8 @@ async def _design_handoff(event, gateway, adapter, session, stl_path):
             part_paths, record = plan['paths'], plan['record']
             review = await asyncio.to_thread(
                 _design.review_multipart_handoff, part_paths, record, cfg=target_cfg,
-                hardware_state=target_state, hardware_state_error=state_error)
+                hardware_state=target_state, hardware_state_error=state_error,
+                plate_plan=plan['plan'])
         except Exception:
             logger.exception('design assembly review failed')
             _design.mark_waiting(_design_root(_config.cfg()), session['id'], handed_off=True)

@@ -315,27 +315,36 @@ the declarations above. The result is posted in the chat:
   same part twice, one part file holding loose bodies that do not touch,
   coordinates too far from the origin to be exact, placed parts that
   overlap, a printable part that needs more filaments at once than the
-  target printer can use (with both numbers given), or fewer than two
+  target printer can use (with both numbers given), a part whose brim,
+  prime tower or measured support room cannot be placed clear of a printer
+  bed exclusion zone (naming the part and the zone), parts declared with
+  `// Print together: [1, 2]` that cannot share one plate, or fewer than two
   structural printed parts each stop it. Test coupons and reference geometry
   do not count as structural parts, and reference geometry is not checked
   for filament count, loaded materials or prime tower fit.
 - **Warnings and what was not checked are listed, not hidden.** A bed
   margin under 5 mm, a rack ear declared with no rack size, a placement
-  declared for only some parts, and a build height the printer's settings
-  do not give are warnings. When a design declares colors or materials, the
-  review also warns if a declared material is not loaded on the target
-  printer, if one part mixes materials whose nozzle or bed temperatures
-  differ beyond the multicolor tolerance (giving the temperatures), or if a
-  part needs a prime tower that does not fit next to it on the bed. When a
-  prime tower does fit, a note says so. Purge amount always stays "not
-  known until slicing", color matching is not checked, and a missing or
-  unreadable hardware record leaves loaded materials listed as not checked
-  rather than passed. A design that declares no colors or materials keeps
-  the existing "colors, materials and purge" not-checked note. Parts with
-  no declared placement are named as not checked for collisions. Every reply
-  also lists what no check measures (strength, heat and creep, brim and
-  purge tower clearance, plate packing, supports, blocked openings, joints,
-  and the remaining material/color/purge items), so it stays unproven.
+  declared for only some parts, a build height the printer's settings do
+  not give, an exclusion-zone conflict caused only by the assumed 5 mm
+  support room (not measured), and holes lying on their side or faces
+  newly needing support in a declared `orientation=[rx, ry, rz]` are
+  warnings. Needing more than one plate is noted with the provisional plate
+  count (it fails only when `// Print together:` asks to keep those parts
+  on one plate). When a design declares colors or materials, the review
+  also warns if a declared material is not loaded on the target printer, if
+  one part mixes materials whose nozzle or bed temperatures differ beyond
+  the multicolor tolerance (giving the temperatures), or if a part needs a
+  prime tower that does not fit next to it on the bed. When a prime tower
+  does fit, a note says so. Purge amount always stays "not known until
+  slicing", color matching is not checked, and a missing or unreadable
+  hardware record leaves loaded materials listed as not checked rather than
+  passed. A design that declares no colors or materials keeps the existing
+  "colors, materials and purge" not-checked note. Parts with no declared
+  placement are named as not checked for collisions. Every reply also lists
+  what no check measures (strength, heat and creep, skirt loops and
+  undeclared brim/purge tower/exclusion zones, final slicer plate packing,
+  real slicer supports and hole tolerances, blocked openings, joints, and
+  the remaining material/color/purge items), so it stays unproven.
 - **Reference geometry is reviewed but never handed over**, so it cannot
   be sliced.
 - **It is a geometry check only.** The reply says so every time: a clean
