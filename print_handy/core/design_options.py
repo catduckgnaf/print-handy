@@ -996,6 +996,11 @@ def minimize(paths, record, *, cfg, review, clock=time.monotonic, state=None,
                 if loose:
                     result["notes"].append("the keep-clear zones were not checked against "
                                            + ", ".join(loose) + ", which has no declared place")
+        elif clock() - started > TIME_LIMIT_S:
+            # Measuring support room can use up the limit; an option that would no longer
+            # be chosen is not compared either.
+            late = True
+            result["rejected"].append("the time limit for comparing options ran out")
         else:
             _compare(result, results[0], parts, base_parts, declared=declared, record=clean,
                      review=review)
@@ -1049,7 +1054,8 @@ def minimize(paths, record, *, cfg, review, clock=time.monotonic, state=None,
     if why:
         lines.append(why)
     ids = [i for i in chosen["parts"] if i in files]
-    chosen_parts = [measured[i] for i in ids]
+    # A part that could not be read as a mesh has no measurement; the review names it.
+    chosen_parts = [measured[i] for i in ids if i in measured]
     if chosen.get("plates"):
         lines += _plate_lines(
             chosen, chosen_parts, bed=bed, support_mode=support_mode,
