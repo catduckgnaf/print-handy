@@ -879,7 +879,12 @@ _SYSTEM_PROMPT = (
     "slot and screw access. Keep the box inside the opening's walls: for a round or hex one, "
     "the square that fits in it. When it must be reached from outside (a nut recess, a screw head, an "
     "air intake) end that line with '; open=+z', the side it is reached from (+x, -x, +y, -y, +z "
-    "or -z), so a part covering it is found. Add '// Requires: load path, heat' for what a shape alone cannot "
+    "or -z), so a part covering it is found. For each screw hole every option must keep add "
+    "'// Screw <name>: at=[10, 20, 8]; direction=-z; diameter=4.3; length=12' (mm in the assembly; "
+    "at: center of the hole where the screw enters; direction: the way the screw travels, +x, -x, "
+    "+y, -y, +z or -z; diameter: the hole as drawn; length: how far the screw goes in, no deeper "
+    "than the hole). Where the hole gets narrower, give the narrow part its own line. "
+    "Add '// Requires: load path, heat' for what a shape alone cannot "
     "show. Where a part needs it add '// Print N: color=black; material=PETG; "
     "supports=none, slicer or designed; brim=5; after=[1]' (after: parts to print first). "
     "For each straight cantilever snap-fit arm add '// Snap N: length=<mm>; thickness=<mm>; "
@@ -2258,7 +2263,7 @@ def multipart_handoff(root, session):
     if (len(options["options"]) > 1 or options["options"][0]["joints"] is not None
             or options["options"][0]["hardware"] or options["print"]
             or options.get("print_together") or options["keep_clear"]
-            or options["requires"] or options["may_join"]):
+            or options["requires"] or options["may_join"] or options["screws"]):
         record["design_options"] = dict(options, missing=session.get("skipped_parts") or [])
     return paths, record
 

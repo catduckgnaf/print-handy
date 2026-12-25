@@ -20,6 +20,10 @@ What it does and does not decide:
 * A keep-clear zone is judged from the placed parts. With ``open=+z`` the
   straight way out of the zone is judged too, so a covered nut recess or a
   blocked intake fails. An opening the design does not declare is not found.
+* A hole declared with ``// Screw`` is looked for in the placed parts: open
+  inside, with a wall around it and a straight way in. A hole that is lost,
+  moved or blocked is named and leaves the choice to the person. It never
+  stops a handoff, and says nothing about thread, torque or fit.
 * An option other than Option 1 is chosen on its own only when everything
   the design asked to keep was measured to hold. A requirement geometry
   cannot show (load path, heat, any rack mount) leaves the decision to the
@@ -34,6 +38,7 @@ Uploads, links and one-piece designs never come through here.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import logging
 import math
@@ -70,9 +75,24 @@ MIN_EDGE_MM = 1.0
 # exactly to a recess's walls is not taken for touching them.
 OPENING_INSET_MM = 0.05
 PREVIEW_LIMIT_S = 10.0      # for the assembled pictures of all options together
+MAX_SCREWS = 24
+SCREW_DIAMETER_MM = (1.0, 50.0)
+SCREW_LENGTH_MM = (1.0, 500.0)
+# A declared screw hole may be this much narrower, wider or off center, on the
+# radius. A round hole is drawn as a polygon, so its flats sit inside the
+# nominal radius: 0.01 mm for a 4.3 mm hole with 32 sides, 0.04 mm with 16.
+SCREW_TOLERANCE_MM = 0.15
+# The hole is followed down to this much before its declared far end, so a floor
+# exactly there (and the rounding in a mesh file) is not material inside it.
+SCREW_END_SLACK_MM = 0.01
+SCREW_SIDES = 16            # directions in which the wall around a hole is looked for
+SCREW_SIDES_NEEDED = 12     # a teardrop hole is open in a few; a slot is open in more
+# Less wall than this along the axis is no hole, and an option may have this
+# much less of it than Option 1 (a chamfer, for example).
+SCREW_WALL_MM = 0.5
 
-NOT_MEASURED = ("Not measured for any option: strength, heat or creep, fastener fit, airflow "
-                "and slicer clearance.")
+NOT_MEASURED = ("Not measured for any option: strength, heat or creep, fastener fit, thread and "
+                "torque, airflow and slicer clearance.")
 
 
 # ---------------------------------------------------------------- declarations
@@ -101,6 +121,18 @@ _REQUIRES = re.compile(r"^[ \t]*//[ \t]*requires?\b[ \t]*:?[ \t]*(.*?)[ \t]*$", 
 _MAY_JOIN = re.compile(r"^[ \t]*//[ \t]*may[ \t]+join[ \t]*:[ \t]*(\[[^\]\r\n]*\])[ \t]*$",
                        re.I | re.M)
 _MAY_JOIN_ATTEMPT = re.compile(r"^[ \t]*//[ \t]*may[ \t-]+join\b[^\r\n]*$", re.I | re.M)
+_SCREW_SHAPE = "// Screw <name>: at=[x, y, z]; direction=-z; diameter=4.3; length=12"
+_SCREW = re.compile(r"^[ \t]*//[ \t]*screw[ \t]+([^\s:\[][^:\[\r\n]{0,59}?)[ \t]*:[ \t]*(.*?)[ \t]*$",
+                    re.I)
+# Meant as the declaration: "at=[", or after a colon a field, a point of three numbers or a
+# bare "; -z". Other comments that start with the word ("// Screw the lid down last",
+# "// Screw size: M4", "// Screw hole at [10, 20, 8]") are prose.
+_SCREW_ATTEMPT = re.compile(
+    r"^[ \t]*//[ \t]*screws?(?=[ \t:;])[^\r\n]*?(?:"
+    r":[^\r\n]*?(?:\b(?:at|direction|diameter|length)[ \t]*=|;[ \t]*[+-][xyz]\b)"
+    r"|\bat[ \t]*=[ \t]*\["
+    r"|:[ \t]*\[[ \t]*[-+.\d]+[ \t]*,[ \t]*[-+.\d]+[ \t]*,[ \t]*[-+.\d]+[ \t]*\]"
+    r")[^\r\n]*", re.I | re.M)
 _JOIN_HEADER = (
     "// Print Handy joined option: composed by the engine, never from model text.\n"
 )
@@ -154,14 +186,14 @@ def _part_numbers(text, where, count):
     return numbers
 
 
-def _corner(text, where):
+def _corner(text, where, needs="two corners like [0, 0, 0] to [10, 10, 10]"):
     values = [v for v in re.split(r"[\s,]+", text.strip("[] \t")) if v]
     try:
         numbers = [float(v) for v in values]
     except ValueError:
         numbers = []
     if len(numbers) != 3 or not all(math.isfinite(v) for v in numbers):
-        raise ValueError(f"{where} needs two corners like [0, 0, 0] to [10, 10, 10]")
+        raise ValueError(f"{where} needs {needs}")
     return numbers
 
 
@@ -212,6 +244,37 @@ def _read_print(text, count):
     return out
 
 
+def _read_screws(text):
+    """[{"name", "at", "direction", "diameter", "length"}] of the '// Screw' lines."""
+    out = []
+    for line in _SCREW_ATTEMPT.findall(text):
+        name, body = _SCREW.fullmatch(line).groups()
+        name = " ".join(name.split())
+        where = f"the '// Screw {name}:' line"
+        fields = _fields(body, where, ("at", "direction", "diameter", "length"))
+        absent = [key for key in ("at", "direction", "diameter", "length") if key not in fields]
+        if absent:
+            raise ValueError(f"{where} needs {', '.join(f'{key}=' for key in absent)}; write it "
+                             f"as '{_SCREW_SHAPE}'")
+        row = {"name": name, "at": _corner(fields["at"], where, "at= as one point like [10, 20, 8]"),
+               "direction": fields["direction"].lower()}
+        if not re.fullmatch(r"[+-][xyz]", row["direction"]):
+            raise ValueError(f"{where} needs direction= as the way the screw travels: +x, -x, +y, "
+                             f"-y, +z or -z; got '{fields['direction']}'")
+        for key, (least, most) in (("diameter", SCREW_DIAMETER_MM), ("length", SCREW_LENGTH_MM)):
+            match = re.fullmatch(r"(\d+(?:\.\d+)?)[ \t]*(?:mm)?", fields[key], re.I)
+            if not match or not least <= float(match[1]) <= most:
+                raise ValueError(f"{where} needs {key}= from {least:g} to {most:g} mm; got "
+                                 f"'{fields[key]}'")
+            row[key] = float(match[1])
+        if name.casefold() in {screw["name"].casefold() for screw in out}:
+            raise ValueError(f"{where} appears twice; give every screw its own name")
+        out.append(row)
+    if len(out) > MAX_SCREWS:
+        raise ValueError(f"at most {MAX_SCREWS} '// Screw' lines are checked")
+    return out
+
+
 def _levels(members, prints):
     """{part: how many printed-before steps precede it}; ValueError on a loop."""
     levels = {}
@@ -237,7 +300,8 @@ def read_options(source, names) -> dict:
 
     Returns ``{"options": [{"number", "parts", "joints", "hardware"}...],
     "use": int | None, "print": {part: {...}}, "keep_clear": [{"name", "lo",
-    "hi", "open": "+x".."-z" | None}], "requires": [text]}``. Without ``// Option N:`` lines there is one
+    "hi", "open": "+x".."-z" | None}], "requires": [text], "screws": [{"name",
+    "at", "direction", "diameter", "length"}]}``. Without ``// Option N:`` lines there is one
     option holding every part. Raises ValueError in words the model can act on;
     a line that is meant as a declaration is refused, never skipped.
     """
@@ -245,7 +309,7 @@ def read_options(source, names) -> dict:
     everything = list(range(1, count + 1))
     out = {"options": [{"number": 1, "parts": everything, "joints": None, "hardware": None}],
            "use": None, "print": {}, "print_together": [], "keep_clear": [], "requires": [],
-           "may_join": []}
+           "may_join": [], "screws": []}
     if not names:
         return out
     _strict(_OPTION_ATTEMPT, _OPTION, text,
@@ -256,6 +320,7 @@ def read_options(source, names) -> dict:
     _strict(_PRINT_TOGETHER_ATTEMPT, _PRINT_TOGETHER, text, "// Print together: [1, 2]")
     _strict(_ZONE_ATTEMPT, _ZONE, text, "// Keep clear <name>: [x0, y0, z0] to [x1, y1, z1]; open=+z")
     _strict(_MAY_JOIN_ATTEMPT, _MAY_JOIN, text, "// May join: [2, 3]")
+    _strict(_SCREW_ATTEMPT, _SCREW, text, _SCREW_SHAPE)
 
     found = {}
     for number_text, body in _OPTION.findall(text):
@@ -328,6 +393,7 @@ def read_options(source, names) -> dict:
         out["keep_clear"].append({"name": name, "lo": lo, "hi": hi, "open": way.lower() or None})
     if len(out["keep_clear"]) > MAX_KEEP_CLEAR:
         raise ValueError(f"at most {MAX_KEEP_CLEAR} '// Keep clear' zones are checked")
+    out["screws"] = _read_screws(text)
     for line in _REQUIRES.findall(text):
         for item in _words(line):
             if item.casefold() not in {r.casefold() for r in out["requires"]}:
@@ -724,6 +790,223 @@ def _check_zones(parts, zones, folder):
     return out, clear
 
 
+def _screw_frame(screw):
+    """(axis the screw travels along, +1 or -1, the two axes across it)."""
+    axis = "xyz".index(screw["direction"][1])
+    return (axis, 1.0 if screw["direction"][0] == "+" else -1.0,
+            [i for i in range(3) if i != axis])
+
+
+def _cut(polygon, limit, side):
+    """The part of a (depth, u, v) polygon at or past ``limit``; ``side`` -1 keeps the rest."""
+    out = []
+    for i, end in enumerate(polygon):
+        start = polygon[i - 1]
+        a, b = side * (start[0] - limit), side * (end[0] - limit)
+        if (a < 0) != (b < 0):
+            t = a / (a - b)
+            out.append(tuple(start[k] + (end[k] - start[k]) * t for k in range(3)))
+        if b >= 0:
+            out.append(end)
+    return out
+
+
+def _axis_distance(polygon):
+    """How near a flat (depth, u, v) polygon comes to the depth axis."""
+    best, sides = math.inf, []
+    for i, (_depth, x1, y1) in enumerate(polygon):
+        _start, x0, y0 = polygon[i - 1]
+        dx, dy = x1 - x0, y1 - y0
+        size = dx * dx + dy * dy
+        t = min(1.0, max(0.0, -(x0 * dx + y0 * dy) / size)) if size > 0 else 0.0
+        best = min(best, math.hypot(x0 + t * dx, y0 + t * dy))
+        sides.append(x0 * dy - y0 * dx)
+    # The axis goes through the polygon when it is on the same side of every edge.
+    if min(sides) >= 0 < max(sides) or max(sides) <= 0 > min(sides):
+        return 0.0
+    return best
+
+
+def _in_column(solid, screw, radius, start, stop):
+    """Whether the solid's surface enters the round column along the screw between two depths.
+
+    Depth 0 is the declared place and grows the way the screw travels. This is
+    exact for the triangles, so a thin skin or a small bump is not missed.
+    """
+    if start >= stop:
+        return False
+    (axis, sign, (u, v)), at = _screw_frame(screw), screw["at"]
+    lo, hi = [c - radius for c in at], [c + radius for c in at]
+    lo[axis], hi[axis] = sorted((at[axis] + sign * start, at[axis] + sign * stop))
+    for index in solid._in_box(lo, hi):
+        polygon = [(sign * (p[axis] - at[axis]), p[u] - at[u], p[v] - at[v])
+                   for p in solid.triangles[index]]
+        polygon = _cut(_cut(polygon, start, 1.0), stop, -1.0)
+        if polygon and _axis_distance(polygon) < radius:
+            return True
+    return False
+
+
+def _wall_mm(solids, screw):
+    """How much of the screw's length has material all around the hole.
+
+    Lines beside the hole, just outside its radius, are followed along the
+    axis. Depths where enough of them are inside a part count.
+    """
+    from . import assembly_check
+    (axis, sign, (u, v)), length = _screw_frame(screw), screw["length"]
+    reach, spans = screw["diameter"] / 2.0 + SCREW_TOLERANCE_MM, []
+    way = [0.0, 0.0, 0.0]
+    way[axis] = sign * length
+    for side in range(SCREW_SIDES):
+        # Half a step off, so no line lies in a plane where two parts meet.
+        angle = 2.0 * math.pi * (side + 0.5) / SCREW_SIDES
+        start = list(screw["at"])
+        start[u] += reach * math.cos(angle)
+        start[v] += reach * math.sin(angle)
+        end = [start[i] + way[i] for i in range(3)]
+        lo, hi = [min(p) for p in zip(start, end, strict=True)], \
+            [max(p) for p in zip(start, end, strict=True)]
+        stops = {0.0, 1.0}
+        for solid in solids:
+            found = (assembly_check._segment_triangle_t(start, way, solid.triangles[index])
+                     for index in solid._in_box(lo, hi))
+            stops.update(t for t in found if t is not None)
+        for a, b in itertools.pairwise(sorted(stops)):
+            middle = tuple(start[i] + way[i] * (a + b) / 2.0 for i in range(3))
+            if any(solid.strictly_inside(middle) for solid in solids):
+                spans.append((a * length, b * length))
+    marks = sorted({mark for span in spans for mark in span})
+    return sum(b - a for a, b in itertools.pairwise(marks)
+               if sum(lo <= a and b <= hi for lo, hi in spans) >= SCREW_SIDES_NEEDED)
+
+
+def _judge_screw(screw, assembled, solids, work):
+    """(problems, why it was not checked, wall length or None, notes) for one screw hole.
+
+    ``solids`` keeps the placed solids already built for this option.
+    """
+    from . import assembly_check
+    (axis, sign, across), at, length = _screw_frame(screw), screw["at"], screw["length"]
+    radius, name = screw["diameter"] / 2.0, screw["name"]
+    middle = list(at)
+    middle[axis] += sign * length / 2.0
+    filling, covering, walls, unsure = [], [], [], []
+    for part in assembled:
+        if part["bounds"] is None:
+            continue
+        lo, hi = part["bounds"]
+        near, far = sorted(sign * (end[axis] - at[axis]) for end in (lo, hi))
+        if near >= length or any(at[i] + radius + SCREW_TOLERANCE_MM <= lo[i]
+                                 or at[i] - radius - SCREW_TOLERANCE_MM >= hi[i] for i in across):
+            continue  # nowhere near the hole or the way in
+        if part["index"] not in solids:
+            solids[part["index"]] = assembly_check._placed_solid(part["report"], work)
+        solid, info = solids[part["index"]], part["report"].info
+        # Only one closed solid has an inside that can be told for certain.
+        sound = (assembly_check._closed(info) and assembly_check._resolved(part["report"])
+                 and int(info.get("shell_count") or 1) == 1)
+        open_radius = radius - SCREW_TOLERANCE_MM
+        if _in_column(solid, screw, open_radius, SCREW_TOLERANCE_MM, length - SCREW_END_SLACK_MM) \
+                or (sound and solid.strictly_inside(tuple(middle))):
+            filling.append(part)
+        elif _in_column(solid, screw, open_radius, near - 1.0, SCREW_TOLERANCE_MM):
+            covering.append(part)
+        if not sound:
+            unsure.append(part["name"])
+        if far > 0 and part["role"] != "reference":
+            walls.append(solid)
+
+    def named(parts):
+        return ", ".join(p["name"] for p in parts if p["role"] != "reference")
+
+    # Reference geometry may be put in after the screw, as for a keep-clear zone: said, not judged.
+    notes = [f"the reference part {p['name']} is in {where} '{name}'"
+             for parts, where in ((filling, "the screw hole"),
+                                  (covering, "the straight way in for the screw"))
+             for p in parts if p["role"] == "reference"]
+    problems, wall = [], None
+    if named(filling):
+        problems.append(f"the screw hole '{name}' is moved, smaller, too shallow or filled: there "
+                        f"is material of {named(filling)} inside the declared "
+                        f"{screw['diameter']:g} mm hole")
+    if named(covering):
+        problems.append(f"the straight way in for the screw '{name}' is blocked by "
+                        f"{named(covering)}")
+    loose = [p["name"] for p in assembled if p["report"].transform is None]
+    if not named(filling):
+        wall = round(_wall_mm(walls, screw), 2)
+        if wall < SCREW_WALL_MM and not loose and not unsure:
+            problems.append(f"the screw hole '{name}' is gone: no printed part has a wall around a "
+                            f"{screw['diameter']:g} mm hole at the declared place")
+    why = ""
+    if not problems and loose:
+        why = f"no declared place for {', '.join(loose)}"
+    elif not problems and unsure:
+        why = f"{', '.join(unsure)} is not one closed solid"
+    return problems, why, wall, notes
+
+
+def _check_screws(parts, screws, expired):
+    """([one row for each declared screw hole], [notes]) for one option's placed parts.
+
+    A row's ``state`` is ``kept`` (open inside, a wall around it and a straight
+    way in), ``not_kept`` with its ``problems``, ``not_checked`` with ``why``,
+    or ``reference_in_way`` when only reference geometry is in it. A hole that
+    could not be measured is never ``kept``.
+    """
+    from . import assembly_check
+    rows, notes = [], []
+    assembled = [p for p in parts if p["role"] != "coupon"]
+    work, solids = assembly_check._Work(assembly_check.MAX_PAIR_WORK), {}
+    for screw in screws:
+        problems, why, wall, found = [], "", None, []
+        if sum(p["faces"] for p in parts) > MAX_OPTION_FACES:
+            why = "the parts have too many faces"
+        elif expired():
+            why = "the time limit for comparing options ran out"
+        else:
+            try:
+                problems, why, wall, found = _judge_screw(screw, assembled, solids, work)
+            except assembly_check._WorkLimit:
+                why = "it passed the limit on how much one comparison looks at"
+        rows.append({"name": screw["name"], "problems": problems, "why": why, "wall_mm": wall,
+                     "state": ("not_kept" if problems else "not_checked" if why
+                               else "reference_in_way" if found else "kept")})
+        notes += found
+    return rows, notes
+
+
+def _shorter_walls(rows, base_rows):
+    """Mark the holes that lost part of their wall against Option 1.
+
+    A screw can pass through several parts, and one of them may be gone while
+    the rest of the hole is still there.
+    """
+    measured = ("kept", "reference_in_way")
+    before = {row["name"]: row["wall_mm"] for row in base_rows if row["state"] in measured}
+    for row in rows:
+        was = before.get(row["name"])
+        if row["state"] in measured and was is not None and row["wall_mm"] < was - SCREW_WALL_MM:
+            row["state"] = "not_kept"
+            row["problems"].append(f"part of the screw hole '{row['name']}' is gone: "
+                                   f"{row['wall_mm']:g} mm of it has a wall around it, "
+                                   f"{was:g} mm in Option 1")
+
+
+def _screw_texts(result):
+    """What the person must know about an option's declared screw holes."""
+    out = []
+    for row in result.get("screws") or []:
+        out += row["problems"]
+        if row["state"] == "not_checked":
+            out.append(f"the screw hole '{row['name']}' was not checked: {row['why']}")
+        elif row["state"] == "reference_in_way":
+            out.append(f"a reference part is in the straight way in for the screw hole "
+                       f"'{row['name']}', so it was not confirmed kept")
+    return out
+
+
 def _describe(option, parts, bed, bed_problem):
     """The counts and measurements of one option, each under its own name."""
     printed = [p for p in parts if p["role"] != "reference"]
@@ -738,7 +1021,7 @@ def _describe(option, parts, bed, bed_problem):
                                  else round(sum(volumes) / 1000.0, 2)),
             "steep_overhang_cm2": round(sum(p["overhang"] for p in printed) / 100.0, 2),
             "assembled_mm": _assembled(parts), "rejected": [], "needs_decision": [], "notes": [],
-            "clear_zones": [],
+            "clear_zones": [], "screws": [],
             "measured": [{"index": p["index"], "name": p["name"], "role": p["role"],
                           "file": p["path"].name, "sha256": p["sha256"],
                           "dimensions_mm": list(p["dims"]), "volume_mm3": p["volume"],
@@ -867,7 +1150,8 @@ def _joined_print_settings(group_parts):
     return out
 
 
-def _compare(option, base, parts, base_parts, *, declared, record, review, auto_joined=False):
+def _compare(option, base, parts, base_parts, *, declared, record, review, expired,
+             auto_joined=False):
     """Fill ``rejected`` and ``needs_decision`` of one alternative against Option 1."""
     rejected, decision = option["rejected"], option["needs_decision"]
     base_ids, ids = {p["index"] for p in base_parts}, {p["index"] for p in parts}
@@ -898,6 +1182,10 @@ def _compare(option, base, parts, base_parts, *, declared, record, review, auto_
         rejected += [f"{row['name']} fits the bed only without its margin, brim, skirt or tower"
                      for plate in option["plates"] if plate["tight"]
                      for row in plate["parts"] if row["index"] in new]
+    option["screws"], notes = _check_screws(parts, declared.get("screws") or [], expired)
+    _shorter_walls(option["screws"], base["screws"])
+    option["notes"] += notes
+    decision += _screw_texts(option)
     if sum(p["faces"] for p in parts) > MAX_OPTION_FACES:
         rejected.append(f"its parts have over {MAX_OPTION_FACES} faces, too many to compare here")
         return
@@ -1046,6 +1334,9 @@ def minimize(paths, record, *, cfg, review, clock=time.monotonic, state=None,
             logger.info("design part %s could not be measured: %r", path.name, exc)
             unreadable[index] = f"{row['part']} could not be read as a mesh"
 
+    def expired():
+        return clock() - started > TIME_LIMIT_S
+
     results, late = [], False
     described = []  # (option_spec, result, parts) for options that were measured
     sensitive_parts = set()
@@ -1134,6 +1425,9 @@ def minimize(paths, record, *, cfg, review, clock=time.monotonic, state=None,
 
     for option, result, parts in described:
         if option is first:
+            # The design's own hole may be missing too. That is said, and stops nothing.
+            result["screws"], notes = _check_screws(parts, declared.get("screws") or [], expired)
+            result["notes"] += notes
             zones = declared["keep_clear"]
             if zones and sum(p["faces"] for p in parts) > MAX_OPTION_FACES:
                 result["notes"].append("the keep-clear zones were not checked: the parts have too "
@@ -1156,7 +1450,7 @@ def minimize(paths, record, *, cfg, review, clock=time.monotonic, state=None,
             result["rejected"].append("the time limit for comparing options ran out")
         else:
             _compare(result, results[0], parts, base_parts, declared=declared, record=clean,
-                     review=review)
+                     review=review, expired=expired)
 
     for group in declared.get("may_join") or []:
         num = len(results) + 1
@@ -1251,8 +1545,8 @@ def minimize(paths, record, *, cfg, review, clock=time.monotonic, state=None,
         result["joined_names"] = joined_names
         result["joined_parts"] = list(group)
         _compare(result, results[0], opt_parts, base_parts, declared=declared, record=clean,
-                 review=review, auto_joined=True)
-        if not result["rejected"]:
+                 review=review, expired=expired, auto_joined=True)
+        if not result["rejected"] and not _screw_texts(result):
             hole_note = _leftover_holes_note(
                 joined_part, results[0], group_parts, declared["keep_clear"])
             if hole_note:
@@ -1291,13 +1585,15 @@ def minimize(paths, record, *, cfg, review, clock=time.monotonic, state=None,
     lines = [opening]
     for result in results:
         lines.append(_option_line(result))
+        holes = _screw_texts(result)
         if result["rejected"]:
             more = len(result["rejected"]) - 3
             lines.append(("Problem: " if result is chosen else "Not used: ")
                          + "; ".join(result["rejected"][:3])
                          + (f"; and {more} more" if more > 0 else "") + ".")
         elif result.get("auto_joined") and result is not chosen:
-            extra = [d for d in result["needs_decision"] if d != _AUTO_JOIN_DECISION]
+            extra = [d for d in result["needs_decision"]
+                     if d != _AUTO_JOIN_DECISION and d not in holes]
             detail = (" Not shown by these checks: " + "; ".join(extra) + "." if extra else "")
             lines.append(f"Not checked: strength, heat, airflow, fastener fit, snaps.{detail} "
                          f'Say "use option {result["number"]}" to choose it.')
@@ -1305,11 +1601,15 @@ def minimize(paths, record, *, cfg, review, clock=time.monotonic, state=None,
             lines.append("Not used on its own: " + "; ".join(result["needs_decision"])
                          + f". It is yours to choose: say \"use option {result['number']}\" on the "
                            "design before Slice it.")
-        elif result["needs_decision"]:
-            lines.append("Not shown by these checks: " + "; ".join(result["needs_decision"]) + ".")
+            holes = []  # just said
+        elif [d for d in result["needs_decision"] if d not in holes]:
+            lines.append("Not shown by these checks: " + "; ".join(
+                d for d in result["needs_decision"] if d not in holes) + ".")
         elif result is not chosen and result is not results[0]:
             lines.append("Not used: it does not need fewer plates or parts, or the time limit ran "
                          "out.")
+        if holes:
+            lines.append("Screw holes: " + "; ".join(holes) + ".")
         lines += [f"Note: {note}." for note in result["notes"]]
     if why:
         lines.append(why)
@@ -1328,6 +1628,10 @@ def minimize(paths, record, *, cfg, review, clock=time.monotonic, state=None,
             lines.append(f"No room is kept for a skirt: {bed['skirt_problem']}.")
     if chosen.get("clear_zones"):
         lines.append("Shown clear of every placed part: " + "; ".join(chosen["clear_zones"]) + ".")
+    kept = [row["name"] for row in chosen.get("screws") or [] if row["state"] == "kept"]
+    if kept:
+        lines.append("Declared screw holes found open, with a wall around them and a straight way "
+                     "in: " + "; ".join(kept) + ". Room for the screw head and a tool is not checked.")
     if declared["requires"]:
         lines.append("Declared to be kept, not measured here: " + ", ".join(declared["requires"])
                      + ".")
@@ -1368,6 +1672,7 @@ def minimize(paths, record, *, cfg, review, clock=time.monotonic, state=None,
                                             for plate in chosen.get("plates") or []],
                      "keep_clear": declared["keep_clear"], "requires": declared["requires"],
                      "may_join": declared.get("may_join") or [],
+                     "screws": declared.get("screws") or [],
                      "options": results}}
 
 

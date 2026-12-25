@@ -200,6 +200,7 @@ together and what must be kept:
 // Option 1: parts=[1, 2, 3]; joints=2; hardware=4 M4 screws
 // Option 2: parts=[1, 4]; joints=1
 // Keep clear rear ports: [95, 10, 2] to [120, 30, 8]
+// Screw left ear: at=[10, 20, 8]; direction=-z; diameter=4.3; length=12
 // Requires: load path, heat
 // Print 1: color=black; material=PETG; supports=none; brim=5
 // Print 2: after=[1]
@@ -234,8 +235,29 @@ given:
 - its assembled outline is within 1 mm of Option 1's, and no part enters a
   keep-clear zone;
 - it has at least 90 % of Option 1's material, every structural part has a
-  declared placement, and nothing is left that geometry cannot show. Any
-  `Requires` item, and any rack mount's load path, is such a thing.
+  declared placement, every declared screw hole was checked and kept, and
+  nothing is left that geometry cannot show. Any `Requires` item, and any rack
+  mount's load path, is such a thing.
+
+`// Screw <name>:` names a screw hole every option must keep, in mm in the
+assembled position. `at` is the center of the hole where the screw enters,
+`direction` the way the screw travels, `diameter` the hole and `length` how far
+the screw goes in. At most 24 are read. For each option the placed parts are
+judged together, and the reply names a hole that is:
+
+- **moved, smaller, too shallow or filled:** a part has material inside the
+  declared hole;
+- **gone:** no printed part has a wall around a hole of that size there, or
+  0.5 mm or more of the wall Option 1 has is missing;
+- **blocked:** a part is in the straight way in, against the direction of
+  travel.
+
+The hole may be 0.15 mm off on the radius, because a round hole is drawn with
+flat sides. An option that loses a hole is not picked on its own. It stays
+yours to choose. A hole missing from Option 1 is named too, and does not stop
+the handoff. A reference part in the hole or in the way in is a note. When a
+part has no declared place, is not one closed solid, or a limit is reached, the
+reply says the hole was not checked.
 
 `// May join: [2, 3]` lets Print Handy offer one more option by unioning
 those touching exported parts in their declared places with OpenSCAD (never
@@ -292,10 +314,13 @@ Limits:
   as listed. The search is bounded, so it finds few plates, not provably the
   fewest.
 - Joints, hardware and `Requires` items are the design's words. Strength,
-  heat and creep, fastener fit, airflow and slicer clearance are not measured
-  for any option, and the reply says so. Only keep-clear zones and the
-  outline are compared in place; mounting-hole alignment is not, unless a
-  zone covers the hole.
+  heat and creep, fastener fit, thread, torque, airflow and slicer clearance
+  are not measured for any option, and the reply says so. Only keep-clear
+  zones, declared screw holes and the outline are compared in place. A hole the
+  design does not declare is not compared.
+- A declared screw hole that is kept is open, has a wall around it and a
+  straight way in. That does not show that the screw fits or holds. Room for
+  the screw head and a tool is not checked.
 - A zone is reported as clear only when every part has a declared place and
   none is in it. An `open=` box is tested 0.05 mm in from its declared sides.
   Reference geometry in the way is a note, not a failure. An opening the design
