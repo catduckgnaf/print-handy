@@ -24,6 +24,9 @@ What it does and does not decide:
   inside, with a wall around it and a straight way in. A hole that is lost,
   moved or blocked is named and leaves the choice to the person. It never
   stops a handoff, and says nothing about thread, torque or fit.
+* The open area of a ``// Vent`` is measured straight through it and compared
+  with Option 1. Less of it leaves the choice to the person. It is an area,
+  not airflow.
 * An option other than Option 1 is chosen on its own only when everything
   the design asked to keep was measured to hold. A requirement geometry
   cannot show (load path, heat, any rack mount) leaves the decision to the
@@ -90,6 +93,10 @@ SCREW_SIDES_NEEDED = 12     # a teardrop hole is open in a few; a slot is open i
 # Less wall than this along the axis is no hole, and an option may have this
 # much less of it than Option 1 (a chamfer, for example).
 SCREW_WALL_MM = 0.5
+MAX_VENTS = 24
+VENT_END_SLACK_MM = 0.01    # a part flush with the end of a vent's box is not in it
+# The area is counted on a grid, so a smaller loss than this share is not told apart.
+VENT_AREA_SHARE = 0.02
 
 NOT_MEASURED = ("Not measured for any option: strength, heat or creep, fastener fit, thread and "
                 "torque, airflow and slicer clearance.")
@@ -133,6 +140,15 @@ _SCREW_ATTEMPT = re.compile(
     r"|\bat[ \t]*=[ \t]*\["
     r"|:[ \t]*\[[ \t]*[-+.\d]+[ \t]*,[ \t]*[-+.\d]+[ \t]*,[ \t]*[-+.\d]+[ \t]*\]"
     r")[^\r\n]*", re.I | re.M)
+_VENT_SHAPE = "// Vent <name>: [x0, y0, z0] to [x1, y1, z1]; through=y"
+_VENT = re.compile(r"^[ \t]*//[ \t]*vent[ \t]+([^\s:\[][^:\[\r\n]{0,59}?)[ \t]*:[ \t]*"
+                   r"(\[[^\]\r\n]*\])[ \t]*to[ \t]*(\[[^\]\r\n]*\])"
+                   r"[ \t]*;[ \t]*through[ \t]*=[ \t]*([xyz])[ \t]*$", re.I | re.M)
+# Meant as the declaration: a corner after the colon, two corners, or through=. Other
+# comments that start with the word ("// Vent slots: 3 mm wide") are prose.
+_VENT_ATTEMPT = re.compile(
+    r"^[ \t]*//[ \t]*vents?(?=[ \t:;])[^\r\n]*?(?::[ \t]*\[|\][ \t]*to[ \t]*\[|\bthrough[ \t]*=)"
+    r"[^\r\n]*", re.I | re.M)
 _JOIN_HEADER = (
     "// Print Handy joined option: composed by the engine, never from model text.\n"
 )
@@ -275,6 +291,24 @@ def _read_screws(text):
     return out
 
 
+def _read_vents(text):
+    """[{"name", "lo", "hi", "through"}] of the '// Vent' lines."""
+    out = []
+    for name, low, high, through in _VENT.findall(text):
+        name = " ".join(name.split())
+        where = f"the '// Vent {name}:' line"
+        lo, hi = _corner(low, where), _corner(high, where)
+        if any(b - a < 0.1 for a, b in zip(lo, hi, strict=True)):
+            raise ValueError(f"{where} must run from its low corner to its high corner, at least "
+                             "0.1 mm in each direction")
+        if name.casefold() in {vent["name"].casefold() for vent in out}:
+            raise ValueError(f"{where} appears twice; give every vent its own name")
+        out.append({"name": name, "lo": lo, "hi": hi, "through": through.lower()})
+    if len(out) > MAX_VENTS:
+        raise ValueError(f"at most {MAX_VENTS} '// Vent' lines are checked")
+    return out
+
+
 def _levels(members, prints):
     """{part: how many printed-before steps precede it}; ValueError on a loop."""
     levels = {}
@@ -301,7 +335,8 @@ def read_options(source, names) -> dict:
     Returns ``{"options": [{"number", "parts", "joints", "hardware"}...],
     "use": int | None, "print": {part: {...}}, "keep_clear": [{"name", "lo",
     "hi", "open": "+x".."-z" | None}], "requires": [text], "screws": [{"name",
-    "at", "direction", "diameter", "length"}]}``. Without ``// Option N:`` lines there is one
+    "at", "direction", "diameter", "length"}], "vents": [{"name", "lo", "hi",
+    "through": "x" | "y" | "z"}]}``. Without ``// Option N:`` lines there is one
     option holding every part. Raises ValueError in words the model can act on;
     a line that is meant as a declaration is refused, never skipped.
     """
@@ -309,7 +344,7 @@ def read_options(source, names) -> dict:
     everything = list(range(1, count + 1))
     out = {"options": [{"number": 1, "parts": everything, "joints": None, "hardware": None}],
            "use": None, "print": {}, "print_together": [], "keep_clear": [], "requires": [],
-           "may_join": [], "screws": []}
+           "may_join": [], "screws": [], "vents": []}
     if not names:
         return out
     _strict(_OPTION_ATTEMPT, _OPTION, text,
@@ -321,6 +356,7 @@ def read_options(source, names) -> dict:
     _strict(_ZONE_ATTEMPT, _ZONE, text, "// Keep clear <name>: [x0, y0, z0] to [x1, y1, z1]; open=+z")
     _strict(_MAY_JOIN_ATTEMPT, _MAY_JOIN, text, "// May join: [2, 3]")
     _strict(_SCREW_ATTEMPT, _SCREW, text, _SCREW_SHAPE)
+    _strict(_VENT_ATTEMPT, _VENT, text, _VENT_SHAPE)
 
     found = {}
     for number_text, body in _OPTION.findall(text):
@@ -394,6 +430,7 @@ def read_options(source, names) -> dict:
     if len(out["keep_clear"]) > MAX_KEEP_CLEAR:
         raise ValueError(f"at most {MAX_KEEP_CLEAR} '// Keep clear' zones are checked")
     out["screws"] = _read_screws(text)
+    out["vents"] = _read_vents(text)
     for line in _REQUIRES.findall(text):
         for item in _words(line):
             if item.casefold() not in {r.casefold() for r in out["requires"]}:
@@ -1007,6 +1044,83 @@ def _screw_texts(result):
     return out
 
 
+def _open_area(vent, solids):
+    """mm2 of a vent's box that a straight line passes without meeting a part."""
+    from . import design_sections
+    axis = "xyz".index(vent["through"])
+    across = [i for i in range(3) if i != axis]
+    us, vs, cell = design_sections.grid([vent["lo"][i] for i in across],
+                                        [vent["hi"][i] for i in across])
+    blocked = None
+    for triangles in solids:
+        inside, crossed = design_sections.look_along(
+            triangles[:, :, [*across, axis]], us, vs, vent["lo"][axis] + VENT_END_SLACK_MM,
+            vent["hi"][axis] - VENT_END_SLACK_MM)
+        blocked = inside | crossed if blocked is None else blocked | inside | crossed
+    count = len(us) * len(vs) - (0 if blocked is None else int(blocked.sum()))
+    return round(count * cell, 1)
+
+
+def _check_vents(parts, vents, expired):
+    """[{"name", "open_mm2" or None, "why"}] for one option's placed parts.
+
+    Reference geometry and coupons are left out: they are not printed parts of
+    the assembly.
+    """
+    from . import assembly_check, design_sections
+    if not vents:
+        return []
+    printed, why, solids = _structural(parts), "", []
+    loose = [p["name"] for p in printed if p["report"].transform is None]
+    unsure = [p["name"] for p in printed
+              if not (assembly_check._closed(p["report"].info)
+                      and assembly_check._resolved(p["report"])
+                      and int(p["report"].info.get("shell_count") or 1) == 1)]
+    if sum(p["faces"] for p in parts) > MAX_OPTION_FACES:
+        why = "the parts have too many faces"
+    elif loose:
+        why = f"no declared place for {', '.join(loose)}"
+    elif unsure:
+        why = f"{', '.join(unsure)} is not one closed solid"
+    else:
+        solids = [design_sections.placed_triangles(p) for p in printed]
+    rows = []
+    for vent in vents:
+        late = "" if why or not expired() else "the time limit for comparing options ran out"
+        rows.append({"name": vent["name"], "why": why or late,
+                     "open_mm2": None if why or late else _open_area(vent, solids)})
+    return rows
+
+
+def _vent_losses(rows, base_rows):
+    """What the person must decide about an option's declared vents."""
+    out = []
+    for row, was in zip(rows, base_rows, strict=True):
+        if row["open_mm2"] is None:
+            out.append(f"the vent '{row['name']}' was not checked: {row['why']}")
+        elif was["open_mm2"] is None:
+            out.append(f"the vent '{row['name']}' was not compared: {was['why']} (Option 1)")
+        elif row["open_mm2"] < was["open_mm2"] * (1.0 - VENT_AREA_SHARE):
+            out.append(f"the vent '{row['name']}' has less open area: {row['open_mm2']:g} mm2, "
+                       f"{was['open_mm2']:g} mm2 in Option 1")
+    return out
+
+
+def _vent_line(result, base):
+    """The measured open areas of one option, or ''."""
+    before = {row["name"]: row["open_mm2"] for row in base.get("vents") or []}
+    out = []
+    for row in result.get("vents") or []:
+        if row["open_mm2"] is None:
+            out.append(f"{row['name']} not checked ({row['why']})")
+            continue
+        was = before.get(row["name"])
+        change = ("" if result is base or was is None
+                  else f" ({row['open_mm2'] - was:+g} mm2 against Option 1)")
+        out.append(f"{row['name']} {row['open_mm2']:g} mm2{change}")
+    return "Vent open area, straight through: " + "; ".join(out) + "." if out else ""
+
+
 def _describe(option, parts, bed, bed_problem):
     """The counts and measurements of one option, each under its own name."""
     printed = [p for p in parts if p["role"] != "reference"]
@@ -1021,7 +1135,7 @@ def _describe(option, parts, bed, bed_problem):
                                  else round(sum(volumes) / 1000.0, 2)),
             "steep_overhang_cm2": round(sum(p["overhang"] for p in printed) / 100.0, 2),
             "assembled_mm": _assembled(parts), "rejected": [], "needs_decision": [], "notes": [],
-            "clear_zones": [], "screws": [],
+            "clear_zones": [], "screws": [], "vents": [],
             "measured": [{"index": p["index"], "name": p["name"], "role": p["role"],
                           "file": p["path"].name, "sha256": p["sha256"],
                           "dimensions_mm": list(p["dims"]), "volume_mm3": p["volume"],
@@ -1186,6 +1300,8 @@ def _compare(option, base, parts, base_parts, *, declared, record, review, expir
     _shorter_walls(option["screws"], base["screws"])
     option["notes"] += notes
     decision += _screw_texts(option)
+    option["vents"] = _check_vents(parts, declared.get("vents") or [], expired)
+    decision += _vent_losses(option["vents"], base["vents"])
     if sum(p["faces"] for p in parts) > MAX_OPTION_FACES:
         rejected.append(f"its parts have over {MAX_OPTION_FACES} faces, too many to compare here")
         return
@@ -1428,6 +1544,7 @@ def minimize(paths, record, *, cfg, review, clock=time.monotonic, state=None,
             # The design's own hole may be missing too. That is said, and stops nothing.
             result["screws"], notes = _check_screws(parts, declared.get("screws") or [], expired)
             result["notes"] += notes
+            result["vents"] = _check_vents(parts, declared.get("vents") or [], expired)
             zones = declared["keep_clear"]
             if zones and sum(p["faces"] for p in parts) > MAX_OPTION_FACES:
                 result["notes"].append("the keep-clear zones were not checked: the parts have too "
@@ -1610,6 +1727,9 @@ def minimize(paths, record, *, cfg, review, clock=time.monotonic, state=None,
                          "out.")
         if holes:
             lines.append("Screw holes: " + "; ".join(holes) + ".")
+        vents = _vent_line(result, results[0])
+        if vents:
+            lines.append(vents)
         lines += [f"Note: {note}." for note in result["notes"]]
     if why:
         lines.append(why)
@@ -1673,6 +1793,7 @@ def minimize(paths, record, *, cfg, review, clock=time.monotonic, state=None,
                      "keep_clear": declared["keep_clear"], "requires": declared["requires"],
                      "may_join": declared.get("may_join") or [],
                      "screws": declared.get("screws") or [],
+                     "vents": declared.get("vents") or [],
                      "options": results}}
 
 
