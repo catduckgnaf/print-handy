@@ -1378,26 +1378,24 @@ def check_plate_packing(
     part_entries = {p.name: _plan_part_entry(idx, p, plan_hulls)
                     for idx, p in enumerate(printable, 1)}
 
-    plates = None
-    if isinstance(plate_plan, dict):
-        chosen_num = plate_plan.get("chosen")
-        for opt in plate_plan.get("options") or ():
-            if isinstance(opt, dict) and opt.get("number") == chosen_num and opt.get("plates"):
-                plates = opt["plates"]
-                break
-    if plates is None:
+    # The part plan names its plates' parts by file, as this review does.
+    plate_groups = None
+    if isinstance(plate_plan, dict) and plate_plan.get("chosen_plate_files"):
+        plate_groups = [[str(name) for name in plate]
+                        for plate in plate_plan["chosen_plate_files"]]
+    if plate_groups is None:
         plates, plate_problem = design_options.plan_plates(list(part_entries.values()), bed_info)
         if plate_problem or not plates:
             return []
+        plate_groups = [[p["name"] for p in plate["parts"]] for plate in plates]
 
-    n_plates = len(plates)
+    n_plates = len(plate_groups)
     plate_word = "plate" if n_plates == 1 else "plates"
     findings = [Finding(
         "info", "plate_packing",
         f"provisional plate plan needs {n_plates} {plate_word} for the {len(printable)} printable parts",
         None,
-        {"plates": n_plates, "parts": len(printable),
-         "plate_groups": [[p["name"] for p in pl["parts"]] for pl in plates]})]
+        {"plates": n_plates, "parts": len(printable), "plate_groups": plate_groups})]
 
     groups: list[list[str]] = []
     if print_together is True:
@@ -1419,10 +1417,13 @@ def check_plate_packing(
 
     for group in groups:
         group_set = set(group)
-        if any(group_set.issubset({item["name"] for item in pl["parts"]}) for pl in plates):
+        if any(group_set.issubset(plate) for plate in plate_groups):
             continue
         sub_entries = [part_entries[name] for name in group]
         sub_plates, sub_problem = design_options.plan_plates(sub_entries, bed_info)
+        if sub_plates and len(sub_plates) == 1:
+            # The plan split them to make room for other parts; alone they share a plate.
+            continue
         needed = len(sub_plates) if sub_plates else max(2, n_plates)
         why = sub_problem if sub_problem else f"they need {needed} plates and cannot fit on one plate together"
         findings.append(Finding(

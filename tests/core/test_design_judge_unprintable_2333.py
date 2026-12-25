@@ -1,4 +1,6 @@
 """Design review checks for exclusion zones, plate packing, and print orientation (#2333)."""
+import pytest
+
 from tests.core.test_assembly_adversarial_2230 import (
     BED,
     assert_not_checked,
@@ -10,8 +12,11 @@ from tests.core.test_assembly_adversarial_2230 import (
 )
 from tests.test_design_assembly_review_2230 import (
     design_env,  # noqa: F401
+    handed_names,
+    multi,
     slice_it,
 )
+from tests.test_design_options_2230 import declare
 
 from print_handy.core import assembly_check as ac
 from print_handy.core import design_options
@@ -85,18 +90,17 @@ def test_plate_packing_reports_count_and_fails_only_when_print_together(tmp_path
 
 
 def test_design_handoff_blocks_when_print_together_cannot_fit_one_plate(design_env):  # noqa: F811
-    source = "\n".join([
-        "// Part: Linked plates",
-        "// Size: 180 x 180 x 10 mm",
-        "// Parts: first plate, second plate",
-        "// Print together: [1, 2]",
-        "part = 0;",
-        "if (part == 0 || part == 1) cube([180, 180, 5]);",
-        "if (part == 0 || part == 2) cube([180, 180, 5]);",
-    ]) + "\n"
-    run = slice_it(source)
+    big = multi([("first plate", (180, 180, 5)), ("second plate", (180, 180, 5))])
+    run = slice_it(declare(big, "// Print together: [1, 2]"))
     assert run.handed is None
     assert "FAIL: declared to print together (first-plate.stl, second-plate.stl)" in run.text
+
+    # Two parts that do share a plate are handed over: the plan names its parts as the
+    # design does and the review by file, and the two must still be matched up.
+    small = multi([("first plate", (60, 60, 5)), ("second plate", (60, 60, 5))])
+    run = slice_it(declare(small, "// Print together: [1, 2]"))
+    assert handed_names(run) == ["first-plate.stl", "second-plate.stl"]
+    assert "declared to print together" not in run.text
 
 
 def test_print_together_and_orientation_validation():
@@ -105,6 +109,14 @@ def test_print_together_and_orientation_validation():
         ["body", "cap"])
     assert parsed["print"][1]["orientation_deg"] == [90.0, 0.0, 0.0]
     assert parsed["print_together"] == [[1, 2]]
+
+    # A comment that only talks about printing together declares nothing.
+    prose = design_options.read_options(
+        "// Print together with the lid for a color match\n", ["body", "cap"])
+    assert prose["print_together"] == []
+    for line in ("// Print together", "// Print together 1, 2", "// Print together = [1, 2]"):
+        with pytest.raises(ValueError):
+            design_options.read_options(line + "\n", ["body", "cap"])
 
 
 # ------------------------------------------- 3. Print orientation warnings

@@ -86,7 +86,10 @@ _PRINT_ATTEMPT = re.compile(
     r"^[ \t]*//[ \t]*print\b(?:[ \t]*\d+[ \t]*:|[^\r\n]*\b(?:colou?rs?|materials?|supports?|brim|after|orientation)"
     r"[ \t]*[=:])[^\r\n]*$", re.I | re.M)
 _PRINT_TOGETHER = re.compile(r"^[ \t]*//[ \t]*print[ \t]+together[ \t]*:[ \t]*(.*?)[ \t]*$", re.I | re.M)
-_PRINT_TOGETHER_ATTEMPT = re.compile(r"^[ \t]*//[ \t]*print[ \t]+together\b[^\r\n]*$", re.I | re.M)
+# "Print together" alone, or followed by a colon, "=", a bracket or a number, is meant as the
+# declaration; a comment that carries on in words ("// Print together with the lid") is prose.
+_PRINT_TOGETHER_ATTEMPT = re.compile(
+    r"^[ \t]*//[ \t]*print[ \t]+together[ \t]*(?:[:=\[\d][^\r\n]*)?$", re.I | re.M)
 _ZONE = re.compile(r"^[ \t]*//[ \t]*keep[ \t-]+clear[ \t]+([^:\[\r\n]{1,60}?)[ \t]*:[ \t]*"
                    r"(\[[^\]\r\n]*\])[ \t]*to[ \t]*(\[[^\]\r\n]*\])"
                    r"(?:[ \t]*;[ \t]*open[ \t]*=[ \t]*([+-][xyz]))?[ \t]*$", re.I | re.M)
@@ -1100,6 +1103,11 @@ def minimize(paths, record, *, cfg, review, clock=time.monotonic, state=None,
                          "sliced": support_mode == "measured"},
                      "print_together": [[files[p][0].name for p in grp if p in files]
                                         for grp in declared.get("print_together") or []],
+                     # The chosen option's plates by file name, which is how the review
+                     # knows its parts; the plates above name parts as the design does.
+                     "chosen_plate_files": [[files[p["index"]][0].name for p in plate["parts"]
+                                             if p["index"] in files]
+                                            for plate in chosen.get("plates") or []],
                      "keep_clear": declared["keep_clear"], "requires": declared["requires"],
                      "options": results}}
 
