@@ -268,11 +268,21 @@ Limits:
   over); it tries flat turns on the bed only.
 - **Plates are provisional.** They use part outlines (convex hulls), the
   printer's margins, spacing and bed exclusion zones, and the declared brim,
-  colors (room for a prime tower) and slicer supports (a fixed 5 mm allowance).
+  colors (room for a prime tower) and slicer supports. When any part asks for
+  slicer supports, Print Handy checks plans at 0, 5 and 15 mm of support room.
+  When all three give the same plates, no slice runs and supports stay an
+  assumed 5 mm. When they differ, Print Handy slices only the
+  `supports=slicer` parts alone (using the loaded filament, or the printer's
+  default when unclear) inside the 30-second comparison limit and behind any
+  active slice on the slicer lane, then replans using the printed outline
+  (supports and brim included). If that slice fails or times out, the 5 mm
+  provisional plan and Option 1 are kept. Prime tower room stays an assumed
+  configured square, because a single-part slice has no color changes. The
+  reply says whether supports and the prime tower were measured or assumed.
   A skirt is counted when the printer's own slicer profile turns one on; if
   that cannot be read, the reply says no room is kept for it. Loops the slicer
-  adds for a minimum skirt length are not counted. Nothing has been sliced, so
-  real supports and purge are unknown.
+  adds for a minimum skirt length are not counted. Purge amount is unknown
+  until slicing.
   Intake arranges the parts again and the slicer decides; intake does not
   read the declared color, material or print order, so choose and start them
   as listed. The search is bounded, so it finds few plates, not provably the
