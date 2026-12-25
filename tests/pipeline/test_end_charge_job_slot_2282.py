@@ -258,6 +258,17 @@ def test_a_u1_print_on_toolhead_2_is_recorded_on_its_spool(printer, monkeypatch,
     assert record["filament_color"] == ("Blue" if spool else None)
 
 
+def test_two_spools_without_a_spoolman_id_are_not_taken_for_the_same_one(printer, monkeypatch, tmp_path,  # noqa: F811
+                                                                        spools):
+    state = _state(FIRST, {1: None, 2: None})
+    state["spool"].update(spoolman_id=None, name="Black")
+    state["filament_slots"]["2"].update(material="PETG", name="Blue")
+    _run(printer, monkeypatch, tmp_path, spools, U1, state, "T1\nG1 X1 E1\n", [0.0, 0.65])
+    record = _record(monkeypatch, tmp_path)
+    assert (record["spoolman_spool_id"], record["filament_material"], record["filament_color"]) == (
+        None, "PETG", "Blue")
+
+
 def test_a_u1_print_on_two_toolheads_is_recorded_on_neither_spool_alone(printer, monkeypatch, tmp_path,  # noqa: F811
                                                                        spools):
     state = _state(FIRST, {1: FIRST, 2: SECOND})

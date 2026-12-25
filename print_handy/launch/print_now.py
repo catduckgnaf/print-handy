@@ -277,9 +277,10 @@ def _recorded_job_spool(st, job, adapter, text, tool_map=None):
     if len(records) > 1:
         materials = {record.get('material') for record in records}
         return {'id': None, 'material': materials.pop() if len(materials) == 1 else None, 'color': None}
-    if _recorded_spool_id(st, next(iter(used))) == _recorded_spool_id(st):
-        return None  # the active spool record is this position's, and names it more fully
-    return {'id': records[0].get('spoolman_id'), 'material': records[0].get('material'),
+    sid = _recorded_spool_id(st, next(iter(used)))
+    if not slots or (sid is not None and sid == _recorded_spool_id(st)):
+        return None  # the active spool record is the only one, or this position's and names it more fully
+    return {'id': sid, 'material': records[0].get('material'),
             'color': records[0].get('name')}
 
 
