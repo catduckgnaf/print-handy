@@ -239,6 +239,8 @@ def test_a_cover_over_the_hole_is_named_and_a_reference_part_is_a_note(design_en
     assert "Note: the reference part cover is in the straight way in for the screw 'post'." \
         in plan_post(run)
     assert screw_states(run) == [["reference_in_way"]]
+    assert "a reference part is in the straight way in for the screw hole 'post', so it was not confirmed kept" \
+        in plan_post(run)
     assert "Declared screw holes found open" not in run.text
 
 

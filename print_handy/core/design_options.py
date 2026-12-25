@@ -998,6 +998,9 @@ def _screw_texts(result):
         out += row["problems"]
         if row["state"] == "not_checked":
             out.append(f"the screw hole '{row['name']}' was not checked: {row['why']}")
+        elif row["state"] == "reference_in_way":
+            out.append(f"a reference part is in the straight way in for the screw hole "
+                       f"'{row['name']}', so it was not confirmed kept")
     return out
 
 
