@@ -12,7 +12,8 @@ from print_handy.core import design, design_options, filament_families
 
 from tests import test_design_assembly_review_2230 as review_tests
 from tests.test_design_assembly_review_2230 import handed_names, runner, slice_it
-from tests.test_design_may_join_2334 import BED_CFG, _review, _strip_fixture
+from tests.core.test_assembly_adversarial_2230 import box
+from tests.test_design_may_join_2334 import BED_CFG, _fake_union_runner, _review, _strip_fixture
 from tests.test_design_options_2230 import JOINED, TWO_WAYS, declare, plan_post, saved_plan
 
 design_env = review_tests.design_env
@@ -31,6 +32,9 @@ def printed_in(material, line=HEAT):
     ("// Working temperature: 140 F", "is not readable"),
     ("// Working temperature: warm", "is not readable"),
     ("// Working temperature 60 C", "is not readable"),
+    ("// Working temperature (C): 60", "is not readable"),
+    ("// Working temp: 60 C", "is not readable"),
+    ("// Working temperature of about 60 C", "is not readable"),
     ("// Working temperature: 900 C", "needs 0 to 300 C"),
     ("// Working temperature: -5 C", "needs 0 to 300 C"),
     (HEAT + "\n" + HEAT, "must appear only once"),
@@ -42,7 +46,7 @@ def test_a_malformed_temperature_line_is_refused_with_the_reason(line, needle):
 
 @pytest.mark.parametrize("line, value", [
     (HEAT, 60.0), ("// working temperature: 42.5 \u00b0C", 42.5),
-    ("// Working temperature is not known", None),
+    ("// Working temperature is not known", None), ("// Working temperature matters for part 2", None),
 ])
 def test_what_is_read_as_a_working_temperature(line, value):
     source = declare(TWO_WAYS, line)
@@ -80,8 +84,11 @@ def test_the_warning_names_its_source_on_each_side_of_the_limit(design_env, mate
     post = plan_post(run)
     source = f"about {softens} C (OrcaSlicer's Generic {material} profile)"
     assert source in post
-    assert (f"Warning: base plate in {material} softens near the working temperature: {source}, "
-            f"declared {celsius:g} C." in post) == warned
+    warnings = re.findall(r"^Warning: (.+) in \S+ soften near the working temperature: (.+)$", post, re.M)
+    # The parts in one filament share one line, however many there are.
+    assert [text for _names, text in warnings] == (
+        [f"{source}, declared {celsius:g} C."] if warned else [])
+    assert all(names.startswith("base plate, ") for names, _text in warnings)
     assert ("That does not show that a part keeps its shape under load." in post) == (not warned)
     assert not re.search(r"\b(strong|safe|heat.?proof|will hold)\b", post, re.I)
     # Both options print in the same filament, so the choice is made as before.
@@ -106,7 +113,7 @@ def plan_with(tmp_path, state=None, print_map=None):
 def test_an_undeclared_filament_is_the_one_kind_loaded(tmp_path):
     state = {"filament_slots": {"1": {"material": "PLA"}, "2": {"material": "PLA+"}}}
     text = "\n".join(plan_with(tmp_path, state)["lines"])
-    assert "Warning: base plate in PLA softens near the working temperature" in text
+    assert "Warning: base plate, inner block, outer block in PLA soften near the working temperature" in text
 
 
 @pytest.mark.parametrize("state", [
@@ -115,7 +122,8 @@ def test_an_undeclared_filament_is_the_one_kind_loaded(tmp_path):
 def test_an_unknown_filament_is_said_to_be_unchecked(tmp_path, state):
     out = plan_with(tmp_path, state)
     text = "\n".join(out["lines"])
-    assert "Note: base plate was not checked against 60 C: its filament is not declared" in text
+    assert ("Note: base plate, inner block, outer block were not checked against 60 C: no filament is "
+            "declared, and the printer's is not known or not one kind.") in text
     assert "Warning:" not in text
     assert {row["state"] for row in out["plan"]["options"][0]["heat"]} == {"not_checked"}
 
@@ -131,6 +139,20 @@ def test_each_filament_of_a_part_is_checked(tmp_path):
     rows = plan_with(tmp_path, print_map=prints)["plan"]["options"][0]["heat"]
     assert [(r["material"], r["state"]) for r in rows if r["part"] == "base plate"] == [
         ("ABS", "above"), ("PLA", "near")]
+
+
+def test_a_joined_part_keeps_each_filament_of_the_parts_it_joins(tmp_path):
+    two = {"material": "ABS, PETG", "materials": ["ABS", "PETG"]}
+    paths, record = _strip_fixture(tmp_path, print_map={1: {"material": "ABS", "materials": ["ABS"]},
+                                                        2: two, 3: two})
+    record["design_options"]["working_temperature_c"] = 50.0
+    out = design_options.minimize(paths, record, cfg=BED_CFG, review=_review,
+                                  join_runner=_fake_union_runner(box(40, 40, 10)))
+    joined = out["plan"]["options"][1]
+    assert joined["rejected"] == []
+    assert [(r["material"], r["state"]) for r in joined["heat"] if "inner block" in r["part"]] == [
+        ("ABS", "above"), ("PETG", "above")]
+    assert "no softening temperature is known" not in "\n".join(out["lines"])
 
 
 def test_only_a_new_heat_warning_leaves_the_choice_to_the_person():

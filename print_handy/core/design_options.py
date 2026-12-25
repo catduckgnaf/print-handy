@@ -157,8 +157,11 @@ _VENT_ATTEMPT = re.compile(
 _HEAT_SHAPE = "// Working temperature: 60 C"
 _HEAT = re.compile(r"^[ \t]*//[ \t]*working[ \t]+temperature[ \t]*:[ \t]*(-?\d+(?:\.\d+)?)[ \t]*"
                    r"(?:\u00b0[ \t]*)?C[ \t]*$", re.I | re.M)
-# With a colon, "=" or a number it is meant as the declaration; other words are prose.
-_HEAT_ATTEMPT = re.compile(r"^[ \t]*//[ \t]*working[ \t]+temperature[ \t]*[:=\d][^\r\n]*$", re.I | re.M)
+# A colon, "=" or number after it, or a temperature later on, is meant as the declaration; other
+# words are prose.
+_HEAT_ATTEMPT = re.compile(
+    r"^[ \t]*//[ \t]*working[ \t]+temp(?:erature)?s?\b[ \t]*(?:[(\[][^)\]\r\n]*[)\]][ \t]*)?"
+    r"(?:[:=\d]|[^\r\n]*?\d[ \t]*(?:\u00b0|deg(?:rees)?\b)?[ \t]*[CF]\b)[^\r\n]*$", re.I | re.M)
 _JOIN_HEADER = (
     "// Print Handy joined option: composed by the engine, never from model text.\n"
 )
@@ -1168,7 +1171,7 @@ def _check_heat(parts, temperature, state):
                    "state": "not_checked", "why": ""}
             rows.append(row)
             if material is None:
-                row["why"] = "its filament is not declared, and the printer's is not known or not one kind"
+                row["why"] = "no filament is declared, and the printer's is not known or not one kind"
                 continue
             try:
                 known = filament_families.softening(material)
@@ -1183,24 +1186,35 @@ def _check_heat(parts, temperature, state):
     return rows
 
 
-def _heat_text(row, temperature):
-    if row["state"] == "not_checked":
-        return f"{row['part']} was not checked against {temperature:g} C: {row['why']}"
-    return (f"{row['part']} in {row['material']} softens near the working temperature: about "
-            f"{row['softens_c']:g} C ({row['source']}), declared {temperature:g} C")
+def _heat_texts(rows, temperature):
+    """[(state, text)] of the rows that are not clear, parts with the same finding in one text."""
+    groups = {}
+    for row in rows:
+        if row["state"] != "above":
+            groups.setdefault((row["state"], row["material"], row["why"]), []).append(row)
+    out = []
+    for (state, material, why), same in groups.items():
+        names, first = ", ".join(row["part"] for row in same), same[0]
+        many = len(same) > 1
+        out.append((state, (
+            f"{names} {'were' if many else 'was'} not checked against {temperature:g} C: {why}"
+            if state == "not_checked" else
+            f"{names} in {material} {'soften' if many else 'softens'} near the working temperature: "
+            f"about {first['softens_c']:g} C ({first['source']}), declared {temperature:g} C")))
+    return out
 
 
 def _heat_losses(rows, base_rows, temperature):
     """What an option's filaments add to Option 1's heat warnings."""
     before = {(row["state"], row["material"]) for row in base_rows}
-    return [_heat_text(row, temperature) for row in rows
-            if row["state"] != "above" and (row["state"], row["material"]) not in before]
+    return [text for _state, text in _heat_texts(
+        [row for row in rows if (row["state"], row["material"]) not in before], temperature)]
 
 
 def _heat_lines(rows, temperature):
     """The chosen option's filaments against the working temperature, in chat words."""
-    lines = [("Warning: " if row["state"] == "near" else "Note: ") + _heat_text(row, temperature) + "."
-             for row in rows if row["state"] != "above"]
+    lines = [("Warning: " if state == "near" else "Note: ") + text + "."
+             for state, text in _heat_texts(rows, temperature)]
     clear = {f"{row['material']} about {row['softens_c']:g} C ({row['source']})": None
              for row in rows if row["state"] == "above"}
     if clear:
@@ -1342,6 +1356,8 @@ def _joined_print_settings(group_parts):
         first_print = group_parts[0]["print"]
         if first_print.get("material"):
             out["material"] = first_print["material"]
+        if first_print.get("materials"):
+            out["materials"] = list(first_print["materials"])
         if first_print.get("colors"):
             out["colors"] = list(first_print["colors"])
     brims = [float(p["print"].get("brim_mm") or 0.0) for p in group_parts]
