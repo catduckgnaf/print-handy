@@ -1,26 +1,13 @@
-import hashlib,os,subprocess,sys,time,urllib.request
-URL="https://raw.githubusercontent.com/oliverbravery/PrintGuard/f7dd456c82339549a518c0ea171fedeec3602a87/models/standard/model.onnx"
-GOOD="9265f8fdf80fb07302ff03d0adaa7a3fdb4eda9c21d0f38546870d1ef395e889"
-kept=[];good=None;end=time.time()+float(sys.argv[1])
-def look(tag,b,extra=""):
-    global good
-    d=hashlib.sha256(b).hexdigest()
-    if d==GOOD: good=b; print("ok",tag,len(b),extra,flush=True); return
-    kept.append((tag,b)); print("BAD",tag,"len",len(b),"sha",d,"head",b[:300],"tail",b[-60:],extra,flush=True)
-n=0
-open("Dockerfile","w").write("FROM scratch\nADD %s /m\n"%URL)
-while time.time()<end:
-    n+=1
-    subprocess.run("docker builder prune -af >/dev/null 2>&1; rm -rf out",shell=True)
-    r=subprocess.run(["docker","build","-q","--no-cache","--output","type=local,dest=out","."],capture_output=True,text=True)
-    if r.returncode: print("BUILD ERROR",n,r.stderr[-400:],flush=True)
-    else: look("buildkit%d"%n,open("out/m","rb").read())
-    r=subprocess.run(["curl","-sS","-L","-D","h","-o","c","-w","%{http_code} %{size_download} %{http_version} %{remote_ip}",URL],capture_output=True,text=True)
-    h=" ".join(l.strip() for l in open("h") if l.lower().startswith(("x-cache","x-served","content-","etag","age","server","via")))
-    look("curl%d"%n,open("c","rb").read(),r.stdout+r.stderr+" | "+h)
-if good:
-    for t,b in kept:
-        m=min(len(b),len(good)); df=[i for i in range(m) if b[i]!=good[i]] if b[:m]!=good[:m] else []
-        print("DIFF",t,"len",len(b),"differing bytes",len(df),"first",df[:3],"last",df[-3:],flush=True)
-        if df: i=df[0]; print("  got",b[i:i+64].hex(),"want",good[i:i+64].hex(),"found at",good.find(b[i:i+64]))
-print("SUMMARY tries",n*2,"bad",len(kept))
+import http.server,subprocess,threading,uuid,hashlib
+last=[]
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(s):
+        b=("<h1>Error 503 Backend unavailable</h1><p>Details: %s</p>"%uuid.uuid4()).encode(); last.append(hashlib.sha256(b).hexdigest())
+        s.send_response(503); s.send_header("Content-Length",str(len(b))); s.end_headers(); s.wfile.write(b)
+    def log_message(s,*a): pass
+srv=http.server.ThreadingHTTPServer(("0.0.0.0",8099),H); threading.Thread(target=srv.serve_forever,daemon=True).start()
+print(subprocess.run(["docker","version","--format","{{.Server.Version}}"],capture_output=True,text=True).stdout)
+for add in ("--checksum=sha256:"+"9"*64+" ","","--checksum=sha256:"+"9"*64+" "):
+    open("Dockerfile","w").write("FROM scratch\nADD %shttp://127.0.0.1:8099/model.onnx /m\n"%add)
+    n=len(last); r=subprocess.run(["docker","build","--no-cache","--progress=plain","."],capture_output=True,text=True)
+    print("RESULT with checksum" if add else "RESULT no checksum","| served",[d[:12] for d in last[n:]],"|",r.stderr.strip().splitlines()[-1],flush=True)
