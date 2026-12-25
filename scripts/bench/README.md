@@ -126,6 +126,14 @@ column is context only: later work (#2168) shortened the same span.
 The report also says, for each leg, how long the audit took, how long the question came after it, and
 when slicing could start. Those rows are context and never decide the bar.
 
+**Result: the overlap alone missed its bar.** In four pairs it saved -0.125 to 0.373 s of the 1.214 to
+1.341 s required (#2330). Both revisions are frozen, so later work cannot change that.
+
+`compare_first_wait.py` reports a second, separate result from the same run (#2330): the wait a person
+feels, with the current head against the same baseline. The bar has the same size, the baseline's own
+support clearance time, in both pairs. It counts all work since the baseline, so it says nothing about
+the overlap. It refuses an invalid leg for the same reasons as the frozen comparison.
+
 ### Colors accepted to Ready by think time (#2165)
 
 The early first slice runs while the color question is on screen, so what it saves is the time the
