@@ -201,6 +201,7 @@ together and what must be kept:
 // Option 2: parts=[1, 4]; joints=1
 // Keep clear rear ports: [95, 10, 2] to [120, 30, 8]
 // Screw left ear: at=[10, 20, 8]; direction=-z; diameter=4.3; length=12
+// Vent rear intake: [5, 0, 5] to [45, 3, 25]; through=y
 // Requires: load path, heat
 // Print 1: color=black; material=PETG; supports=none; brim=5
 // Print 2: after=[1]
@@ -258,6 +259,15 @@ yours to choose. A hole missing from Option 1 is named too, and does not stop
 the handoff. A reference part in the hole or in the way in is a note. When a
 part has no declared place, is not one closed solid, or a limit is reached, the
 reply says the hole was not checked.
+
+`// Vent <name>:` is a box around a vent, in mm in the assembled position, and
+`through` is the axis the air moves along. At most 24 are read. For each option
+the reply gives the open area: the part of the box that straight lines along
+that axis pass without meeting a printed part. An option with over 2 % less
+open area than Option 1 is not picked on its own; more open area never makes
+an option win. A vent that could not be measured is named, and leaves the
+choice to you as well. Slats that block the straight view count as closed, even
+if air can pass around them. Reference parts are not counted.
 
 `// May join: [2, 3]` lets Print Handy offer one more option by unioning
 those touching exported parts in their declared places with OpenSCAD (never
@@ -321,6 +331,8 @@ Limits:
 - A declared screw hole that is kept is open, has a wall around it and a
   straight way in. That does not show that the screw fits or holds. Room for
   the screw head and a tool is not checked.
+- The open area of a declared vent is a measured shape, counted on a grid. It
+  says nothing about how much air flows or how cool anything stays.
 - A zone is reported as clear only when every part has a declared place and
   none is in it. An `open=` box is tested 0.05 mm in from its declared sides.
   Reference geometry in the way is a note, not a failure. An opening the design

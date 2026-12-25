@@ -884,6 +884,9 @@ _SYSTEM_PROMPT = (
     "at: center of the hole where the screw enters; direction: the way the screw travels, +x, -x, "
     "+y, -y, +z or -z; diameter: the hole as drawn; length: how far the screw goes in, no deeper "
     "than the hole). Where the hole gets narrower, give the narrow part its own line. "
+    "For each vent whose open area matters add '// Vent <name>: [5, 0, 5] to [45, 3, 25]; "
+    "through=y' (mm in the assembly: a box around the vent, through the whole wall; through: the "
+    "axis the air moves along, x, y or z). "
     "Add '// Requires: load path, heat' for what a shape alone cannot "
     "show. Where a part needs it add '// Print N: color=black; material=PETG; "
     "supports=none, slicer or designed; brim=5; after=[1]' (after: parts to print first). "
@@ -2263,7 +2266,8 @@ def multipart_handoff(root, session):
     if (len(options["options"]) > 1 or options["options"][0]["joints"] is not None
             or options["options"][0]["hardware"] or options["print"]
             or options.get("print_together") or options["keep_clear"]
-            or options["requires"] or options["may_join"] or options["screws"]):
+            or options["requires"] or options["may_join"] or options["screws"]
+            or options["vents"]):
         record["design_options"] = dict(options, missing=session.get("skipped_parts") or [])
     return paths, record
 
