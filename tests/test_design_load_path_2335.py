@@ -65,6 +65,7 @@ def extruded(points, triangles, width=10):
     (LOAD.replace("shelf:", "shelf"), "is not readable"),
     (LOAD + "; force=20", "is not readable"),
     ("// Load path shelf: [0, 20, 5]", "is not readable"),
+    ("// Load path shelf: 0, 0, 0 to 120, 0, 0", "is not readable"),
     ("// Load path shelf: 0, 20, 5 to 100, 20, 5", "is not readable"),
     ("// Load path shelf: (0, 20, 5) to (100, 20, 5)", "is not readable"),
     ("// Load path shelf: from 0, 20, 5 to the wall", "is not readable"),

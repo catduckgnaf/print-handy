@@ -166,7 +166,8 @@ _LOAD = re.compile(r"^[ \t]*//[ \t]*load[ \t]+path[ \t]+([^\s:\[][^:\[\r\n]{0,59
 # A point after the colon, or two points, with or without brackets, is meant as the declaration;
 # other words are prose.
 _LOAD_ATTEMPT = re.compile(
-    r"^[ \t]*//[ \t]*load[ \t]+paths?(?=[ \t:;=\d\[(])[^\r\n]*?"
+    r"^[ \t]*//[ \t]*load[ \t]+paths?[ \t]+[^:\[\r\n]{1,60}:[^\r\n]*$"
+    r"|^[ \t]*//[ \t]*load[ \t]+paths?(?=[ \t:;=\d\[(])[^\r\n]*?"
     r"(?::[ \t]*[\[({]|\][ \t]*to[ \t]*\[|[:=][^\r\n]*\d[ \t]*,[ \t]*-?\d"
     r"|\d[ \t]*(?:mm)?[)\]]?[ \t]*to[ \t]*[(\[]?-?\d)[^\r\n]*", re.I | re.M)
 _HEAT_SHAPE = "// Working temperature: 60 C"
