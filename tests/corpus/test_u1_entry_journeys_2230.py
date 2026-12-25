@@ -386,6 +386,106 @@ def test_a_print_task_that_does_not_read_back_starts_nothing_and_keeps_the_appro
     assert "Print started" not in shown
 
 
+# What a start of the black cube (toolhead 2) sends the U1's print task before its start request (#2328).
+SETUP = ["SET_PRINT_USED_EXTRUDERS EXTRUDERS=1", "SET_PRINT_PREFERENCES BED_LEVEL=1"]
+EARLIER = [True, False, False, True]
+EARLIER_AGAIN = "SET_PRINT_USED_EXTRUDERS EXTRUDERS=0,3"
+
+
+def _task_scripts(run):
+    return [script for _host, script in run.printers.scripts if script.startswith("SET_PRINT_")]
+
+
+def _start_requests(run):
+    return [url for method, url in run.printers.requests if method == "POST" and "/printer/print/start" in url]
+
+
+def _answer_start(ctx, error, flags, **after):
+    """The U1 answers the start request with ``error``; ``after`` is set on the simulation just before."""
+    ctx.printers.print_task["extruders_used"] = list(flags)
+
+    def answer():
+        for name, value in after.items():
+            setattr(ctx.printers, name, value)
+        raise error
+    ctx.printers.on_start = answer
+
+
+@stub_slicer_only
+@both_entries
+@pytest.mark.parametrize("flags, refused, sent, left", [
+    (EARLIER, False, [EARLIER_AGAIN], False),
+    ([False] * 4, False, [], True),  # the command takes at least one head: nothing can be sent
+    (EARLIER, True, [], True),  # the firmware refuses the restore: the start's own refusal must stand
+], ids=["earlier-flags", "no-earlier-flags", "restore-fails"])
+def test_a_rejected_start_puts_the_earlier_toolhead_flags_back(entry, flags, refused, sent, left, tmp_path):
+    from print_handy.printers.snapmaker import print_task
+
+    def before(ctx):
+        _answer_start(ctx, u1_roster.http_error(400, "Must home axis first"), flags, task_refused=refused)
+    run = _checked(u1_roster.run(_cube(tmp_path), tmp_path / "run", entry=entry, before_run=before))
+    assert len(_start_requests(run)) == 1 and run.printers.starts == []
+    assert _task_scripts(run) == SETUP + sent
+    if sent:
+        assert run.printers.print_task["extruders_used"] == flags
+    assert run.receipt["status"] == "START_REFUSED" and run.receipt["uploaded"] is True
+    shown = _asked(run) + _said(run)
+    assert "the printer rejected the start request (HTTP 400: Must home axis first)" in shown, shown
+    assert (print_task.LEFT_FLAGGED in shown) is left, shown
+
+
+@stub_slicer_only
+@both_entries
+@pytest.mark.parametrize("flags, sent, left", [(EARLIER, [EARLIER_AGAIN], False), ([False] * 4, [], True)],
+                         ids=["earlier-flags", "no-earlier-flags"])
+@pytest.mark.parametrize("stop", ["approval", "crash", "lease"])
+def test_a_start_stopped_between_setup_and_request_puts_the_flags_back(entry, stop, flags, sent, left, tmp_path):
+    """Refused by a check, ended by an error, or without its lease: the start request is never sent."""
+    from print_handy.core import launch_state
+    from print_handy.printers.snapmaker import print_task
+    case = _cube(tmp_path)
+    case.clicks.append({"question": "Retry this start?", "button": "Cancel"})
+    words = {"approval": "REFUSED: the bed-clear approval for this G-code was already used. Nothing started.",
+             "crash": "the job record could not be written",
+             "lease": "REFUSED: this launch lost its printer lease before sending; nothing started."}[stop]
+
+    def fail(*args, **kwargs):
+        raise RuntimeError(words) if stop == "crash" else SystemExit(words)
+
+    def before(ctx):
+        ctx.printers.print_task["extruders_used"] = list(flags)
+        if stop == "lease":
+            ctx.patch(launch_state.Lease, "submitting", fail)
+        else:
+            ctx.patch(launch_print_now, "_consume_bed_clear", fail)
+    run = _checked(u1_roster.run(case, tmp_path / "run", entry=entry, before_run=before))
+    assert len(run.printers.uploads) == 1 and _start_requests(run) == []
+    assert _task_scripts(run) == SETUP + sent
+    assert run.receipt["status"] == "START_REFUSED"
+    assert words in run.receipt["start_refusal_detail"]  # its own reason is kept
+    shown = _asked(run) + _said(run)
+    assert "Didn't start" in shown and (print_task.LEFT_FLAGGED in shown) is left, shown
+
+
+@stub_slicer_only
+@both_entries
+@pytest.mark.parametrize("error, heating", [
+    (lambda: TimeoutError("timed out"), False),
+    (lambda: u1_roster.http_error(503, "Service Unavailable"), False),
+    (lambda: u1_roster.http_error(400, "macro failed"), True),
+], ids=["lost-reply", "http-503", "rejected-but-heating"])
+def test_an_uncertain_start_leaves_the_toolhead_flags_alone(entry, error, heating, tmp_path):
+    """The printer may be printing with these flags, so nothing more is sent to its print task."""
+    from print_handy.printers.snapmaker import print_task
+
+    def before(ctx):
+        _answer_start(ctx, error(), EARLIER, **({"_bed_target": {U1_HOST: 60.0}} if heating else {}))
+    run = _checked(u1_roster.run(_cube(tmp_path), tmp_path / "run", entry=entry, before_run=before))
+    assert len(_start_requests(run)) == 1 and _task_scripts(run) == SETUP
+    assert run.receipt["status"] == "START_PENDING"
+    assert print_task.LEFT_FLAGGED not in _asked(run) + _said(run)
+
+
 @stub_slicer_only
 @both_entries
 def test_an_offline_u1_left_alone_starts_nothing_and_never_the_other_printer(entry, tmp_path):

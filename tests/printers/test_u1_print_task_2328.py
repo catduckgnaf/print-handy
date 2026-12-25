@@ -38,20 +38,20 @@ class Firmware:
 ])
 def test_exactly_the_heads_a_file_uses_are_flagged_and_the_mesh_is_on(lines, heads):
     firmware = Firmware(used=(True, False, False, True))  # a leftover must not survive
-    assert print_task.prepare(lines, 4, firmware.query, firmware.run) is None
+    assert print_task.prepare(lines, 4, firmware.query, firmware.run).note is None
     assert firmware.scripts == [f"SET_PRINT_USED_EXTRUDERS EXTRUDERS={heads}", "SET_PRINT_PREFERENCES BED_LEVEL=1"]
 
 
 @pytest.mark.parametrize("commands", [{}, {print_task.USED_HEADS: {}}, {print_task.PREFERENCES: {}}])
 def test_a_firmware_without_the_commands_is_sent_nothing_and_named(commands):
     firmware = Firmware(commands=commands)
-    assert print_task.prepare("T0", 4, firmware.query, firmware.run) == print_task.UNSUPPORTED_NOTE
+    assert print_task.prepare("T0", 4, firmware.query, firmware.run) == (print_task.UNSUPPORTED_NOTE, None)
     assert firmware.scripts == []
 
 
 def test_a_printer_without_the_print_task_is_sent_nothing_and_named():
     sent = []
-    assert print_task.prepare("T0", 4, lambda objects: {}, sent.append) == print_task.UNSUPPORTED_NOTE
+    assert print_task.prepare("T0", 4, lambda objects: {}, sent.append) == (print_task.UNSUPPORTED_NOTE, None)
     assert sent == []
 
 
@@ -68,7 +68,7 @@ def test_a_printer_that_reports_something_else_is_refused(force, reason):
 
 def test_a_file_that_names_no_head_still_gets_the_mesh_and_says_so():
     firmware = Firmware()
-    assert print_task.prepare("G1 X1 E1", 4, firmware.query, firmware.run) == print_task.NO_HEAD_NOTE
+    assert print_task.prepare("G1 X1 E1", 4, firmware.query, firmware.run) == (print_task.NO_HEAD_NOTE, None)
     assert firmware.scripts == ["SET_PRINT_PREFERENCES BED_LEVEL=1"]
 
 
@@ -121,3 +121,43 @@ def test_a_failure_after_the_head_flags_were_written_says_they_may_remain(used, 
     with pytest.raises(RuntimeError, match="the request failed: OSError. The toolhead flags sent for this print may"):
         print_task.prepare("T0\nG1 X1 E1", 4, firmware.query, run)
     assert firmware.scripts == ["SET_PRINT_USED_EXTRUDERS EXTRUDERS=0"] + restored
+
+
+@pytest.mark.parametrize(("used", "sent", "left"), [
+    ((False, True, False, True), ["SET_PRINT_USED_EXTRUDERS EXTRUDERS=1,3"], None),
+    ((True, False, False, False), [], None),  # the same head as this print's: nothing to put back
+    ((False,) * 4, [], print_task.LEFT_FLAGGED),
+])
+def test_undo_sends_the_flags_from_before_the_setup_again(used, sent, left):
+    firmware = Firmware(used=used)
+    setup = print_task.prepare("T0\nG1 X1 E1", 4, firmware.query, firmware.run)
+    firmware.scripts.clear()
+    assert setup.undo() == left
+    assert firmware.scripts == sent
+
+
+def test_undo_leaves_flags_that_another_print_has_changed():
+    firmware = Firmware(used=(False, True, False, False))
+    setup = print_task.prepare("T0\nG1 X1 E1", 4, firmware.query, firmware.run)
+    firmware.scripts.clear()
+    firmware.task["extruders_used"] = [False] * 4  # the firmware clears them when a print ends
+    assert setup.undo() is None and firmware.scripts == []
+
+
+@pytest.mark.parametrize("fails", ["read", "send", "ignored"])
+def test_an_undo_that_fails_never_raises_and_says_flags_may_remain(fails):
+    firmware, broken = Firmware(used=(False, True, False, False)), []
+
+    def query(objects):
+        if broken and fails == "read":
+            raise OSError("connection lost")
+        return firmware.query(objects)
+
+    def run(script):
+        if broken and fails == "send":
+            raise OSError("connection lost")
+        if not broken:
+            firmware.run(script)
+    setup = print_task.prepare("T0\nG1 X1 E1", 4, query, run)
+    broken.append(True)
+    assert setup.undo() == print_task.LEFT_FLAGGED

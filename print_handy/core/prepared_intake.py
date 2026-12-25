@@ -2116,8 +2116,10 @@ def _launch_refusal_text(tail):
 
     "Didn't start:" is itself the launch stage, so the text stays exactly as operators and
     the start-path contracts know it; the classification rides on the receipt's failure record.
+    What the refused start may have left set on the printer (StartSetup.undo) follows on its own line.
     """
-    return _refusal_text(tail)
+    left = _raw_preupload_refusal(tail).partition(printers.base.LEFT_ON_PRINTER)[2]
+    return _refusal_text(tail) + (f'\n{left}' if left else '')
 
 
 def start_unknown_message(tail):

@@ -129,6 +129,12 @@ class _Reply(io.BytesIO):
         self.close()
 
 
+def http_error(code, message):
+    """A Moonraker error answer, with its own words in the body."""
+    body = json.dumps({"error": {"code": code, "message": message}}).encode()
+    return urllib.error.HTTPError("http://u1.test:7125", code, "error", Message(), io.BytesIO(body))
+
+
 class SimulatedPrinters:
     """The roster's Moonraker transport, simulated. Everything above it is the production code.
 
@@ -152,6 +158,8 @@ class SimulatedPrinters:
         self.print_task = {"extruders_used": [False] * 4, "auto_bed_leveling": False}
         self.task_ignores = False
         self.task_at_start = None
+        self.task_refused = False  # the firmware answers its print task commands with an error, as during a print
+        self.on_start = None  # called for a start request before it is accepted; raises what the caller sees
         self._printing = {}
         self._bed_target = {}
         self._lock = threading.Lock()
@@ -181,6 +189,8 @@ class SimulatedPrinters:
         if not heads and script != "SET_PRINT_PREFERENCES BED_LEVEL=1":
             return False
         assert not self._printing.get(host), "the firmware refuses this during a print"
+        if self.task_refused:
+            raise http_error(400, "not allow to set used_extruders during printing!")
         self.scripts.append((host, script))
         if not self.task_ignores:
             if heads:
@@ -228,6 +238,8 @@ class SimulatedPrinters:
                 name = (body or {}).get("filename") or urllib.parse.parse_qs(parts.query).get("filename", [""])[0]
                 if (host, name) not in [(h, remote) for h, remote, _sha in self.uploads]:
                     self._refuse(method, url)  # a real printer cannot start a file it was never sent
+                if self.on_start is not None:
+                    self.on_start()
                 self.starts.append((host, name))
                 if HOSTS[host] == U1:
                     self.task_at_start = copy.deepcopy(self.print_task)

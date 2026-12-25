@@ -22,7 +22,7 @@ from .store import (
     write_job,
 )
 from ..launch.print_now import ToolRemapRefused, launch_starter, print_now, record_start, remap_slot
-from ..printers.base import MultiColorUnsupported
+from ..printers.base import LEFT_ON_PRINTER, MultiColorUnsupported
 
 
 # Typical durations only, from common Klipper guidance; never a measurement of this printer.
@@ -66,7 +66,8 @@ def _print_now_cli(target, **kw):
         reason = ' '.join(str(exc).split()) or type(exc).__name__
         if launch_state.submitted():
             raise SystemExit(f"UNCERTAIN: the start was sent and then failed: {reason}") from exc
-        raise SystemExit(f"REFUSED: {reason}. Nothing started.") from exc
+        left = "".join(f" {note}" for note in getattr(exc, "__notes__", ()) if note.startswith(LEFT_ON_PRINTER))
+        raise SystemExit(f"REFUSED: {reason}. Nothing started.{left}") from exc
 
 
 def _job_printer(job_json):

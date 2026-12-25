@@ -8,6 +8,7 @@ Snapmaker/u1-klipper ec74215dee20 (2.2.0) and 7ac453b50fe6 (2.1.0), not tried on
 """
 import logging
 
+from ..base import StartSetup
 from . import startup
 
 logger = logging.getLogger(__name__)
@@ -42,7 +43,8 @@ def _named(tools):
 def prepare(text, count, query, run_gcode):
     """Flag the heads ``text`` selects and turn the bed mesh on, then read both back.
 
-    Returns a note for the chat when the firmware cannot be told, else None. Raises RuntimeError when
+    Returns a StartSetup: a note for the chat when the firmware cannot be told, and the undo for a start
+    that is refused later, once head flags were written. Raises RuntimeError when
     the printer has the settings but does not report them as asked, or when a request fails after the
     head flags were written. The firmware has no command that clears the flags alone
     (``RESET_PRINT_TASK_CONFIG`` also clears the filament settings), so then the flags it had before are
@@ -53,23 +55,47 @@ def prepare(text, count, query, run_gcode):
     known = (status.get("gcode") or {}).get("commands") or {}
     before = _task(status)
     if before is None or USED_HEADS not in known or PREFERENCES not in known:
-        return UNSUPPORTED_NOTE
+        return StartSetup(UNSUPPORTED_NOTE)
     if not heads:
-        return _finish(heads, query, run_gcode)
+        return StartSetup(_finish(heads, query, run_gcode))
+    was = _flagged(before)
     try:
         # Inside the guard: a reply lost after the firmware applied the flags must reach the same recovery.
-        run_gcode(f"{USED_HEADS} EXTRUDERS={','.join(str(head) for head in heads)}")
-        return _finish(heads, query, run_gcode)
+        _flag(heads, run_gcode)
+        return StartSetup(_finish(heads, query, run_gcode), lambda: _undo(was, heads, query, run_gcode))
     except Exception as exc:
         reason = (" ".join(str(exc).split()) if isinstance(exc, RuntimeError)
                   else f"the request failed: {type(exc).__name__}")
-        was = _flagged(before)
         if was and was != heads:
             try:
-                run_gcode(f"{USED_HEADS} EXTRUDERS={','.join(str(head) for head in was)}")
+                _flag(was, run_gcode)
             except Exception as again:  # the refusal below already says flags may remain
                 logger.warning("could not send the earlier toolhead flags again: %r", again)
         raise RuntimeError(f"{reason}. {LEFT_FLAGGED}") from exc
+
+
+def _flag(heads, run_gcode):
+    run_gcode(f"{USED_HEADS} EXTRUDERS={','.join(str(head) for head in heads)}")
+
+
+def _undo(was, heads, query, run_gcode):
+    """Send the flags ``was`` again after a start with ``heads`` was refused; LEFT_FLAGGED if ours may remain.
+
+    Only flags that still read as this start wrote them are replaced: a print run from the screen since
+    then has cleared or replaced them, and those are not ours to change. Never raises.
+    """
+    if was == heads:
+        return None
+    try:
+        if _flagged(_task(query("print_task_config"))) != heads:
+            return None
+        if was:
+            _flag(was, run_gcode)
+            if _flagged(_task(query("print_task_config"))) == was:
+                return None
+    except Exception as exc:  # unreadable, unreachable or refused by the firmware: the caller's refusal stands
+        logger.warning("could not put the earlier toolhead flags back: %r", exc)
+    return LEFT_FLAGGED
 
 
 def _finish(heads, query, run_gcode):
