@@ -16,9 +16,10 @@ import math
 GRID_CELLS = 256  # along the longer side of the rectangle
 # Moves the lines off the round coordinates designs are drawn on.
 _LINE_SHIFT = 0.0137
-MAX_PLANES = 384
+MAX_PLANES = 384   # one plane between corners at most this share of the path apart; wide steps get three
 TOUCH_MM = 0.05   # sections of two parts this close count as one piece
 END_TIE_MM = 1.0  # at an end of the path, strands about equally near it are all on it (a pin hole)
+SLANT = 2.0       # around a corner, material may move this many times the step between two planes
 CHUNK = 512       # points compared at once, so a detailed outline does not fill the memory
 
 
@@ -103,8 +104,38 @@ def _welded(triangles):
     return points, corners[whole]
 
 
+def _edges(points, corners):
+    """(two triangles, lowest and highest depth) of each edge that exactly two triangles share."""
+    import numpy as np
+    ends = np.sort(np.concatenate([corners[:, [0, 1]], corners[:, [1, 2]], corners[:, [2, 0]]]), axis=1)
+    order = np.lexsort((ends[:, 1], ends[:, 0]))
+    ends, triangle = ends[order], np.tile(np.arange(len(corners)), 3)[order]
+    first = np.flatnonzero(np.append(True, (ends[1:] != ends[:-1]).any(axis=1)))
+    pair = first[np.diff(np.append(first, len(ends))) == 2]
+    depth = points[ends[pair], 2]
+    return triangle[pair], triangle[pair + 1], depth.min(axis=1), depth.max(axis=1)
+
+
+def _joined_between(count, edges, lower, upper):
+    """A number for each triangle, the same where the surface joins them between two planes."""
+    import numpy as np
+    one, other, low, high = edges
+    here = (high > lower) & (low <= upper)
+    one, other, label = one[here], other[here], np.arange(count)
+    while True:
+        a, b = label[one], label[other]
+        new, least = label.copy(), np.minimum(a, b)
+        np.minimum.at(new, a, least)
+        np.minimum.at(new, b, least)
+        while not np.array_equal(new, new[new]):
+            new = new[new]
+        if np.array_equal(new, label):
+            return label
+        label = new
+
+
 def _loops(points, corners, depth):
-    """The closed outlines, as (n, 2) arrays, where a plane cuts one closed solid.
+    """[(outline as an (n, 2) array, one triangle on it)] where a plane cuts one closed solid.
 
     ``points`` are (u, v, depth). An outline around material runs
     counterclockwise and one around a hole clockwise.
@@ -113,7 +144,7 @@ def _loops(points, corners, depth):
     above = points[:, 2] > depth
     side = above[corners]
     cut = side.any(axis=1) & ~side.all(axis=1)
-    corners, side = corners[cut], side[cut]
+    corners, side, triangle = corners[cut], side[cut], np.flatnonzero(cut)
     if not len(corners):
         return []
     after, side_after = np.roll(corners, -1, axis=1), np.roll(side, -1, axis=1)
@@ -137,7 +168,7 @@ def _loops(points, corners, depth):
             loop.append(at)
             at = follow[at]
         if loop:
-            out.append(places[loop])
+            out.append((places[loop], int(triangle[loop[0]])))
     return out
 
 
@@ -189,12 +220,14 @@ def _cross(one, other):
     return False
 
 
-def _pieces(loops):
-    """[(area, [outline, its holes...])] of one solid's cut."""
+def _pieces(solid, cuts):
+    """[(area, [outline, its holes...], solid number, triangle on the outline)] of one solid's cut."""
+    loops = [loop for loop, _triangle in cuts]
     areas = [_signed_area(loop) for loop in loops]
     if sum(areas) < 0:  # a mesh drawn inside out
         areas = [-area for area in areas]
-    pieces = [[area, [loop]] for area, loop in zip(areas, loops, strict=True) if area > 0]
+    pieces = [[area, [loop], solid, triangle]
+              for area, (loop, triangle) in zip(areas, cuts, strict=True) if area > 0]
     for area, loop in zip(areas, loops, strict=True):
         if area < 0:
             around = [piece for piece in pieces if _around(piece[1][0], loop[0])]
@@ -240,7 +273,8 @@ def _strands(solids, depth):
     Pieces that touch, of the same part or another, are one strand.
     """
     import numpy as np
-    rest = [piece for points, corners in solids for piece in _pieces(_loops(points, corners, depth))]
+    rest = [piece for number, (points, corners) in enumerate(solids)
+            for piece in _pieces(number, _loops(points, corners, depth))]
     path, out = np.zeros((1, 2)), []
     while rest:
         joined, rest = [rest[0]], rest[1:]
@@ -248,10 +282,36 @@ def _strands(solids, depth):
             touches = [_touch(piece[1], other[1]) for other in rest]
             joined += [other for other, near in zip(rest, touches, strict=True) if near]
             rest = [other for other, near in zip(rest, touches, strict=True) if not near]
-        off = min(0.0 if _inside(loops, path[0]) else min(_distance(path, loop) for loop in loops)
-                  for _area, loops in joined)
-        out.append((sum(area for area, _loops_ in joined), off, [loops for _area, loops in joined]))
+        off = min(0.0 if _inside(piece[1], path[0]) else min(_distance(path, loop) for loop in piece[1])
+                  for piece in joined)
+        out.append((sum(piece[0] for piece in joined), off, joined))
     return out
+
+
+def _links(cut, edges, planes, depths, close):
+    """{(strand of the first plane, strand of the second)} that material joins between two planes.
+
+    A part is followed along its own surface, so a slanted brace is not lost
+    where its two cuts do not lie over each other. Around a corner the cuts must
+    also be near each other, or material that turns back there would seem to run
+    on. Two parts can only meet end to end at a corner, so they are compared
+    where the planes are ``close``.
+    """
+    lower, upper = depths
+    label = [_joined_between(len(corners), edge, lower, upper)
+             for (_points, corners), edge in zip(cut, edges, strict=True)]
+    corner = [bool(((points[:, 2] > lower) & (points[:, 2] <= upper)).any()) for points, _corners in cut]
+    slant = SLANT * (upper - lower)
+
+    def joined(p, q):
+        if p[2] != q[2]:
+            return close and _overlap(p[1], q[1])
+        return bool(label[p[2]][p[3]] == label[q[2]][q[3]]) and (
+            not corner[p[2]] or _overlap(p[1], q[1])
+            or min(_distance(p[1][0], q[1][0]), _distance(q[1][0], p[1][0])) <= slant)
+
+    return {(i, j) for i, one in enumerate(planes[0]) for j, other in enumerate(planes[1])
+            if any(joined(p, q) for p in one[2] for q in other[2])}
 
 
 def _carried(planes, links):
@@ -264,17 +324,20 @@ def _carried(planes, links):
 
 
 def _planes(depths, length):
-    """The depths to cut at: beside and between the corners, where a section can be smallest."""
+    """The depths to cut at: beside and between the corners, where a section can be smallest.
+
+    With many corners only the wide steps between them are also cut beside
+    their corners, so the root of a notch is still met among fine detail.
+    """
     import numpy as np
     inner = depths[(depths > 0) & (depths < length)]
     levels = np.unique(np.round(np.concatenate(([0.0, length], inner)), 3))
     spans = [(a, b) for a, b in itertools.pairwise(levels.tolist()) if b - a > 0.002]
     if len(spans) > MAX_PLANES:
         return ((np.arange(MAX_PLANES) + 0.5) * length / MAX_PLANES).tolist()
-    middles = [(a + b) / 2.0 for a, b in spans]
-    if 3 * len(spans) > MAX_PLANES:
-        return middles
-    return sorted([*middles, *(a + 0.001 for a, _b in spans), *(b - 0.001 for _a, b in spans)])
+    beside = [(a, b) for a, b in spans if 3 * len(spans) <= MAX_PLANES or b - a > length / MAX_PLANES]
+    return sorted([*((a + b) / 2.0 for a, b in spans), *(a + 0.001 for a, _b in beside),
+                   *(b - 0.001 for _a, b in beside)])
 
 
 def smallest_section(solids, start, end, expired=lambda: False):
@@ -303,12 +366,12 @@ def smallest_section(solids, start, end, expired=lambda: False):
         planes.append(_strands(cut, depth))
         if not planes[-1]:
             return 0.0, depth, None
-    links = []
-    for one, other in itertools.pairwise(planes):
+    links, edges = [], [_edges(points, corners) for points, corners in cut]
+    for pair, depths_ in zip(itertools.pairwise(planes), itertools.pairwise(where), strict=True):
         if expired():
             raise TimeoutError
-        links.append({(i, j) for i, a in enumerate(one) for j, b in enumerate(other)
-                      if any(_overlap(p, q) for p in a[2] for q in b[2])})
+        close = depths_[1] - depths_[0] <= length / MAX_PLANES + 0.004
+        links.append(_links(cut, edges, pair, depths_, close))
     # Strands around a hole split and meet again, so both ends reach them. A rib that
     # stops on the way is reached from one end only and carries nothing across.
     there = _carried(planes, links)

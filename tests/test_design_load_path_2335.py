@@ -46,6 +46,18 @@ def smallest(*solids, start=(0, 5, 5), end=(100, 5, 5)):
     return design_sections.smallest_section([np.asarray(s, dtype=float) for s in solids], start, end)
 
 
+def extruded(points, triangles, width=10):
+    """A side view of (x, z) points and counterclockwise triangles, drawn out along y."""
+    def at(n, y):
+        return (points[n][0], y, points[n][1])
+    edges = {(t[i], t[(i + 1) % 3]) for t in triangles for i in range(3)}
+    out = [[at(n, 0) for n in t] for t in triangles] + [[at(n, width) for n in t[::-1]] for t in triangles]
+    for a, b in edges:
+        if (b, a) not in edges:
+            out += [[at(a, 0), at(b, width), at(b, 0)], [at(a, 0), at(a, width), at(b, width)]]
+    return out
+
+
 # ------------------------------------------------ the declaration
 
 @pytest.mark.parametrize("line, needle", [
@@ -130,6 +142,32 @@ def test_material_that_turns_back_on_the_way_is_refused_not_guessed():
     part = cells([0, 40, 50, 60, 100], [0, 4, 8, 12, 16, 20], [0, 10], filled)
     with pytest.raises(design_sections.SectionError, match="does not run along the path"):
         smallest(part, start=(0, 2, 5), end=(100, 2, 5))
+
+
+def test_a_slanted_brace_beside_a_neck_counts():
+    # A wall bracket: an arm cut down to 1 mm from x=40 to 60, a wall plate and a brace under it.
+    # The brace has no corner on its way, so its cuts lie far apart from plane to plane.
+    points = [(0, 0), (10, 0), (20, 0), (40, 0), (60, 0), (110, 0), (120, 0), (0, 10), (40, 10), (40, 1),
+              (60, 1), (60, 10), (120, 10), (110, -80), (120, -80), (110, -72)]
+    arm = [(0, 1, 7), (1, 2, 8), (1, 8, 7), (2, 3, 9), (2, 9, 8), (3, 4, 10), (3, 10, 9), (4, 5, 11),
+           (4, 11, 10), (5, 12, 11), (5, 6, 12)]
+    wall, brace = [(13, 14, 15), (15, 14, 6), (15, 6, 5)], [(1, 13, 15), (1, 15, 2)]
+    ends = {"start": (1, 5, 0.5), "end": (119, 5, 0.5)}
+    assert smallest(extruded(points, arm + wall + brace), **ends)[0] == pytest.approx(10 + 80)
+    assert smallest(extruded(points, arm + wall), **ends)[0] == pytest.approx(10)
+
+
+@pytest.mark.parametrize("steps", [10, 150, 370])
+def test_the_root_of_a_notch_is_met_among_fine_detail(steps):
+    # A V notch down to 2 mm, 10 mm wide on each side, and a finely stepped top farther on.
+    top = [(0, 10), (40, 10), (50, 2), (60, 10)]
+    top += [(70 + 20 * n / steps, 10.3 if n % 2 else 10) for n in range(steps + 1)] + [(100, 10)]
+    count = len(top)
+    triangles = [t for n in range(count - 1)
+                 for t in ((n, n + 1, count + n + 1), (n, count + n + 1, count + n))]
+    area, at, _off = smallest(extruded([(x, 0) for x, _z in top] + top, triangles),
+                              start=(0, 5, 1), end=(100, 5, 1))
+    assert (area, at) == (pytest.approx(20, rel=0.01), pytest.approx(50, abs=0.01))
 
 
 def test_a_turned_bar_is_cut_across_its_path():

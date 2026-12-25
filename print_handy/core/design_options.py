@@ -393,8 +393,8 @@ def read_options(source, names) -> dict:
     "hi", "open": "+x".."-z" | None}], "requires": [text], "screws": [{"name",
     "at", "direction", "diameter", "length"}], "vents": [{"name", "lo", "hi",
     "through": "x" | "y" | "z"}], "working_temperature_c": float | None,
-    "load_paths": [{"name", "from", "to"}]}``. Without ``// Option N:`` lines there is one
-    option holding every part. Raises ValueError in words the model can act on;
+    "load_paths": [{"name", "from", "to"}]}``. Without ``// Option N:`` lines
+    there is one option holding every part. Raises ValueError in words the model can act on;
     a line that is meant as a declaration is refused, never skipped.
     """
     text, count = str(source or ""), len(names)
