@@ -2813,16 +2813,34 @@ def slice_model(source, folder, state, brim=None, first_layer=False, color_decis
     print(f"SLICE TEMPERATURES: {state['spool']['material']} nozzle {temps_c['nozzle']} °C, "
           f"bed {temps_c['bed']} °C ({resolution.get('source')})", flush=True)
     template_filament = json.loads(Path(filament_template).read_text())
+    pla_limits, pla_source = orca_motion.pla_tuning(templates, nozzle_dia)
+    if pla_source:
+        print(f"PLA LIMITS: OrcaSlicer's {pla_source}: flow {pla_limits['flow_ratio']:g}, "
+              f"{pla_limits['max_volumetric_speed']:g} mm³/s, {pla_limits['min_layer_time']:g} s layers", flush=True)
     from .nozzle import effective_nozzle_temperature
     from .filament_families import apply_family_overrides, include_nozzle_temperature
     from .filament_color import slot_hex
     from .printer_state import material_adjustments, multicolor_slot_temperatures
 
     def material_tuning(material):
-        """This material family's [material_tuning] row (settings.DEFAULT_MATERIAL_TUNING unless the operator
-        set it)."""
+        """This material family's slicing limits: the printer's own, then its [material_tuning] row.
+
+        The printer's own PLA limits are OrcaSlicer's for that printer: from its motion data, or the flow ratio
+        its generated template carries (the ratio OrcaSlicer itself would print with, so the nozzle type does not
+        scale it). A printer tuned here has them in its settings instead. ``null`` in the row keeps the printer's own.
+        """
         from .printer_state import material_family
-        return (settings.current().get("material_tuning") or {}).get(material_family(material)) or {}
+        family = material_family(material)
+        own = {}
+        if family == material_family((template_filament.get('filament_type') or [''])[0]):
+            own = dict(pla_limits)
+            if not own and getattr(printer.model, 'generated_templates', False):
+                try:
+                    own = {"flow_ratio": float(template_filament['filament_flow_ratio'][0])}
+                except (KeyError, IndexError, TypeError, ValueError):
+                    own = {}
+        row = ((printer_view or settings.current()).get("material_tuning") or {}).get(family) or {}
+        return {**own, **{key: value for key, value in row.items() if value is not None}}
 
     from . import filament_type as _ftype
     from . import orca_profile_db

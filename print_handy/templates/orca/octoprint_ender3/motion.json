@@ -4,6 +4,12 @@
   "0.2": {
    "machine_preset": "Creality Ender-3 0.2 nozzle",
    "process_preset": "0.20mm Standard @Creality Ender3 0.2",
+   "pla_preset": "CR-PLA @Ender-3-all",
+   "pla": {
+    "flow_ratio": 1.0,
+    "max_volumetric_speed": 12.0,
+    "min_layer_time": 8.0
+   },
    "machine": {
     "deretraction_speed": [
      "40"
@@ -133,6 +139,12 @@
   "0.4": {
    "machine_preset": "Creality Ender-3 0.4 nozzle",
    "process_preset": "0.20mm Standard @Creality Ender3",
+   "pla_preset": "CR-PLA @Ender-3-all",
+   "pla": {
+    "flow_ratio": 1.0,
+    "max_volumetric_speed": 12.0,
+    "min_layer_time": 8.0
+   },
    "machine": {
     "deretraction_speed": [
      "40"
@@ -262,6 +274,12 @@
   "0.6": {
    "machine_preset": "Creality Ender-3 0.6 nozzle",
    "process_preset": "0.20mm Standard @Creality Ender3 0.6",
+   "pla_preset": "CR-PLA @Ender-3-all",
+   "pla": {
+    "flow_ratio": 1.0,
+    "max_volumetric_speed": 12.0,
+    "min_layer_time": 8.0
+   },
    "machine": {
     "deretraction_speed": [
      "40"
@@ -391,6 +409,12 @@
   "0.8": {
    "machine_preset": "Creality Ender-3 0.8 nozzle",
    "process_preset": "0.20mm Standard @Creality Ender3 0.8",
+   "pla_preset": "CR-PLA @Ender-3-all",
+   "pla": {
+    "flow_ratio": 1.0,
+    "max_volumetric_speed": 12.0,
+    "min_layer_time": 8.0
+   },
    "machine": {
     "deretraction_speed": [
      "40"

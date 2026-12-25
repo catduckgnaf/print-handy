@@ -10,7 +10,7 @@ starts, from values it reads out of the file, and ``FF_AFTER_PRINT_END``
 (``END_PRINT``) once the job is over. The adapter never writes either
 macro into a file. See docs/REFORGE.md.
 """
-from ..base import SHARED_SETTINGS, VendorProfile, merge_settings
+from ..base import SHARED_SETTINGS, TESTED_PLA_TUNING, VendorProfile, merge_settings
 
 VENDOR = VendorProfile(
     key="flashforge_reforge",
@@ -19,7 +19,7 @@ VENDOR = VendorProfile(
     start_code="klipper_macro",
     slicers=("orca",),
     file_formats=(".gcode",),
-    settings=merge_settings(SHARED_SETTINGS, {
+    settings=merge_settings(merge_settings(SHARED_SETTINGS, TESTED_PLA_TUNING), {
         "printer": {
             "firmware": "Reforge Klipper",
             # The firmware's own start and end entry points. They name what

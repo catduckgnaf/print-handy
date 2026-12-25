@@ -174,7 +174,7 @@
       "1"
     ],
     "slow_down_layer_time": [
-      "8"
+      "4"
     ],
     "slow_down_min_speed": [
       "20"
@@ -477,7 +477,7 @@
     "only_one_wall_top": "1",
     "outer_wall_acceleration": "0",
     "outer_wall_line_width": "100%",
-    "outer_wall_speed": "25.0",
+    "outer_wall_speed": "25",
     "overhang_1_4_speed": "0",
     "overhang_2_4_speed": "20",
     "overhang_3_4_speed": "15",

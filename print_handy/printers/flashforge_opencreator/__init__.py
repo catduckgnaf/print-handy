@@ -11,7 +11,7 @@ Delivery is plain .gcode only: the ZMod .gcode.3mf package and its
 zmod_delivery_format setting do not apply to this vendor at all.
 See docs/OPENCREATOR.md.
 """
-from ..base import SHARED_SETTINGS, VendorProfile, merge_settings
+from ..base import SHARED_SETTINGS, TESTED_PLA_TUNING, VendorProfile, merge_settings
 
 VENDOR = VendorProfile(
     key="flashforge_opencreator",
@@ -20,7 +20,7 @@ VENDOR = VendorProfile(
     start_code="klipper_macro",
     slicers=("orca",),
     file_formats=(".gcode",),
-    settings=merge_settings(SHARED_SETTINGS, {
+    settings=merge_settings(merge_settings(SHARED_SETTINGS, TESTED_PLA_TUNING), {
         "printer": {
             "firmware": "OpenCreator Kalico",
             # The firmware's own start and end macros. They name what the

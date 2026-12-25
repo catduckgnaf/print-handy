@@ -250,13 +250,9 @@ DEFAULT_MATERIAL_TEMPS = {
     "PC": {"nozzle": 275, "bed": 110},
 }
 # Slicing tuning per material family (flow ratio Orca receives, volumetric-speed cap, minimum layer
-# time, outer-wall speed cap). PLA ships the recipe that won the 2026-11-02 AD5X comparison: 0.98 flow,
-# 12 mm³/s, 8 s layers, 60 mm/s outer walls (1.05 flow at 25 mm³/s left visible over-extrusion).
-# Any key set in a config file wins; families not listed keep their template values.
+# time, outer-wall speed cap). The printer's own defaults come from its vendor (printers/base.py,
+# TESTED_PLA_TUNING) or its OrcaSlicer profile; any key set in a config file wins.
 MATERIAL_TUNING_KEYS = ("flow_ratio", "max_volumetric_speed", "min_layer_time", "outer_wall_speed_max")
-DEFAULT_MATERIAL_TUNING = {
-    "PLA": {"flow_ratio": 0.98, "max_volumetric_speed": 12.0, "min_layer_time": 8.0, "outer_wall_speed_max": 60.0},
-}
 
 
 def _merge(base, extra):
@@ -2561,11 +2557,6 @@ def validate(data, *, _explicit=None):
         tuning = data["material_tuning"] = {}
     if not isinstance(tuning, dict):
         raise SettingsError(f"[material_tuning] must be a table of material families, got {tuning!r}")
-    for family, defaults in DEFAULT_MATERIAL_TUNING.items():
-        profile = tuning.setdefault(family, {})
-        if isinstance(profile, dict):
-            for key, value in defaults.items():
-                profile.setdefault(key, value)
     limits = {"flow_ratio": (0.5, 1.5), "max_volumetric_speed": (0.5, 100.0),
               "min_layer_time": (0.0, 120.0), "outer_wall_speed_max": (1.0, 1000.0)}
     for family, profile in tuning.items():
@@ -3084,6 +3075,7 @@ def view_for(printer_id, data=None):
             if key not in own or key not in inherited or value != inherited[key]:
                 own[key] = copy.deepcopy(value)
         view[section] = own
+    view["material_tuning"] = _material_tuning_for(data, defaults, default_defaults)
     _project_entry(view, dict(entry))
     _derive_service_urls(view["services"])
     if not view["timelapse"].get("mode_explicit"):
@@ -3111,6 +3103,22 @@ def view_for(printer_id, data=None):
         entry_explicit=copy.deepcopy(entry_explicit) if isinstance(entry_explicit, dict) else None,
         base_material_temps=copy.deepcopy(base_mt) if base_mt is not None else None,
     )
+
+
+def _material_tuning_for(data, defaults, default_defaults):
+    """[material_tuning] for a printer that is not the default one: its model's own rows, then what the operator set.
+
+    A value that is still the default printer's model value is that printer's, not the operator's, so it is left
+    behind, as in view_for's other sections.
+    """
+    own = copy.deepcopy(defaults.get("material_tuning") or {})
+    inherited = default_defaults.get("material_tuning") or {}
+    for family, row in (data.get("material_tuning") or {}).items():
+        theirs = inherited.get(family) or {}
+        mine = {key: value for key, value in row.items() if key not in theirs or value != theirs[key]}
+        if mine:
+            own[family] = {**(own.get(family) or {}), **mine}
+    return own
 
 
 def generated_templates_dir(model, data=None):

@@ -6,6 +6,9 @@ machine.json and process.json carry the 0.4 mm entry; ``apply`` puts another siz
 with that nozzle fitted. A folder without the file (the Flashforge and Snapmaker templates, which are tuned on
 their own, and an operator's own [orca] templates) is used as it stands.
 
+Each entry also holds the flow ratio, volumetric speed and minimum layer time of OrcaSlicer's PLA profile for the
+printer (``pla_tuning``). They stand in for the PLA recipe the tuned printers carry in their settings.
+
 The files are written by ``scripts/build_orca_motion.py`` from OrcaSlicer's ``resources/profiles`` (AGPL-3.0,
 the license Print Handy has; see NOTICE), never by hand.
 """
@@ -41,8 +44,8 @@ def load(templates: Path) -> dict[str, Any] | None:
         return None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        if not all(isinstance(row["machine"], dict) and isinstance(row["process"], dict)
-                   for row in data["nozzles"].values()) or "0.4" not in data["nozzles"]:
+        if not all(isinstance(row[kind], dict) for row in data["nozzles"].values()
+                   for kind in ("machine", "process")) or "0.4" not in data["nozzles"]:
             raise ValueError("expected a machine and a process table per nozzle size, 0.4 among them")
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise OrcaMotionError(f"invalid printer motion data in {path}: {exc}") from exc
@@ -71,3 +74,20 @@ def apply(machine: dict[str, Any], process: dict[str, Any], templates: Path,
     row = data["nozzles"].get(f"{float(nozzle_mm):g}") or data["nozzles"]["0.4"]
     return (overlay(machine, "machine", row["machine"]), overlay(process, "process", row["process"]),
             f"{row['process_preset']} ({row['machine_preset']})")
+
+
+# OrcaSlicer filament setting -> its [material_tuning] key.
+PLA_KEYS = {"filament_flow_ratio": "flow_ratio", "filament_max_volumetric_speed": "max_volumetric_speed",
+            "slow_down_layer_time": "min_layer_time"}
+
+
+def pla_tuning(templates: Path, nozzle_mm: float) -> tuple[dict[str, float], str | None]:
+    """(the [material_tuning] keys, the profile's name) of OrcaSlicer's PLA profile for the printer and nozzle.
+
+    Empty for a folder without motion data, or with a copy made before it held PLA limits. A size without its own entry uses the 0.4 mm one.
+    """
+    data = load(templates)
+    if data is None:
+        return {}, None
+    row = data["nozzles"].get(f"{float(nozzle_mm):g}") or data["nozzles"]["0.4"]
+    return dict(row.get("pla") or {}), row.get("pla_preset")
