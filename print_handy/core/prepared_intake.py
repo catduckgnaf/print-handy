@@ -2027,6 +2027,9 @@ def _refusal_text(tail):
         return ("Didn't start: Print Handy hit an internal error while checking the printer, so nothing was "
                 "uploaded or started. There is nothing to fix on the printer; ask whoever runs Print Handy "
                 "to check its log, then press Retry.")
+    if raw.startswith("REFUSED: the printer's last job changed"):
+        return ("Didn't start: the printer was used while the file was uploading, so the bed may not be clear. "
+                'Clear the bed, then press Retry.')
     if raw.startswith('REFUSED: the bed preheat hand-off could not confirm'):
         seen = re.search(r'cold bed target \((.*)\)\. Nothing', raw)
         return ("Didn't start: before starting I turn my bed preheat back over to the print, and the printer "
@@ -3817,8 +3820,10 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
         prefetches.append(fit_probe)
         audit_cache_key = await asyncio.to_thread(
             intake_inspection_cache.get, cache_root, 'audit', actual_sha, inspection_scope)
-        audit_prompt = _voiced('Checking the model. Press Stop to cancel.' if large else large_model_notice(path),
-                               'model_audit', source, iid)
+        # A smaller model's line carries no quip: it is seldom shown, and choosing one would use it up.
+        audit_prompt = (_voiced('Checking the model. Press Stop to cancel.' if large else large_model_notice(path),
+                                'model_audit', source, iid)
+                        or 'Checking the model. Press Stop to cancel.')
         if audit_cache_key is not None:
             job['audit'] = audit_cache_key
             if prefetch is not None:
