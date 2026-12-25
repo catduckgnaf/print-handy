@@ -883,7 +883,9 @@ _SYSTEM_PROMPT = (
     "show. Where a part needs it add '// Print N: color=black; material=PETG; "
     "supports=none, slicer or designed; brim=5; after=[1]' (after: parts to print first). "
     "For each straight cantilever snap-fit arm add '// Snap N: length=<mm>; thickness=<mm>; "
-    "deflection=<mm>; material=PLA' (length and thickness at the root must match the part).\n"
+    "deflection=<mm>; material=PLA' (length and thickness at the root must match the part). "
+    "If two or more placed parts touch and may safely print as one piece, add "
+    "'// May join: [2, 3]' (never list lids, hinges or parts meant to come off).\n"
     "- You may NOT use import, include, use or surface statements: the file may not read "
     "other files.\n"
     "- Given current OpenSCAD and a change: return the complete updated file, change only "
@@ -2240,7 +2242,7 @@ def multipart_handoff(root, session):
     # on which they are still open.
     if (len(options["options"]) > 1 or options["options"][0]["joints"] is not None
             or options["options"][0]["hardware"] or options["print"] or options["keep_clear"]
-            or options["requires"]):
+            or options["requires"] or options["may_join"]):
         record["design_options"] = dict(options, missing=session.get("skipped_parts") or [])
     return paths, record
 
@@ -2262,7 +2264,8 @@ def plan_multipart_handoff(root, session, paths, record, *, cfg, hardware_state=
             files, rows, cfg=cfg, hardware_state=hardware_state,
             hardware_state_error=hardware_state_error))
     folder, stem = _session_path(Path(root), session["id"]), f"part-plan-turn-{session['turns']}"
-    lines, plan["previews"] = design_options.assembled_previews(plan["plan"], paths, folder, stem)
+    lines, plan["previews"] = design_options.assembled_previews(
+        plan["plan"], plan.get("all_paths") or paths, folder, stem)
     plan["lines"] += lines
     target = folder / f"{stem}.json"
     target.write_text(json.dumps(plan["plan"], indent=2, sort_keys=True), encoding="utf-8")
