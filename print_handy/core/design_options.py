@@ -1205,10 +1205,20 @@ def _heat_texts(rows, temperature):
 
 
 def _heat_losses(rows, base_rows, temperature):
-    """What an option's filaments add to Option 1's heat warnings."""
-    before = {(row["state"], row["material"]) for row in base_rows}
+    """What an option's filaments add to Option 1's heat warnings.
+
+    A part is compared with itself in Option 1, and a new part with all the
+    parts it replaces: one block for two halves in the same filament adds
+    nothing, one in place of a part that did not soften does.
+    """
+    before, parts = {}, {row["part"] for row in rows}
+    for row in base_rows:
+        before.setdefault(row["part"], set()).add((row["state"], row["material"]))
+    gone = [found for part, found in before.items() if part not in parts]
+    replaced = set.intersection(*gone) if gone else set()
     return [text for _state, text in _heat_texts(
-        [row for row in rows if (row["state"], row["material"]) not in before], temperature)]
+        [row for row in rows if (row["state"], row["material"]) not in before.get(row["part"], replaced)],
+        temperature)]
 
 
 def _heat_lines(rows, temperature):
