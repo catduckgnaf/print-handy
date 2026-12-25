@@ -161,6 +161,27 @@ def test_only_a_new_heat_warning_leaves_the_choice_to_the_person():
     assert design_options._heat_losses([pla], [pla], 60.0) == []
     assert design_options._heat_losses([asa], [pla], 60.0) == []
     assert "a in PLA softens near" in design_options._heat_losses([pla], [asa], 60.0)[0]
+    # Another part in the same filament is a new warning, unless it only replaces parts that had it.
+    other_part = dict(pla, part="b")
+    assert "b in PLA softens near" in design_options._heat_losses([pla, other_part], [pla], 60.0)[0]
+    assert "b in PLA softens near" in design_options._heat_losses(
+        [pla, other_part], [pla, dict(asa, part="c")], 60.0)[0]
+    assert "b in PLA softens near" in design_options._heat_losses(
+        [other_part], [pla, dict(asa, part="c")], 60.0)[0]
+    assert design_options._heat_losses([other_part], [pla, dict(pla, part="c")], 60.0) == []
+
+
+def test_an_option_with_one_more_part_that_softens_is_left_to_the_person(tmp_path):
+    # Option 2 adds the outer block in PLA. That the base plate is PLA in both must not hide it.
+    prints = {n: {"material": m, "materials": [m]} for n, m in ((1, "PLA"), (2, "ABS"), (3, "PLA"))}
+    paths, record = _strip_fixture(tmp_path, may_join=[], print_map=prints, extra_options=[
+        {"number": 1, "parts": [1, 2], "joints": None, "hardware": None},
+        {"number": 2, "parts": [1, 2, 3], "joints": None, "hardware": None}])
+    record["design_options"]["working_temperature_c"] = 60.0
+    out = design_options.minimize(paths, record, cfg=BED_CFG, review=_review)
+    decision = "; ".join(out["plan"]["options"][1]["needs_decision"])
+    assert "outer block in PLA softens near the working temperature" in decision
+    assert "base plate in PLA" not in decision
 
 
 def test_without_a_temperature_line_the_reply_still_says_heat_is_not_checked(design_env):
