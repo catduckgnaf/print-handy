@@ -27,6 +27,9 @@ What it does and does not decide:
 * The open area of a ``// Vent`` is measured straight through it and compared
   with Option 1. Less of it leaves the choice to the person. It is an area,
   not airflow.
+* A declared ``// Working temperature`` is compared with where each part's
+  filament softens, from a named source. It is a warning about the filament,
+  never a statement that a part is safe near heat.
 * An option other than Option 1 is chosen on its own only when everything
   the design asked to keep was measured to hold. A requirement geometry
   cannot show (load path, heat, any rack mount) leaves the decision to the
@@ -97,6 +100,8 @@ MAX_VENTS = 24
 VENT_END_SLACK_MM = 0.01    # a part flush with the end of a vent's box is not in it
 # The area is counted on a grid, so a smaller loss than this share is not told apart.
 VENT_AREA_SHARE = 0.02
+WORKING_TEMPERATURE_C = (0.0, 300.0)
+HEAT_MARGIN_C = 10.0        # a filament that softens this close above the working temperature is named
 
 NOT_MEASURED = ("Not measured for any option: strength, heat or creep, fastener fit, thread and "
                 "torque, airflow and slicer clearance.")
@@ -149,6 +154,11 @@ _VENT = re.compile(r"^[ \t]*//[ \t]*vent[ \t]+([^\s:\[][^:\[\r\n]{0,59}?)[ \t]*:
 _VENT_ATTEMPT = re.compile(
     r"^[ \t]*//[ \t]*vents?(?=[ \t:;])[^\r\n]*?(?::[ \t]*\[|\][ \t]*to[ \t]*\[|\bthrough[ \t]*=)"
     r"[^\r\n]*", re.I | re.M)
+_HEAT_SHAPE = "// Working temperature: 60 C"
+_HEAT = re.compile(r"^[ \t]*//[ \t]*working[ \t]+temperature[ \t]*:[ \t]*(-?\d+(?:\.\d+)?)[ \t]*"
+                   r"(?:\u00b0[ \t]*)?C[ \t]*$", re.I | re.M)
+# With a colon, "=" or a number it is meant as the declaration; other words are prose.
+_HEAT_ATTEMPT = re.compile(r"^[ \t]*//[ \t]*working[ \t]+temperature[ \t]*[:=\d][^\r\n]*$", re.I | re.M)
 _JOIN_HEADER = (
     "// Print Handy joined option: composed by the engine, never from model text.\n"
 )
@@ -309,6 +319,18 @@ def _read_vents(text):
     return out
 
 
+def _read_heat(text):
+    """The declared working temperature in C, or None."""
+    found = [float(value) for value in _HEAT.findall(text)]
+    if len(found) > 1:
+        raise ValueError("the '// Working temperature:' line must appear only once")
+    least, most = WORKING_TEMPERATURE_C
+    if found and not least <= found[0] <= most:
+        raise ValueError(f"the '// Working temperature:' line needs {least:g} to {most:g} C; got "
+                         f"{found[0]:g}")
+    return found[0] if found else None
+
+
 def _levels(members, prints):
     """{part: how many printed-before steps precede it}; ValueError on a loop."""
     levels = {}
@@ -336,7 +358,7 @@ def read_options(source, names) -> dict:
     "use": int | None, "print": {part: {...}}, "keep_clear": [{"name", "lo",
     "hi", "open": "+x".."-z" | None}], "requires": [text], "screws": [{"name",
     "at", "direction", "diameter", "length"}], "vents": [{"name", "lo", "hi",
-    "through": "x" | "y" | "z"}]}``. Without ``// Option N:`` lines there is one
+    "through": "x" | "y" | "z"}], "working_temperature_c": float | None}``. Without ``// Option N:`` lines there is one
     option holding every part. Raises ValueError in words the model can act on;
     a line that is meant as a declaration is refused, never skipped.
     """
@@ -344,7 +366,8 @@ def read_options(source, names) -> dict:
     everything = list(range(1, count + 1))
     out = {"options": [{"number": 1, "parts": everything, "joints": None, "hardware": None}],
            "use": None, "print": {}, "print_together": [], "keep_clear": [], "requires": [],
-           "may_join": [], "screws": [], "vents": []}
+           "may_join": [], "screws": [], "vents": [],
+           "working_temperature_c": None}
     if not names:
         return out
     _strict(_OPTION_ATTEMPT, _OPTION, text,
@@ -357,6 +380,7 @@ def read_options(source, names) -> dict:
     _strict(_MAY_JOIN_ATTEMPT, _MAY_JOIN, text, "// May join: [2, 3]")
     _strict(_SCREW_ATTEMPT, _SCREW, text, _SCREW_SHAPE)
     _strict(_VENT_ATTEMPT, _VENT, text, _VENT_SHAPE)
+    _strict(_HEAT_ATTEMPT, _HEAT, text, _HEAT_SHAPE)
 
     found = {}
     for number_text, body in _OPTION.findall(text):
@@ -431,6 +455,7 @@ def read_options(source, names) -> dict:
         raise ValueError(f"at most {MAX_KEEP_CLEAR} '// Keep clear' zones are checked")
     out["screws"] = _read_screws(text)
     out["vents"] = _read_vents(text)
+    out["working_temperature_c"] = _read_heat(text)
     for line in _REQUIRES.findall(text):
         for item in _words(line):
             if item.casefold() not in {r.casefold() for r in out["requires"]}:
@@ -1121,6 +1146,69 @@ def _vent_line(result, base):
     return "Vent open area, straight through: " + "; ".join(out) + "." if out else ""
 
 
+def _check_heat(parts, temperature, state):
+    """One row per printed part and filament, against the declared working temperature.
+
+    The filament is the declared one, or the only kind loaded on the printer.
+    A row's ``state`` is ``near`` (it softens at or near the temperature),
+    ``above`` or ``not_checked`` with ``why``.
+    """
+    from . import assembly_check, filament_families, printer_state
+    if temperature is None:
+        return []
+    loaded = assembly_check._loaded_materials(state, None) or []
+    if len({printer_state.material_family(m) for m in loaded}) != 1:
+        loaded = []
+    rows = []
+    for part in _structural(parts):
+        materials = part["print"].get("materials") or (
+            [part["print"]["material"]] if part["print"].get("material") else loaded[:1])
+        for material in materials or [None]:
+            row = {"part": part["name"], "material": material, "softens_c": None, "source": None,
+                   "state": "not_checked", "why": ""}
+            rows.append(row)
+            if material is None:
+                row["why"] = "its filament is not declared, and the printer's is not known or not one kind"
+                continue
+            try:
+                known = filament_families.softening(material)
+            except filament_families.FilamentFamilyError as exc:
+                logger.warning("softening temperatures could not be read: %r", exc)
+                known = None
+            if known is None:
+                row["why"] = f"no softening temperature is known for {material}"
+                continue
+            row["softens_c"], row["source"] = known
+            row["state"] = "near" if temperature >= known[0] - HEAT_MARGIN_C else "above"
+    return rows
+
+
+def _heat_text(row, temperature):
+    if row["state"] == "not_checked":
+        return f"{row['part']} was not checked against {temperature:g} C: {row['why']}"
+    return (f"{row['part']} in {row['material']} softens near the working temperature: about "
+            f"{row['softens_c']:g} C ({row['source']}), declared {temperature:g} C")
+
+
+def _heat_losses(rows, base_rows, temperature):
+    """What an option's filaments add to Option 1's heat warnings."""
+    before = {(row["state"], row["material"]) for row in base_rows}
+    return [_heat_text(row, temperature) for row in rows
+            if row["state"] != "above" and (row["state"], row["material"]) not in before]
+
+
+def _heat_lines(rows, temperature):
+    """The chosen option's filaments against the working temperature, in chat words."""
+    lines = [("Warning: " if row["state"] == "near" else "Note: ") + _heat_text(row, temperature) + "."
+             for row in rows if row["state"] != "above"]
+    clear = {f"{row['material']} about {row['softens_c']:g} C ({row['source']})": None
+             for row in rows if row["state"] == "above"}
+    if clear:
+        lines.append(f"Softens over {HEAT_MARGIN_C:g} C above the declared {temperature:g} C: "
+                     + "; ".join(clear) + ". That does not show that a part keeps its shape under load.")
+    return lines
+
+
 def _describe(option, parts, bed, bed_problem):
     """The counts and measurements of one option, each under its own name."""
     printed = [p for p in parts if p["role"] != "reference"]
@@ -1135,7 +1223,7 @@ def _describe(option, parts, bed, bed_problem):
                                  else round(sum(volumes) / 1000.0, 2)),
             "steep_overhang_cm2": round(sum(p["overhang"] for p in printed) / 100.0, 2),
             "assembled_mm": _assembled(parts), "rejected": [], "needs_decision": [], "notes": [],
-            "clear_zones": [], "screws": [], "vents": [],
+            "clear_zones": [], "screws": [], "vents": [], "heat": [],
             "measured": [{"index": p["index"], "name": p["name"], "role": p["role"],
                           "file": p["path"].name, "sha256": p["sha256"],
                           "dimensions_mm": list(p["dims"]), "volume_mm3": p["volume"],
@@ -1265,7 +1353,7 @@ def _joined_print_settings(group_parts):
 
 
 def _compare(option, base, parts, base_parts, *, declared, record, review, expired,
-             auto_joined=False):
+             auto_joined=False, state=None):
     """Fill ``rejected`` and ``needs_decision`` of one alternative against Option 1."""
     rejected, decision = option["rejected"], option["needs_decision"]
     base_ids, ids = {p["index"] for p in base_parts}, {p["index"] for p in parts}
@@ -1302,6 +1390,9 @@ def _compare(option, base, parts, base_parts, *, declared, record, review, expir
     decision += _screw_texts(option)
     option["vents"] = _check_vents(parts, declared.get("vents") or [], expired)
     decision += _vent_losses(option["vents"], base["vents"])
+    temperature = declared.get("working_temperature_c")
+    option["heat"] = _check_heat(parts, temperature, state)
+    decision += _heat_losses(option["heat"], base["heat"], temperature)
     if sum(p["faces"] for p in parts) > MAX_OPTION_FACES:
         rejected.append(f"its parts have over {MAX_OPTION_FACES} faces, too many to compare here")
         return
@@ -1545,6 +1636,7 @@ def minimize(paths, record, *, cfg, review, clock=time.monotonic, state=None,
             result["screws"], notes = _check_screws(parts, declared.get("screws") or [], expired)
             result["notes"] += notes
             result["vents"] = _check_vents(parts, declared.get("vents") or [], expired)
+            result["heat"] = _check_heat(parts, declared.get("working_temperature_c"), state)
             zones = declared["keep_clear"]
             if zones and sum(p["faces"] for p in parts) > MAX_OPTION_FACES:
                 result["notes"].append("the keep-clear zones were not checked: the parts have too "
@@ -1567,7 +1659,7 @@ def minimize(paths, record, *, cfg, review, clock=time.monotonic, state=None,
             result["rejected"].append("the time limit for comparing options ran out")
         else:
             _compare(result, results[0], parts, base_parts, declared=declared, record=clean,
-                     review=review, expired=expired)
+                     review=review, expired=expired, state=state)
 
     for group in declared.get("may_join") or []:
         num = len(results) + 1
@@ -1662,7 +1754,7 @@ def minimize(paths, record, *, cfg, review, clock=time.monotonic, state=None,
         result["joined_names"] = joined_names
         result["joined_parts"] = list(group)
         _compare(result, results[0], opt_parts, base_parts, declared=declared, record=clean,
-                 review=review, expired=expired, auto_joined=True)
+                 review=review, expired=expired, auto_joined=True, state=state)
         if not result["rejected"] and not _screw_texts(result):
             hole_note = _leftover_holes_note(
                 joined_part, results[0], group_parts, declared["keep_clear"])
@@ -1752,6 +1844,7 @@ def minimize(paths, record, *, cfg, review, clock=time.monotonic, state=None,
     if kept:
         lines.append("Declared screw holes found open, with a wall around them and a straight way "
                      "in: " + "; ".join(kept) + ". Room for the screw head and a tool is not checked.")
+    lines += _heat_lines(chosen.get("heat") or [], declared.get("working_temperature_c"))
     if declared["requires"]:
         lines.append("Declared to be kept, not measured here: " + ", ".join(declared["requires"])
                      + ".")
@@ -1794,6 +1887,7 @@ def minimize(paths, record, *, cfg, review, clock=time.monotonic, state=None,
                      "may_join": declared.get("may_join") or [],
                      "screws": declared.get("screws") or [],
                      "vents": declared.get("vents") or [],
+                     "working_temperature_c": declared.get("working_temperature_c"),
                      "options": results}}
 
 

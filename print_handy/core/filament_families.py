@@ -55,6 +55,19 @@ def family_row(family: str) -> dict[str, list[str]] | None:
     return None
 
 
+def softening(material) -> tuple[float, str] | None:
+    """(temperature in C, where it comes from) at which a material softens, or None when not known."""
+    from .printer_state import material_family
+    family = material_family(material)
+    row = family_row(family)
+    value = _number((row or {}).get("temperature_vitrification"))
+    if value is None:
+        return None
+    if family not in _families():  # a reinforced family on its base polymer's row
+        family = next(family[:-len(s)] for s in _REINFORCED if family.endswith(s))
+    return value, f"OrcaSlicer's Generic {family} profile"
+
+
 def _number(value):
     try:
         return float(value[0] if isinstance(value, list) else value)
