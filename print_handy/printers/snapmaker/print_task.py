@@ -41,10 +41,15 @@ def prepare(text, count, query, run_gcode):
     if task is None:
         raise RuntimeError("its print settings could not be read back")
     flagged = [head for head, used in enumerate(task["extruders_used"]) if used]
+
+    def named(tools):
+        return ", ".join(str(tool + 1) for tool in tools) or "none"
     if heads and flagged != heads:
-        def named(tools):
-            return ", ".join(str(tool + 1) for tool in tools) or "none"
         raise RuntimeError(f"it reports toolheads {named(flagged)} in use, but this print needs {named(heads)}")
+    if not heads and flagged:
+        # The command takes at least one head, so flags an unsent start left behind cannot be cleared here.
+        raise RuntimeError(f"it still has toolheads {named(flagged)} flagged from an earlier start, and this "
+                           "file names no toolhead to replace them with")
     if task["auto_bed_leveling"] is not True:
         raise RuntimeError("it did not turn the bed mesh on")
     return None if heads else NO_HEAD_NOTE

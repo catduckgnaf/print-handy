@@ -72,6 +72,12 @@ def test_a_file_that_names_no_head_still_gets_the_mesh_and_says_so():
     assert firmware.scripts == ["SET_PRINT_PREFERENCES BED_LEVEL=1"]
 
 
+def test_a_file_that_names_no_head_does_not_start_on_flags_left_from_an_earlier_start():
+    firmware = Firmware(used=(False, True, False, True))
+    with pytest.raises(RuntimeError, match="still has toolheads 2, 4 flagged from an earlier start"):
+        print_task.prepare("G1 X1 E1", 4, firmware.query, firmware.run)
+
+
 @pytest.mark.parametrize("model", ["flashforge.ad5x", "klipper.generic", "sovol.sv06", "octoprint.marlin",
                                    "bambulab.a1"])
 def test_no_other_printer_is_sent_anything_before_its_start(model):
