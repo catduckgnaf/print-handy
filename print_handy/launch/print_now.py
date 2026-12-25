@@ -252,6 +252,37 @@ def _job_positions(adapter, text, selected_slot=None):
     return {0: selected_slot} if selected_slot is not None else None
 
 
+def _recorded_job_spool(st, job, adapter, text, tool_map=None):
+    """The start record's spool where the job names its own slots or toolheads, else None.
+
+    The active spool record can be another position's: a Snapmaker U1 job on
+    toolhead 2 was recorded, counted and priced as toolhead 1's spool. One
+    position gives that position's spool, or no spool when none is recorded
+    there. Several give no single spool, and a material only when they share it.
+    """
+    charge = (job or {}).get('spool_charge_at_end')
+    if tool_map:
+        used = set(tool_map.values())
+    elif isinstance(charge, dict) and charge.get('position') is not None:
+        used = {charge['position']}
+    else:
+        chosen = (job or {}).get('filament_selection')
+        selected = (chosen.get('slot') if isinstance(chosen, dict) and getattr(adapter, 'multi_slot', False)
+                    else None)
+        used = set((_job_positions(adapter, text, selected) or {}).values()) if adapter is not None else set()
+    if not used:
+        return None
+    slots = (st or {}).get('filament_slots') or {}
+    records = [slots.get(str(position)) or {} for position in used]
+    if len(records) > 1:
+        materials = {record.get('material') for record in records}
+        return {'id': None, 'material': materials.pop() if len(materials) == 1 else None, 'color': None}
+    if _recorded_spool_id(st, next(iter(used))) == _recorded_spool_id(st):
+        return None  # the active spool record is this position's, and names it more fully
+    return {'id': records[0].get('spoolman_id'), 'material': records[0].get('material'),
+            'color': records[0].get('name')}
+
+
 def _record_usage_baseline(st, job, job_path, spool_id, positions=None):
     """Record the active spool's used weight before a single-slot start (#1374).
 
@@ -873,6 +904,11 @@ def _record_start_with_context(gcode_path, moonraker_name=None, started_at=None,
         planned_mm = multislot_usage.planned_filament_mm(text)
         if planned_mm is not None:
             ctx['planned_filament_mm'] = planned_mm
+    if mapped is None and 'spool_usage_baseline' not in ctx:
+        # A mapped launch has already moved or cleared the active spool, and a baseline
+        # is Moonraker charging that spool; otherwise the job's own position decides.
+        ctx['active_spool'].update(_recorded_job_spool(st, job, current, text,
+                                                       ctx.get('tool_to_physical_slot')) or {})
     # #913: risky prints get the early-layer camera watch; the listener reads
     # this back from the context sidecar and the record keeps it.
     try:
