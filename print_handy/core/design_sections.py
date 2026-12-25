@@ -329,8 +329,6 @@ def _carried(planes, links, end):
     Raises :class:`SectionError` when the path's ``end`` there is beside the material, not on it.
     """
     nearest = min(off for _area, off, _pieces_ in planes[0])
-    if nearest > END_TIE_MM:
-        raise SectionError("the material does not meet the path at its end")
     reached = [{i for i, strand in enumerate(planes[0]) if strand[1] <= nearest + END_TIE_MM}]
     if nearest > END_NEAR_MM and not _among([planes[0][i] for i in reached[0]]):
         raise SectionError(f"the {end} of the path is {nearest:.0f} mm away from any material")

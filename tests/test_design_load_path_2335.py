@@ -136,7 +136,7 @@ def test_a_path_that_ends_in_a_pin_hole_counts_both_sides_of_it():
 
 
 def test_a_path_far_from_material_is_not_measured_as_its_section():
-    with pytest.raises(design_sections.SectionError, match="does not meet the path at its end"):
+    with pytest.raises(design_sections.SectionError, match="the start of the path is 25 mm away"):
         smallest(box(100, 10, 10, (0, 30, 0)))
 
 
