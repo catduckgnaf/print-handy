@@ -3,3 +3,5 @@
 tests/corpus/design/** -text
 # Generated Orca profile database (#1816): scripts/build_orca_profile_db.py --check compares bytes.
 print_handy/data/orca_profiles/** -text
+# Copied into Linux images: a Windows checkout must not give the scripts CRLF line endings.
+rig/vklipper/** text eol=lf

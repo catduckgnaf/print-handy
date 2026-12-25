@@ -31,6 +31,7 @@ async def print_stop_dispatch(event, gateway, **kwargs):
         return {'action': 'skip', 'reason': 'print stop UI delivery unavailable'}
     import uuid
     from print_handy.runtime import print_stop
+    from print_handy.core import owned_worker
     from print_handy.runtime import discord_print_summary as summary
     metadata = {'thread_id': source.thread_id} if source.thread_id else None
     pid = _routed_printer_id(source, gateway)
@@ -126,7 +127,7 @@ async def print_stop_dispatch(event, gateway, **kwargs):
         if start is not None:
             # A start in flight (2026-11-05): nothing is printing yet, so the offer is to
             # stop that print the moment the printer reports it. Nothing is sent before then.
-            name = print_stop.start_label(start['file'])
+            name = await owned_worker.in_thread(print_stop.start_label, start['file'])
             answer = await ask(f"Nothing is printing yet, but {name} is starting. Stop it as soon as it starts?",
                                [print_stop.STOP_START_LABEL, print_stop.LET_START_LABEL])
             if answer != print_stop.STOP_START_LABEL:
@@ -139,7 +140,9 @@ async def print_stop_dispatch(event, gateway, **kwargs):
         elif st['state'] not in print_stop.ACTIVE:
             message = print_stop.nothing_to_stop_text(st)
         else:
-            name = summary.format_event('started', st['filename'], emit=False).splitlines()[0].split(': ', 1)[-1]
+            # Off the loop: finding the print's name reads the job archive and hashes its G-code.
+            named = await owned_worker.in_thread(summary.format_event, 'started', st['filename'], emit=False)
+            name = named.splitlines()[0].split(': ', 1)[-1]
             where = print_stop.where_text(st)
             answer = await ask(f"Stop {name} ({st['state']}{', ' + where if where else ''})? This cancels the print.",
                                [print_stop.STOP_LABEL, print_stop.KEEP_LABEL])

@@ -1,0 +1,123 @@
+# Flashforge AD5X on ZMod, screenless (display_off=1), four IFS slots feeding one hotend.
+#
+# The state comes from tests/fixtures/printers/ad5x_zmod, recorded from the real printer on 2026-10-31.
+# A line marked ASSUMED(...) is not in the recordings; the README lists every id and how to settle it.
+
+title = "Flashforge AD5X (ZMod)"
+recordings = "ad5x_zmod"
+
+[recorded]
+objects = ["objects_query.idle.json", "bed_mesh_profiles.json", "configfile_settings.json"]
+printer_info = "printer_info.json"
+server_info = "server_info.json"
+
+[machine]
+gcodes_root = "/usr/data/gcodes"
+unpack_3mf = "3mf_print"        # X.gcode.3mf prints as 3mf_print/X.gcode (#691, and the recorded names)
+spoolman = true                 # server_info.json lists the component
+heaters = ["extruder"]
+tools = "slots"
+tool_count = 4
+enforce_limits = true           # the recorded toolhead.axis_minimum and axis_maximum
+toolchange_s = 45               # ASSUMED(ad5x-timing)
+hotend_rate = [3.0, 1.0]        # ASSUMED(ad5x-timing) degrees per second up, down
+bed_rate = [0.6, 0.1]           # ASSUMED(ad5x-timing)
+
+[filament]
+sensors = ["filament_switch_sensor head_switch_sensor"]
+slot_object = "zmod_color"
+channels = ["zmod_color.channel", "zmod_ifs.Chan", "FFMInfo.channel"]
+
+# A macro-driven pause leaves print_stats.message empty (#442). The jam lines are the ones ZMod printed (#1787).
+[faults.jam]
+console = ["!! Filament jam detected (IFS).", "tgalarm_photo Filament jam detected (IFS)."]
+
+[faults.runout]
+console = []                    # ASSUMED(ad5x-runout) nothing on the console names a runout
+
+[objects.zmod_ifs]              # ASSUMED(ad5x-ifs) not recorded; the listener reads Chan and next_cmd_delay
+Chan = 2
+next_cmd_delay = 0.2            # ZMod's default (docs/DEVICE-AD5X.md)
+
+[objects.FFMInfo]               # ASSUMED(ad5x-ifs)
+channel = 2
+
+[objects.configfile.config]     # ASSUMED(ad5x-config) bounds copied from the recorded toolhead limits
+stepper_x = { position_min = "-20", position_max = "225" }
+stepper_y = { position_min = "-20", position_max = "232" }
+stepper_z = { position_min = "-10", position_max = "230" }
+
+# ZMod starts a print with this macro, and the request stays open until preparation ends (#1471).
+# During preparation print_stats still says standby with no file. The recorded print had 2677 s of
+# idle_timeout.printing_time and 2437 s of total_duration, so preparation took about 239 s.
+[macros.SET_ZCOLOR]             # ASSUMED(ad5x-start) the order of the steps inside those 239 s
+tool_map = true                 # T0=2 means tool 0 prints from slot 2
+gcode = """
+M140 S{file.first_layer_bed_temp|60}
+M104 S{file.first_layer_extr_temp|220}
+G28
+M190 S{file.first_layer_bed_temp|60}
+M109 S{file.first_layer_extr_temp|220}
+G4 S165
+SDCARD_PRINT_FILE FILENAME="{FILENAME}"
+"""
+
+[macros.START_PRINT]            # ASSUMED(ad5x-mesh-line) the prefix before "Printing with bed mesh:"
+gcode = """
+M140 S{BED_TEMP|60}
+M104 S{EXTRUDER_TEMP|220}
+G28
+M190 S{BED_TEMP|60}
+RESPOND PREFIX="info" MSG="Printing with bed mesh: {mesh.MESH|auto}"
+M109 S{EXTRUDER_TEMP|220}
+G4 S60
+"""
+
+[macros.END_PRINT]
+gcode = """
+TURN_OFF_HEATERS
+M107
+G28 X Y
+M84
+"""
+
+[macros.CANCEL_PRINT]           # ASSUMED(ad5x-cancel) straight to standby with no file, history keeps the job
+gcode = """
+TURN_OFF_HEATERS
+SDCARD_RESET_FILE
+"""
+
+[macros.CHANGE_ZCOLOR]
+[[macros.CHANGE_ZCOLOR.set]]
+object = "zmod_color"
+list = "slots"
+match = { ID = "{SLOT}" }
+values = { Material = "{TYPE}", HEX = "{HEX}" }
+
+[commands]
+ignored = ["TIMELAPSE_TAKE_FRAME", "DATE_SET", "REBOOT", "SAVE_ZMOD_DATA", "CLOSE_DIALOGS", "SET_EXTRUDER_SLOT",
+           "INSERT_PRUTOK_IFS", "REMOVE_PRUTOK_IFS", "_COLDPULL_LOAD_MATERIAL"]
+
+# ASSUMED(ad5x-version) The shape is the live one (firmware_update.py): zmod reports "?" and the OS image
+# names the installed version. 1.7.5 or newer makes Print Handy deliver .gcode.3mf, as the recorded names show.
+[responses."/machine/update/status"]
+busy = false
+version_info = { zmod = { version = "?", remote_version = "?", configured_type = "git_repo" }, moonraker = {}, klipper = {} }
+
+[responses."/machine/system_info".system_info]
+distribution = { name = "zmod 1.7.5 -> 1.7.6", id = "zmod", version = "1.7.6" }
+
+[config]                        # ASSUMED(ad5x-config) printer.cfg exists in the recording, its text was not kept
+"printer.cfg" = """
+[extruder]
+nozzle_diameter: 0.400
+filament_diameter: 1.750
+"""
+
+[demo]
+start = """
+M190 S60
+M104 S220 T0
+START_PRINT BED_TEMP=60 EXTRUDER_TEMP=220 MESH=auto
+"""
+end = "END_PRINT"

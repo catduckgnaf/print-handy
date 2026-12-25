@@ -1,0 +1,10 @@
+# <what> ... see ../simmcu/simworld.c for the format
+stepper x mcu:PA0 mcu:PA1 80 100
+stepper y mcu:PA4 mcu:PA5 80 100
+stepper z mcu:PB0 mcu:PB1 400 20
+kinematics cartesian x y z
+switch mcu:PA3 x -999 0
+switch mcu:PA7 y -999 0
+switch mcu:PB3 z -999 0
+heater mcu:PC3 mcu:PC4 12 60
+heater mcu:PC5 mcu:PC6 4 60

@@ -483,9 +483,11 @@ async def _design_handoff(event, gateway, adapter, session, stl_path):
             target_cfg = _design_printer_cfg(pid)
             try:
                 raw_state = printer_state.load(**_pkw(pid))
+                state_error = None
             except Exception as exc:
-                logger.debug('could not load printer state for design handoff: %r', exc)
+                logger.debug('could not load hardware record for design handoff: %r', exc)
                 raw_state = None
+                state_error = str(exc) or type(exc).__name__
             target_state = raw_state if isinstance(raw_state, dict) else None
             loop = asyncio.get_running_loop()
 
@@ -509,10 +511,12 @@ async def _design_handoff(event, gateway, adapter, session, stl_path):
 
             plan = await asyncio.to_thread(
                 _design.plan_multipart_handoff, _design_root(_config.cfg()), session, part_paths,
-                record, cfg=target_cfg, state=target_state, measure_part=_measure_part)
+                record, cfg=target_cfg, state=target_state, measure_part=_measure_part,
+                hardware_state_error=state_error)
             part_paths, record = plan['paths'], plan['record']
             review = await asyncio.to_thread(
-                _design.review_multipart_handoff, part_paths, record, cfg=target_cfg)
+                _design.review_multipart_handoff, part_paths, record, cfg=target_cfg,
+                hardware_state=target_state, hardware_state_error=state_error)
         except Exception:
             logger.exception('design assembly review failed')
             _design.mark_waiting(_design_root(_config.cfg()), session['id'], handed_off=True)

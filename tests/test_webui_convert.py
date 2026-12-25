@@ -216,7 +216,7 @@ class ConvertRouteTests(unittest.TestCase):
         self.assertTrue("more than one plate" in page)
         self.assertNotIn("Download plate", page)
         self.assertNotIn('action="/convert/send"', page)
-        self.assertIn('href="/workflow"', page)
+        self.assertIn('<a href="/chat">Print it from Chat</a>', page)
         conversion_id = location.split("id=", 1)[1]
         status, _, _ = self.request(
             "GET", f"/convert/file/{conversion_id}/all.zip", headers={"Cookie": cookie})
@@ -229,7 +229,7 @@ class ConvertRouteTests(unittest.TestCase):
             code, headers, _ = self._post_file(cookie, csrf, "broken.3mf", _zip_3mf())
         location, page = self._result(cookie, code, headers)
         self.assertIn("cannot be read", page)
-        self.assertIn('href="/workflow"', page)
+        self.assertIn('<a href="/chat">Print it from Chat</a>', page)
         self.assertFalse(self.calls)
         self.send.assert_not_called()
         record = convert.load_record(self.data, location.split("id=", 1)[1])
@@ -241,7 +241,7 @@ class ConvertRouteTests(unittest.TestCase):
         code, headers, _ = self._post_file(cookie, csrf, "plates.3mf", _zip_3mf(1, 2))
         _, page = self._result(cookie, code, headers)
         self.assertTrue("more than one plate" in page)
-        self.assertIn('href="/workflow"', page)
+        self.assertIn('<a href="/chat">Print it from Chat</a>', page)
         self.assertFalse(self.calls)
         self.send.assert_not_called()
 
@@ -252,14 +252,14 @@ class ConvertRouteTests(unittest.TestCase):
         _location, result = self._result(cookie, code, headers)
         self.assertEqual(self.calls, [])
         self.assertIn("is not loaded", result)
-        self.assertIn('href="/workflow"', result)
+        self.assertIn('<a href="/chat">Print it from Chat</a>', result)
         self.send.assert_not_called()
 
         code, headers, _body = self._post_file(cookie, csrf, "notes.stl", b"nope")
         _location, result = self._result(cookie, code, headers)
         self.assertEqual(self.calls, [])
         self.assertIn("cannot be read", result)
-        self.assertIn('href="/workflow"', result)
+        self.assertIn('<a href="/chat">Print it from Chat</a>', result)
 
         def refuse(*_args, **_kwargs):
             raise RuntimeError(
@@ -269,7 +269,7 @@ class ConvertRouteTests(unittest.TestCase):
             code, headers, _body = self._post_file(cookie, csrf, "big.stl", b"solid big\n")
         _location, result = self._result(cookie, code, headers)
         self.assertIn("does not fit the bed", result)
-        self.assertIn('href="/workflow"', result)
+        self.assertIn('<a href="/chat">Print it from Chat</a>', result)
         self.assertNotIn("/home/", result)
         self.send.assert_not_called()
 

@@ -928,7 +928,7 @@ class WebChatService:
         (and the model budget), which the sessions share. ``media_urls``
         carries local file paths the way a chat platform's downloaded
         attachments ride its events (a file dropped in chat): the Web UI
-        workflow page submits an uploaded file this way, so the intake
+        submits an uploaded file this way, so the intake
         sees exactly the event a file drop produces. With no text, the
         transcript's operator line names the files instead.
 

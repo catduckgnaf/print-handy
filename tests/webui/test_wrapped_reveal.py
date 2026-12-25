@@ -95,15 +95,15 @@ def test_last_years_wrapped_is_still_there_after_the_season(tmp_path):
 
 def test_the_header_groups_pages_under_their_parent_tab():
     nav = (("/", "Status"), ("/designs", "Designs"), ("/sliced", "Files"),
-           ("/workflow", "Workflow"), ("/printers", "Printers"), ("/config", "Settings"))
-    html = shell.page("Workflow", "", path="/workflow", nav=nav)
+           ("/convert", "Convert"), ("/printers", "Printers"), ("/config", "Settings"))
+    html = shell.page("Convert", "", path="/convert", nav=nav)
     top = html.split('aria-label="Web UI pages"')[1].split("</nav>")[0]
-    assert 'href="/workflow"' not in top
+    assert 'href="/convert"' not in top
     assert '<a href="/designs" class="active">' in top
     sub = html.split('aria-label="Designs pages"')[1].split("</nav>")[0]
-    for target in ("/designs", "/workflow"):
+    for target in ("/designs", "/convert"):
         assert f'href="{target}"' in sub
-    assert 'href="/workflow" class="active" aria-current="page"' in sub
+    assert 'href="/convert" class="active" aria-current="page"' in sub
     # #1768: sliced files are their own Files tab, with uploads, sources
     # and external intake in its strip, not a Designs child.
     files = shell.page("Files", "", path="/sliced", nav=nav)

@@ -245,9 +245,8 @@ def render_chat_page(service, *, form_token, notice=None, error=None,
     # Upload a part to edit it (#1721): the file rides a /print-design
     # message into this chat, the same edit a dropped file starts on
     # Discord. The change is optional — with none, the part is shown as
-    # it is and the next message here makes the change. (Uploading a
-    # file to print it, without editing, stays on the Upload and
-    # Workflow pages.)
+    # it is and the next message here makes the change. (Printing a file
+    # without editing it is the form above, or the Upload page.)
     parts.append(
         '<form method="post" action="/chat/upload" '
         'enctype="multipart/form-data" class="chat-upload">'

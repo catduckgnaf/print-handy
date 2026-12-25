@@ -51,7 +51,9 @@ A source under the limits above can still take minutes to check and combine.
 When the downloaded files hold 20 MB of mesh or more, or 400,000 triangles
 or more (a 3MF is measured by its unpacked mesh, a binary STL by its header
 count), the intake posts one line right after the download, naming the size
-and that preparing it takes a few minutes. Smaller sources post nothing extra.
+and that preparing it takes a few minutes. Smaller sources get no such line;
+if the model check itself runs longer than five seconds, its progress line
+with Stop is shown.
 
 ## Verification limits
 

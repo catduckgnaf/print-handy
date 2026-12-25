@@ -294,6 +294,11 @@ def from_files(intake_id: str, source_kind: str, sources: list[dict],
         if row.get("assembly_transform") is not None:
             component["assembly_transform"] = validate_assembly_transform(
                 row["assembly_transform"])
+        if isinstance(row.get("print"), dict) and row["print"]:
+            component["print"] = dict(row["print"])
+        for key in ("material", "materials", "color", "colors"):
+            if row.get(key) is not None:
+                component[key] = list(row[key]) if isinstance(row[key], (list, tuple)) else row[key]
         components.append(component)
     return {
         "schema": SCHEMA,
@@ -328,7 +333,9 @@ def from_design(intake_id: str, sources: list[dict], design: dict,
         # validation an upload's declaration gets. A source row that
         # already declares one keeps its own.
         name = str(source.get("name") or Path(str(source.get("downloaded_file") or "")).name)
-        declared = {key: rows[name][key] for key in ("role", "assembly_transform")
+        declared = {key: rows[name][key]
+                    for key in ("role", "assembly_transform", "print",
+                                "material", "materials", "color", "colors")
                     if name in rows and rows[name].get(key) is not None
                     and source.get(key) is None}
         return dict(source, **declared) if declared else source

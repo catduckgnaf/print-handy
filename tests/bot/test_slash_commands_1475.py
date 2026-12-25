@@ -137,6 +137,27 @@ def test_autocomplete_providers_offer_the_bots_own_lists(cfg, tmp_path, monkeypa
     assert [(c.name, c.value) for c in spools] == [("#9 Sunlu PLA", "9")]
 
 
+def test_suggestions_are_only_for_people_who_may_run_the_command(cfg):
+    """Discord asks for suggestions for anyone who sees the command, so the
+    registered provider checks the user and the channel as run_slash does."""
+    discord, core = make(cfg)
+    command = client._slash(lambda: core, commands.by_name("print-colors"))
+    suggest = command._params["job"].autocomplete
+    stranger = fake_discord.FakeUser(999, "stranger")
+    elsewhere = mock.Mock(id=987654321, parent_id=None)
+
+    def ask(user, channel):
+        return run(suggest(fake_discord.FakeInteraction(discord, user, channel=channel), ""))
+    with mock.patch("print_handy.runtime.print_control.printed_jobs",
+                    return_value=[{"index": 57, "title": "Benchy", "job_json": "x"}]) as read:
+        assert ask(stranger, discord.channel) == []
+        assert ask(discord.operator, elsewhere) == []
+        read.assert_not_called()
+        assert [c.value for c in ask(discord.operator, discord.channel)] == ["57"]
+        core.gateway.setup_only = True
+        assert ask(discord.operator, discord.channel) == []
+
+
 # ------------------------------------------------------------- one response
 
 def test_read_only_slash_defers_ephemerally_and_answers_in_the_interaction(cfg):

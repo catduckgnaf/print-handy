@@ -1038,7 +1038,7 @@ class WebUIBrowserSmokeTests(BrowserCase):
         self.assertEqual(self.page.input_value("#c-text"), "and make it blue")
         self.assertEqual(self.page.evaluate("document.activeElement.id"), "c-text")
 
-    def test_chat_workflow_and_designs_follow_events_and_fall_back_without_them(self):
+    def test_chat_and_designs_follow_events_and_fall_back_without_them(self):
         """#1755: each page shows a reply the event stream announces; with the
         stream blocked it still does by its poll, and with JavaScript off by
         its no-script refresh."""
@@ -1048,7 +1048,6 @@ class WebUIBrowserSmokeTests(BrowserCase):
         reply = self._held_turns()
         # page: (its name, where its message is typed, the box, the form, its poll)
         pages = {"/chat": ("chat", "/chat", "#c-text", "form.chat-composer", "/chat/state"),
-                 "/workflow": ("workflow", "/chat", "#c-text", "form.chat-composer", "/workflow/state"),
                  "/chat?view=design": ("design", "/chat?view=design", "#d-text", "form.design-composer",
                                        "/chat/state?view=design")}
         for path, (name, start, box, form, poll) in pages.items():
