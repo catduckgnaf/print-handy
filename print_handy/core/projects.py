@@ -227,6 +227,58 @@ def validate_assembly_transform(value) -> dict:
     }
 
 
+MAX_SNAPS_PER_PART = 12
+
+
+def _pos_mm(value, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a positive number; got {value!r}")
+    num = float(value)
+    if not math.isfinite(num) or num <= 0 or num > 10000:
+        raise ValueError(f"{name} must be a finite number between 0 and 10000 mm; got {value!r}")
+    return round(num, 4)
+
+
+def validate_snap_declaration(snap: dict) -> dict:
+    """Validate one declared straight cantilever snap-fit arm."""
+    if not isinstance(snap, dict):
+        raise ValueError(f"a snap declaration must be an object; got {snap!r}")
+    allowed = {"length_mm", "thickness_mm", "deflection_mm", "material", "name"}
+    unknown = sorted(set(snap) - allowed)
+    if unknown:
+        raise ValueError(f"snap declaration has unknown keys: {', '.join(unknown)}")
+    for key in ("length_mm", "thickness_mm", "deflection_mm"):
+        if key not in snap:
+            raise ValueError(f"snap declaration requires {key}")
+    length_mm = _pos_mm(snap["length_mm"], "length_mm")
+    thickness_mm = _pos_mm(snap["thickness_mm"], "thickness_mm")
+    deflection_mm = _pos_mm(snap["deflection_mm"], "deflection_mm")
+    if thickness_mm >= length_mm:
+        raise ValueError(f"snap thickness_mm ({thickness_mm:g}) must be smaller than "
+                         f"length_mm ({length_mm:g})")
+    out = {"length_mm": length_mm, "thickness_mm": thickness_mm, "deflection_mm": deflection_mm}
+    if snap.get("material") is not None:
+        mat = str(snap["material"]).strip()
+        if not mat or len(mat) > 40 or "\n" in mat or "\r" in mat:
+            raise ValueError(f"snap material must be a short single-line name; got {snap['material']!r}")
+        out["material"] = mat
+    if snap.get("name") is not None:
+        name = " ".join(str(snap["name"]).split())
+        if not name or len(name) > 60:
+            raise ValueError(f"snap name must be a short single-line label; got {snap['name']!r}")
+        out["name"] = name
+    return out
+
+
+def validate_snaps(snaps) -> list[dict]:
+    """Validate a part's list of declared snaps."""
+    if not isinstance(snaps, (list, tuple)):
+        raise ValueError(f"snaps must be a list; got {type(snaps).__name__}")
+    if len(snaps) > MAX_SNAPS_PER_PART:
+        raise ValueError(f"at most {MAX_SNAPS_PER_PART} snaps may be declared per part")
+    return [validate_snap_declaration(item) for item in snaps]
+
+
 def plate_suffix(index: int) -> str:
     """0 -> A, 25 -> Z, 26 -> AA. Never wrap or reuse suffixes."""
     if isinstance(index, bool) or not isinstance(index, int) or index < 0:
@@ -294,6 +346,8 @@ def from_files(intake_id: str, source_kind: str, sources: list[dict],
         if row.get("assembly_transform") is not None:
             component["assembly_transform"] = validate_assembly_transform(
                 row["assembly_transform"])
+        if row.get("snaps"):
+            component["snaps"] = validate_snaps(row["snaps"])
         if isinstance(row.get("print"), dict) and row["print"]:
             component["print"] = dict(row["print"])
         if row.get("print_orientation") is not None:
@@ -339,7 +393,8 @@ def from_design(intake_id: str, sources: list[dict], design: dict,
         # already declares one keeps its own.
         name = str(source.get("name") or Path(str(source.get("downloaded_file") or "")).name)
         declared = {key: rows[name][key]
-                    for key in ("role", "assembly_transform", "print", "print_orientation",
+                    for key in ("role", "assembly_transform", "snaps", "print",
+                                "print_orientation",
                                 "material", "materials", "color", "colors")
                     if name in rows and rows[name].get(key) is not None
                     and source.get(key) is None}

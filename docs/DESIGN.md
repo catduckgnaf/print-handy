@@ -177,11 +177,15 @@ printed) or `rack_ear`. `translate` (mm) and `rotate` (degrees about X, then
 Y, then Z) move the part from its print orientation to its place in the
 assembly. Every field is optional, and so is every line: a part with no line
 is undeclared. `// Rack units:` gives the rack size a rack ear is checked
-against. A line that cannot be read (an unknown role, a vector that is not
-three numbers, a part number the Parts line does not have, the same part
-twice) goes back to the model for a repair, like a Parts line without its
-selector. The declarations are stored on the project: each `project_v1`
-component carries its `role` and `assembly_transform`.
+against. `// Snap N: length=<mm>; thickness=<mm>; deflection=<mm>` declares a
+straight cantilever snap-fit arm on part N (with optional `material=` and
+`name=`); its length and root thickness are checked against the rendered part
+and sent back to the model if they do not match. A line that cannot be read
+(an unknown role, a vector that is not three numbers, a part number the Parts
+line does not have, the same part twice, or a malformed snap line) goes back
+to the model for a repair, like a Parts line without its selector. The
+declarations are stored on the project: each `project_v1` component carries
+its `role`, `assembly_transform` and `snaps`.
 
 ### Fewer parts, fewer plates: comparing build options
 
@@ -330,21 +334,33 @@ the declarations above. The result is posted in the chat:
   newly needing support in a declared `orientation=[rx, ry, rz]` are
   warnings. Needing more than one plate is noted with the provisional plate
   count (it fails only when `// Print together:` asks to keep those parts
-  on one plate). When a design declares colors or materials, the review
-  also warns if a declared material is not loaded on the target printer, if
-  one part mixes materials whose nozzle or bed temperatures differ beyond
-  the multicolor tolerance (giving the temperatures), or if a part needs a
-  prime tower that does not fit next to it on the bed. When a prime tower
-  does fit, a note says so. Purge amount always stays "not known until
-  slicing", color matching is not checked, and a missing or unreadable
-  hardware record leaves loaded materials listed as not checked rather than
-  passed. A design that declares no colors or materials keeps the existing
-  "colors, materials and purge" not-checked note. Parts with no declared
-  placement are named as not checked for collisions. Every reply also lists
-  what no check measures (strength, heat and creep, skirt loops and
-  undeclared brim/purge tower/exclusion zones, final slicer plate packing,
-  real slicer supports and hole tolerances, blocked openings, joints, and
-  the remaining material/color/purge items), so it stays unproven.
+  on one plate). Declared cantilever snaps are checked with the
+  straight-snap formula `1.5 × thickness × deflection / length²` against a
+  material strain limit with its named source; over the limit is a warning,
+  and a snap under the limit is never called strong enough (layer direction,
+  root fillets and repeated flexing are not included). A declared snap that
+  could not be measured on the part is reported as unchecked, never as a
+  match. Placed parts are also searched within the review's work limits for
+  undeclared recesses or through holes completely covered by a neighbor;
+  those are reported as "possibly covered" warnings with the part, place,
+  neighbor and a suggested `// Keep clear` line, and never stop the handoff
+  on their own. Open or partly covered holes are not flagged, and if the
+  search hits the work limit early the review says so. When a design
+  declares colors or materials, the review also warns if a declared
+  material is not loaded on the target printer, if one part mixes materials
+  whose nozzle or bed temperatures differ beyond the multicolor tolerance
+  (giving the temperatures), or if a part needs a prime tower that does not
+  fit next to it on the bed. When a prime tower does fit, a note says so.
+  Purge amount always stays "not known until slicing", color matching is
+  not checked, and a missing or unreadable hardware record leaves loaded
+  materials listed as not checked rather than passed. A design that
+  declares no colors or materials keeps the existing "colors, materials and
+  purge" not-checked note. Parts with no declared placement are named as
+  not checked for collisions. Every reply also lists what no check measures
+  (strength, heat and creep, skirt loops and undeclared brim/purge
+  tower/exclusion zones, final slicer plate packing, real slicer supports
+  and hole tolerances, whether openings are intended to be open, joints,
+  and the remaining material/color/purge items), so it stays unproven.
 - **Reference geometry is reviewed but never handed over**, so it cannot
   be sliced.
 - **It is a geometry check only.** The reply says so every time: a clean

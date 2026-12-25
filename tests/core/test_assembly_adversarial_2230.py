@@ -292,21 +292,46 @@ def test_a_bridge_with_no_thickness_fails_and_a_hair_thin_one_is_not_called_stro
 def test_a_weak_snap_on_a_long_cantilever_is_not_judged(tmp_path):
     snap = cells([0, 1, 5, 80], [0, 5], [0, 1, 3, 20],
                  lambda i, j, k: i == 0 or k == 0 and i < 3 or i == 1 and k == 2)
-    findings = ac.review(write(tmp_path, snap=snap, base=box(50, 50, 5)), bed_mm=BED)
+    paths = write(tmp_path, snap=snap, base=box(50, 50, 5))
+    # Undeclared snaps stay unchecked.
+    findings = ac.review(paths, bed_mm=BED)
     assert verdicts(findings) == []
     assert_not_checked(findings, "strength", "joints")
+    # Declared snap over the PLA strain limit (1.5 * 1 * 6 / 20^2 = 2.25% > 1.5%) warns.
+    high = ac.review(paths, bed_mm=BED, declarations={
+        "snap.stl": {"snaps": [{"length_mm": 20, "thickness_mm": 1,
+                                "deflection_mm": 6, "material": "PLA"}]}})
+    assert verdicts(high) == [("warn", "snap_strain_high", "snap.stl")]
+    warn = only(high, "snap_strain_high")
+    assert "2.25%" in warn.message and "1.5%" in warn.message
+    assert "Covestro/BASF" in warn.message and "Layer direction" in warn.message
+    # Under the limit (0.75% <= 1.5%) emits info only and never calls it strong enough.
+    low = ac.review(paths, bed_mm=BED, declarations={
+        "snap.stl": {"snaps": [{"length_mm": 20, "thickness_mm": 1,
+                                "deflection_mm": 2, "material": "PLA"}]}})
+    assert verdicts(low) == []
+    info = only(low, "snap_strain_estimated")
+    assert "strong enough" not in info.message.casefold()
+    assert "does not prove" in info.message.casefold()
 
 
 @pytest.mark.parametrize("opening", ["nut recess", "air intake"])
 def test_an_opening_covered_by_a_neighbor_is_not_judged(tmp_path, opening):
-    """A plate flush over a recess, or over a through hole, touches without
-    colliding. That is all the checker says about it."""
+    """A plate flush over a recess, or over a through hole, warns as possibly covered
+    with the part, place, neighbor and suggested keep-clear line, never failing."""
     through = opening == "air intake"
     body = cells([0, 15, 25, 40], [0, 15, 25, 40], [0, 5, 10],
                  lambda i, j, k: not (i == j == 1 and (through or k == 1)))
     findings = ac.review(write(tmp_path, body=body, cover=box(40, 40, 3)), bed_mm=BED,
                          declarations={"body.stl": placed(), "cover.stl": placed((0, 0, 10))})
-    assert verdicts(findings) == []
+    assert verdicts(findings) == [("warn", "opening_possibly_covered", "body.stl")]
+    warn = only(findings, "opening_possibly_covered")
+    z0 = 0 if through else 5
+    assert "possibly covered" in warn.message
+    assert "cover.stl" in warn.message
+    assert f"[15, 15, {z0}] to [25, 25, 10]" in warn.message
+    assert "+Z" in warn.message
+    assert "// Keep clear" in warn.message and "open=+z" in warn.message
     assert only(findings, "assembly_no_collision")
     assert_not_checked(findings, "openings")
 

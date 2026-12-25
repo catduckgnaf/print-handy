@@ -98,7 +98,8 @@ MAX_SHELLS_COMPARED = 1000
 
 # What no check here measures. Stated with every review.
 NOT_CHECKED = {
-    "strength": "strength (load, snap fits, cantilevers, thin walls)",
+    "strength": "strength (load, thin walls, layer-direction strength, and undeclared snap fits "
+                "or cantilevers)",
     "heat_creep": "softening or creep of the plastic under heat and long-term load",
     "slicer_clearance": "skirt loops, slicer toolpaths, and any undeclared brim, purge tower "
                         "or bed exclusion zones",
@@ -107,10 +108,29 @@ NOT_CHECKED = {
     "print_orientation": "real slicer supports and hole tolerances (orientation warnings check "
                          "geometry only)",
     "openings": "whether holes, nut recesses, ports and air intakes stay open, apart from any "
-                "keep-clear zone the part plan shows clear",
+                "keep-clear zone the part plan shows clear (undeclared openings covered by a "
+                "neighbor are only warned)",
     "joints": "whether touching parts are joined, and how tight fits are",
     "materials": "colors, materials and purge",
 }
+
+SNAP_STRAIN_FORMULA = "1.5 * thickness * deflection / length^2"
+SNAP_STRAIN_LIMITS = {
+    "PLA": (0.015, "FDM-derated cantilever limit for rigid PLA (1.5%, Covestro/BASF snap-fit formula)"),
+    "PETG": (0.025, "FDM-derated cantilever limit for PETG (2.5%, Covestro/BASF snap-fit formula)"),
+    "ABS": (0.015, "Covestro Snap-Fit Joints for Plastics ABS baseline, FDM-derated (1.5%)"),
+    "ASA": (0.015, "Covestro Snap-Fit Joints for Plastics ABS/ASA baseline, FDM-derated (1.5%)"),
+    "PC": (0.020, "Covestro Snap-Fit Joints for Plastics polycarbonate baseline, FDM-derated (2.0%)"),
+    "PA": (0.025, "BASF Snap-Fit Design Manual polyamide baseline, FDM-derated (2.5%)"),
+    "TPU": (0.050, "FDM flexible elastomer cantilever limit for TPU (5.0%, Covestro/BASF snap-fit formula)"),
+}
+_SNAP_REINFORCED_LIMIT = (
+    0.010, "FDM-derated fiber-reinforced thermoplastic limit (1.0%, Covestro/BASF snap-fit formula)"
+)
+_SNAP_DEFAULT_LIMIT = (
+    0.015, "conservative PLA baseline (1.5%, Covestro/BASF snap-fit formula; material not declared)"
+)
+MIN_OPENING_AREA_MM2 = 1.0
 
 
 @dataclass
@@ -159,6 +179,7 @@ class PartReport:
     optional: bool = False  # the manifest says ``required: false``
     print_decl: dict[str, Any] = field(default_factory=dict)
     print_orientation: tuple[float, float, float] | None = None
+    snaps: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def dims(self) -> tuple[float, float, float]:
@@ -197,15 +218,15 @@ def part_role(name: str) -> str:
     return "structural"
 
 
-def _validate_declaration(declaration, name: str) -> tuple[str | None, dict | None]:
-    """(declared role, normalized transform) from one declaration dict.
+def _validate_declaration(declaration, name: str) -> tuple[str | None, dict | None, list[dict]]:
+    """(declared role, normalized transform, validated snaps) from one declaration dict.
 
     Validation is the manifest's own (``core.projects``), so a declaration
     means the same thing on the manifest and in a review; an invalid one
     raises instead of being silently treated as undeclared.
     """
     if declaration is None:
-        return None, None
+        return None, None, []
     if not isinstance(declaration, dict):
         raise ValueError(f"a declaration for {name} must be an object; got {declaration!r}")
     from . import projects
@@ -216,7 +237,10 @@ def _validate_declaration(declaration, name: str) -> tuple[str | None, dict | No
     transform = None
     if declaration.get("assembly_transform") is not None:
         transform = projects.validate_assembly_transform(declaration["assembly_transform"])
-    return role, transform
+    snaps: list[dict] = []
+    if declaration.get("snaps") is not None:
+        snaps = projects.validate_snaps(declaration["snaps"])
+    return role, transform, snaps
 
 
 def describe_part(path: Path | str, role: str | None = None, *,
@@ -224,7 +248,7 @@ def describe_part(path: Path | str, role: str | None = None, *,
     """Measure one STL: extents, topology and volume.
 
     ``declaration`` is the part's manifest entry (``role`` /
-    ``assembly_transform``): a declared role beats the file-name
+    ``assembly_transform`` / ``snaps``): a declared role beats the file-name
     inference and is labeled ``declared``; ``rack_ear`` counts as
     structural here and is kept on ``declared_role`` for the ear check.
     """
@@ -241,17 +265,18 @@ def describe_part(path: Path | str, role: str | None = None, *,
         info["inside_out"] = bounds_and_volume(triangles)[2] < 0
         if int(info.get("shell_count") or 1) > 1 and len(triangles) <= MAX_PAIR_TRIANGLES:
             info["separate_bodies"] = _separate_bodies(triangles)
-    declared_role, transform = _validate_declaration(declaration, path.name)
+    declared_role, transform, snaps = _validate_declaration(declaration, path.name)
     print_decl = _normalize_print_declaration(declaration)
     print_orientation = _declared_orientation(declaration)
     if declared_role is not None:
         coarse = "structural" if declared_role == "rack_ear" else declared_role
         return PartReport(path.name, coarse, info, role_source="declared",
                           declared_role=declared_role, transform=transform, path=str(path),
-                          print_decl=print_decl, print_orientation=print_orientation)
+                          print_decl=print_decl, print_orientation=print_orientation,
+                          snaps=snaps)
     return PartReport(path.name, role or part_role(path.name), info,
                       transform=transform, path=str(path), print_decl=print_decl,
-                      print_orientation=print_orientation)
+                      print_orientation=print_orientation, snaps=snaps)
 
 
 def _closed(info: dict) -> bool:
@@ -414,7 +439,8 @@ def _normalize_print_declaration(declaration: dict | None) -> dict[str, Any]:
 
 
 def _declaration(component: dict | None) -> dict:
-    return {key: component[key] for key in ("role", "assembly_transform", *_DECL_PRINT_KEYS)
+    return {key: component[key]
+            for key in ("role", "assembly_transform", "snaps", *_DECL_PRINT_KEYS)
             if component and component.get(key) is not None}
 
 
@@ -829,6 +855,40 @@ class _Solid:
         where = [t + side for t in stops[1:-1] for side in (-step, step)]
         where += [(t0 + t1) / 2.0 for t0, t1 in zip(stops, stops[1:])]
         return [tuple(a[i] + direction[i] * t for i in range(3)) for t in where if 0.0 < t < 1.0]
+
+    def ray_hit_distance(self, origin, direction, *, max_t: float = math.inf) -> float | None:
+        """Distance to the nearest hit along ``direction`` (<= ``max_t``), or None."""
+        norm = math.sqrt(_dot(direction, direction))
+        if norm <= 1e-12:
+            return None
+        d = (direction[0] / norm, direction[1] / norm, direction[2] / norm)
+        lo, hi = self.bounds
+        t_enter, t_exit = -math.inf, math.inf
+        for i in range(3):
+            if abs(d[i]) < 1e-12:
+                if origin[i] < lo[i] - 1e-6 or origin[i] > hi[i] + 1e-6:
+                    return None
+                continue
+            t0 = (lo[i] - 1e-6 - origin[i]) / d[i]
+            t1 = (hi[i] + 1e-6 - origin[i]) / d[i]
+            if t0 > t1:
+                t0, t1 = t1, t0
+            t_enter = max(t_enter, t0)
+            t_exit = min(t_exit, t1)
+        t_start = max(0.0, t_enter)
+        t_end = min(max_t, t_exit)
+        if t_end < t_start:
+            return None
+        p0 = tuple(origin[i] + d[i] * t_start for i in range(3))
+        p1 = tuple(origin[i] + d[i] * t_end for i in range(3))
+        seg_lo = tuple(min(p0[i], p1[i]) for i in range(3))
+        seg_hi = tuple(max(p0[i], p1[i]) for i in range(3))
+        best = None
+        for idx in self._in_box(seg_lo, seg_hi):
+            t = _ray_triangle_t(origin, d, self.triangles[idx])
+            if t is not None and 1e-6 < t <= max_t and (best is None or t < best):
+                best = t
+        return best
 
 
 def _point_triangle_distance(point, tri) -> float:
@@ -1973,9 +2033,18 @@ def review(stl_paths: Iterable[Path | str], *, bed_mm: Iterable[float], rack_uni
                                 None, {"placed": [p.name for p in placed],
                                        "unplaced": [p.name for p in unplaced]}))
     work = _Work(MAX_PAIR_WORK)
+    for part in parts:
+        if part.snaps:
+            findings += check_declared_snaps(part, work)
     for i, a in enumerate(placed):
         for b in placed[i + 1:]:
             findings += check_assembly_collision(a, b, work)
+    already_limited = any(
+        f.code == "assembly_collision_unchecked"
+        and ("passed the limit" in f.message or "more than" in f.message)
+        for f in findings
+    )
+    findings += check_covered_openings(placed, work, already_limited=already_limited)
     materials_note = None
     if parts:
         material_findings, materials_note = check_materials_and_purge(
@@ -1996,6 +2065,466 @@ def review(stl_paths: Iterable[Path | str], *, bed_mm: Iterable[float], rack_uni
                  for aspect, text in NOT_CHECKED.items()]
     order = {"fail": 0, "warn": 1, "info": 2}
     return sorted(findings, key=lambda f: (order[f.level], f.part or "", f.code))
+
+
+# ------------------------------------------------ declared snaps & covered openings (#2336)
+
+def snap_strain_limit(material: str | None) -> tuple[float, str, str]:
+    """(limit_decimal, source_text, material_label) for a declared snap's material."""
+    if not material:
+        limit, source = _SNAP_DEFAULT_LIMIT
+        return limit, source, "undeclared material"
+    from .printer_state import material_family
+    family = material_family(str(material))
+    if family.endswith(("-CF", "-GF", "-CARBONFIBER", "-GLASSFIBER")):
+        limit, source = _SNAP_REINFORCED_LIMIT
+        return limit, source, family
+    aliases = {"NYLON": "PA", "POLYAMIDE": "PA", "FLEXIBLE": "TPU"}
+    base = aliases.get(family, family)
+    if base in SNAP_STRAIN_LIMITS:
+        limit, source = SNAP_STRAIN_LIMITS[base]
+        return limit, source, base
+    limit, _default_src = _SNAP_DEFAULT_LIMIT
+    return limit, (f"conservative PLA baseline (1.5%, Covestro/BASF snap-fit formula; "
+                   f"no specific limit for {material})"), str(material)
+
+
+def _triangle_centroid(tri):
+    return tuple((tri[0][i] + tri[1][i] + tri[2][i]) / 3.0 for i in range(3))
+
+
+# What snap_geometry_problem returns when no wall of the part could be measured. That is
+# not a match: the design model is asked again, and the review says the snap is unchecked.
+SNAP_UNMEASURED = ("no wall thickness could be measured on the part, so the declared snap "
+                   "could not be checked against it")
+
+
+def snap_geometry_problem(stl_path: Path | str, snap: dict, *,
+                          work: _Work | None = None) -> str:
+    """Return why a declared snap does not match the part's geometry, or ''.
+
+    ``SNAP_UNMEASURED`` is returned when the part gave nothing to compare with.
+    """
+    from .orca_adapter import read_stl_triangles
+    from .projects import validate_snap_declaration
+
+    snap = validate_snap_declaration(snap)
+    length_mm = snap["length_mm"]
+    thickness_mm = snap["thickness_mm"]
+    triangles = read_stl_triangles(Path(stl_path))
+    if not triangles:
+        return "the part has no triangles to check the declared snap against"
+    lo = tuple(min(p[i] for tri in triangles for p in tri) for i in range(3))
+    hi = tuple(max(p[i] for tri in triangles for p in tri) for i in range(3))
+    dims = tuple(hi[i] - lo[i] for i in range(3))
+    diag = math.sqrt(sum(d * d for d in dims))
+    if length_mm > diag + 0.5:
+        return (f"declared snap length {length_mm:g} mm is larger than the part "
+                f"({dims[0]:g} x {dims[1]:g} x {dims[2]:g} mm)")
+    if thickness_mm > max(dims) + 0.5:
+        return (f"declared snap thickness {thickness_mm:g} mm is larger than the part "
+                f"({dims[0]:g} x {dims[1]:g} x {dims[2]:g} mm)")
+
+    budget = work if work is not None else _Work(MAX_PAIR_WORK)
+    solid = _Solid(triangles, budget)
+    # Sample representative faces across distinct (normal, plane) groups, capped at 200.
+    groups: dict[tuple, list[int]] = {}
+    for idx, tri in enumerate(solid.triangles):
+        n = _unit_normal(tri)
+        if n is None:
+            continue
+        c = _triangle_centroid(tri)
+        key = (round(n[0], 2), round(n[1], 2), round(n[2], 2), round(_dot(n, c), 2))
+        groups.setdefault(key, []).append(idx)
+    sample_indices = []
+    group_for_idx: dict[int, tuple] = {}
+    for key in sorted(groups):
+        idx = groups[key][0]
+        sample_indices.append(idx)
+        group_for_idx[idx] = key
+        if len(sample_indices) >= 200:
+            break
+
+    tol = max(0.5, 0.25 * thickness_mm)
+    measured: list[tuple[float, tuple[float, float, float], tuple]] = []
+    for idx in sample_indices:
+        tri = solid.triangles[idx]
+        n = _unit_normal(tri)
+        if n is None:
+            continue
+        c = _triangle_centroid(tri)
+        origin = tuple(c[i] - 0.02 * n[i] for i in range(3))
+        inward = (-n[0], -n[1], -n[2])
+        hit = solid.ray_hit_distance(origin, inward)
+        if hit is None:
+            continue
+        local_t = hit + 0.02
+        if local_t >= 0.05:
+            measured.append((local_t, n, group_for_idx[idx]))
+    if not measured:
+        return SNAP_UNMEASURED
+    matching = [(t, n, key) for t, n, key in measured if abs(t - thickness_mm) <= tol]
+    if not matching:
+        vals = [t for t, _n, _key in measured]
+        return (f"declared snap thickness {thickness_mm:g} mm does not match any measured wall "
+                f"thickness on the part (measured {round(min(vals), 2):g} to "
+                f"{round(max(vals), 2):g} mm)")
+
+    # Check that a matching-thickness section actually spans roughly the declared length.
+    if thickness_mm < min(dims) - 0.5:
+        best_span = 0.0
+        for axis_i in range(3):
+            for _t, n, _key in matching:
+                if abs(n[axis_i]) > 0.7:
+                    continue
+                pts = [p[axis_i] for _t2, n2, key2 in matching
+                       if abs(abs(_dot(n, n2)) - 1.0) < 0.05
+                       for tidx in groups[key2] for p in solid.triangles[tidx]]
+                if pts:
+                    best_span = max(best_span, max(pts) - min(pts))
+        if best_span > 0.0 and best_span < 0.7 * length_mm - 0.5:
+            return (f"declared snap length {length_mm:g} mm does not match the part's "
+                    f"{thickness_mm:g} mm section (measured span {round(best_span, 2):g} mm)")
+    return ""
+
+
+def check_declared_snaps(part: PartReport, work: _Work | None = None) -> list[Finding]:
+    """Check declared straight cantilever snaps on one part."""
+    findings: list[Finding] = []
+    if not part.snaps:
+        return findings
+    work = work or _Work(MAX_PAIR_WORK)
+    for idx, snap in enumerate(part.snaps, 1):
+        label = snap.get("name") or f"snap {idx}"
+        try:
+            problem = snap_geometry_problem(part.path, snap, work=work)
+        except _WorkLimit:
+            findings.append(Finding(
+                "warn", "snap_unchecked",
+                f"{label}: checking the declared snap size passed the review's work limit",
+                part.name, {"snap": snap}))
+            continue
+        except Exception as exc:
+            findings.append(Finding(
+                "warn", "snap_unchecked",
+                f"{label}: could not verify the declared snap size ({type(exc).__name__})",
+                part.name, {"snap": snap}))
+            continue
+        if problem == SNAP_UNMEASURED:
+            findings.append(Finding("warn", "snap_unchecked", f"{label}: {problem}",
+                                    part.name, {"snap": snap}))
+            continue
+        if problem:
+            findings.append(Finding("fail", "snap_geometry_mismatch", f"{label}: {problem}",
+                                    part.name, {"snap": snap}))
+            continue
+        length_mm = float(snap["length_mm"])
+        thickness_mm = float(snap["thickness_mm"])
+        deflection_mm = float(snap["deflection_mm"])
+        strain = 1.5 * thickness_mm * deflection_mm / (length_mm * length_mm)
+        limit, source, material_label = snap_strain_limit(snap.get("material"))
+        strain_pct = round(strain * 100.0, 2)
+        limit_pct = round(limit * 100.0, 2)
+        evidence = {
+            "name": label,
+            "length_mm": length_mm,
+            "thickness_mm": thickness_mm,
+            "deflection_mm": deflection_mm,
+            "material": material_label,
+            "formula": SNAP_STRAIN_FORMULA,
+            "estimated_strain_pct": strain_pct,
+            "limit_strain_pct": limit_pct,
+            "limit_source": source,
+            "layer_direction_included": False,
+        }
+        if strain > limit:
+            findings.append(Finding(
+                "warn", "snap_strain_high",
+                f"{label}: estimated bending strain is {strain_pct:g}% "
+                f"(length {length_mm:g} mm, root thickness {thickness_mm:g} mm, "
+                f"deflection {deflection_mm:g} mm), above the {limit_pct:g}% limit for "
+                f"{material_label} ({source}). Layer direction, root fillets and repeated "
+                "flexing are not included.",
+                part.name, evidence))
+        else:
+            findings.append(Finding(
+                "info", "snap_strain_estimated",
+                f"{label}: estimated bending strain is {strain_pct:g}% "
+                f"(length {length_mm:g} mm, root thickness {thickness_mm:g} mm, "
+                f"deflection {deflection_mm:g} mm) against the {limit_pct:g}% limit for "
+                f"{material_label} ({source}); this does not prove the snap will hold, "
+                "and layer direction, root fillets and repeated flexing are not included.",
+                part.name, evidence))
+    return findings
+
+
+_CARDINAL_FACES = (
+    (0, 1, (1, 2)),   # +X: (y, z), e_y x e_z = +X
+    (0, -1, (2, 1)),  # -X: (z, y), e_z x e_y = -X
+    (1, 1, (2, 0)),   # +Y: (z, x), e_z x e_x = +Y
+    (1, -1, (0, 2)),  # -Y: (x, z), e_x x e_z = -Y
+    (2, 1, (0, 1)),   # +Z: (x, y), e_x x e_y = +Z
+    (2, -1, (1, 0)),  # -Z: (y, x), e_y x e_x = -Z
+)
+
+
+def _point_in_poly_2d(u: float, v: float, poly: list[tuple[float, float]]) -> bool:
+    inside = False
+    n = len(poly)
+    for i in range(n):
+        x1, y1 = poly[i]
+        x2, y2 = poly[(i + 1) % n]
+        if (y1 > v) != (y2 > v):
+            x_int = x1 + (v - y1) * (x2 - x1) / (y2 - y1)
+            if u < x_int:
+                inside = not inside
+    return inside
+
+
+def _point_to_segment_2d(u: float, v: float, a: tuple[float, float],
+                         b: tuple[float, float]) -> float:
+    vx, vy = b[0] - a[0], b[1] - a[1]
+    denom = vx * vx + vy * vy
+    t = 0.0 if denom == 0.0 else max(0.0, min(1.0, ((u - a[0]) * vx + (v - a[1]) * vy) / denom))
+    return math.hypot(u - (a[0] + t * vx), v - (a[1] + t * vy))
+
+
+def _trace_boundary_loops(edges: set[tuple[tuple[float, float], tuple[float, float]]]):
+    """Trace directed 2D boundary edges into closed polygon loops."""
+    outgoing: dict[tuple[float, float], list[tuple[float, float]]] = {}
+    for a, b in edges:
+        outgoing.setdefault(a, []).append(b)
+    unused = set(edges)
+    loops = []
+    while unused:
+        start, nxt = min(unused)
+        loop = [start]
+        unused.remove((start, nxt))
+        prev, curr = start, nxt
+        while curr != start:
+            loop.append(curr)
+            candidates = [p for p in outgoing.get(curr, ()) if (curr, p) in unused]
+            if not candidates:
+                break
+            if len(candidates) == 1:
+                chosen = candidates[0]
+            else:
+                dx0, dy0 = curr[0] - prev[0], curr[1] - prev[1]
+                base = math.atan2(dy0, dx0)
+                chosen = min(
+                    candidates,
+                    key=lambda p: (math.atan2(p[1] - curr[1], p[0] - curr[0]) - base) % (2 * math.pi),
+                )
+            unused.remove((curr, chosen))
+            prev, curr = curr, chosen
+        if curr == start and len(loop) >= 3:
+            loops.append(loop)
+    return loops
+
+
+def _signed_area_2d(loop: list[tuple[float, float]]) -> float:
+    total = 0.0
+    n = len(loop)
+    for i in range(n):
+        x1, y1 = loop[i]
+        x2, y2 = loop[(i + 1) % n]
+        total += x1 * y2 - x2 * y1
+    return total * 0.5
+
+
+def _place_uvc(axis: int, u_ax: int, v_ax: int, u: float, v: float, c: float):
+    pt = [0.0, 0.0, 0.0]
+    pt[axis] = c
+    pt[u_ax] = u
+    pt[v_ax] = v
+    return (pt[0], pt[1], pt[2])
+
+
+def _find_cardinal_openings(solid: _Solid, work: _Work) -> list[dict]:
+    """Find cardinal-axis recesses and through holes on one placed solid."""
+    planes: dict[tuple[int, int, float], list[tuple[tuple[float, float], ...]]] = {}
+    uv_for = {(axis, sign): (u_ax, v_ax) for axis, sign, (u_ax, v_ax) in _CARDINAL_FACES}
+    work.spend(len(solid.triangles))
+    for tri in solid.triangles:
+        n = _unit_normal(tri)
+        if n is None:
+            continue
+        for axis, sign, (u_ax, v_ax) in _CARDINAL_FACES:
+            if n[axis] * sign >= 0.999:
+                coord = round((tri[0][axis] + tri[1][axis] + tri[2][axis]) / 3.0, 3)
+                pts2 = tuple((round(p[u_ax], 4), round(p[v_ax], 4)) for p in tri)
+                planes.setdefault((axis, sign, coord), []).append(pts2)
+                break
+
+    openings = []
+    for (axis, sign, coord), tris in sorted(planes.items()):
+        u_ax, v_ax = uv_for[(axis, sign)]
+        edges: set[tuple[tuple[float, float], tuple[float, float]]] = set()
+        for p0, p1, p2 in tris:
+            for a, b in ((p0, p1), (p1, p2), (p2, p0)):
+                if a == b:
+                    continue
+                if (b, a) in edges:
+                    edges.remove((b, a))
+                else:
+                    edges.add((a, b))
+        for loop in _trace_boundary_loops(edges):
+            area = _signed_area_2d(loop)
+            if area >= -MIN_OPENING_AREA_MM2:
+                continue
+            us = [p[0] for p in loop]
+            vs = [p[1] for p in loop]
+            u0, u1, v0, v1 = min(us), max(us), min(vs), max(vs)
+            margin = min(0.15, 0.08 * min(u1 - u0, v1 - v0))
+            samples = []
+            for tu in (0.15, 0.325, 0.5, 0.675, 0.85):
+                for tv in (0.15, 0.325, 0.5, 0.675, 0.85):
+                    su = u0 + tu * (u1 - u0)
+                    sv = v0 + tv * (v1 - v0)
+                    if not _point_in_poly_2d(su, sv, loop):
+                        continue
+                    if min(_point_to_segment_2d(su, sv, loop[i], loop[(i + 1) % len(loop)])
+                           for i in range(len(loop))) < margin:
+                        continue
+                    samples.append((su, sv))
+            if not samples:
+                continue
+            cu, cv = sum(p[0] for p in samples) / len(samples), sum(p[1] for p in samples) / len(samples)
+            mid_u, mid_v = min(samples, key=lambda p: (p[0] - cu) ** 2 + (p[1] - cv) ** 2)
+            # Reject raised bosses: both just behind and just in front of the mouth must be empty.
+            p_behind = _place_uvc(axis, u_ax, v_ax, mid_u, mid_v, coord - 0.15 * sign)
+            p_front = _place_uvc(axis, u_ax, v_ax, mid_u, mid_v, coord + 0.15 * sign)
+            if solid._inside_state(p_behind) != 0 or solid._inside_state(p_front) != 0:
+                continue
+            inward = [0.0, 0.0, 0.0]
+            inward[axis] = -float(sign)
+            hit = solid.ray_hit_distance(
+                _place_uvc(axis, u_ax, v_ax, mid_u, mid_v, coord - 0.05 * sign), tuple(inward))
+            if hit is not None and hit > 0.1:
+                kind = "recess"
+                c_end = coord - sign * (hit + 0.05)
+                c_lo, c_hi = min(coord, c_end), max(coord, c_end)
+            else:
+                kind = "through hole"
+                c_lo, c_hi = solid.bounds[0][axis], solid.bounds[1][axis]
+            lo3 = [0.0, 0.0, 0.0]
+            hi3 = [0.0, 0.0, 0.0]
+            lo3[axis], hi3[axis] = round(c_lo, 3), round(c_hi, 3)
+            lo3[u_ax], hi3[u_ax] = round(u0, 3), round(u1, 3)
+            lo3[v_ax], hi3[v_ax] = round(v0, 3), round(v1, 3)
+            open_dir = ("+" if sign > 0 else "-") + "xyz"[axis]
+            openings.append({
+                "axis": axis, "sign": sign, "u_ax": u_ax, "v_ax": v_ax,
+                "coord": coord, "u_range": (u0, u1), "v_range": (v0, v1),
+                "lo": lo3, "hi": hi3, "kind": kind, "open_dir": open_dir,
+                "samples": samples,
+            })
+    return openings
+
+
+def _parts_could_face(a: PartReport, b: PartReport) -> bool:
+    """True when ``b`` overlaps ``a`` in at least two axes (so it could cover a mouth of ``a``)."""
+    alo, ahi = a.placed_bounds
+    blo, bhi = b.placed_bounds
+    overlaps = sum(min(ahi[i], bhi[i]) - max(alo[i], blo[i]) > 0.0 for i in range(3))
+    return overlaps >= 2
+
+
+def check_covered_openings(placed: list[PartReport], work: _Work, *,
+                           already_limited: bool = False) -> list[Finding]:
+    """Warn about undeclared recesses or through holes completely covered by a neighbor."""
+    eligible = [
+        p for p in placed
+        if _closed(p.info) and _resolved(p)
+        and all(abs(v) < MAX_COORDINATE_MM for b in p.placed_bounds for v in b)
+    ]
+    if len(eligible) < 2:
+        return []
+    if work.left < 0 or any(int(p.info["faces"]) > MAX_PAIR_TRIANGLES for p in eligible):
+        if already_limited:
+            return []
+        return [Finding(
+            "warn", "openings_search_stopped_early",
+            "the search for covered openings stopped early at the review's work limit, "
+            "so remaining openings were not checked", None)]
+
+    solids: dict[str, _Solid] = {}
+    findings: list[Finding] = []
+    try:
+        for a in eligible:
+            neighbors = [b for b in eligible if b is not a and _parts_could_face(a, b)]
+            if not neighbors:
+                continue
+            solid_a = solids.get(a.name)
+            if solid_a is None:
+                solid_a = _placed_solid(a, work)
+                solids[a.name] = solid_a
+            openings = _find_cardinal_openings(solid_a, work)
+            part_stem = Path(a.name).stem.replace("_", " ").replace("-", " ")
+            for idx, op in enumerate(openings, 1):
+                axis, sign = op["axis"], op["sign"]
+                u_ax, v_ax, coord = op["u_ax"], op["v_ax"], op["coord"]
+                u0, u1 = op["u_range"]
+                v0, v1 = op["v_range"]
+                candidates = []
+                for b in neighbors:
+                    blo, bhi = b.placed_bounds
+                    if sign > 0 and bhi[axis] < coord - CONTACT_EPS_MM:
+                        continue
+                    if sign < 0 and blo[axis] > coord + CONTACT_EPS_MM:
+                        continue
+                    if bhi[u_ax] <= u0 or blo[u_ax] >= u1 or bhi[v_ax] <= v0 or blo[v_ax] >= v1:
+                        continue
+                    candidates.append(b)
+                if not candidates:
+                    continue
+                cand_solids = []
+                for b in candidates:
+                    solid_b = solids.get(b.name)
+                    if solid_b is None:
+                        solid_b = _placed_solid(b, work)
+                        solids[b.name] = solid_b
+                    cand_solids.append((b.name, solid_b))
+                outward = [0.0, 0.0, 0.0]
+                outward[axis] = float(sign)
+                outward_t = tuple(outward)
+                hit_neighbors: set[str] = set()
+                covered = True
+                for su, sv in op["samples"]:
+                    origin = _place_uvc(axis, u_ax, v_ax, su, sv, coord - 0.01 * sign)
+                    nearest_t = None
+                    nearest_name = None
+                    for b_name, solid_b in cand_solids:
+                        hit = solid_b.ray_hit_distance(origin, outward_t)
+                        if hit is not None and (nearest_t is None or hit < nearest_t):
+                            nearest_t = hit
+                            nearest_name = b_name
+                    if nearest_name is None:
+                        covered = False
+                        break
+                    hit_neighbors.add(nearest_name)
+                if covered and hit_neighbors:
+                    lo, hi = op["lo"], op["hi"]
+                    place = (f"[{lo[0]:g}, {lo[1]:g}, {lo[2]:g}] to "
+                             f"[{hi[0]:g}, {hi[1]:g}, {hi[2]:g}]")
+                    keep_clear = (f"// Keep clear {part_stem} {op['kind']} {idx}: {place}; "
+                                  f"open={op['open_dir']}")
+                    by = ", ".join(sorted(hit_neighbors))
+                    findings.append(Finding(
+                        "warn", "opening_possibly_covered",
+                        f"{op['kind']} at {place} (opening to {op['open_dir'].upper()}) is "
+                        f"possibly covered by {by}; if it must stay open, add '{keep_clear}'",
+                        a.name,
+                        {"kind": op["kind"], "bounds_mm": [lo, hi],
+                         "open": op["open_dir"], "covered_by": sorted(hit_neighbors),
+                         "keep_clear_suggestion": keep_clear}))
+    except _WorkLimit:
+        if not already_limited:
+            findings.append(Finding(
+                "warn", "openings_search_stopped_early",
+                "the search for covered openings stopped early at the review's work limit, "
+                "so remaining openings were not checked", None))
+    return findings
 
 
 def summary_text(findings: list[Finding]) -> str:
@@ -2031,8 +2560,11 @@ def summary_text(findings: list[Finding]) -> str:
     return "\n".join(lines)
 
 
-__all__ = ["Finding", "NOT_CHECKED", "PartReport", "RACK_UNIT_MM", "apply_transform", "check_assembly_collision",
-           "check_bed_fit", "check_exclusion_clearance", "check_materials_and_purge",
-           "check_mirrored_pair", "check_part", "check_plate_packing", "check_print_orientation",
-           "check_project_shape", "check_rack_ear", "declarations_from_project", "describe_part",
-           "panel_clearance_mm", "part_role", "review", "summary_text"]
+__all__ = ["Finding", "NOT_CHECKED", "PartReport", "RACK_UNIT_MM", "SNAP_STRAIN_LIMITS",
+           "SNAP_UNMEASURED", "apply_transform", "check_assembly_collision", "check_bed_fit",
+           "check_covered_openings", "check_declared_snaps", "check_exclusion_clearance",
+           "check_materials_and_purge", "check_mirrored_pair", "check_part",
+           "check_plate_packing", "check_print_orientation", "check_project_shape",
+           "check_rack_ear", "declarations_from_project", "describe_part",
+           "panel_clearance_mm", "part_role", "review", "snap_geometry_problem",
+           "snap_strain_limit", "summary_text"]
