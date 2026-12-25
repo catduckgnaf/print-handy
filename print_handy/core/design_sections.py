@@ -18,7 +18,7 @@ GRID_CELLS = 256  # along the longer side of the rectangle
 _LINE_SHIFT = 0.0137
 MAX_PLANES = 384   # one plane between corners at most this share of the path apart; wide steps get three
 TOUCH_MM = 0.05   # sections of two parts this close count as one piece
-END_TIE_MM = 1.0  # at an end of the path, strands about equally near it are all on it (a pin hole)
+END_TIE_MM = 1.0  # at an end of the path, joined strands about equally near it are all on it (a pin hole)
 END_NEAR_MM = 5.0  # an end of the path farther than this beside the material is not on it
 SLANT = 2.0       # around a corner, material may move this many times the step between two planes
 CHUNK = 512       # points compared at once, so a detailed outline does not fill the memory
@@ -323,15 +323,53 @@ def _among(strands):
     return bool(np.diff(turns, append=turns[0] + 2 * math.pi).max() < math.pi)
 
 
-def _carried(planes, links, end):
-    """The strands of each plane that material reaches from the first plane, as sets of numbers.
+def _bodies(cut, edges, planes, links):
+    """For each strand of the two end planes, a number that is the same for material joined anywhere."""
+    whole = [_joined_between(len(corners), edge, -math.inf, math.inf).tolist()
+             for (_points, corners), edge in zip(cut, edges, strict=True)]
+    parent = {}
 
-    Raises :class:`SectionError` when the path's ``end`` there is beside the material, not on it.
+    def top(body):
+        while parent.setdefault(body, body) != body:
+            body = parent[body]
+        return body
+
+    def bodies(strand):
+        return [(solid, whole[solid][triangle]) for _area, _loops_, solid, triangle in strand[2]]
+
+    joins = [bodies(strand) for strands in planes for strand in strands]
+    joins += [bodies(one[i]) + bodies(other[j])
+              for (one, other), pairs in zip(itertools.pairwise(planes), links, strict=True) for i, j in pairs]
+    for first, *others in joins:
+        for body in others:
+            parent[top(body)] = top(first)
+    return [[top(bodies(strand)[0]) for strand in planes[at]] for at in (0, -1)]
+
+
+def _on_end(strands, bodies, end):
+    """The strands that the path's ``end`` is on, as a set of numbers.
+
+    That is the nearest one, and in a hole also what lies around it. Only
+    material that is joined somewhere counts together, so a part that merely
+    passes close by adds nothing. Raises :class:`SectionError` when the end is
+    beside the material, or as near to one part as to another it is not joined to.
     """
-    nearest = min(off for _area, off, _pieces_ in planes[0])
-    reached = [{i for i, strand in enumerate(planes[0]) if strand[1] <= nearest + END_TIE_MM}]
-    if nearest > END_NEAR_MM and not _among([planes[0][i] for i in reached[0]]):
+    first = min(range(len(strands)), key=lambda i: strands[i][1])
+    nearest = strands[first][1]
+    if nearest <= TOUCH_MM:
+        return {first}
+    near = {i for i, strand in enumerate(strands) if strand[1] <= nearest + END_TIE_MM}
+    out = {i for i in near if bodies[i] == bodies[first]}
+    if nearest > END_NEAR_MM and not _among([strands[i] for i in out]):
         raise SectionError(f"the {end} of the path is {nearest:.0f} mm away from any material")
+    if any(strands[i][1] <= nearest + TOUCH_MM for i in near - out):
+        raise SectionError(f"the {end} of the path is between parts that are not joined")
+    return out
+
+
+def _carried(start, links):
+    """The strands of each plane that material reaches from the first plane's, as sets of numbers."""
+    reached = [start]
     for pairs in links:
         reached.append({after for before, after in pairs if before in reached[-1]})
     return reached
@@ -389,8 +427,10 @@ def smallest_section(solids, start, end, expired=lambda: False):
         links.append(_links(cut, edges, pair, depths_, close))
     # Strands around a hole split and meet again, so both ends reach them. A rib that
     # stops on the way is reached from one end only and carries nothing across.
-    there = _carried(planes, links, "start")
-    back = _carried(planes[::-1], [{(j, i) for i, j in pairs} for pairs in links[::-1]], "end")[::-1]
+    first, last = _bodies(cut, edges, planes, links)
+    there = _carried(_on_end(planes[0], first, "start"), links)
+    back = _carried(_on_end(planes[-1], last, "end"),
+                    [{(j, i) for i, j in pairs} for pairs in links[::-1]])[::-1]
     best, away = None, 0.0
     for depth, strands, numbers in zip(where, planes, map(set.intersection, there, back), strict=True):
         if not numbers:

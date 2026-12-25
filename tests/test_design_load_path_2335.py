@@ -130,6 +130,25 @@ def test_both_sides_of_a_hole_count_wherever_the_path_runs(y):
     assert smallest(part, start=(0, y, 5), end=(100, y, 5))[0] == pytest.approx(280, rel=0.001)
 
 
+@pytest.mark.parametrize("y", [5, 9.99, 10.1])
+@pytest.mark.parametrize("together", [True, False])
+def test_a_bar_that_passes_close_by_but_is_not_joined_adds_nothing(together, y):
+    # 0.5 mm apart all the way, in one file or as two parts, with the path in, on and just off the first bar.
+    one, other = box(100, 10, 10), box(100, 30, 10, (0, 10.5, 0))
+    solids = [np.concatenate([one, other])] if together else [one, other]
+    assert smallest(*solids, start=(0, y, 5), end=(100, y, 5))[0] == pytest.approx(100)
+    with pytest.raises(design_sections.SectionError, match="between parts that are not joined"):
+        smallest(*solids, start=(0, 10.25, 5), end=(100, 10.25, 5))
+
+
+def test_two_parts_joined_around_a_hole_both_count():
+    # A ring made of two halves: apart where the path ends, touching farther on.
+    def half(y0):
+        return cells([0, 20, 40, 100], [y0, y0 + 10, y0 + 20], [0, 10],
+                     lambda i, j, k: i != 1 or j == (1 if y0 else 0))
+    assert smallest(half(0), half(20), start=(30, 20, 5), end=(100, 20, 5))[0] == pytest.approx(200)
+
+
 def test_a_path_that_ends_in_a_pin_hole_counts_both_sides_of_it():
     part = drilled((100, 40, 10), (30, 20), [(12, 0)])
     assert smallest(part, start=(30, 20, 5), end=(100, 20, 5))[0] == pytest.approx(280, rel=0.001)
