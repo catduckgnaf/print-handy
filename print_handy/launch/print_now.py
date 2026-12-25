@@ -2011,8 +2011,10 @@ def print_mapped_native(g, st, mesh, mapping, job, job_path, wait_s, reprint):
     # later idle check (the retry loop, the one inside the lease) still reads the printer fresh.
     primed = [status]
     last_native = []
+    last_job = []
     def read_moonraker():
         current = primed.pop() if primed else _mr(st, status_query)['result']['status']
+        last_job[:] = [current['print_stats']]
         return {'state': current['webhooks']['state'], 'print': current['print_stats'],
                 'extruder': current['extruder'], 'bed': current['heater_bed']}
     if screenless:
@@ -2028,6 +2030,9 @@ def print_mapped_native(g, st, mesh, mapping, job, job_path, wait_s, reprint):
             return detail
         def require_idle():
             _require_idle_before_mapped_launch(require_idle_settled, read_moonraker, read_native)
+    def idle_job():
+        require_idle()
+        return last_job[-1] if last_job else None
     require_idle()
     primed.clear()
     sensor = status.get('filament_switch_sensor head_switch_sensor', {})
@@ -2096,7 +2101,7 @@ def print_mapped_native(g, st, mesh, mapping, job, job_path, wait_s, reprint):
     checkpoint, checkpoint_data = g.with_suffix('.launch.json'), None
     try:
         # Again inside the lease: the first read may predate another job's start.
-        require_idle()
+        job_before = idle_job()
         _check_bed_clear(job_path, job, g, reprint)  # #1586 phase one: check, do not consume yet
         _require_launch_checkpoint_clear(checkpoint, reprint, remote=remote)
         slots_used = sorted(set(mapped.values()))
@@ -2146,6 +2151,7 @@ def print_mapped_native(g, st, mesh, mapping, job, job_path, wait_s, reprint):
             raise SystemExit("REFUSED: the printer's heaters are already on before the start was sent, "
                              "so this start was not sent; a preheat or other work is heating the printer. "
                              "Check the printer or HelixScreen, then try again. Nothing started.")
+        _require_same_idle_job(idle_job, job_before)
         if len(slots_used) > 1:
             print('WARNING: MULTI-SLOT JOB: automatic Spoolman usage deduction disabled during the print; '
                   "each slot's spool is charged its share of the sliced grams when the print ends.", flush=True)
@@ -2195,6 +2201,8 @@ def print_mapped_native(g, st, mesh, mapping, job, job_path, wait_s, reprint):
                 except Exception as exc:
                     logger.warning('could not record pending Spoolman usage: %s', exc)
             _record_usage_baseline(st, job, job_path, sync.get('spool_id'))
+        # The last check comes before the display and job card, so a refusal never leaves them announcing a start.
+        _require_same_idle_job(idle_job, job_before)
         _announce_print_name(st, job, slots_used, g)
         _publish_job_card(st, job, remote, text)  # the text read at the top: the same file, read once
         _publish_cost_estimate_in_background(st, job, remote)  # never delays the send (#1643)
@@ -2660,6 +2668,37 @@ def _consume_bed_clear(job_path, job, gcode, reprint):
     single-use record.
     """
     _claim_bed_clear(job_path, job, gcode, reprint, consume=not yolo_active())
+
+
+def _idle_job(st):
+    """The job an idle printer last ran, as print_stats reports it; refuses a printer that is not idle."""
+    state, filename, _busy = _require_idle(st)
+    return {**(st.pop("live_print_stats", None) or {}), "state": state, "filename": filename}
+
+
+JOB_CHANGED_REFUSAL = ("REFUSED: the printer's last job changed while this file was uploading, so the bed may no "
+                       "longer be clear and the start was not sent. Clear the bed, then start again. Nothing started.")
+
+
+def _require_same_idle_job(read_job, before):
+    """Refuse a start when the printer was used after the idle check that preceded the upload.
+
+    An upload can take minutes. A job run from the printer's screen in that time can also have ended
+    again, so being idle now is not enough: the last job must still be the one ``before`` names, or
+    the operator's bed-clear answer is about an earlier bed. Nothing has been sent to start yet, so
+    every failure here, an unreadable printer included, is a plain refusal.
+    """
+    try:
+        now = read_job()
+    except SystemExit as exc:
+        raise SystemExit(str(exc).replace("Nothing uploaded or started.",
+                                          "The file was uploaded, but nothing started.")) from None
+    except (OSError, RuntimeError, LookupError, TypeError, ValueError, AttributeError) as exc:
+        raise SystemExit("REFUSED: the printer could not be checked again after the upload "
+                         f"({type(exc).__name__}), so the start was not sent. Nothing started.") from exc
+    # An empty read is compared like any other: an empty baseline is not a reason to skip the check.
+    if not start_truth._same_job(now or {}, before or {}):
+        raise SystemExit(JOB_CHANGED_REFUSAL)
 
 
 def _abandon_leased_upload(lease, remote, on_abandon=None):
@@ -3970,7 +4009,7 @@ def _print_now_locked(target, wait_s=25, accept_default_z_offset=False, reprint=
     lease=launch_state.acquire(_job_printer_id(job), job_json=job_path, gcode_sha256=sha, remote=remote, observed_file=fn,
                                started_files=lambda: _moonraker_started_files(st))
     try:
-        _require_idle(st)  # again inside the lease: the first read may predate another job's start
+        job_before = _idle_job(st)  # again inside the lease: the first read may predate another job's start
         # Yolo owes no single-use button record, but the operator's bed-clear confirmation is never waived.
         _check_bed_clear(job_path, job, g, reprint)  # #1586 phase one: check, do not consume yet
         # The upload runs outside the parse guard: a timeout, a missing
@@ -3993,6 +4032,8 @@ def _print_now_locked(target, wait_s=25, accept_default_z_offset=False, reprint=
         # Moonraker verified the SHA256 sent with the upload (mismatch = HTTP 400 = the upload failure above).
         _timing(job_path, 'upload_verified')
         if delivery: _note_delivery_format(job, job_path, delivery)
+        # Before the display, spool and job card below, so a refusal leaves none of them behind.
+        _require_same_idle_job(lambda: _idle_job(st), job_before)
         _claim_start_quietly(remote, job)
         if not _record_toolhead_charge_plan(st, adapter, job, job_path, text):
             # Moonraker charges its active spool while this print runs, like the
@@ -4000,6 +4041,8 @@ def _print_now_locked(target, wait_s=25, accept_default_z_offset=False, reprint=
             # the listener can catch a runaway charge at the end (#1374).
             _record_usage_baseline(st, job, job_path, _moonraker_active_spool(st),
                                    _job_positions(adapter, text, single_slot))
+        # The last check comes before the display and job card, so a refusal never leaves them announcing a start.
+        _require_same_idle_job(lambda: _idle_job(st), job_before)
         _announce_print_name(st, job, gcode=g)
         _publish_job_card(st, job, remote, text)
         _publish_cost_estimate_in_background(st, job, remote)  # never delays the send (#1643)
