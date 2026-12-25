@@ -83,6 +83,7 @@ def test_a_malformed_load_path_line_is_refused_with_the_reason(line, needle):
 @pytest.mark.parametrize("line", [
     "// Load path runs through the shelf", "// Load path: the left arm", "// Load: 2 kg",
     "// Load path: 2 kg goes down through part 3", "// Load path goes from the shelf to the wall",
+    "// Load path note: keep the shelf thick", "// Load paths used below: shelf and hook",
 ])
 def test_an_ordinary_comment_about_loads_is_not_a_declaration(line):
     source = declare(TWO_WAYS, line)
@@ -150,9 +151,9 @@ def test_material_that_turns_back_on_the_way_is_refused_not_guessed():
     # An S: out along the bottom, back through the middle, and out again along the top.
     def filled(i, j, k):
         return [i <= 2, i == 2, i in (1, 2), i == 1, i >= 1][j]
-    part = cells([0, 40, 50, 60, 100], [0, 4, 8, 12, 16, 20], [0, 10], filled)
+    part = cells([0, 40, 50, 60, 100], [0, 2, 4, 6, 8, 10], [0, 10], filled)
     with pytest.raises(design_sections.SectionError, match="does not run along the path"):
-        smallest(part, start=(0, 2, 5), end=(100, 2, 5))
+        smallest(part, start=(0, 5, 5), end=(100, 5, 5))
 
 
 def test_a_slanted_brace_beside_a_neck_counts():
@@ -194,6 +195,32 @@ def test_only_the_material_on_the_path_and_what_touches_it_is_measured():
     # A block beside the arm's neck would hide it if everything in the plane were added up.
     assert smallest(arm, box(40, 40, 10, (60, 30, 0)))[0] == pytest.approx(40)
     assert smallest(box(100, 10, 10), box(100, 10, 10, (0, 10, 0)))[0] == pytest.approx(200)
+
+
+@pytest.mark.parametrize("start, end, named", [
+    ((0, 40, 5), (100, 40, 5), "the start of the path is 30 mm away"),
+    ((0, 5, 5), (100, 40, 5), "the end of the path is"),
+])
+def test_a_path_that_runs_beside_the_material_is_not_measured(start, end, named):
+    with pytest.raises(design_sections.SectionError, match=named):
+        smallest(box(140, 10, 10, (-20, 0, 0)), start=start, end=end)
+    # A thin plate at 45 degrees to the path's own axes is beside it too, however wide it lies.
+    c = math.sqrt(0.5)
+    plate = [[(x, (y - z) * c, (y + z) * c) for x, y, z in tri] for tri in box(100, 100, 2, (0, -50, 20))]
+    with pytest.raises(design_sections.SectionError, match="20 mm away"):
+        smallest(plate, start=(0, 0, 0), end=(100, 0, 0))
+
+
+def test_a_path_near_the_material_or_in_a_wide_hole_is_measured():
+    assert smallest(box(100, 10, 10), start=(0, 14, 5), end=(100, 14, 5))[0] == pytest.approx(100)
+    ring = drilled((100, 60, 10), (30, 30), [(40, 0)])
+    assert smallest(ring, start=(30, 30, 5), end=(100, 30, 5))[0] == pytest.approx(200, rel=0.001)
+
+
+def test_an_option_whose_material_is_beside_the_path_is_left_to_the_person(design_env):
+    run = slice_it(declare(TWO_WAYS, "// Load path shelf: [0, 220, 5] to [100, 220, 5]"))
+    assert handed_names(run) == SAFE
+    assert "the load path 'shelf' was not checked: the start of the path is" in plan_post(run)
 
 
 def test_a_tube_is_measured_without_its_hollow_and_a_gap_is_no_section():

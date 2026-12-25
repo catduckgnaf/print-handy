@@ -276,7 +276,8 @@ in mm in the assembled position. At most 8 are read. For each option the
 reply gives the smallest section on the way: planes across the path are cut
 through the printed parts, and the material that runs from one end to the
 other is measured, on both sides of a hole and along a slanted brace too.
-Material that turns back on the way cannot be measured like this, and the reply
+Material that turns back on the way cannot be measured like this, and neither
+can a path that starts or ends more than 5 mm beside the material. The reply
 says so. An option whose smallest section is over 2 % smaller than Option 1's,
 or whose material lies over 1 mm farther from the path, is not picked on its
 own. A larger section never makes an option win. A path that could not be
