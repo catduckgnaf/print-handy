@@ -135,6 +135,12 @@ def test_a_path_that_ends_in_a_pin_hole_counts_both_sides_of_it():
     assert smallest(part, start=(30, 20, 5), end=(100, 20, 5))[0] == pytest.approx(280, rel=0.001)
 
 
+def test_a_nearby_disconnected_strand_is_not_tied_into_the_section():
+    near = box(100, 0.2, 10, (0, 0.5, 0))
+    farther = box(100, 0.2, 10, (0, 1.2, 0))
+    assert smallest(near, farther, start=(0, 0, 5), end=(100, 0, 5))[0] == pytest.approx(2)
+
+
 def test_a_path_far_from_material_is_not_measured_as_its_section():
     with pytest.raises(design_sections.SectionError, match="the start of the path is 25 mm away"):
         smallest(box(100, 10, 10, (0, 30, 0)))
