@@ -175,6 +175,9 @@ NOTCHED = cells([0, 20, 40], [0, 10, 30, 40], [0, 10], lambda i, j, k: not (i ==
 BLOCKED = declare(TWO_WAYS, "// Screw left ear: at=[90, 20, 5]; direction=+z; diameter=4.3; length=5")
 FILLED = "the screw hole 'left ear' is moved, smaller, too shallow or filled: there is material of " \
          "joined block inside the declared 4.3 mm hole"
+WAY_IN = "the straight way in for the screw 'left ear' is blocked by joined block"
+# The same hole entered from its other end, where a hole that stops short leaves a cap.
+FROM_BELOW = declare(TWO_WAYS, "// Screw left ear: at=[90, 20, 0]; direction=+z; diameter=4.3; length=10")
 GONE = "the screw hole 'left ear' is gone: no printed part has a wall around a 4.3 mm hole"
 
 
@@ -190,9 +193,12 @@ GONE = "the screw hole 'left ear' is gone: no printed part has a wall around a 4
     pytest.param(WITH_SCREW, joined(steps=[(8, 4), (4.3, 0)]),
                  "part of the screw hole 'left ear' is gone: 4 mm of it has a wall around it, "
                  "10 mm in Option 1", id="part-of-it-gone"),
-    pytest.param(BLOCKED, joined(steps=[(4.3, 5)]),
-                 "the straight way in for the screw 'left ear' is blocked by joined block",
-                 id="blocked"),
+    pytest.param(BLOCKED, joined(steps=[(4.3, 5)]), WAY_IN, id="blocked"),
+    # A cap inside the first SCREW_TOLERANCE_MM of the hole is before the filled check's start; the way in
+    # is checked up to there, so no depth between the two is left out (0.15 is the depth they share).
+    pytest.param(FROM_BELOW, joined(steps=[(4.3, 0.05)]), WAY_IN, id="cap-0.05-at-the-entry"),
+    pytest.param(FROM_BELOW, joined(steps=[(4.3, 0.1)]), WAY_IN, id="cap-0.1-at-the-entry"),
+    pytest.param(FROM_BELOW, joined(steps=[(4.3, 0.15)]), FILLED, id="cap-0.15-at-the-entry"),
 ])
 def test_a_lost_moved_or_blocked_hole_is_named_and_left_to_the_person(design_env, source, part4,
                                                                       reason):
