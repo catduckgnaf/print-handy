@@ -105,6 +105,33 @@ def test_a_round_hole_takes_its_width_from_the_section():
     assert off == pytest.approx(6, abs=0.01)  # the path crosses the hole
 
 
+@pytest.mark.parametrize("y", [20, 23, 32])
+def test_both_sides_of_a_hole_count_wherever_the_path_runs(y):
+    part = drilled((100, 40, 10), (30, 20), [(12, 0)])
+    assert smallest(part, start=(0, y, 5), end=(100, y, 5))[0] == pytest.approx(280, rel=0.001)
+
+
+def test_a_path_that_ends_in_a_pin_hole_counts_both_sides_of_it():
+    part = drilled((100, 40, 10), (30, 20), [(12, 0)])
+    assert smallest(part, start=(30, 20, 5), end=(100, 20, 5))[0] == pytest.approx(280, rel=0.001)
+
+
+def test_a_rib_that_stops_on_the_way_is_not_counted():
+    def filled(i, j, k):
+        return [True, i != 3, i == 1, i >= 1][j]
+    part = cells([0, 40, 50, 70, 80, 100], [0, 4, 10, 14, 20], [0, 10], filled)
+    assert smallest(part, start=(0, 2, 5), end=(100, 2, 5))[0] == pytest.approx(40)
+
+
+def test_material_that_turns_back_on_the_way_is_refused_not_guessed():
+    # An S: out along the bottom, back through the middle, and out again along the top.
+    def filled(i, j, k):
+        return [i <= 2, i == 2, i in (1, 2), i == 1, i >= 1][j]
+    part = cells([0, 40, 50, 60, 100], [0, 4, 8, 12, 16, 20], [0, 10], filled)
+    with pytest.raises(design_sections.SectionError, match="does not run along the path"):
+        smallest(part, start=(0, 2, 5), end=(100, 2, 5))
+
+
 def test_a_turned_bar_is_cut_across_its_path():
     turn = math.radians(30)
     c, s = math.cos(turn), math.sin(turn)

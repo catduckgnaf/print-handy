@@ -18,6 +18,8 @@ GRID_CELLS = 256  # along the longer side of the rectangle
 _LINE_SHIFT = 0.0137
 MAX_PLANES = 384
 TOUCH_MM = 0.05   # sections of two parts this close count as one piece
+END_TIE_MM = 1.0  # at an end of the path, strands about equally near it are all on it (a pin hole)
+CHUNK = 512       # points compared at once, so a detailed outline does not fill the memory
 
 
 class SectionError(ValueError):
@@ -126,7 +128,7 @@ def _loops(points, corners, depth):
     number = {tuple(edge): i for i, edge in enumerate(start.tolist())}
     follow = [number.get(tuple(edge)) for edge in end.tolist()]
     if len(number) != len(start) or None in follow or len(set(follow)) != len(follow):
-        raise SectionError("a cut through the part does not close")
+        raise SectionError("a cut through a part does not close")
     out, seen = [], [False] * len(follow)
     for first in range(len(follow)):
         loop, at = [], first
@@ -160,9 +162,31 @@ def _distance(points, loop):
     import numpy as np
     way = np.roll(loop, -1, axis=0) - loop
     size = np.maximum((way ** 2).sum(axis=1), 1e-18)
-    offset = points[:, None, :] - loop[None, :, :]
-    share = np.clip((offset * way).sum(axis=2) / size, 0.0, 1.0)
-    return float(np.sqrt(((offset - share[:, :, None] * way) ** 2).sum(axis=2)).min())
+    best = math.inf
+    for first in range(0, len(points), CHUNK):
+        offset = points[first:first + CHUNK, None, :] - loop[None, :, :]
+        share = np.clip((offset * way).sum(axis=2) / size, 0.0, 1.0)
+        best = min(best, float(((offset - share[:, :, None] * way) ** 2).sum(axis=2).min()))
+    return math.sqrt(best)
+
+
+def _cross(one, other):
+    """Whether two outlines cross."""
+    import numpy as np
+    way, ahead = np.roll(one, -1, axis=0) - one, np.roll(other, -1, axis=0)
+    other_way = ahead - other
+
+    def turn(a, b):
+        return a[..., 0] * b[..., 1] - a[..., 1] * b[..., 0]
+
+    for first in range(0, len(one), CHUNK):
+        start, along = one[first:first + CHUNK, None, :], way[first:first + CHUNK, None, :]
+        sides = turn(along, other[None] - start) * turn(along, ahead[None] - start)
+        others = (turn(other_way[None], start - other[None])
+                  * turn(other_way[None], start + along - other[None]))
+        if ((sides < 0) & (others < 0)).any():
+            return True
+    return False
 
 
 def _pieces(loops):
@@ -175,46 +199,68 @@ def _pieces(loops):
         if area < 0:
             around = [piece for piece in pieces if _around(piece[1][0], loop[0])]
             if not around:
-                raise SectionError("a cut through the part has a hole outside its outline")
+                raise SectionError("a cut through a part has a hole outside its outline")
             piece = min(around, key=lambda p: abs(_signed_area(p[1][0])))
             piece[0] += area
             piece[1].append(loop)
     return pieces
 
 
+def _inside(loops, point):
+    return sum(_around(loop, point) for loop in loops) % 2 == 1
+
+
+def _apart(one, other):
+    """Whether the rectangles around two pieces, whose first outline is the outer one, are apart."""
+    a, b = one[0], other[0]
+    return bool((a.min(axis=0) - TOUCH_MM > b.max(axis=0)).any()
+                or (b.min(axis=0) - TOUCH_MM > a.max(axis=0)).any())
+
+
 def _touch(one, other):
-    a, b = one[1][0], other[1][0]
-    if ((a.min(axis=0) - TOUCH_MM > b.max(axis=0)).any()
-            or (b.min(axis=0) - TOUCH_MM > a.max(axis=0)).any()):
+    """Whether two pieces of one plane, given as outlines, touch."""
+    if _apart(one, other):
         return False
-    return any(min(_distance(p, q), _distance(q, p)) <= TOUCH_MM for p in one[1] for q in other[1])
+    return any(min(_distance(p, q), _distance(q, p)) <= TOUCH_MM for p in one for q in other)
 
 
-def _section(solids, depth):
-    """(area, distance from the path) of the material nearest the path in one plane.
+def _overlap(one, other):
+    """Whether pieces of two neighboring planes lie over each other."""
+    if _apart(one, other):
+        return False
+    for a, b in ((one, other), (other, one)):
+        if any(_inside(b, point) for point in a[0][::max(1, len(a[0]) // 32)]):
+            return True
+    return any(_cross(p, q) for p in one for q in other) or _touch(one, other)
 
-    Pieces that touch it, of the same part or another, belong to it. (0, None)
-    when the plane meets no material.
+
+def _strands(solids, depth):
+    """[(area, distance from the path, its pieces)] of the material in one plane.
+
+    Pieces that touch, of the same part or another, are one strand.
     """
     import numpy as np
-    pieces = [piece for points, corners in solids for piece in _pieces(_loops(points, corners, depth))]
-    if not pieces:
-        return 0.0, None
-    path = np.zeros((1, 2))
+    rest = [piece for points, corners in solids for piece in _pieces(_loops(points, corners, depth))]
+    path, out = np.zeros((1, 2)), []
+    while rest:
+        joined, rest = [rest[0]], rest[1:]
+        for piece in joined:  # grows while it is read
+            touches = [_touch(piece[1], other[1]) for other in rest]
+            joined += [other for other, near in zip(rest, touches, strict=True) if near]
+            rest = [other for other, near in zip(rest, touches, strict=True) if not near]
+        off = min(0.0 if _inside(loops, path[0]) else min(_distance(path, loop) for loop in loops)
+                  for _area, loops in joined)
+        out.append((sum(area for area, _loops_ in joined), off, [loops for _area, loops in joined]))
+    return out
 
-    def off(piece):
-        if sum(_around(loop, path[0]) for loop in piece[1]) % 2:
-            return 0.0
-        return min(_distance(path, loop) for loop in piece[1])
 
-    offs = [off(piece) for piece in pieces]
-    first = offs.index(min(offs))
-    joined, rest = [pieces[first]], pieces[:first] + pieces[first + 1:]
-    for piece in joined:  # grows while it is read
-        touching = [other for other in rest if _touch(piece, other)]
-        rest = [other for other in rest if not any(other is found for found in touching)]
-        joined += touching
-    return sum(piece[0] for piece in joined), offs[first]
+def _carried(planes, links):
+    """The strands of each plane that material reaches from the first plane, as sets of numbers."""
+    nearest = min(off for _area, off, _pieces_ in planes[0])
+    reached = [{i for i, strand in enumerate(planes[0]) if strand[1] <= nearest + END_TIE_MM}]
+    for pairs in links:
+        reached.append({after for before, after in pairs if before in reached[-1]})
+    return reached
 
 
 def _planes(depths, length):
@@ -235,8 +281,9 @@ def smallest_section(solids, start, end, expired=lambda: False):
     """(area in mm2, how far along it is, greatest distance of the material from the path).
 
     ``solids`` are :func:`placed_triangles` arrays of closed solids and the
-    planes stand across the straight line from ``start`` to ``end``. The
-    distance is None when a plane met no material, and the area is then 0.
+    planes stand across the straight line from ``start`` to ``end``. Material
+    counts when it runs from one end to the other, also where it splits around
+    a hole. The distance is None when a plane met no material, and the area is then 0.
     Raises TimeoutError once ``expired()``.
     """
     import numpy as np
@@ -249,14 +296,29 @@ def smallest_section(solids, start, end, expired=lambda: False):
     frame = np.stack((u, np.cross(way, u), way), axis=1)
     cut = [_welded((triangles - start) @ frame) for triangles in solids]
     depths = np.concatenate([points[:, 2] for points, _corners in cut]) if cut else np.zeros(0)
-    best, away = None, 0.0
-    for depth in _planes(depths, length):
+    where, planes = _planes(depths, length), []
+    for depth in where:
         if expired():
             raise TimeoutError
-        area, off = _section(cut, depth)
-        if off is None:
+        planes.append(_strands(cut, depth))
+        if not planes[-1]:
             return 0.0, depth, None
-        away = max(away, off)
+    links = []
+    for one, other in itertools.pairwise(planes):
+        if expired():
+            raise TimeoutError
+        links.append({(i, j) for i, a in enumerate(one) for j, b in enumerate(other)
+                      if any(_overlap(p, q) for p in a[2] for q in b[2])})
+    # Strands around a hole split and meet again, so both ends reach them. A rib that
+    # stops on the way is reached from one end only and carries nothing across.
+    there = _carried(planes, links)
+    back = _carried(planes[::-1], [{(j, i) for i, j in pairs} for pairs in links[::-1]])[::-1]
+    best, away = None, 0.0
+    for depth, strands, numbers in zip(where, planes, map(set.intersection, there, back), strict=True):
+        if not numbers:
+            raise SectionError("the material does not run along the path from end to end")
+        area = sum(strands[i][0] for i in numbers)
+        away = max(away, min(strands[i][1] for i in numbers))
         if best is None or area < best[0] - 1e-6:
             best = area, depth
     return best[0], best[1], away

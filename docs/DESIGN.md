@@ -274,8 +274,9 @@ if air can pass around them. Reference parts are not counted.
 `// Load path <name>:` runs straight from where a load sits to where it is held,
 in mm in the assembled position. At most 8 are read. For each option the
 reply gives the smallest section on the way: planes across the path are cut
-through the printed parts, and the material nearest the path, with everything
-touching it, is measured. An option whose smallest section is over 2 % smaller
+through the printed parts, and the material that runs from one end to the
+other is measured, on both sides of a hole too. Material that turns back on
+the way cannot be measured like this, and the reply says so. An option whose smallest section is over 2 % smaller
 than Option 1's, or whose material lies over 1 mm farther from the path, is not
 picked on its own. A larger section never makes an option win. A path that
 could not be measured leaves the choice to you as well.
