@@ -1,0 +1,20 @@
+name: Scratch download probe
+on:
+  push:
+    branches: [scratch/image-download-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 6
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ["ubuntu-24.04", "ubuntu-24.04-arm"]
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - run: |
+          docker version --format '{{.Server.Version}}'; docker buildx version
+          curl -fsSL --retry 5 "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/probe.py" -o probe.py
+          mkdir w && cd w && python3 ../probe.py 60
