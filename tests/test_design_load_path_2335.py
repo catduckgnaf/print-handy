@@ -149,9 +149,16 @@ def test_two_parts_joined_around_a_hole_both_count():
     assert smallest(half(0), half(20), start=(30, 20, 5), end=(100, 20, 5))[0] == pytest.approx(200)
 
 
-def test_a_path_that_ends_in_a_pin_hole_counts_both_sides_of_it():
+@pytest.mark.parametrize("y", [20, 20.05, 20.4])
+def test_a_path_that_ends_in_a_pin_hole_counts_both_sides_of_it(y):
     part = drilled((100, 40, 10), (30, 20), [(12, 0)])
-    assert smallest(part, start=(30, 20, 5), end=(100, 20, 5))[0] == pytest.approx(280, rel=0.001)
+    assert smallest(part, start=(30, y, 5), end=(100, y, 5))[0] == pytest.approx(280, rel=0.001)
+
+
+def test_a_nearby_disconnected_strand_is_not_tied_into_the_section():
+    near = box(100, 0.2, 10, (0, 0.5, 0))
+    farther = box(100, 0.2, 10, (0, 1.2, 0))
+    assert smallest(near, farther, start=(0, 0, 5), end=(100, 0, 5))[0] == pytest.approx(2)
 
 
 def test_a_path_far_from_material_is_not_measured_as_its_section():
