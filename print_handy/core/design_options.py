@@ -1192,9 +1192,9 @@ def _heat_text(row, temperature):
 
 def _heat_losses(rows, base_rows, temperature):
     """What an option's filaments add to Option 1's heat warnings."""
-    before = {(row["state"], row["material"]) for row in base_rows}
+    before = {(row["part"], row["state"], row["material"]) for row in base_rows}
     return [_heat_text(row, temperature) for row in rows
-            if row["state"] != "above" and (row["state"], row["material"]) not in before]
+            if row["state"] != "above" and (row["part"], row["state"], row["material"]) not in before]
 
 
 def _heat_lines(rows, temperature):

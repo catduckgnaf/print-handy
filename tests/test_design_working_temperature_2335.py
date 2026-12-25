@@ -139,6 +139,8 @@ def test_only_a_new_heat_warning_leaves_the_choice_to_the_person():
     assert design_options._heat_losses([pla], [pla], 60.0) == []
     assert design_options._heat_losses([asa], [pla], 60.0) == []
     assert "a in PLA softens near" in design_options._heat_losses([pla], [asa], 60.0)[0]
+    other_part = dict(pla, part="b")
+    assert "b in PLA softens near" in design_options._heat_losses([other_part], [pla], 60.0)[0]
 
 
 def test_without_a_temperature_line_the_reply_still_says_heat_is_not_checked(design_env):
