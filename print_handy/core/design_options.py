@@ -82,6 +82,9 @@ SCREW_LENGTH_MM = (1.0, 500.0)
 # radius. A round hole is drawn as a polygon, so its flats sit inside the
 # nominal radius: 0.01 mm for a 4.3 mm hole with 32 sides, 0.04 mm with 16.
 SCREW_TOLERANCE_MM = 0.15
+# The hole is followed down to this much before its declared far end, so a floor
+# exactly there (and the rounding in a mesh file) is not material inside it.
+SCREW_END_SLACK_MM = 0.01
 SCREW_SIDES = 16            # directions in which the wall around a hole is looked for
 SCREW_SIDES_NEEDED = 12     # a teardrop hole is open in a few; a slot is open in more
 # Less wall than this along the axis is no hole, and an option may have this
@@ -904,7 +907,7 @@ def _judge_screw(screw, assembled, solids, work):
         sound = (assembly_check._closed(info) and assembly_check._resolved(part["report"])
                  and int(info.get("shell_count") or 1) == 1)
         open_radius = radius - SCREW_TOLERANCE_MM
-        if _in_column(solid, screw, open_radius, SCREW_TOLERANCE_MM, length - SCREW_TOLERANCE_MM) \
+        if _in_column(solid, screw, open_radius, SCREW_TOLERANCE_MM, length - SCREW_END_SLACK_MM) \
                 or (sound and solid.strictly_inside(tuple(middle))):
             filling.append(part)
         elif _in_column(solid, screw, open_radius, near - 1.0, SCREW_TOLERANCE_MM):

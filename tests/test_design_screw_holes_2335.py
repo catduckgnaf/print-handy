@@ -171,6 +171,12 @@ def test_an_option_that_keeps_the_hole_is_still_chosen_as_before(design_env, par
     assert screw_states(run) == [["kept"], ["kept"]]
 
 
+def test_a_blind_hole_exactly_as_deep_as_declared_is_kept(design_env):
+    run = strip(design_env, joined(steps=[(4.3, 5)]), declare(TWO_WAYS, SCREW.replace("length=10", "length=5")))
+    assert handed_names(run) == JOINED
+    assert screw_states(run) == [["kept"], ["kept"]]
+
+
 NOTCHED = cells([0, 20, 40], [0, 10, 30, 40], [0, 10], lambda i, j, k: not (i == j == 1))
 BLOCKED = declare(TWO_WAYS, "// Screw left ear: at=[90, 20, 5]; direction=+z; diameter=4.3; length=5")
 FILLED = "the screw hole 'left ear' is moved, smaller, too shallow or filled: there is material of " \
@@ -188,6 +194,8 @@ GONE = "the screw hole 'left ear' is gone: no printed part has a wall around a 4
     pytest.param(WITH_SCREW, joined(steps=[(3.9, 0)]), FILLED, id="smaller"),
     pytest.param(WITH_SCREW, joined(steps=[(4.3, 5)]), FILLED, id="too-shallow"),
     pytest.param(WITH_SCREW, joined(steps=[(4.3, 0.2)]), FILLED, id="thin-skin"),
+    pytest.param(WITH_SCREW, joined(steps=[(4.3, 0.1)]), FILLED, id="cap-0.1-at-the-far-end"),
+    pytest.param(WITH_SCREW, joined(steps=[(4.3, 0.05)]), FILLED, id="cap-0.05-at-the-far-end"),
     pytest.param(WITH_SCREW, joined(steps=[(6, 0)]), GONE, id="wider"),
     pytest.param(WITH_SCREW, NOTCHED, GONE, id="no-material-there"),
     pytest.param(WITH_SCREW, joined(steps=[(8, 4), (4.3, 0)]),
