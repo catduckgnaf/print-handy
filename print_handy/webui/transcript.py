@@ -1,6 +1,6 @@
 """One conversation transcript for every Web UI chat surface.
 
-Chat, Designs and Workflow all show a web chat conversation: the
+Chat and Designs both show a web chat conversation: the
 operator's messages, the bot's replies, an open question with its
 buttons, and a "working" line while a turn runs. They used to carry three
 copies of that loop, each pouring a reply's text into one paragraph, so

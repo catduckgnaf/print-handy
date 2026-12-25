@@ -12,6 +12,7 @@ bed-clear record) are the pipeline suites' subject.
 """
 from __future__ import annotations
 
+import concurrent.futures
 import http.client
 import json
 import re
@@ -25,11 +26,13 @@ import pytest
 
 from print_handy import settings
 from print_handy.webui import server as webui_server
-from print_handy.webui import workflow
+from print_handy.webui import upload, workflow
 
 GCODE = "G28\nG1 X10 Y10 E1\n"
 START_LABEL = "Start this exact plate? (bed is clear)"
 MENU = [START_LABEL, "Send the files here", "Done, don't print"]
+LINK = "https://www.printables.com/model/123456-workflow-widget"
+STL = b"solid widget\nendsolid widget\n"
 
 
 def load_settings(tmp, extra=""):
@@ -138,34 +141,49 @@ def wait_page(port, headers, needle, timeout=15.0):
     raise AssertionError(f"{needle!r} never appeared; page tail: {page[-800:]}")
 
 
-def answer_current_question(port, srv, headers, index):
-    """Press one button of the open question, through the old route."""
+def answer_current_question(port, srv, headers, index, route="/workflow/choice"):
+    """Press one button of the open question, through the old route by default."""
     page = wait_page(port, headers, 'action="/chat/choice"')
     match = re.search(r'name="clarify_id" value="([^"]+)"', page)
     assert match, page[-800:]
     body = urllib.parse.urlencode({"_csrf": srv.session_store.form_token,
                                    "clarify_id": match.group(1), "index": index})
-    status, out, _p = call(port, "POST", "/workflow/choice", body=body,
-                           headers=headers)
+    status, out, _p = call(port, "POST", route, body=body, headers=headers)
     assert (status, out["Location"]) == (303, "/chat")
 
 
 def multipart(token, filename, content):
+    """A file form's body and content type; a None token or filename leaves that field out."""
     boundary = "----workflowtestboundary"
-    head = (
-        f"--{boundary}\r\n"
-        f'Content-Disposition: form-data; name="_csrf"\r\n\r\n{token}\r\n'
-        f"--{boundary}\r\n"
-        f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
-        "Content-Type: application/octet-stream\r\n\r\n").encode()
-    tail = f"\r\n--{boundary}--\r\n".encode()
-    return head + content + tail, f"multipart/form-data; boundary={boundary}"
+    body = b""
+    if token is not None:
+        body += (f"--{boundary}\r\n"
+                 f'Content-Disposition: form-data; name="_csrf"\r\n\r\n{token}\r\n').encode()
+    if filename is not None:
+        body += (f"--{boundary}\r\n"
+                 f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+                 "Content-Type: application/octet-stream\r\n\r\n").encode() + content + b"\r\n"
+    return body + f"--{boundary}--\r\n".encode(), f"multipart/form-data; boundary={boundary}"
 
 
-def drive_to_menu(port, srv, headers):
+def post_form(port, path, headers, **fields):
+    return call(port, "POST", path, body=urllib.parse.urlencode(fields), headers=headers)
+
+
+def put_in_inbox(data, name="inboxed.stl"):
+    folder = upload.inbox_dir(data)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / name).write_bytes(STL)
+
+
+def inbox_names(data):
+    return [row[0] for row in upload.list_inbox(data)]
+
+
+def drive_to_menu(port, srv, headers, route="/workflow/choice"):
     """Answer the color question; land on the final download-or-print menu."""
     wait_page(port, headers, "Which color?")
-    answer_current_question(port, srv, headers, 1)
+    answer_current_question(port, srv, headers, 1, route=route)
     wait_page(port, headers, "Sliced. What now?")
     page = wait_page(port, headers, "Send the files here")
     assert "Done, don&#x27;t print" in page or "Done, don't print" in page
@@ -196,6 +214,34 @@ def test_link_entry_download_ending(harness):
     [receipt] = workflow._receipts(data)
     assert receipt["deliveries"] and "bed_clear_approval" not in receipt
     assert seen["starts"] == []
+    assert seen["answers"] == [1, 1]  # both presses went through /workflow/choice
+
+
+@pytest.mark.parametrize("entry", ["link", "file"])
+def test_chat_itself_runs_the_whole_journey(harness, entry):
+    """Start, answer and download through Chat's own forms, no old address but the download."""
+    srv, port, seen, _data = harness
+    me = browser(port)
+    token = srv.session_store.form_token
+    page = call(port, "GET", "/chat", headers=me)[2].decode()
+    if entry == "link":
+        assert 'action="/chat" class="chat-composer"' in page
+        status, headers, _p = post_form(port, "/chat", me, _csrf=token, text=LINK)
+    else:
+        assert 'action="/chat/attach"' in page
+        body, ctype = multipart(token, "widget.stl", STL)
+        status, headers, _p = call(port, "POST", "/chat/attach", body=body, headers=me,
+                                   content_type=ctype)
+    assert (status, headers["Location"]) == (303, "/chat")
+    drive_to_menu(port, srv, me, route="/chat/choice")
+    answer_current_question(port, srv, me, 1, route="/chat/choice")  # Send the files here
+    page = wait_page(port, me, "/workflow/download/")
+    url = re.search(r'href="(/workflow/download/[^"]+)"', page).group(1)
+    status, _h, payload = call(port, "GET", url, headers=me)
+    assert status == 200 and payload == GCODE.encode()
+    assert seen["answers"] == [1, 1] and seen["starts"] == []
+    [event] = seen["events"]
+    assert [Path(p).name for p in event.media_urls] == ([] if entry == "link" else ["widget.stl"])
 
 
 def test_upload_entry_send_to_printer_ending(harness):
@@ -308,15 +354,176 @@ def test_refusals_of_the_old_routes_show_on_the_chat_page(harness):
     assert seen["events"] == []
 
 
+@pytest.mark.parametrize("token", [None, "not-the-form-token"], ids=["missing", "wrong"])
+def test_the_old_routes_refuse_a_missing_or_wrong_form_token(harness, token):
+    srv, port, seen, data = harness
+    me = browser(port)
+    put_in_inbox(data)
+    given = {} if token is None else {"_csrf": token}
+
+    def refused(answer):
+        status, _h, page = answer
+        assert status == 403 and b'<a href="/chat">Back</a>' in page
+
+    refused(post_form(port, "/workflow/link", me, url=LINK, **given))
+    refused(post_form(port, "/workflow/start", me, name="inboxed.stl", **given))
+    body, ctype = multipart(token, "widget.stl", STL)
+    refused(call(port, "POST", "/workflow/upload", body=body, headers=me, content_type=ctype))
+    assert inbox_names(data) == ["inboxed.stl"]  # the refused upload was not kept
+    # A refused press leaves the question open for a real one.
+    post_form(port, "/workflow/link", me, _csrf=srv.session_store.form_token, url=LINK)
+    page = wait_page(port, me, "Which color?")
+    clarify_id = re.search(r'name="clarify_id" value="([^"]+)"', page).group(1)
+    refused(post_form(port, "/workflow/choice", me, clarify_id=clarify_id, index=0, **given))
+    drive_to_menu(port, srv, me)
+    answer_current_question(port, srv, me, 2)
+    wait_page(port, me, "All done.")
+    assert seen["answers"] == [1, 2] and len(seen["events"]) == 1
+
+
+@pytest.mark.parametrize("route", ["/workflow/link", "/workflow/choice", "/workflow/start"])
+def test_the_old_form_routes_refuse_a_body_that_is_not_a_small_form(harness, route):
+    _srv, port, seen, _data = harness
+    me = browser(port)
+    for body, ctype, code, reason in (
+            (b"{}", "application/json", 415, b"must be application/x-www-form-urlencoded"),
+            (b"x" * 70000, None, 413, b"form body too large")):
+        status, _h, page = call(port, "POST", route, body=body, headers=me, content_type=ctype)
+        assert status == code and reason in page and b'<a href="/chat">Back</a>' in page
+    status, _h, page = call(port, "POST", route, body=b"", headers={**me, "Content-Length": "x"})
+    assert status == 400 and b"bad Content-Length" in page and b'<a href="/chat">Back</a>' in page
+    assert seen["events"] == []
+
+
+def test_a_running_intake_refuses_a_second_inbox_start_or_upload(harness):
+    """The link route's own case is in test_leaving_and_returning_reattaches."""
+    srv, port, seen, data = harness
+    me = browser(port)
+    token = srv.session_store.form_token
+    put_in_inbox(data)
+    post_form(port, "/workflow/link", me, _csrf=token, url=LINK)
+    wait_page(port, me, "Which color?")
+    body, ctype = multipart(token, "widget.stl", STL)
+    for status, _h, page in (
+            post_form(port, "/workflow/start", me, _csrf=token, name="inboxed.stl"),
+            call(port, "POST", "/workflow/upload", body=body, headers=me, content_type=ctype)):
+        assert status == 200 and b"already running" in page and b"chat-composer" in page
+    assert inbox_names(data) == ["inboxed.stl"]
+    drive_to_menu(port, srv, me)
+    answer_current_question(port, srv, me, 2)
+    wait_page(port, me, "All done.")
+    assert len(seen["events"]) == 1
+
+
+def test_the_message_limit_refuses_every_old_start(harness, monkeypatch):
+    from print_handy.bot import web
+    srv, port, seen, data = harness
+    me = browser(port)
+    token = srv.session_store.form_token
+    put_in_inbox(data)
+    monkeypatch.setattr(web, "RATE_LIMIT_PER_MINUTE", 0)
+    for status, _h, page in (
+            post_form(port, "/workflow/link", me, _csrf=token, url=LINK),
+            post_form(port, "/workflow/start", me, _csrf=token, name="inboxed.stl")):
+        assert status == 200 and b'class="error"' in page and b"Too many messages" in page
+        assert b"chat-composer" in page
+    body, ctype = multipart(token, "widget.stl", STL)
+    status, _h, page = call(port, "POST", "/workflow/upload", body=body, headers=me, content_type=ctype)
+    # The upload itself worked, so the page says where the file is.
+    assert status == 200 and b"widget.stl is in the inbox" in page and b"could not be started" in page
+    assert sorted(inbox_names(data)) == ["inboxed.stl", "widget.stl"]
+    assert seen["events"] == []
+
+
+def test_a_press_that_does_not_reach_the_bot_leaves_the_question_open(harness):
+    srv, port, seen, _data = harness
+    me = browser(port)
+    token = srv.session_store.form_token
+    post_form(port, "/workflow/link", me, _csrf=token, url=LINK)
+    page = wait_page(port, me, "Which color?")
+    clarify_id = re.search(r'name="clarify_id" value="([^"]+)"', page).group(1)
+    service = webui_server.chat_service_for(srv)
+    with mock.patch.object(service, "answer", side_effect=concurrent.futures.TimeoutError):
+        status, _h, page = post_form(port, "/workflow/choice", me, _csrf=token,
+                                     clarify_id=clarify_id, index=0)
+    assert status == 200 and b"reach the bot in time" in page and b"chat-composer" in page
+    # An index that is no number presses nothing and goes back to Chat.
+    status, headers, _p = post_form(port, "/workflow/choice", me, _csrf=token,
+                                    clarify_id=clarify_id, index="x")
+    assert (status, headers["Location"]) == (303, "/chat")
+    drive_to_menu(port, srv, me)
+    answer_current_question(port, srv, me, 2)
+    wait_page(port, me, "All done.")
+    assert seen["answers"] == [1, 2]
+
+
+def _broken_disk(*_args, **_kwargs):
+    raise OSError("no space left")
+
+
+@pytest.mark.parametrize(("code", "reason", "sent", "patched"), [
+    pytest.param(400, "no file was attached", {"filename": None}, {}, id="no-file"),
+    pytest.param(400, "the file is empty", {"content": b""}, {}, id="empty-file"),
+    pytest.param(400, "could not read the upload form", {"cut": 10}, {}, id="cut-short"),
+    pytest.param(400, "bad Content-Length", {"length": "x"}, {}, id="bad-length"),
+    pytest.param(415, "uploads must be multipart/form-data", {"form": True}, {}, id="not-multipart"),
+    pytest.param(413, "upload too large", {},
+                 {"MAX_UPLOAD_BYTES": 1, "MULTIPART_OVERHEAD_BYTES": 1}, id="too-large"),
+    pytest.param(507, upload.INBOX_FULL, {}, {"INBOX_QUOTA_BYTES": 1}, id="inbox-full"),
+    pytest.param(507, upload.INBOX_FULL, {},
+                 {"save_upload": lambda *_a, **_k: (None, upload.INBOX_FULL)}, id="inbox-full-at-save"),
+    pytest.param(503, "Try again in a moment", {}, {"UPLOAD_SLOTS": upload._UploadSlots(0)},
+                 id="uploads-busy"),
+    pytest.param(500, "the upload could not be received", {},
+                 {"parse_multipart_stream": _broken_disk}, id="disk-error"),
+])
+def test_the_old_upload_refuses_and_points_back_to_chat(harness, monkeypatch, code, reason, sent, patched):
+    srv, port, seen, data = harness
+    me = browser(port)
+    token = srv.session_store.form_token
+    body, ctype = multipart(token, sent.get("filename", "widget.stl"), sent.get("content", STL))
+    headers = dict(me)
+    if "cut" in sent:
+        body = body[:-sent["cut"]]
+    if "length" in sent:
+        body, headers["Content-Length"] = b"", sent["length"]
+    if "form" in sent:
+        body, ctype = urllib.parse.urlencode({"_csrf": token}), None
+    for name, value in patched.items():
+        monkeypatch.setattr(upload, name, value)
+    status, out, page = call(port, "POST", "/workflow/upload", body=body, headers=headers,
+                             content_type=ctype)
+    assert status == code and reason in page.decode()
+    assert b'<a href="/chat">Back</a>' in page
+    assert out.get("Retry-After") == ("30" if code == 503 else None)
+    assert inbox_names(data) == [] and seen["events"] == []
+
+
 def test_no_page_links_to_the_retired_workflow_page(harness):
     from print_handy.webui import shell
     srv, port, seen, data = harness
     me = browser(port)
     assert "/workflow" not in dict(shell.NAV)
     assert not [group for group, (_label, pages) in shell.NAV_GROUPS.items() if "/workflow" in pages]
-    for path in ("/", "/chat", "/sources", "/convert", "/upload", "/sliced"):
+    for path in ("/", "/chat", "/chat?view=design", "/chat/clear", "/sources", "/convert", "/upload",
+                 "/sliced"):
         status, _h, page = call(port, "GET", path, headers=me)
         assert status == 200 and b'href="/workflow"' not in page, path
+    # Every other page too: only the route table names the address in code.
+    package = Path(shell.__file__).resolve().parents[1]
+    named = [path.relative_to(package).as_posix() for path in sorted(package.rglob("*.py"))
+             if re.search(r"""["'(]/workflow(?:/state)?[?#"'\\)]""", path.read_text(encoding="utf-8"))]
+    assert named == ["webui/routes.py"]
+
+
+@pytest.mark.parametrize(("path", "target"), [("/workflow", "/chat"), ("/workflow/state", "/chat/state")])
+def test_the_web_ui_guide_documents_the_redirects(harness, path, target):
+    _srv, port, _seen, _data = harness
+    guide = (Path(__file__).resolve().parents[1] / "docs" / "WEBUI.md").read_text(encoding="utf-8")
+    [row] = [line for line in guide.splitlines() if line.startswith(f"| `GET {path}` |")]
+    assert f"Redirects to `{target}`" in row
+    assert call(port, "GET", path)[1]["Location"] == target
+    assert "Chat and Workflow pages" not in guide
 
 
 # -- the receipt binding, directly ----------------------------------------------
@@ -370,11 +577,16 @@ def test_disabled_chat_disables_the_workflow(tmp_path, monkeypatch):
         assert (status, headers["Location"]) == (303, "/chat")
         status, _h, page = call(port, "GET", "/chat")
         assert status == 200 and "Web chat is turned off" in page.decode()
-        body = urllib.parse.urlencode(
-            {"_csrf": srv.session_store.form_token,
-             "url": "https://www.printables.com/model/123456-x"})
-        status, _h, page = call(port, "POST", "/workflow/link", body=body)
-        assert status == 200 and "Web chat is turned off" in page.decode()
+        token = srv.session_store.form_token
+        put_in_inbox(data)
+        body, ctype = multipart(token, "widget.stl", STL)
+        for status, _h, page in (
+                post_form(port, "/workflow/link", {}, _csrf=token, url=LINK),
+                post_form(port, "/workflow/choice", {}, _csrf=token, clarify_id="any", index=0),
+                post_form(port, "/workflow/start", {}, _csrf=token, name="inboxed.stl"),
+                call(port, "POST", "/workflow/upload", body=body, content_type=ctype)):
+            assert status == 200 and "Web chat is turned off" in page.decode()
+        assert inbox_names(data) == ["inboxed.stl"]  # the upload was not taken
     finally:
         srv.shutdown()
 

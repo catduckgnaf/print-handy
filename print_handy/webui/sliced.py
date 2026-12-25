@@ -14,8 +14,8 @@ that job's archive folder. Unlike Layers, which draws ``.gcode`` only, a
 download is format-agnostic: the plate file the job records is the file the
 printer takes, plain ``.gcode`` or a ZMod ``.gcode.3mf`` alike. Nothing
 here slices, uploads to a printer, or starts anything; slicing happens in
-chat or on the on-page workflow (the Sources page's Start with a link form
-opens it), and this page only hands back what a slice already produced.
+chat (the Sources page's Start with a link form opens it), and this page
+only hands back what a slice already produced.
 """
 from __future__ import annotations
 
