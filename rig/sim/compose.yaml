@@ -1,0 +1,43 @@
+# Two simulated printers: docker compose -f rig/sim/compose.yaml up -d --build
+#
+# SIM_SPEED         printer seconds per real second (default 30)
+# SIM_SPOOLMAN_URL  the Spoolman the AD5X charges (default: port 7912 on this host)
+name: ph-rig-sim
+
+x-sim: &sim
+  build:
+    context: .
+    additional_contexts:
+      recordings: ../../tests/fixtures/printers
+  image: ph-rig-sim
+  init: true
+  restart: unless-stopped
+  environment:
+    SIM_SPEED: ${SIM_SPEED:-30}
+    SIM_SPOOLMAN_URL: ${SIM_SPOOLMAN_URL:-http://host.docker.internal:7912}
+  extra_hosts:
+    - host.docker.internal:host-gateway
+
+services:
+  ad5x:
+    <<: *sim
+    command: ["--printer", "ad5x_zmod:7125"]
+    ports: ["7125:7125"]
+    volumes: ["ad5x:/data"]
+  u1:
+    <<: *sim
+    command: ["--printer", "snapmaker_u1:7125"]
+    ports: ["7126:7125"]
+    volumes: ["u1:/data"]
+  # A third printer, off by default: docker compose --profile extra up -d
+  klipper:
+    <<: *sim
+    profiles: [extra]
+    command: ["--printer", "klipper_generic:7125"]
+    ports: ["7127:7125"]
+    volumes: ["klipper:/data"]
+
+volumes:
+  ad5x:
+  u1:
+  klipper:

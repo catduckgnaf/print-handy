@@ -1,5 +1,6 @@
 """Source-bound, instance-preserving multipart core 3MF for Orca."""
 import collections
+import functools
 import io
 import logging
 import copy
@@ -15,7 +16,7 @@ from operator import itemgetter
 import numpy as np
 
 from .. import settings
-from . import painted_geometry, source_colors
+from . import mesh_text as mesh_bytes, painted_geometry, source_colors
 from .source_colors import inventory
 from .orca_adapter import PROCESS_KEYS, _check_rotation, digest, transform_mirrors
 from .threemf_canonical import require_millimeter
@@ -106,6 +107,8 @@ def _rewound(mesh):
 
 def _child_count(mesh, name):
     """How many children a mesh's ``name`` element (vertices, triangles) has."""
+    if isinstance(mesh, mesh_bytes.MeshBody):
+        return mesh.triangle_count if name == 'triangles' else len(mesh.vertices)
     node = next((n for n in mesh if n.tag.split('}')[-1] == name), None)
     if node is None:
         # the same failure the full export meets iterating the missing element
@@ -121,6 +124,10 @@ def _check_paint_remap(mesh, paint_table):
     per distinct ``paint_color`` (or PrusaSlicer ``mmu_segmentation``) code,
     in triangle order, so the first bad code raises the same error.
     """
+    if isinstance(mesh, mesh_bytes.MeshBody):
+        for code in mesh.paint_codes():
+            painted_geometry.remap_code(code, paint_table)
+        return True
     triangles = next(n for n in mesh if n.tag.split('}')[-1] == 'triangles')
     seen = set()
     for tri in triangles:
@@ -256,12 +263,49 @@ def _leaf_points(vertices, chain):
         flat = [float(v) for vertex in vertices for v in (vertex.get('x'), vertex.get('y'), vertex.get('z'))]
     except (TypeError, ValueError):
         return _leaf_points_scalar(vertices, chain)
-    points = np.asarray(flat, dtype=np.float64).reshape((-1, 3))
+    points = _world_points_of(np.asarray(flat, dtype=np.float64).reshape((-1, 3)), chain)
+    return _leaf_points_scalar(vertices, chain) if points is None else points
+
+
+def _world_points_of(points, chain):
+    """float64 (N, 3) ``points`` through ``chain``, or None when a coordinate comes out nonfinite."""
     for matrix in chain:
         points = _transform_points(points, matrix)
-    if not np.isfinite(points).all():
-        return _leaf_points_scalar(vertices, chain)
-    return points
+    return points if np.isfinite(points).all() else None
+
+
+def _mesh_of(obj):
+    return next((n for n in obj if n.tag.split('}')[-1] == 'mesh'), None)
+
+
+def _objects_by_id(root):
+    return {n.get('id'): n for r in root if r.tag.split('}')[-1] == 'resources'
+            for n in r if n.tag.split('}')[-1] == 'object'}
+
+
+def _model_parts(archive, name):
+    """``(root, objects by id, mesh bodies by id)`` of one ``.model`` member for the rebuilt export (#2230).
+
+    The root comes without its mesh bodies when ``mesh_text`` can rewrite them as bytes; no element is then
+    built per vertex and triangle. Otherwise the root is the whole parsed member and the bodies are None.
+    """
+    from . import mesh_fast
+    data = painted_geometry.read_member(archive, name)
+    try:
+        structure, tables = mesh_fast.archive_tables(archive, name)
+    except (ArithmeticError, KeyError, ValueError) as exc:  # the elements below give this export's own refusal
+        _LOG.debug('mesh tables of %s not used: %s', name, exc)
+        structure, tables = None, None
+    if tables:
+        root = ET.fromstring(structure)
+        objects = _objects_by_id(root)
+        parsed = functools.cache(lambda: _objects_by_id(ET.fromstring(data)))
+        order = [oid for oid, node in objects.items() if _mesh_of(node) is not None]
+        bodies = mesh_bytes.mesh_bodies(data, tables, order, lambda oid: _mesh_of(parsed()[oid]))
+        if bodies is not None:
+            return root, objects, bodies
+    root = ET.fromstring(data)
+    return root, _objects_by_id(root), None
 
 
 def _axis_extremes(arrays, axis):
@@ -620,9 +664,11 @@ def export_color_geometry(source, target, decisions, item_shifts=None, object_id
             models = {}
             for name in archive.namelist():
                 if name.endswith('.model'):
-                    root = ET.fromstring(painted_geometry.read_member(archive, name))
-                    require_millimeter(root)
-                    models[name] = (root, {n.get('id'): n for n in root if n.tag.split('}')[-1] == 'resources' for n in n if n.tag.split('}')[-1] == 'object'})
+                    models[name] = _model_parts(archive, name)
+                    require_millimeter(models[name][0])
+            split_keys = {row['instance_key'].split('/volume')[0]
+                          for row in list(manifest.get('parts') or []) + list(manifest.get('cutters') or [])
+                          if row.get('triangle_ranges')}
             leaves = []
 
             def transform(node):
@@ -633,8 +679,18 @@ def export_color_geometry(source, target, decisions, item_shifts=None, object_id
 
             def visit(name, oid, chain, key):
                 obj = models[name][1][oid]
-                mesh = next((n for n in obj if n.tag.split('}')[-1] == 'mesh'), None)
+                mesh = _mesh_of(obj)
                 if mesh is not None:
+                    if models[name][2] is not None:
+                        body = models[name][2][oid]
+                        # A mirrored leaf is rewound, a PrusaSlicer volume split is reindexed and a
+                        # nonfinite coordinate is refused by vertex: those need the elements.
+                        points = (None if key in split_keys or transform_mirrors(chain)
+                                  else _world_points_of(body.vertices, chain))
+                        if points is not None:
+                            leaves.append((key, body, points))
+                            return
+                        mesh = body.element()
                     vertices = next(n for n in mesh if n.tag.split('}')[-1] == 'vertices')
                     # float64 (N, 3), bit-identical to the scalar loop (#2152).
                     points = _leaf_points(vertices, chain)
@@ -899,7 +955,7 @@ def export_color_geometry(source, target, decisions, item_shifts=None, object_id
                 text, triangle_count = direct
                 place_mesh_text(obj, mesh, text)
             else:
-                new_mesh = copy.deepcopy(mesh)
+                new_mesh = copy.deepcopy(mesh.element() if isinstance(mesh, mesh_bytes.MeshBody) else mesh)
                 for node in new_mesh.iter():
                     node.tag = tag(node.tag.split('}')[-1])
                 for tri in new_mesh.find(tag('triangles')):
@@ -979,7 +1035,7 @@ def export_color_geometry(source, target, decisions, item_shifts=None, object_id
         if direct is not None:
             place_mesh_text(obj, mesh, direct[0])
         elif not measure:
-            new_mesh = copy.deepcopy(mesh)
+            new_mesh = copy.deepcopy(mesh.element() if isinstance(mesh, mesh_bytes.MeshBody) else mesh)
             for node in new_mesh.iter():
                 node.tag = tag(node.tag.split('}')[-1])
                 node.attrib.pop('paint_color', None)
@@ -1153,7 +1209,9 @@ def export_color_geometry(source, target, decisions, item_shifts=None, object_id
     # (zip integrity) before it replaces the target.
     # Prove the tower before replacing an existing destination.
     towers = prime_tower_candidates(part_bounds, bed=tower_bed, tower=tower_mm, exclusions=exclusions)
-    write_package_atomically(target, payload)
+    # zlib's fastest level, as delivery.py and gcode_3mf.py use: a third of the time on a large
+    # painted model for a file the slicer reads once (#2230).
+    write_package_atomically(target, payload, compresslevel=1)
     tower = towers[0] if towers else None  # None: a towerless plan (#832)
     carried_features = {(record['part_key'], key)
                         for record, mesh_id in zip(records, (str(i) for i in range(1, len(records) + 1)))
@@ -1602,8 +1660,12 @@ def _color_mesh_xml(mesh, placed, mode, remap=None):
     bare ``x y z`` vertices, triangle attributes in the rewrite's order.
     Anything else (extra children or attributes, text or values that need
     escaping, an empty body) returns None and the caller keeps the
-    ElementTree path.
+    ElementTree path. A ``mesh_text.MeshBody`` is rewritten as bytes, to the
+    same text (#2230).
     """
+    if isinstance(mesh, mesh_bytes.MeshBody):
+        return mesh.rewritten(placed, remap if mode == 'painted' else None), mesh.triangle_count
+
     def local(tag):
         return tag.split('}')[-1]
 
@@ -1675,7 +1737,8 @@ def _splice_mesh_text(model_bytes, mesh_text):
         raise RuntimeError('rebuilt model lost a mesh placeholder; refusing to write it')
     out = [pieces[0]]
     for n, after in zip(order, pieces[2::2]):
-        out += (b'<mesh>', mesh_text[n].encode('utf-8'), b'</mesh>', after)
+        text = mesh_text[n]
+        out += (b'<mesh>', text if isinstance(text, bytes) else text.encode('utf-8'), b'</mesh>', after)
     return b''.join(out)
 
 

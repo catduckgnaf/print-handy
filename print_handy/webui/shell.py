@@ -47,7 +47,6 @@ NAV = (
     ("/", "Status"),
     ("/designs", "Chat / Design"),
     ("/sliced", "Files"),
-    ("/workflow", "Workflow"),
     ("/convert", "Convert"),
     ("/printers", "Printers"),
     ("/firmware", "Firmware"),
@@ -56,7 +55,7 @@ NAV = (
 )
 
 NAV_GROUPS = {
-    "/designs": ("Designs pages", ("/designs", "/chat", "/workflow", "/convert")),
+    "/designs": ("Designs pages", ("/designs", "/chat", "/convert")),
     "/sliced": ("Files", ("/sliced", "/upload", "/sources", "/external-intake")),
     # A printer's own settings open from its card on the Printers page,
     # which keeps the Printers tab highlighted, so they are not in the strip.

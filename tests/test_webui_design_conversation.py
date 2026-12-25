@@ -385,13 +385,9 @@ def test_a_print_feed_post_never_appears_in_the_design_thread(server, flow_cfg, 
     assert service.view(browser.thread_scope, shared=False).answer("webalert-test", 0) is None
 
 
-def test_workflow_and_chat_no_longer_show_design_traffic(server, flow_cfg, pipeline):
+def test_chat_no_longer_shows_design_traffic(server, flow_cfg, pipeline):
     browser = Browser(server)
     start_design(server, browser)
-    workflow = browser.page("/workflow")
-    assert "Design turn 1" not in workflow and "What next for this design?" not in workflow
-    assert "Start with a link" in workflow  # the start forms are not hidden
-    assert "Current step" not in workflow
     chat = browser.page("/chat")
     assert "Design turn 1" not in chat and DESCRIPTION not in chat
     design_page = browser.page("/chat?view=design")

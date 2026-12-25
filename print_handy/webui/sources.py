@@ -9,9 +9,9 @@ show their saved-credential state through
 a state word only; a credential itself is never rendered.
 
 The registry table is read-only. The page offers two actions: the
-Start with a link form (#1450), which hands a pasted link to the
-workflow page, where the intake runs with its questions as on-page
-buttons, ending in a download or a print start; and Connect a site,
+Start with a link form (#1450), which hands a pasted link to chat,
+where the intake asks its questions as buttons and ends in a download
+or a print start; and Connect a site,
 one form per login site with the same walkthrough chat shows
 (site_accounts.walkthrough) and a masked box whose value is checked
 (accept_pasted) and written to the site's token file (save_token). The
@@ -162,25 +162,22 @@ def render_sources_page(*, theme=shell.DEFAULT_THEME, nav=None, form_token: str 
         "This list is the same registry the bot's link intake reads, "
         "so what is listed here is what works.</p>",
     ]
-    # Start with a link (#1450): the form hands the link to the workflow
-    # page, which runs the same intake with its questions as on-page
-    # buttons and ends in a download or a print start. Offered only
-    # while web chat can run the workflow. (This supersedes the #1443
-    # stopgap form that handed the link to web chat; the Sliced files
-    # page from #1443 remains the archive-wide download surface.)
+    # Start with a link (#1450): the form hands the link to chat, which
+    # asks the intake's questions as buttons and ends in a download or a
+    # print start. Offered only while web chat is on. The Sliced files
+    # page (#1443) remains the archive-wide download surface.
     if chat_enabled:
         parts.append(
             "<h2>Start with a link</h2>"
-            "<p>Paste a link to a model below and the "
-            "<a href=\"/workflow\">workflow</a> runs here in the "
-            "browser: the same questions chat asks, as buttons on the "
-            "page, ending in a file to download or a print start.</p>"
+            "<p>Paste a link to a model below to start it in "
+            "<a href=\"/chat\">Chat</a>. Its questions appear there as "
+            "buttons, ending in a file to download or a print start.</p>"
             "<form method=\"post\" action=\"/workflow/link\">"
             f"<input type=\"hidden\" name=\"_csrf\" value=\"{_esc(form_token)}\">"
             "<p><label>Model link "
             "<input name=\"url\" type=\"url\" required "
             "placeholder=\"https://…\"></label> "
-            "<button type=\"submit\">Start the workflow</button></p></form>")
+            "<button type=\"submit\">Start in Chat</button></p></form>")
     else:
         parts.append(
             "<h2>Start with a link</h2>"

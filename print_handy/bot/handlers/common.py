@@ -2845,8 +2845,8 @@ def alert_button_handlers(bot, adapter):
     # custom_id into the handler's arguments or None when the id is not
     # its row's; needs_approver is True when the press needs an approver
     # (may_start), False when any allowed user may press, or a callable
-    # of the parsed value deciding per row (the plate "go" press, the
-    # alert action buttons).
+    # of the parsed value deciding per row (the plate buttons that start
+    # a print, the alert action buttons).
     # route() below does parse, authorize and dispatch once for every
     # row, so the approver check and the on_interaction error guard live
     # in one place instead of being repeated per parser.
@@ -2905,7 +2905,9 @@ def alert_button_handlers(bot, adapter):
         (_parse_retry, _handle_retry, True),
         (_parse_stop, handle_stop, False),
         (exclude_chat.parse_custom_id, handle_exclude, False),
-        (pab.parse_plate_custom_id, _handle_plate, lambda parsed: parsed[0] == 'go'),
+        # go, spool and material each start the print; pick and drop do not.
+        (pab.parse_plate_custom_id, _handle_plate,
+         lambda parsed: parsed[0] not in ('pick', 'drop')),
         (pab.parse_bind_confirm_custom_id, handle_bind_confirm, False),
         (pab.parse_intake_custom_id, handle_intake, False),
         (_parse_select(f'{pab.INTAKE_SELECT_PREFIX}:'), handle_intake_select, False),

@@ -118,16 +118,16 @@ def test_running_low_renders_the_same_numbers_and_an_empty_state():
     assert "0 g" not in empty
 
 
-def test_workflow_and_designs_poll_follows_events_and_still_reloads():
-    from print_handy.webui.page_poll import reload_poll_script
+def test_designs_poll_follows_events_without_a_reload():
+    from print_handy.webui.page_poll import swap_poll_script
 
-    script = reload_poll_script(3, "/workflow/state", event_seq=41)
+    script = swap_poll_script(3, "/chat/state?view=design", "/chat?view=design", ["thread"], event_seq=41)
     # The stream has its own seq: the page subscribes from the stream's
-    # seq at render time, not the transcript seq (see the reload-loop
+    # seq at render time, not the transcript seq (see the replay
     # regression test below).
     assert "EventSource('/api/v1/events?since=41')" in script
-    assert "location.reload" in script
-    assert "fetch('/workflow/state'" in script
+    assert "location.reload" not in script
+    assert "fetch('/chat/state?view=design'" in script
 
 
 def test_gcode_link_is_receipt_scoped_and_preview_is_not_for_another_scope(tmp_path):
@@ -253,19 +253,22 @@ def _subscribed_since(script):
 
 
 def test_a_poll_page_does_not_replay_events_from_before_it_was_rendered():
-    """A pending workflow page reloaded on every load: it subscribed with the
+    """A pending page once reloaded on every load: it subscribed with the
     transcript seq, so earlier stream events replayed as a fresh 'chat'."""
     from print_handy.webui import api_v1, chat
-    from print_handy.webui.page_poll import reload_poll_script
+    from print_handy.webui.page_poll import swap_poll_script
+
+    def design_poll():
+        return swap_poll_script(1, "/chat/state?view=design", "/chat?view=design", ["thread"])
 
     api_v1.reset_for_tests()
     for _ in range(5):
         api_v1.publish("chat")
-    for script in (reload_poll_script(1, "/workflow/state"), chat.poll_script(1)):
+    for script in (design_poll(), chat.poll_script(1)):
         body = api_v1.frames(since=_subscribed_since(script))
         assert "event: chat" not in body and "event: resync" not in body
     api_v1.publish("chat")
-    later = api_v1.frames(since=_subscribed_since(reload_poll_script(1, "/workflow/state")))
+    later = api_v1.frames(since=_subscribed_since(design_poll()))
     assert "event: chat" not in later  # rendered after the sixth event
     assert "event: chat" in api_v1.frames(since="5")
     api_v1.reset_for_tests()
