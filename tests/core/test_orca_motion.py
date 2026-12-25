@@ -130,9 +130,7 @@ def test_a_slice_moves_by_its_own_printers_profile(model, nozzle, retraction, tr
     if data:
         row = data["nozzles"][f"{nozzle:g}"]
         for kind, sent in (("machine", machine), ("process", process)):
-            # The outer wall is also held to the material's own limit.
-            assert {k: sent[k] for k in row[kind] if k != "outer_wall_speed"} == {
-                k: v for k, v in row[kind].items() if k != "outer_wall_speed"}
+            assert {k: sent[k] for k in row[kind]} == row[kind]
 
 
 def test_an_operators_own_templates_are_not_changed(tmp_path, monkeypatch):
@@ -154,9 +152,12 @@ def test_the_script_reads_a_vendor_tree(tmp_path, monkeypatch):
         "machine/base.json": {"name": "base", "retraction_length": ["3", "9"], "machine_max_speed_x": ["500", "200", "1"]},
         "machine/m.json": {"name": "Acme One 0.4 nozzle", "inherits": "base", "instantiation": "true",
                            "printer_model": "Acme One", "nozzle_diameter": ["0.4"], "printable_height": "9",
-                           "default_print_profile": "std"},
+                           "default_print_profile": "std", "default_filament_profile": ["Acme PLA"]},
         "process/std.json": {"name": "std", "instantiation": "true", "outer_wall_speed": ["33", "44"],
                              "initial_layer_speed": "35%", "small_perimeter_speed": "50%", "layer_height": "0.2"},
+        "filament/pla.json": {"name": "Acme PLA", "instantiation": "true", "filament_type": ["PLA"],
+                              "filament_flow_ratio": ["0.97"], "filament_max_volumetric_speed": ["15", "20"],
+                              "slow_down_layer_time": ["7"], "fan_max_speed": ["80"]},
     }
     for name, data in presets.items():
         (vendor / name).parent.mkdir(parents=True, exist_ok=True)
@@ -165,7 +166,8 @@ def test_the_script_reads_a_vendor_tree(tmp_path, monkeypatch):
     data = script.motion_data(tmp_path, "9.9.9", "a" * 40)["klipper.generic"]
     assert "9.9.9" in data["source"]
     assert data["nozzles"] == {"0.4": {
-        "machine_preset": "Acme One 0.4 nozzle", "process_preset": "std",
+        "machine_preset": "Acme One 0.4 nozzle", "process_preset": "std", "pla_preset": "Acme PLA",
+        "pla": {"flow_ratio": 0.97, "max_volumetric_speed": 15.0, "min_layer_time": 7.0},
         "machine": {"machine_max_speed_x": ["500", "200"], "retraction_length": ["3"]},
         # OrcaSlicer reads "35%" of a plain speed as 35 mm/s; a real percentage stays one.
         "process": {"initial_layer_speed": "35", "outer_wall_speed": "33", "small_perimeter_speed": "50%"}}}

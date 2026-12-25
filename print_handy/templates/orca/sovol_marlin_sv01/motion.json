@@ -4,6 +4,12 @@
   "0.4": {
    "machine_preset": "Sovol SV01 0.4 nozzle",
    "process_preset": "0.20mm Standard @Sovol SV01",
+   "pla_preset": "Generic PLA @System",
+   "pla": {
+    "flow_ratio": 0.98,
+    "max_volumetric_speed": 12.0,
+    "min_layer_time": 4.0
+   },
    "machine": {
     "deretraction_speed": [
      "40"

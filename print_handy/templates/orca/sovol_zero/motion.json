@@ -4,6 +4,12 @@
   "0.2": {
    "machine_preset": "Sovol Zero 0.2 nozzle",
    "process_preset": "0.10mm Standard @Sovol Zero 0.2 nozzle",
+   "pla_preset": "Generic PLA @Sovol Zero",
+   "pla": {
+    "flow_ratio": 0.98,
+    "max_volumetric_speed": 25.0,
+    "min_layer_time": 5.0
+   },
    "machine": {
     "deretraction_speed": [
      "40"
@@ -142,6 +148,12 @@
   "0.4": {
    "machine_preset": "Sovol Zero 0.4 nozzle",
    "process_preset": "0.20mm Standard @Sovol Zero 0.4 nozzle",
+   "pla_preset": "Generic PLA @Sovol Zero",
+   "pla": {
+    "flow_ratio": 0.98,
+    "max_volumetric_speed": 25.0,
+    "min_layer_time": 5.0
+   },
    "machine": {
     "deretraction_speed": [
      "40"
@@ -281,6 +293,12 @@
   "0.6": {
    "machine_preset": "Sovol Zero 0.6 nozzle",
    "process_preset": "0.30mm Standard @Sovol Zero 0.6 nozzle",
+   "pla_preset": "Generic PLA @Sovol Zero",
+   "pla": {
+    "flow_ratio": 0.98,
+    "max_volumetric_speed": 25.0,
+    "min_layer_time": 5.0
+   },
    "machine": {
     "deretraction_speed": [
      "40"
@@ -419,6 +437,12 @@
   "0.8": {
    "machine_preset": "Sovol Zero 0.8 nozzle",
    "process_preset": "0.40mm Standard @Sovol Zero 0.8 nozzle",
+   "pla_preset": "Generic PLA @Sovol Zero",
+   "pla": {
+    "flow_ratio": 0.98,
+    "max_volumetric_speed": 25.0,
+    "min_layer_time": 5.0
+   },
    "machine": {
     "deretraction_speed": [
      "40"

@@ -4,6 +4,12 @@
   "0.4": {
    "machine_preset": "Sovol SV06 Plus ACE 0.4 nozzle",
    "process_preset": "0.20mm Standard @Sovol SV06 Plus ACE",
+   "pla_preset": "Generic PLA @Sovol SV06 Plus ACE",
+   "pla": {
+    "flow_ratio": 0.98,
+    "max_volumetric_speed": 21.0,
+    "min_layer_time": 6.0
+   },
    "machine": {
     "deretraction_speed": [
      "40"

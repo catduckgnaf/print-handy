@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write (or check) each shipped template's speeds, accelerations and retraction from OrcaSlicer's profiles.
+"""Write (or check) each shipped template's speeds, retraction and PLA limits from OrcaSlicer's profiles.
 
     python3 scripts/build_orca_motion.py                  # fetch the pinned OrcaSlicer, rewrite the templates
     python3 scripts/build_orca_motion.py --orca-root DIR  # use an existing OrcaSlicer checkout instead
@@ -60,6 +60,8 @@ PRESETS = {
 }
 # The generic Marlin preset names no default process.
 DEFAULT_PROCESS = {"MyMarlin 0.4 nozzle": "0.20mm Standard @MyMarlin"}
+# PLA profile of the presets that name no default filament.
+DEFAULT_PLA = {"MyMarlin 0.4 nozzle": "Generic PLA @System", "Sovol SV07 0.4 nozzle": "Generic PLA @Sovol SV07"}
 # Float settings some vendor files write with a percent sign. OrcaSlicer reads the number and drops the sign.
 FLOATS = frozenset({"initial_layer_speed", "initial_layer_infill_speed", "support_interface_speed"})
 
@@ -75,10 +77,20 @@ def _machine_value(key, value):
     return values[:2] if key.startswith("machine_m") else values[:1]
 
 
+def _pla(name, vendor, machine, filaments, flat_filament) -> tuple[str, dict[str, float]]:
+    """(OrcaSlicer's default PLA profile for one machine preset, its [material_tuning] keys)."""
+    preset = str(db._first(machine.get("default_filament_profile")) or DEFAULT_PLA.get(name) or "")
+    owner = next((v for v in (vendor, db.LIBRARY_VENDOR) if preset in filaments.get(v, {})), None)
+    values = flat_filament(owner, preset)[0] if owner else {}
+    if str(db._first(values.get("filament_type"))) != "PLA":
+        raise SystemExit(f"{name}: OrcaSlicer has no PLA profile {preset!r}")
+    return preset, {key: float(db._first(values[setting])) for setting, key in orca_motion.PLA_KEYS.items()}
+
+
 def motion_data(profiles: Path, version: str, revision: str) -> dict[str, dict]:
     """model key -> the content of its motion.json."""
-    machines, processes = db._read_tree(profiles, "machine"), db._read_tree(profiles, "process")
-    flat_machine, flat_process = db._flattener(machines), db._flattener(processes)
+    machines, processes, filaments = (db._read_tree(profiles, kind) for kind in ("machine", "process", "filament"))
+    flat_machine, flat_process, flat_filament = map(db._flattener, (machines, processes, filaments))
     presets: dict[tuple[str, str], tuple[str, str, dict]] = {}
     for vendor, own in machines.items():
         for name in sorted(own):
@@ -100,8 +112,9 @@ def motion_data(profiles: Path, version: str, revision: str) -> dict[str, dict]:
             process = flat_process(vendor, process_name)
             if process is None:
                 raise SystemExit(f"{name}: OrcaSlicer has no process profile {process_name!r}")
+            pla_name, pla = _pla(name, vendor, machine, filaments, flat_filament)
             nozzles[size] = {
-                "machine_preset": name, "process_preset": process_name,
+                "machine_preset": name, "process_preset": process_name, "pla_preset": pla_name, "pla": pla,
                 "machine": {k: _machine_value(k, v) for k, v in sorted(machine.items())
                             if orca_motion.is_motion_key("machine", k)},
                 "process": {k: _process_value(k, v) for k, v in sorted(process[0].items())

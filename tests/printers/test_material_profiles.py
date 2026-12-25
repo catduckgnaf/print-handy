@@ -15,9 +15,10 @@ from types import SimpleNamespace as S
 import pytest
 
 from print_handy import printers, settings
-from print_handy.core import color_geometry, model_job, orca_adapter, printer_state, slice_guard, source_colors, spoolman_client
+from print_handy.core import color_geometry, model_job, orca_adapter, orca_motion, printer_state, slice_guard, source_colors, spoolman_client
 from print_handy.gcode import verify as gcode_verify
 from print_handy.jobs import filament as jobs_filament
+from print_handy.printers.base import TESTED_PLA_TUNING
 
 from tests.corpus import make_models as mm
 
@@ -120,8 +121,15 @@ def test_abs_is_not_cooled_like_pla(slice_inputs, model):
 def no_material_tuning(monkeypatch):
     """Turn [material_tuning] off so a test pins the material-variant layer (#512) on its own. The shipped
     PLA row (#783) sends the same 8 s, 12 mm³/s and 60 mm/s that Silk does, which would hide the difference."""
-    config = {**settings.current(), "material_tuning": {}}
+    config, load = {**settings.current(), "material_tuning": {}}, settings.load
     monkeypatch.setattr(settings, "current", lambda: config)
+
+    def untuned(*args, **kwargs):
+        data = load(*args, **kwargs)
+        data["material_tuning"] = {}  # the printer's own settings carry the row now, not one shared default
+        return data
+
+    monkeypatch.setattr(settings, "load", untuned)
 
 
 @pytest.mark.parametrize("model", FAMILIES)
@@ -132,12 +140,16 @@ def test_a_pla_job_keeps_the_printers_tuned_pla_template(slice_inputs, model, ma
     for key in KEYS:
         if key in template and key != "filament_max_volumetric_speed":
             assert filament[key] == template[key], key
-    # The shipped PLA row of [material_tuning] (#783) sets 12 mm³/s for the whole PLA family; Silk's own
-    # cap is the same 12, so every PLA label lands there (every template authors 25, so it never raises it).
-    tuning = settings.DEFAULT_MATERIAL_TUNING["PLA"]
-    assert filament["filament_max_volumetric_speed"] == [format(tuning["max_volumetric_speed"], "g")]
+    # The tested PLA recipe (#783) on a Flashforge printer, OrcaSlicer's own PLA limits for the printer on the
+    # others. Silk's own limits (at most 12 mm³/s, at least 8 s a layer) still hold on top.
+    tuning = (TESTED_PLA_TUNING["material_tuning"]["PLA"] if model.startswith("flashforge")
+              else orca_motion.pla_tuning(adapter_for(model).templates_dir(), 0.4)[0])
+    speed, layer = tuning["max_volumetric_speed"], tuning["min_layer_time"]
+    if material == "Silk PLA":
+        speed, layer = min(speed, 12), max(layer, 8)
+    assert filament["filament_max_volumetric_speed"] == [format(speed, "g")]
     assert filament["filament_flow_ratio"] == [format(tuning["flow_ratio"], "g")]
-    assert filament["slow_down_layer_time"] == [format(tuning["min_layer_time"], "g")]
+    assert filament["slow_down_layer_time"] == [format(layer, "g")]
 
 
 @pytest.mark.parametrize("model", ["flashforge.ad5x", "sovol.sv06"])
@@ -367,7 +379,7 @@ def multicolor(tmp_path, monkeypatch):
     return S(slice=slice_job, spools=spools)
 
 
-def test_ad5x_pla_and_silk_slots_each_get_their_own_type_and_temperature(multicolor, no_material_tuning):
+def test_ad5x_pla_and_silk_slots_each_get_their_own_type_and_temperature(no_material_tuning, multicolor):
     job = multicolor.slice(ad5x_state(["PLA", "Silk PLA"]))
     first, second = job.profiles
     assert (first["filament_type"], second["filament_type"]) == (["PLA"], ["Silk PLA"])

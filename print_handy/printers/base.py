@@ -172,6 +172,12 @@ DELIVERY_METHODS = ("printer", "discord", "bambu_handoff")
 
 
 # Margins, prime tower and cold pull every current vendor shares. A vendor or printer overrides any key.
+# The PLA recipe that won the 2026-11-02 AD5X comparison: 0.98 flow, 12 mm³/s, 8 s layers, 60 mm/s outer walls
+# (1.05 flow at 25 mm³/s left visible over-extrusion). Only the Flashforge vendors and the Snapmaker, whose
+# templates are tuned with it, take it into their settings; every other printer uses its own profile's PLA values.
+TESTED_PLA_TUNING = {"material_tuning": {
+    "PLA": {"flow_ratio": 0.98, "max_volumetric_speed": 12.0, "min_layer_time": 8.0, "outer_wall_speed_max": 60.0},
+}}
 SHARED_SETTINGS = {
     # The part gaps and margins below (arrange_*, merge_*, prime_tower clearances) are
     # resolved from the layout.spacing preset (settings.SPACING_PRESETS) unless the
@@ -232,7 +238,8 @@ class VendorProfile:
     # [delivery] methods in config picks a subset of `delivery`.
     delivery: tuple[str, ...] = ("printer", "discord")
     default_delivery: tuple[str, ...] = ("printer",)
-    # Shared defaults for [printer], [layout], [prime_tower] and [cold_pull]; each printer model overrides.
+    # Shared defaults for [printer], [layout], [prime_tower], [cold_pull] and [material_tuning]; each printer
+    # model overrides.
     settings: dict = field(default_factory=dict)
 
     def __post_init__(self):
@@ -266,7 +273,7 @@ class PrinterModel:
     label: str
     adapter: type  # PrinterAdapter subclass
     templates: str  # folder under print_handy/templates/orca (or under <state>/orca-profiles when generated)
-    # Printer-specific defaults for [printer], [layout], [prime_tower] and [cold_pull], merged over the
+    # Printer-specific defaults for the same sections as VendorProfile.settings, merged over the
     # vendor's settings. Config files and the environment override both.
     settings: dict
     # Protected-settings baseline file under config/; None uses the shared protected-settings-baseline.json,

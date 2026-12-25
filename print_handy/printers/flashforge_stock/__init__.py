@@ -6,14 +6,14 @@ G-code over its own HTTP API and does not speak Moonraker. The AD5X IFS has four
 print start reads occupancy from /detail and is not verified on a live printer.
 See flashforge_stock/client.py.
 """
-from ..base import SHARED_SETTINGS, VendorProfile, merge_settings
+from ..base import SHARED_SETTINGS, TESTED_PLA_TUNING, VendorProfile, merge_settings
 
 VENDOR = VendorProfile(
     key="flashforge_stock",
     label="Flashforge stock",
     connection="flashforge_stock",
     start_code="flashforge_stock",
-    settings=merge_settings(SHARED_SETTINGS, {
+    settings=merge_settings(merge_settings(SHARED_SETTINGS, TESTED_PLA_TUNING), {
         "printer": {
             "firmware": "Flashforge stock",
             # Unused: the slicer owns start and end. The names stay valid for the settings check.

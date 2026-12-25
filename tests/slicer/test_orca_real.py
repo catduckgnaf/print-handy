@@ -4,6 +4,7 @@ Skipped unless PRINT_HANDY_REAL_SLICER=1. CI runs these in the Slicer test (stab
 Orca the home box uses. Locally: PRINT_HANDY_REAL_SLICER=1 python3 -m unittest tests.slicer -v
 """
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -148,9 +149,12 @@ def _own_motion():
 @pytest.mark.skipif(not REAL, reason="set PRINT_HANDY_REAL_SLICER=1 to slice with the real Orca CLI")
 @pytest.mark.parametrize("printer_key,size", _own_motion())
 def test_real_slicer_accepts_each_printers_own_motion(printer_key, size):
-    """slice_model raises when the guard blocks what Orca wrote, as it did for OrcaSlicer's own hop types."""
+    """slice_model raises when the guard blocks what Orca wrote, as it did for OrcaSlicer's own hop types.
+
+    The file must also carry the PLA limits of OrcaSlicer's profile for the printer, not the AD5X's recipe.
+    """
     from print_handy import printers
-    from print_handy.core import orca_adapter
+    from print_handy.core import orca_adapter, orca_motion
 
     WORK.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=WORK) as tmp_dir:
@@ -165,11 +169,18 @@ def test_real_slicer_accepts_each_printers_own_motion(printer_key, size):
             "filament_slots": {"1": {"slot": 1, "spoolman_id": 1, "material": "PLA",
                                      "physical_color_verified": True, "hex": "FFFFFF"}},
         }
-        gcode, _provenance, _configs = orca_adapter.slice_model(
-            write_cube(work / "cube.stl", 15), out, state, adapter=printers.get(printer_key, settings.current()))
+        adapter = printers.get(printer_key, settings.load(
+            local=False, environ={"PRINT_HANDY__PRINTER__MODEL": printer_key}))
+        gcode, _provenance, _configs = orca_adapter.slice_model(write_cube(work / "cube.stl", 15), out, state,
+                                                                adapter=adapter)
         content = gcode.read_text(errors="replace")
         assert f"; nozzle_diameter = {size:g}" in content
         assert "; z_hop_types = Normal Lift" in content
+        written = dict(re.findall(r"(?m)^; (\w+) = (.*)$", content))
+        limits, _preset = orca_motion.pla_tuning(adapter.templates_dir(), size)
+        assert {key: float(written[name]) for name, key in orca_motion.PLA_KEYS.items()} == limits
+        row = orca_motion.load(adapter.templates_dir())["nozzles"][f"{size:g}"]
+        assert float(written["outer_wall_speed"]) == float(row["process"]["outer_wall_speed"])
 
 
 @pytest.mark.skipif(not REAL, reason="set PRINT_HANDY_REAL_SLICER=1 to slice with the real Orca CLI")
