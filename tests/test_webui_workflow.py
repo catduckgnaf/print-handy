@@ -390,6 +390,8 @@ def test_the_old_form_routes_refuse_a_body_that_is_not_a_small_form(harness, rou
             (b"x" * 70000, None, 413, b"form body too large")):
         status, _h, page = call(port, "POST", route, body=body, headers=me, content_type=ctype)
         assert status == code and reason in page and b'<a href="/chat">Back</a>' in page
+    status, _h, page = call(port, "POST", route, body=b"", headers={**me, "Content-Length": "x"})
+    assert status == 400 and b"bad Content-Length" in page and b'<a href="/chat">Back</a>' in page
     assert seen["events"] == []
 
 
