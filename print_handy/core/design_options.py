@@ -170,7 +170,11 @@ def _read_print(text, count):
             if not row["colors"]:
                 raise ValueError(f"{where} sets color= to nothing")
         if "material" in fields:
-            row["material"] = " ".join(fields["material"].split())[:40]
+            materials = _words(fields["material"])
+            if not materials:
+                raise ValueError(f"{where} sets material= to nothing")
+            row["material"] = ", ".join(materials)
+            row["materials"] = materials
         if "supports" in fields:
             row["supports"] = fields["supports"].casefold()
             if row["supports"] not in SUPPORT_KINDS:
@@ -483,7 +487,8 @@ def _place(members, bed, *, edge, bare=False, support_allowance=SUPPORT_ALLOWANC
     from .split_fit import _rotate_hull_xy
     hulls = {part["index"]: _rotate_hull_xy(_hull_for(part, bare=bare), yaw) for part, yaw in members}
     feature = 0.0 if bare else max(_extra_mm(part, support_allowance) for part, _yaw in members)
-    if not bare and any(len(part["print"].get("colors") or ()) > 1 for part, _yaw in members):
+    if not bare and any(len(part["print"].get("colors") or ()) > 1
+                        or len(part["print"].get("materials") or ()) > 1 for part, _yaw in members):
         grown = max(0.0, bed["tower_gap"] - bed["spacing"] - 2 * feature)
         side = bed["tower"] + 2 * grown
         hulls["tower"] = [(0.0, 0.0), (side, 0.0), (side, side), (0.0, side)]

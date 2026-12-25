@@ -301,6 +301,9 @@ def from_files(intake_id: str, source_kind: str, sources: list[dict],
                 list(row["print_orientation"])
                 if isinstance(row["print_orientation"], (list, tuple))
                 else row["print_orientation"])
+        for key in ("material", "materials", "color", "colors"):
+            if row.get(key) is not None:
+                component[key] = list(row[key]) if isinstance(row[key], (list, tuple)) else row[key]
         components.append(component)
     return {
         "schema": SCHEMA,
@@ -336,7 +339,8 @@ def from_design(intake_id: str, sources: list[dict], design: dict,
         # already declares one keeps its own.
         name = str(source.get("name") or Path(str(source.get("downloaded_file") or "")).name)
         declared = {key: rows[name][key]
-                    for key in ("role", "assembly_transform", "print", "print_orientation")
+                    for key in ("role", "assembly_transform", "print", "print_orientation",
+                                "material", "materials", "color", "colors")
                     if name in rows and rows[name].get(key) is not None
                     and source.get(key) is None}
         return dict(source, **declared) if declared else source

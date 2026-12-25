@@ -1,0 +1,2 @@
+# The simulator runs in a Linux container and its G-code and shell text must not gain CRs on Windows.
+* text=auto eol=lf

@@ -2033,15 +2033,8 @@ class BotCore(_RoutedAdapter):
             text += f" /print-live also works in <#{self.live_voice_channel_id}>."
         return text
 
-    async def run_slash(self, interaction, name, values, *, view=None):
-        """A slash command runs as its typed text, after the same channel and user checks.
-
-        One visible response (#1475): the interaction is deferred and the
-        handler's answer is delivered as the interaction's own followup —
-        no echoed command line in the channel and no separate answer post.
-        Read-only commands (the table's ``ephemeral`` ones) defer
-        ephemerally, so only the asker sees the answer.
-        """
+    def _slash_source(self, interaction, name):
+        """(source, routed): who used a slash command, and whether its channel answers it."""
         user = interaction.user
         chat_id, thread_id = channel_scope(interaction.channel)
         routed, printer_id = self.printer_for_chat(chat_id)
@@ -2057,6 +2050,28 @@ class BotCore(_RoutedAdapter):
             # gateway's authorization treats this one command as routed.
             source.live_voice_channel = True
             routed = True
+        return source, routed
+
+    def may_see_suggestions(self, interaction, name):
+        """True when this person may run ``name`` in this channel, so may see its suggestions.
+
+        Setup-only mode answers nothing but setup and checks nobody, so it offers none.
+        """
+        if self.gateway.setup_only:
+            return False
+        source, routed = self._slash_source(interaction, name)
+        return bool(routed and self.gateway._is_user_authorized_for_source(source))
+
+    async def run_slash(self, interaction, name, values, *, view=None):
+        """A slash command runs as its typed text, after the same channel and user checks.
+
+        One visible response (#1475): the interaction is deferred and the
+        handler's answer is delivered as the interaction's own followup —
+        no echoed command line in the channel and no separate answer post.
+        Read-only commands (the table's ``ephemeral`` ones) defer
+        ephemerally, so only the asker sees the answer.
+        """
+        source, routed = self._slash_source(interaction, name)
         if not routed and not self.gateway.setup_only:
             await interaction.response.send_message(self._print_channel_refusal(name), ephemeral=True)
             return None

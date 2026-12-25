@@ -22,6 +22,7 @@ async def print_resume_dispatch(event, gateway, **kwargs):
     if adapter is None:
         return {'action': 'skip', 'reason': 'print resume UI delivery unavailable'}
     from print_handy.runtime import print_control as pc
+    from print_handy.core import owned_worker
     from print_handy.runtime import discord_print_summary as summary
     metadata = {'thread_id': source.thread_id} if source.thread_id else None
     pid = _routed_printer_id(source, gateway)
@@ -59,7 +60,9 @@ async def print_resume_dispatch(event, gateway, **kwargs):
         if not pc.resumable(st):
             message = pc.not_resumable_text(st)
         else:
-            name = summary.format_event('started', st['filename'], emit=False).splitlines()[0].split(': ', 1)[-1]
+            # Off the loop: finding the print's name reads the job archive and hashes its G-code.
+            named = await owned_worker.in_thread(summary.format_event, 'started', st['filename'], emit=False)
+            name = named.splitlines()[0].split(': ', 1)[-1]
             where = pc.where_text(st)
             answer = await _confirm(adapter, source, metadata, 'print-resume',
                                     f"Resume {name}{' (' + where + ')' if where else ''}? Make sure nothing is in the way.",

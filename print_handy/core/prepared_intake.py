@@ -2027,6 +2027,9 @@ def _refusal_text(tail):
         return ("Didn't start: Print Handy hit an internal error while checking the printer, so nothing was "
                 "uploaded or started. There is nothing to fix on the printer; ask whoever runs Print Handy "
                 "to check its log, then press Retry.")
+    if raw.startswith("REFUSED: the printer's last job changed"):
+        return ("Didn't start: the printer was used while the file was uploading, so the bed may not be clear. "
+                'Clear the bed, then press Retry.')
     if raw.startswith('REFUSED: the bed preheat hand-off could not confirm'):
         seen = re.search(r'cold bed target \((.*)\)\. Nothing', raw)
         return ("Didn't start: before starting I turn my bed preheat back over to the print, and the printer "
@@ -3817,8 +3820,10 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
         prefetches.append(fit_probe)
         audit_cache_key = await asyncio.to_thread(
             intake_inspection_cache.get, cache_root, 'audit', actual_sha, inspection_scope)
-        audit_prompt = _voiced('Checking the model. Press Stop to cancel.' if large else large_model_notice(path),
-                               'model_audit', source, iid)
+        # A smaller model's line carries no quip: it is seldom shown, and choosing one would use it up.
+        audit_prompt = (_voiced('Checking the model. Press Stop to cancel.' if large else large_model_notice(path),
+                                'model_audit', source, iid)
+                        or 'Checking the model. Press Stop to cancel.')
         if audit_cache_key is not None:
             job['audit'] = audit_cache_key
             if prefetch is not None:
@@ -6832,9 +6837,6 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
         exact_job, exact_plate = await owned_worker.in_thread(print_summary.find_job, str(first))
         if exact_job is None or exact_plate is None:
             raise ValueError('sliced artifact has no exact JOB.json record; refusing preparation message and start')
-        # Off the loop: a large plate's G-code read and scanned on the loop held the bot
-        # (and its Discord heartbeat) for over ten seconds after the start tap (2026-12-17).
-        actual_estimate = await owned_worker.in_thread(lambda: jobs_store.gcode_estimate_s(first.read_text()))
         slot_lines = ''
         job_adapter = None
         try:
@@ -6860,8 +6862,6 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                         slot_lines = native.describe_mapping(_map, state)
         except Exception as exc:  # a bad map is refused later by print-now; show why now
             slot_lines = f'Heads-up on the filament positions: {exc}'
-        estimate_text = (f"~{jobs_store.human_dur(actual_estimate)} printing, ~{jobs_store.human_dur(actual_estimate + 300)} total "
-                         "including ~5 min warmup" if actual_estimate is not None else 'estimate unknown')
         approved_plates = (
             [str(parts[picked_plate]['plate'])] if split and parts[picked_plate].get('plate') is not None
             else (_approval_plates(exact_job, manifest) or [str(parts[picked_plate]['id']) if split else '1'])

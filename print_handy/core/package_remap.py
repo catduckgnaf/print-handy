@@ -831,7 +831,7 @@ def _validate_consistency(payload, mapping, object_map=None):
                                    'the destination numbering')
 
 
-def write_package_atomically(target, payload, validate=None, *, source=None):
+def write_package_atomically(target, payload, validate=None, *, source=None, compresslevel=None):
     """The C1 staged-write shell: stage, validate, fsync, replace; never partial.
 
     payload is {member name: bytes} in the order they should be written.
@@ -843,7 +843,7 @@ def write_package_atomically(target, payload, validate=None, *, source=None):
     Any failure removes the staging file and leaves a pre-existing target
     byte-identical. When source is given and resolves to the same path as
     target, the write is refused before anything is staged: the original must
-    stay immutable.
+    stay immutable. compresslevel is zlib's, None its default.
     """
     target = Path(target)
     if source is not None and Path(source).resolve() == target.resolve():
@@ -856,7 +856,7 @@ def write_package_atomically(target, payload, validate=None, *, source=None):
     tmp = Path(tmp_name)
     try:
         with os.fdopen(fd, 'wb') as handle:
-            with zipfile.ZipFile(handle, 'w', zipfile.ZIP_DEFLATED) as out:
+            with zipfile.ZipFile(handle, 'w', zipfile.ZIP_DEFLATED, compresslevel=compresslevel) as out:
                 for name, data in payload.items():
                     out.writestr(name, data)
             handle.flush()

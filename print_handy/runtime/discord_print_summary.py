@@ -357,6 +357,38 @@ def _job_files(archive):
             continue
 
 
+_REMOTE_DIGEST = re.compile(r".*_([0-9a-f]{64})\.[^.]+(?:\.3mf)?")
+
+
+def _job_named(name, archive, printer_id=None):
+    """(job, plate) for the job whose own title and plate make this printer file name, or None.
+
+    The name of an upload is its job's title, the plate's stem and the full SHA256
+    (jobs.store.remote_name), so the job it came from is known before any G-code is read. Only that
+    job's file is hashed, and the hash still has to match. Without this, a name was compared by
+    hashing the plate_1 of every job in the archive until one matched. None (a renamed job, another
+    printer's job, an unknown file) leaves the answer to that full search.
+    """
+    from ..jobs.store import remote_name
+
+    parsed = _REMOTE_DIGEST.fullmatch(name)
+    if parsed is None:
+        return None
+    for _path, job in _job_files(archive):
+        if printer_id and job.get("printer_id") != printer_id:
+            continue
+        for gcode in [job.get("gcode")] + [row.get("gcode") for row in job.get("derived_plates") or []]:
+            if not gcode:
+                continue
+            local, digest = Path(gcode), parsed[1]
+            uploaded = remote_name(local, digest, job)
+            # A .gcode.3mf upload (#564) appends .3mf; its digest is the inner G-code's.
+            same = name == uploaded or (local.suffix == ".gcode" and name == uploaded + ".3mf")
+            if local.name == name or (same and local.is_file() and _sha256(local) == digest):
+                return job, next((p for p in plates_of(job) if p.get("gcode") == gcode), None)
+    return None
+
+
 def find_job(filename, archive=None, context_path=None):
     """Resolve a Moonraker filename to (job dict or None, plate row or None).
 
@@ -384,6 +416,10 @@ def find_job(filename, archive=None, context_path=None):
     from .. import instance
     mine, first = instance.printer_id(), None
     others = {str(entry.get("id")) for entry in (_config.cfg() or {}).get("printers") or []} - {mine} if mine else set()
+    if not requested_is_path:
+        named = _job_named(name, archive, mine)
+        if named:
+            return named
     for path, job in _job_files(archive):
         candidates = [(None, job.get("gcode"))] + [(row, row.get("gcode")) for row in job.get("derived_plates") or []]
         for row, gcode in candidates:

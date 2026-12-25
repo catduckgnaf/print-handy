@@ -516,6 +516,7 @@ def _printer_phase(st, native=None):
     st["display_off"]=mode
     st["force_md5"]=variables.get("force_md5")
     stats=q.get("print_stats") or {}
+    st["live_print_stats"]=stats  # the whole read: _idle_job compares it across the upload
     state=stats.get("state")
     filename=stats.get("filename")
     idle=(q.get("idle_timeout") or {}).get("state")

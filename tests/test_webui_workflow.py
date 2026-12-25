@@ -1,4 +1,4 @@
-"""#1450: the Web UI workflow page runs the link/upload intake on the page.
+"""#1450, #2331: the retired Workflow page's routes run the link/upload intake in Chat.
 
 Both entries (a pasted link, an uploaded file, plus an inbox file
 started from the Upload page) go through the real server routes and
@@ -89,6 +89,9 @@ def harness(tmp_path, monkeypatch):
         else:
             receipt["status"] = "SLICED_NOT_STARTED"
         (root / f"{iid}.json").write_text(json.dumps(receipt), encoding="utf-8")
+        if pick == 1:
+            await adapter_arg.send(chat_id=source.chat_id, content="Your sliced file.",
+                                   files=[str(gcode)])
         await adapter_arg.send(chat_id=source.chat_id, content="All done.")
         return {"action": "skip", "reason": "test intake"}
 
@@ -115,8 +118,8 @@ def call(port, method, path, body=None, headers=None, content_type=None):
 
 
 def browser(port):
-    """A browser session: the cookie the first workflow page issues."""
-    status, headers, _page = call(port, "GET", "/workflow")
+    """A browser session: the cookie the first chat page issues."""
+    status, headers, _page = call(port, "GET", "/chat")
     assert status == 200
     cookie = headers.get("Set-Cookie") or ""
     assert cookie.startswith(webui_server.CHAT_COOKIE + "=")
@@ -127,7 +130,7 @@ def wait_page(port, headers, needle, timeout=15.0):
     deadline = time.time() + timeout
     page = ""
     while time.time() < deadline:
-        status, _h, payload = call(port, "GET", "/workflow", headers=headers)
+        status, _h, payload = call(port, "GET", "/chat", headers=headers)
         page = payload.decode("utf-8", "replace")
         if needle in page:
             return page
@@ -136,15 +139,15 @@ def wait_page(port, headers, needle, timeout=15.0):
 
 
 def answer_current_question(port, srv, headers, index):
-    """Press one button of the question the workflow page is showing."""
-    page = wait_page(port, headers, 'action="/workflow/choice"')
+    """Press one button of the open question, through the old route."""
+    page = wait_page(port, headers, 'action="/chat/choice"')
     match = re.search(r'name="clarify_id" value="([^"]+)"', page)
     assert match, page[-800:]
     body = urllib.parse.urlencode({"_csrf": srv.session_store.form_token,
                                    "clarify_id": match.group(1), "index": index})
-    status, _h, _p = call(port, "POST", "/workflow/choice", body=body,
-                          headers=headers)
-    assert status in (200, 303)
+    status, out, _p = call(port, "POST", "/workflow/choice", body=body,
+                           headers=headers)
+    assert (status, out["Location"]) == (303, "/chat")
 
 
 def multipart(token, filename, content):
@@ -180,11 +183,11 @@ def test_link_entry_download_ending(harness):
     body = urllib.parse.urlencode(
         {"_csrf": srv.session_store.form_token,
          "url": "https://www.printables.com/model/123456-workflow-widget"})
-    status, _h, _p = call(port, "POST", "/workflow/link", body=body, headers=me)
-    assert status == 303
+    status, headers, _p = call(port, "POST", "/workflow/link", body=body, headers=me)
+    assert (status, headers["Location"]) == (303, "/chat")
     drive_to_menu(port, srv, me)
     answer_current_question(port, srv, me, 1)  # Send the files here
-    page = wait_page(port, me, "Your sliced file")
+    page = wait_page(port, me, "/workflow/download/")
     match = re.search(r'href="(/workflow/download/[^"]+)"', page)
     assert match, page[-800:]
     status, headers, payload = call(port, "GET", match.group(1), headers=me)
@@ -199,12 +202,12 @@ def test_upload_entry_send_to_printer_ending(harness):
     srv, port, seen, data = harness
     me = browser(port)
     body, ctype = multipart(srv.session_store.form_token, "widget.stl", b"solid widget\nendsolid widget\n")
-    status, _h, _p = call(port, "POST", "/workflow/upload", body=body,
-                          headers=me, content_type=ctype)
-    assert status in (200, 303)
+    status, headers, _p = call(port, "POST", "/workflow/upload", body=body,
+                               headers=me, content_type=ctype)
+    assert (status, headers["Location"]) == (303, "/chat")
     drive_to_menu(port, srv, me)
     answer_current_question(port, srv, me, 0)  # Start: the bed-clear button
-    wait_page(port, me, "bed-clear approval is recorded")
+    wait_page(port, me, "All done.")
     [receipt] = workflow._receipts(data)
     assert receipt["bed_clear_approval"]["via"] == "button"
     assert seen["starts"] == receipt["gcodes"]
@@ -213,7 +216,8 @@ def test_upload_entry_send_to_printer_ending(harness):
     assert [Path(p).name for p in event.media_urls] == ["widget.stl"]
 
 
-def test_inbox_file_starts_from_the_upload_page(harness, tmp_path):
+@pytest.mark.parametrize("route", ["/chat/inbox", "/workflow/start"])
+def test_inbox_file_starts_from_the_upload_page(harness, tmp_path, route):
     srv, port, seen, data = harness
     me = browser(port)
     body, ctype = multipart(srv.session_store.form_token, "inboxed.stl", b"solid x\nendsolid x\n")
@@ -223,12 +227,12 @@ def test_inbox_file_starts_from_the_upload_page(harness, tmp_path):
     status, _h, page = call(port, "GET", "/upload", headers=me)
     assert 'action="/chat/inbox"' in page.decode()
     body = urllib.parse.urlencode({"_csrf": srv.session_store.form_token, "name": "inboxed.stl"})
-    status, _h, _p = call(port, "POST", "/chat/inbox", body=body, headers=me)
-    assert status == 303
+    status, headers, _p = call(port, "POST", route, body=body, headers=me)
+    assert (status, headers["Location"]) == (303, "/chat")
     drive_to_menu(port, srv, me)
     answer_current_question(port, srv, me, 2)  # Done, don't print
-    page = wait_page(port, me, "Your sliced file")
-    assert "/workflow/download/" in page
+    wait_page(port, me, "All done.")
+    assert seen["starts"] == []
     [event] = seen["events"]
     assert [Path(p).name for p in event.media_urls] == ["inboxed.stl"]
 
@@ -246,7 +250,7 @@ def test_leaving_and_returning_reattaches(harness):
     first = wait_page(port, me, "Which color?")
     # A fresh page load shows the same open question, not a restart.
     again = wait_page(port, me, "Which color?")
-    assert 'action="/workflow/choice"' in again
+    assert 'action="/chat/choice"' in again
     assert first.count("Which color?") >= 1 and again.count("Which color?") >= 1
     # A second start while one is running is refused, with the reason.
     status, _h, page = call(port, "POST", "/workflow/link", body=body, headers=me)
@@ -255,9 +259,8 @@ def test_leaving_and_returning_reattaches(harness):
     # Finish, leave, return: the downloads are still there.
     drive_to_menu(port, srv, me)
     answer_current_question(port, srv, me, 1)
-    wait_page(port, me, "Your sliced file")
-    page = wait_page(port, me, "Your sliced file")
-    assert "/workflow/download/" in page
+    wait_page(port, me, "/workflow/download/")
+    wait_page(port, me, "/workflow/download/")
 
 
 def test_download_belongs_to_the_session_that_sliced(harness):
@@ -269,7 +272,7 @@ def test_download_belongs_to_the_session_that_sliced(harness):
     call(port, "POST", "/workflow/link", body=body, headers=me)
     drive_to_menu(port, srv, me)
     answer_current_question(port, srv, me, 1)
-    page = wait_page(port, me, "Your sliced file")
+    page = wait_page(port, me, "/workflow/download/")
     url = re.search(r'href="(/workflow/download/[^"]+)"', page).group(1)
     other = browser(port)  # a second browser: a different session scope
     status, _h, _p = call(port, "GET", url, headers=other)
@@ -280,13 +283,40 @@ def test_download_belongs_to_the_session_that_sliced(harness):
     assert status == 404
 
 
-def test_workflow_state_poll_shape(harness):
+def test_an_open_workflow_tab_polls_the_chat_state(harness):
     srv, port, seen, data = harness
     me = browser(port)
-    status, _h, payload = call(port, "GET", "/workflow/state", headers=me)
-    assert status == 200
-    state = json.loads(payload)
-    assert set(state) == {"seq", "pending"}
+    status, headers, _p = call(port, "GET", "/workflow/state", headers=me)
+    assert (status, headers["Location"]) == (303, "/chat/state")
+    status, _h, payload = call(port, "GET", headers["Location"], headers=me)
+    assert status == 200 and set(json.loads(payload)) == {"seq", "pending"}
+
+
+def test_refusals_of_the_old_routes_show_on_the_chat_page(harness):
+    srv, port, seen, data = harness
+    me = browser(port)
+    token = srv.session_store.form_token
+    body = urllib.parse.urlencode({"_csrf": token, "clarify_id": "closed", "index": 0})
+    status, _h, page = call(port, "POST", "/workflow/choice", body=body, headers=me)
+    assert status == 200 and b'class="error"' in page and b"chat-composer" in page
+    body = urllib.parse.urlencode({"_csrf": token, "name": "missing.stl"})
+    status, _h, page = call(port, "POST", "/workflow/start", body=body, headers=me)
+    assert status == 200 and b"no longer in the inbox" in page and b"chat-composer" in page
+    body, ctype = multipart(token, "notes.txt", b"not a model")
+    status, _h, page = call(port, "POST", "/workflow/upload", body=body, headers=me, content_type=ctype)
+    assert status == 400 and b'<a href="/chat">Back</a>' in page
+    assert seen["events"] == []
+
+
+def test_no_page_links_to_the_retired_workflow_page(harness):
+    from print_handy.webui import shell
+    srv, port, seen, data = harness
+    me = browser(port)
+    assert "/workflow" not in dict(shell.NAV)
+    assert not [group for group, (_label, pages) in shell.NAV_GROUPS.items() if "/workflow" in pages]
+    for path in ("/", "/chat", "/sources", "/convert", "/upload", "/sliced"):
+        status, _h, page = call(port, "GET", path, headers=me)
+        assert status == 200 and b'href="/workflow"' not in page, path
 
 
 # -- the receipt binding, directly ----------------------------------------------
@@ -309,8 +339,8 @@ def test_receipt_lookup_is_scope_bound(tmp_path):
     gcode.parent.mkdir(parents=True)
     gcode.write_text(GCODE, encoding="utf-8")
     _write_receipt(tmp_path, "scope-a", gcode=gcode)
-    assert workflow.latest_receipt(data, "scope-a")["intake_id"] == "abc"
-    assert workflow.latest_receipt(data, "scope-b") is None
+    assert workflow.receipt_for(data, "scope-a", "abc")["intake_id"] == "abc"
+    assert workflow.receipt_for(data, "scope-b", "abc") is None
     assert workflow.download_target(data, "scope-a", "abc", "0") == gcode
     assert workflow.download_target(data, "scope-b", "abc", "0") is None
     assert workflow.download_target(data, "scope-a", "abc", "1") is None
@@ -336,7 +366,9 @@ def test_disabled_chat_disables_the_workflow(tmp_path, monkeypatch):
     thread.start()
     try:
         port = srv.server_address[1]
-        status, _h, page = call(port, "GET", "/workflow")
+        status, headers, _p = call(port, "GET", "/workflow")
+        assert (status, headers["Location"]) == (303, "/chat")
+        status, _h, page = call(port, "GET", "/chat")
         assert status == 200 and "Web chat is turned off" in page.decode()
         body = urllib.parse.urlencode(
             {"_csrf": srv.session_store.form_token,

@@ -242,15 +242,16 @@ def describe_part(path: Path | str, role: str | None = None, *,
         if int(info.get("shell_count") or 1) > 1 and len(triangles) <= MAX_PAIR_TRIANGLES:
             info["separate_bodies"] = _separate_bodies(triangles)
     declared_role, transform = _validate_declaration(declaration, path.name)
-    print_decl, print_orientation = _normalize_print_info(declaration)
+    print_decl = _normalize_print_declaration(declaration)
+    print_orientation = _declared_orientation(declaration)
     if declared_role is not None:
         coarse = "structural" if declared_role == "rack_ear" else declared_role
         return PartReport(path.name, coarse, info, role_source="declared",
                           declared_role=declared_role, transform=transform, path=str(path),
                           print_decl=print_decl, print_orientation=print_orientation)
     return PartReport(path.name, role or part_role(path.name), info,
-                      transform=transform, path=str(path),
-                      print_decl=print_decl, print_orientation=print_orientation)
+                      transform=transform, path=str(path), print_decl=print_decl,
+                      print_orientation=print_orientation)
 
 
 def _closed(info: dict) -> bool:
@@ -307,13 +308,11 @@ def declarations_from_project(project: dict, stl_paths) -> dict[str, dict]:
             if (declaration := _declaration(component))}
 
 
-_DECL_EXTRA_KEYS = (
-    "print", "brim_mm", "supports", "colors", "color", "prime_tower",
-    "measured_hull", "print_orientation", "print_together",
-)
+_DECL_PRINT_KEYS = ("print", "material", "materials", "color", "colors", "brim_mm", "supports",
+                    "prime_tower", "measured_hull", "print_orientation", "print_together")
 
 
-def _norm_colors(value: Any) -> list[str]:
+def _split_words(value: Any) -> list[str]:
     if value is None:
         return []
     if isinstance(value, str):
@@ -321,9 +320,20 @@ def _norm_colors(value: Any) -> list[str]:
     if isinstance(value, (list, tuple)):
         out: list[str] = []
         for item in value:
-            out.extend(_norm_colors(item))
+            out.extend(_split_words(item))
         return out
-    return [str(value).strip()] if str(value).strip() else []
+    return [" ".join(str(value).split())] if str(value).strip() else []
+
+
+def _dedupe_words(words: Iterable[str]) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for word in words:
+        key = word.casefold()
+        if word and key not in seen:
+            seen.add(key)
+            out.append(word)
+    return out
 
 
 def _norm_hull(value: Any) -> list[tuple[float, float]] | None:
@@ -352,10 +362,35 @@ def _norm_orientation(value: Any) -> tuple[float, float, float] | None:
     return (angles[0], angles[1], angles[2])
 
 
-def _normalize_print_info(declaration: dict | None) -> tuple[dict[str, Any], tuple[float, float, float] | None]:
+def _declared_orientation(declaration: dict | None) -> tuple[float, float, float] | None:
+    """The print orientation one part declares, or None."""
     if not isinstance(declaration, dict):
-        return {}, None
+        return None
+    if declaration.get("print_orientation") is not None:
+        return _norm_orientation(declaration["print_orientation"])
     nested = declaration.get("print") if isinstance(declaration.get("print"), dict) else {}
+    return _norm_orientation(nested.get("orientation_deg"))
+
+
+def _normalize_print_declaration(declaration: dict | None) -> dict[str, Any]:
+    """Normalize what one part declares about printing: colors, materials, brim, supports,
+    a prime tower, a measured outline, print order and printing together."""
+    if not isinstance(declaration, dict):
+        return {"materials": [], "colors": [], "brim_mm": 0.0, "supports": "",
+                "prime_tower": False, "measured_hull": None, "print_together": False}
+    nested = declaration.get("print") if isinstance(declaration.get("print"), dict) else {}
+    materials = _dedupe_words([
+        *_split_words(nested.get("materials")),
+        *_split_words(nested.get("material")),
+        *_split_words(declaration.get("materials")),
+        *_split_words(declaration.get("material")),
+    ])
+    colors = _dedupe_words([
+        *_split_words(nested.get("colors")),
+        *_split_words(nested.get("color")),
+        *_split_words(declaration.get("colors")),
+        *_split_words(declaration.get("color")),
+    ])
     raw_brim = nested.get("brim_mm") if nested.get("brim_mm") is not None else declaration.get("brim_mm")
     try:
         brim_mm = float(raw_brim or 0.0)
@@ -363,32 +398,23 @@ def _normalize_print_info(declaration: dict | None) -> tuple[dict[str, Any], tup
             brim_mm = 0.0
     except (TypeError, ValueError):
         brim_mm = 0.0
-    colors = _norm_colors(nested.get("colors") or nested.get("color")
-                          or declaration.get("colors") or declaration.get("color"))
     supports = str(nested.get("supports") or declaration.get("supports") or "").strip().casefold()
-    prime_tower = bool(nested.get("prime_tower") or declaration.get("prime_tower"))
-    measured_hull = _norm_hull(declaration.get("measured_hull") or nested.get("measured_hull"))
-    material = str(nested.get("material") or declaration.get("material") or "").strip()
-    orient = _norm_orientation(declaration.get("print_orientation")
-                               if declaration.get("print_orientation") is not None
-                               else nested.get("orientation_deg"))
     info: dict[str, Any] = {
-        "brim_mm": brim_mm,
-        "supports": supports,
-        "colors": colors,
-        "prime_tower": prime_tower,
-        "measured_hull": measured_hull,
+        "materials": materials, "colors": colors, "brim_mm": brim_mm, "supports": supports,
+        "prime_tower": bool(nested.get("prime_tower") or declaration.get("prime_tower")),
+        "measured_hull": _norm_hull(declaration.get("measured_hull") or nested.get("measured_hull")),
         "print_together": bool(declaration.get("print_together")),
     }
-    if material:
-        info["material"] = material
+    if materials:
+        # One label for the plate plan, which keeps parts of different materials apart.
+        info["material"] = ", ".join(materials)
     if nested.get("after"):
         info["after"] = list(nested["after"])
-    return info, orient
+    return info
 
 
 def _declaration(component: dict | None) -> dict:
-    return {key: component[key] for key in ("role", "assembly_transform", *_DECL_EXTRA_KEYS)
+    return {key: component[key] for key in ("role", "assembly_transform", *_DECL_PRINT_KEYS)
             if component and component.get(key) is not None}
 
 
@@ -1162,6 +1188,259 @@ def _mirror_pairs(parts: list[PartReport]):
     return pairs, unpaired
 
 
+# ------------------------------------------- colors, materials and purge (#2337)
+
+def _printer_filament_capacity(cfg: dict | None) -> tuple[int | None, str]:
+    """Return ``(max_filaments, unit_word)`` for the target printer, or ``(None, "")``."""
+    printer = (cfg or {}).get("printer") or {}
+    model_key = printer.get("model")
+    if model_key:
+        from .. import printers
+        from ..printers.base import merge_settings
+        try:
+            model = printers.MODELS[model_key]
+            merged = merge_settings(model.defaults(), cfg or {})
+            adapter = printers.get(model_key, merged)
+            limit = int(adapter.slot_count)
+        except (KeyError, ValueError, RuntimeError) as exc:
+            logger.debug("could not resolve printer adapter %r for filament capacity: %r",
+                         model_key, exc)
+        else:
+            if limit == 1:
+                unit = "filament"
+            elif adapter.color_system in ("multi_tool", "shared_tool"):
+                unit = "heads"
+            else:
+                unit = "slots"
+            return limit, unit
+    raw_tools = printer.get("tool_count")
+    raw_slots = printer.get("filament_slots")
+    if raw_tools is not None or raw_slots is not None:
+        tools = int(raw_tools or 1)
+        slots = int(raw_slots or 1)
+        if tools > 1:
+            return tools, "heads"
+        limit = max(slots, tools)
+        return limit, ("filament" if limit == 1 else "slots")
+    return None, ""
+
+
+def _loaded_materials(hardware_state: Any, hardware_state_error: str | None) -> list[str] | None:
+    """Loaded filament materials from a hardware record, or None when missing/unreadable."""
+    if hardware_state_error:
+        return None
+    if not isinstance(hardware_state, dict):
+        return None
+    if "filament_slots" not in hardware_state and "spool" not in hardware_state:
+        return None
+    loaded: list[str] = []
+    slots = hardware_state.get("filament_slots")
+    if isinstance(slots, dict):
+        for row in slots.values():
+            if not isinstance(row, dict) or row.get("empty"):
+                continue
+            mat = row.get("material")
+            if isinstance(mat, str) and mat.strip():
+                loaded.append(mat.strip())
+    spool = hardware_state.get("spool")
+    if isinstance(spool, dict) and not spool.get("empty"):
+        mat = spool.get("material")
+        if isinstance(mat, str) and mat.strip():
+            loaded.append(mat.strip())
+    return _dedupe_words(loaded)
+
+
+def _part_xy_hull(part: PartReport) -> list[tuple[float, float]]:
+    if part.path:
+        try:
+            from .geometry_layout import _xy_hull
+            from .orca_adapter import read_stl_triangles
+            hull = _xy_hull(read_stl_triangles(Path(part.path)))
+            if hull:
+                return hull
+        except (OSError, ValueError, RuntimeError) as exc:
+            logger.debug("could not read XY hull of %s for prime tower check: %r", part.name, exc)
+    dx, dy, _dz = part.dims
+    return [(0.0, 0.0), (dx, 0.0), (dx, dy), (0.0, dy)]
+
+
+def _prime_tower_fits(part: PartReport, bed: tuple[float, ...], cfg: dict | None) -> bool:
+    """Whether ``part`` and a prime tower fit together on ``bed``."""
+    from . import design_options, orca_adapter, plate_merge, split_fit
+    from .split_fit import _rotate_hull_xy, lay_flat_yaw
+
+    cfg_dict = cfg or {}
+    layout = cfg_dict.get("layout") or {}
+    tower_cfg = cfg_dict.get("prime_tower") or {}
+    tower_mm = float(tower_cfg.get("size_mm", plate_merge.TOWER_MM))
+    tower_gap_mm = float(tower_cfg.get("part_clearance_mm", plate_merge.TOWER_CLEARANCE_MM))
+    spacing = float(layout.get("merge_spacing_mm", plate_merge.SPACING_MM))
+    edge = float(layout.get("single_copy_edge_mm", orca_adapter.SINGLE_COPY_EDGE_MM))
+    decl = part.print_decl or {}
+    feature = float(decl.get("brim_mm") or 0.0) + (
+        design_options.SUPPORT_ALLOWANCE_MM if decl.get("supports") == "slicer" else 0.0)
+    grown = max(0.0, tower_gap_mm - spacing - 2 * feature)
+    side = tower_mm + 2 * grown
+    tower_hull = [(0.0, 0.0), (side, 0.0), (side, side), (0.0, side)]
+
+    model_key = (cfg_dict.get("printer") or {}).get("model")
+    exclusions: list[tuple[float, float, float, float]] = []
+    if model_key:
+        try:
+            exclusions = split_fit._declared_exclusions({"printer_model": model_key})
+        except RuntimeError as exc:
+            logger.debug("could not read bed exclusions for %r during prime tower check: %r",
+                         model_key, exc)
+            exclusions = []
+
+    hull = _part_xy_hull(part)
+    laid = lay_flat_yaw(hull)
+    yaws = [0.0, 90.0, *([laid[0], laid[0] + 90.0] if laid and laid[0] >= 0.01 else [])]
+    bed_xy = (float(bed[0]), float(bed[1]))
+    for yaw in yaws:
+        rotated = _rotate_hull_xy(hull, yaw)
+        hulls = {"part": rotated, "tower": tower_hull}
+        if plate_merge.pack_polygon(hulls, bed_xy, spacing=spacing, edge=edge,
+                                    exclusions=exclusions, feature=feature,
+                                    max_nodes=design_options.PACK_NODES) is not None:
+            return True
+    return False
+
+
+def check_materials_and_purge(
+    parts: list[PartReport],
+    *,
+    bed_mm: Iterable[float],
+    cfg: dict | None = None,
+    hardware_state: dict | None = None,
+    hardware_state_error: str | None = None,
+) -> tuple[list[Finding], str | None]:
+    """Check declared colors, materials and prime tower fit for printable parts (#2337).
+
+    Returns ``(findings, materials_not_checked_note)``. When no printable part
+    declares any color or material, returns ``([], None)`` so the review and
+    its default ``NOT_CHECKED["materials"]`` text are unchanged.
+    """
+    printable = [p for p in parts if p.role != "reference"]
+    declared_parts = []
+    for part in printable:
+        decl = part.print_decl or _normalize_print_declaration(None)
+        if decl["colors"] or decl["materials"]:
+            declared_parts.append((part, decl))
+    if not declared_parts:
+        return [], None
+
+    from . import plate_merge, printer_state
+
+    bed = tuple(float(v) for v in bed_mm)
+    findings: list[Finding] = []
+    unchecked: list[str] = []
+
+    limit, unit = _printer_filament_capacity(cfg)
+    if limit is None:
+        unchecked.append("printer filament capacity (not checked: no target printer configured)")
+
+    any_materials = any(decl["materials"] for _part, decl in declared_parts)
+    loaded = _loaded_materials(hardware_state, hardware_state_error) if any_materials else []
+    if any_materials and loaded is None:
+        unchecked.append("whether declared materials are loaded on the printer "
+                         "(not checked: hardware record missing or unreadable)")
+
+    unknown_temp_materials = False
+    tol = printer_state.MULTICOLOR_TEMPERATURE_TOLERANCE_C
+    tower_mm = float(((cfg or {}).get("prime_tower") or {}).get("size_mm", plate_merge.TOWER_MM))
+
+    for part, decl in declared_parts:
+        colors = decl["colors"]
+        materials = decl["materials"]
+        needed = max(len(colors), len(materials))
+
+        # 1. Too many filaments for the target printer.
+        if limit is not None and needed > limit:
+            if limit == 1:
+                msg = (f"needs {needed} filaments at once, but this printer can only use "
+                       f"{limit} filament")
+            else:
+                msg = f"needs {needed} filaments at once, but this printer has {limit} {unit}"
+            findings.append(Finding(
+                "fail", "too_many_filaments", msg, part.name,
+                {"needed": needed, "limit": limit, "unit": unit,
+                 "colors": colors, "materials": materials}))
+
+        # 2. Declared material not loaded on the printer.
+        if loaded is not None:
+            for mat in materials:
+                if not any(printer_state.same_material(have, mat) for have in loaded):
+                    findings.append(Finding(
+                        "warn", "material_not_loaded",
+                        f"declared material {mat} is not loaded on the printer",
+                        part.name, {"material": mat, "loaded": loaded}))
+
+        # 3. Incompatible mixed materials in one part.
+        if len(materials) >= 2:
+            resolved: dict[str, dict[str, float]] = {}
+            for mat in materials:
+                try:
+                    _family, temps, _sources = printer_state.resolve_material_temperatures(
+                        mat, {}, config=cfg)
+                    resolved[mat] = {"nozzle": float(temps["nozzle"]), "bed": float(temps["bed"])}
+                except ValueError:
+                    unknown_temp_materials = True
+            if len(resolved) >= 2:
+                nozzles = [t["nozzle"] for t in resolved.values()]
+                beds = [t["bed"] for t in resolved.values()]
+                nozzle_spread = max(nozzles) - min(nozzles)
+                bed_spread = max(beds) - min(beds)
+                if nozzle_spread > tol or bed_spread > tol:
+                    detail = ", ".join(
+                        f"{m} (nozzle {t['nozzle']:g} °C, bed {t['bed']:g} °C)"
+                        for m, t in resolved.items())
+                    diffs = []
+                    if nozzle_spread > tol:
+                        diffs.append(f"nozzle differs by {nozzle_spread:g} °C")
+                    if bed_spread > tol:
+                        diffs.append(f"bed differs by {bed_spread:g} °C")
+                    findings.append(Finding(
+                        "warn", "incompatible_materials",
+                        f"mixes materials with incompatible temperatures: {detail} "
+                        f"({', '.join(diffs)})",
+                        part.name,
+                        {"materials": list(resolved), "temperatures_c": resolved,
+                         "nozzle_spread_c": nozzle_spread, "bed_spread_c": bed_spread,
+                         "tolerance_c": tol}))
+
+        # 4. Prime tower need and bed fit next to the part.
+        if needed > 1:
+            if not (len(bed) >= 2 and math.isfinite(bed[0]) and math.isfinite(bed[1])):
+                findings.append(Finding(
+                    "warn", "prime_tower_unchecked",
+                    f"needs a prime tower ({tower_mm:g} mm), but the bed size is not configured "
+                    "so fit next to the part was not checked (purge amount is not known until "
+                    "slicing)",
+                    part.name,
+                    {"tower_mm": tower_mm, "fits": None, "purge": "not known until slicing"}))
+            elif _prime_tower_fits(part, bed, cfg):
+                findings.append(Finding(
+                    "info", "prime_tower_needed",
+                    f"needs a prime tower ({tower_mm:g} mm); it fits next to the part on the bed "
+                    "(purge amount is not known until slicing)",
+                    part.name,
+                    {"tower_mm": tower_mm, "fits": True, "purge": "not known until slicing"}))
+            else:
+                findings.append(Finding(
+                    "warn", "prime_tower_no_room",
+                    f"needs a prime tower ({tower_mm:g} mm), which does not fit next to the part "
+                    "on the bed (purge amount is not known until slicing)",
+                    part.name,
+                    {"tower_mm": tower_mm, "fits": False, "purge": "not known until slicing"}))
+
+    if unknown_temp_materials:
+        unchecked.append("temperatures for unrecognized declared materials")
+    unchecked.append("color matching")
+    unchecked.append("purge amount (not known until slicing)")
+    return findings, ", ".join(unchecked)
+
+
 # ---------------------------------- exclusions, plate packing & orientation (#2333)
 
 def _resolve_exclusions(cfg: dict | None, exclusions=None) -> list[tuple[float, float, float, float]]:
@@ -1176,20 +1455,6 @@ def _resolve_exclusions(cfg: dict | None, exclusions=None) -> list[tuple[float, 
     except RuntimeError as exc:
         logger.debug("could not resolve bed exclusions for %r: %r", model_key, exc)
         return []
-
-
-def _part_xy_hull(part: PartReport) -> list[tuple[float, float]]:
-    if part.path:
-        try:
-            from .geometry_layout import _xy_hull
-            from .orca_adapter import read_stl_triangles
-            hull = _xy_hull(read_stl_triangles(Path(part.path)))
-            if hull:
-                return hull
-        except (OSError, ValueError, RuntimeError) as exc:
-            logger.debug("could not read XY hull of %s: %r", part.name, exc)
-    dx, dy, _dz = part.dims
-    return [(0.0, 0.0), (dx, 0.0), (dx, dy), (0.0, dy)]
 
 
 def _bed_params(bed: tuple[float, ...], cfg: dict | None,
@@ -1280,7 +1545,8 @@ def check_exclusion_clearance(
             continue
         decl = part.print_decl or {}
         brim_mm = float(decl.get("brim_mm") or 0.0)
-        needs_tower = len(decl.get("colors") or ()) > 1 or bool(decl.get("prime_tower"))
+        needs_tower = (len(decl.get("colors") or ()) > 1 or len(decl.get("materials") or ()) > 1
+                       or bool(decl.get("prime_tower")))
         supports_slicer = decl.get("supports") == "slicer"
         measured_hull = _norm_hull(decl.get("measured_hull") or plan_hulls.get(part.name))
         support_assumed = supports_slicer and measured_hull is None
@@ -1339,6 +1605,7 @@ def _plan_part_entry(index: int, part: PartReport, plan_hulls: dict) -> dict[str
         "brim_mm": float(decl.get("brim_mm") or 0.0),
         "supports": decl.get("supports") or "",
         "colors": list(decl.get("colors") or ()),
+        "materials": list(decl.get("materials") or ()),
         "after": list(decl.get("after") or ()),
     }
     if decl.get("material"):
@@ -1594,8 +1861,9 @@ def check_print_orientation(part: PartReport) -> list[Finding]:
 def review(stl_paths: Iterable[Path | str], *, bed_mm: Iterable[float], rack_units: int | None = None,
            min_margin_mm: float = DEFAULT_MIN_MARGIN_MM, min_structural: int = 2,
            declarations: dict | None = None, project: dict | None = None,
-           cfg: dict | None = None, exclusions=None, plate_plan: dict | None = None,
-           print_together=None) -> list[Finding]:
+           cfg: dict | None = None, hardware_state: dict | None = None,
+           hardware_state_error: str | None = None, exclusions=None,
+           plate_plan: dict | None = None, print_together=None) -> list[Finding]:
     """Every check over a project's exported STLs, fails first.
 
     ``declarations`` maps a file name (or an exact path) to that part's
@@ -1706,7 +1974,12 @@ def review(stl_paths: Iterable[Path | str], *, bed_mm: Iterable[float], rack_uni
     for i, a in enumerate(placed):
         for b in placed[i + 1:]:
             findings += check_assembly_collision(a, b, work)
+    materials_note = None
     if parts:
+        material_findings, materials_note = check_materials_and_purge(
+            parts, bed_mm=bed, cfg=cfg, hardware_state=hardware_state,
+            hardware_state_error=hardware_state_error)
+        findings += material_findings
         findings += check_exclusion_clearance(
             parts, bed_mm=bed, cfg=cfg, exclusions=exclusions, plate_plan=plate_plan)
         findings += check_plate_packing(
@@ -1715,7 +1988,9 @@ def review(stl_paths: Iterable[Path | str], *, bed_mm: Iterable[float], rack_uni
             else (project or {}).get("print_together"))
         for part in parts:
             findings += check_print_orientation(part)
-    findings += [Finding("info", "not_checked", text, None, {"aspect": aspect})
+    findings += [Finding("info", "not_checked",
+                         (materials_note if aspect == "materials" and materials_note is not None
+                          else text), None, {"aspect": aspect})
                  for aspect, text in NOT_CHECKED.items()]
     order = {"fail": 0, "warn": 1, "info": 2}
     return sorted(findings, key=lambda f: (order[f.level], f.part or "", f.code))
@@ -1730,7 +2005,10 @@ def summary_text(findings: list[Finding]) -> str:
         where = f" [{f.part}]" if f.part else ""
         lines.append(f"{f.level.upper()}{where}: {f.message}")
     for f in findings:
-        if f.code == "plate_packing" and int(f.evidence.get("plates") or 1) > 1:
+        if f.code == "prime_tower_needed":
+            where = f" [{f.part}]" if f.part else ""
+            lines.append(f"NOTE{where}: {f.message}")
+        elif f.code == "plate_packing" and int(f.evidence.get("plates") or 1) > 1:
             lines.append(f"NOTE: {f.message}")
     fails = sum(f.level == "fail" for f in findings)
     warns = sum(f.level == "warn" for f in findings)
@@ -1752,7 +2030,7 @@ def summary_text(findings: list[Finding]) -> str:
 
 
 __all__ = ["Finding", "NOT_CHECKED", "PartReport", "RACK_UNIT_MM", "apply_transform", "check_assembly_collision",
-           "check_bed_fit", "check_exclusion_clearance", "check_mirrored_pair", "check_part",
-           "check_plate_packing", "check_print_orientation", "check_project_shape",
-           "check_rack_ear", "declarations_from_project", "describe_part",
+           "check_bed_fit", "check_exclusion_clearance", "check_materials_and_purge",
+           "check_mirrored_pair", "check_part", "check_plate_packing", "check_print_orientation",
+           "check_project_shape", "check_rack_ear", "declarations_from_project", "describe_part",
            "panel_clearance_mm", "part_role", "review", "summary_text"]

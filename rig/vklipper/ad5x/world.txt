@@ -1,0 +1,15 @@
+# Flashforge AD5X. Pins are the ones in Flashforge's own printer.base.cfg.
+stepper a mcu:PB13 mcu:PB12 80 200
+stepper b mcu:PC4 mcu:PA7 80 0
+stepper z mcu:PC7 mcu:PC8 400 150
+stepper e eboard:PB14 eboard:!PB15 728.6 0
+kinematics corexy a b z
+switch eboard:!PA15 x 220 999
+switch mcu:!PC12 y 220 999
+switch mcu:PD2 z 220 999
+# Load cell probe
+switch mcu:!PB3 z -999 0
+heater eboard:PA8 eboard:PA0 8 80
+heater mcu:PB9 mcu:PA0 8 150
+# Filament in the head: 0.9 of full scale with filament, 0.5 without. fake_serial.py changes it.
+shared eboard:PA3 0 3700

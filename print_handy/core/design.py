@@ -2190,7 +2190,7 @@ def multipart_handoff(root, session):
 
 
 def plan_multipart_handoff(root, session, paths, record, *, cfg, state=None,
-                           measure_part=None) -> dict:
+                           measure_part=None, hardware_state_error=None) -> dict:
     """Compare the design's build options and keep the one to hand over (#2230, G).
 
     Runs between :func:`multipart_handoff` and
@@ -2202,7 +2202,9 @@ def plan_multipart_handoff(root, session, paths, record, *, cfg, state=None,
     """
     plan = design_options.minimize(
         paths, record, cfg=cfg, state=state, measure_part=measure_part,
-        review=lambda files, rows: review_multipart_handoff(files, rows, cfg=cfg))
+        review=lambda files, rows: review_multipart_handoff(
+            files, rows, cfg=cfg, hardware_state=state,
+            hardware_state_error=hardware_state_error))
     folder, stem = _session_path(Path(root), session["id"]), f"part-plan-turn-{session['turns']}"
     lines, plan["previews"] = design_options.assembled_previews(plan["plan"], paths, folder, stem)
     plan["lines"] += lines
@@ -2219,7 +2221,8 @@ ASSEMBLY_REVIEW_LIMITS = ("This is a geometry check only: it does not show the p
                           "print.")
 
 
-def review_multipart_handoff(paths, record, *, cfg, plate_plan=None) -> dict:
+def review_multipart_handoff(paths, record, *, cfg, hardware_state=None,
+                             hardware_state_error=None, plate_plan=None) -> dict:
     """The assembly review a multi-part design must pass before intake sees it.
 
     ``paths`` and ``record`` are :func:`multipart_handoff`'s: the final
@@ -2268,7 +2271,9 @@ def review_multipart_handoff(paths, record, *, cfg, plate_plan=None) -> dict:
         f"design-{record['session_id']}-turn-{record.get('turn')}",
         [{"name": p.name, "downloaded_file": str(p)} for p in paths], record)
     findings = assembly_check.review(paths, bed_mm=bed, rack_units=record.get("rack_units"),
-                                     project=project, cfg=cfg, plate_plan=plate_plan,
+                                     project=project, cfg=cfg, hardware_state=hardware_state,
+                                     hardware_state_error=hardware_state_error,
+                                     plate_plan=plate_plan,
                                      print_together=record.get("print_together"))
     if volume is None:
         findings = [f for f in findings if f.code not in ("bed_fit", "bed_margin_unproven")]

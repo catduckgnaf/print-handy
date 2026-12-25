@@ -372,8 +372,8 @@ NON_API_POLL_AND_JSON_ROUTES = (
         "doc_route": "/workflow/state",
         "policy": routes.SESSION,
         "handler": "_workflow_state",
-        "payload_tokens": ("200", '"seq": int', '"pending": bool'),
-        "callers": ("webui/workflow.py", "tests/test_webui_workflow.py"),
+        "payload_tokens": ("303", "/chat/state"),
+        "callers": ("Tabs left open", "tests/test_webui_workflow.py"),
     },
     {
         "method": "GET",

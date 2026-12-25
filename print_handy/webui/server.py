@@ -1398,8 +1398,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     # -- workflow (#1450) ---------------------------------------------------
 
-    def _workflow_page(self, notice=None, error=None):
-        return chat_handlers_module.workflow_page(self, notice, error)
+    def _workflow_page(self):
+        return chat_handlers_module.workflow_page(self)
 
     def _workflow_state(self):
         return chat_handlers_module.workflow_state(self)
