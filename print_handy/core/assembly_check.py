@@ -1608,9 +1608,18 @@ def _triangle_centroid(tri):
     return tuple((tri[0][i] + tri[1][i] + tri[2][i]) / 3.0 for i in range(3))
 
 
+# What snap_geometry_problem returns when no wall of the part could be measured. That is
+# not a match: the design model is asked again, and the review says the snap is unchecked.
+SNAP_UNMEASURED = ("no wall thickness could be measured on the part, so the declared snap "
+                   "could not be checked against it")
+
+
 def snap_geometry_problem(stl_path: Path | str, snap: dict, *,
                           work: _Work | None = None) -> str:
-    """Return why a declared snap does not match the part's geometry, or ''."""
+    """Return why a declared snap does not match the part's geometry, or ''.
+
+    ``SNAP_UNMEASURED`` is returned when the part gave nothing to compare with.
+    """
     from .orca_adapter import read_stl_triangles
     from .projects import validate_snap_declaration
 
@@ -1668,7 +1677,7 @@ def snap_geometry_problem(stl_path: Path | str, snap: dict, *,
         if local_t >= 0.05:
             measured.append((local_t, n, group_for_idx[idx]))
     if not measured:
-        return ""
+        return SNAP_UNMEASURED
     matching = [(t, n, key) for t, n, key in measured if abs(t - thickness_mm) <= tol]
     if not matching:
         vals = [t for t, _n, _key in measured]
@@ -1715,6 +1724,10 @@ def check_declared_snaps(part: PartReport, work: _Work | None = None) -> list[Fi
                 "warn", "snap_unchecked",
                 f"{label}: could not verify the declared snap size ({type(exc).__name__})",
                 part.name, {"snap": snap}))
+            continue
+        if problem == SNAP_UNMEASURED:
+            findings.append(Finding("warn", "snap_unchecked", f"{label}: {problem}",
+                                    part.name, {"snap": snap}))
             continue
         if problem:
             findings.append(Finding("fail", "snap_geometry_mismatch", f"{label}: {problem}",
@@ -2061,6 +2074,7 @@ def summary_text(findings: list[Finding]) -> str:
 
 
 __all__ = ["Finding", "NOT_CHECKED", "PartReport", "RACK_UNIT_MM", "SNAP_STRAIN_LIMITS",
+           "SNAP_UNMEASURED",
            "apply_transform", "check_assembly_collision", "check_bed_fit",
            "check_covered_openings", "check_declared_snaps", "check_materials_and_purge",
            "check_mirrored_pair", "check_part", "check_project_shape", "check_rack_ear",

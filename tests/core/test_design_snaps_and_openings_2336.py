@@ -15,7 +15,7 @@ from print_handy.core import design, design_options
 from print_handy.core.geometry_layout import write_binary_stl
 
 from tests import test_design_assembly_review_2230 as review_tests
-from tests.core.test_assembly_adversarial_2230 import BED, box, cells, placed, verdicts, write
+from tests.core.test_assembly_adversarial_2230 import BED, box, cells, only, placed, verdicts, write
 from tests.test_design_assembly_adversarial_2230 import exports
 from tests.test_design_assembly_review_2230 import multi, runner, slice_it
 
@@ -116,6 +116,46 @@ def test_mismatched_snap_size_goes_back_to_design_model(tmp_path):
         prose = plain.replace("part = 0;", f"{line}\npart = 0;", 1)
         assembly = design.design_assembly(prose, design.design_parts(prose))
         assert not any("snaps" in entry for entry in assembly["parts"].values())
+
+
+def test_a_snap_that_cannot_be_measured_is_not_taken_as_matching(tmp_path, monkeypatch):
+    bar = write_binary_stl(box(20, 5, 1), tmp_path / "bar.stl")
+    base = write_binary_stl(box(20, 20, 5), tmp_path / "base.stl")
+    snap = {"length_mm": 20, "thickness_mm": 1, "deflection_mm": 1}
+    assert ac.snap_geometry_problem(bar, snap) == ""
+
+    # No wall of the part can be measured: that is a problem, not a match.
+    monkeypatch.setattr(ac._Solid, "ray_hit_distance", lambda self, origin, direction, **kw: None)
+    assert ac.snap_geometry_problem(bar, snap) == ac.SNAP_UNMEASURED
+
+    # The review says the snap is unchecked and gives no strain estimate for it.
+    findings = ac.review([bar, base], bed_mm=BED, declarations={"bar.stl": {"snaps": [snap]}})
+    assert verdicts(findings) == [("warn", "snap_unchecked", "bar.stl")]
+    assert "could not be checked" in only(findings, "snap_unchecked").message
+    assert not [f for f in findings if f.code.startswith("snap_strain")]
+
+    # The design model is asked again instead of the declaration being accepted.
+    source = multi([("snap arm", (20, 5, 1)), ("base", (20, 20, 5))]).replace(
+        "part = 0;",
+        "// Snap 1: length=20; thickness=1; deflection=1; material=PLA\npart = 0;", 1)
+    prompts = []
+
+    def complete(messages):
+        prompts.append(messages)
+        return source
+
+    cfg = {"paths": {"cache": tmp_path / "cache"},
+           "printer": {"bed_mm": [220, 220], "max_print_height_mm": 220},
+           "design": {"repair_attempts": 1}}
+    engine = design.DesignEngine(tmp_path / "cache", complete, cfg=cfg,
+                                 runner=runner, preview=lambda stl: None)
+    session = engine.start_session("c1::u", "c1", "snap bracket")
+    try:
+        asyncio.run(engine.run_turn(session, "snap bracket"))
+    except design.DesignError:
+        pass
+    assert len(prompts) == 2
+    assert "could not be checked" in str(prompts[1])
 
 
 def test_declared_snap_strain_both_sides_of_limit_and_material_limits(tmp_path):

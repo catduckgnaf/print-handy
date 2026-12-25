@@ -1653,8 +1653,15 @@ class DesignEngine:
                     return None, f"part {index} ({name}) did not render: {part_error}"
                 part_snaps = (declared_assembly["parts"].get(index) or {}).get("snaps") or ()
                 for snap in part_snaps:
-                    snap_error = assembly_check.snap_geometry_problem(
-                        folder / f"{stem}.part{index}.stl", snap)
+                    try:
+                        snap_error = assembly_check.snap_geometry_problem(
+                            folder / f"{stem}.part{index}.stl", snap)
+                    except assembly_check._WorkLimit:
+                        # Too large to measure here; the assembly review says the snap
+                        # is unchecked instead of the whole turn failing.
+                        logger.info("design session %s: part %s is too large to check its "
+                                    "declared snap", session["id"], index)
+                        continue
                     if snap_error:
                         return None, f"part {index} ({name}): {snap_error}"
                 result["parts"].append({
