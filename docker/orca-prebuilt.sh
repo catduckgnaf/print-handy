@@ -44,9 +44,9 @@ case "$arch" in
 esac
 mkdir -p "/work/orca-prebuilt-$channel" /out/opt /out/usr/local/bin
 cd "/work/orca-prebuilt-$channel"
-curl --fail --location --retry 3 --output "$asset" \
-  "https://github.com/OrcaSlicer/OrcaSlicer/releases/download/v${version}/${asset}"
-printf '%s  %s\n' "$sha256" "$asset" | sha256sum --check --strict -
+sh /usr/local/bin/fetch-verified \
+  "https://github.com/OrcaSlicer/OrcaSlicer/releases/download/v${version}/${asset}" \
+  "$sha256" "$asset"
 chmod 0755 "$asset"
 ./"$asset" --appimage-extract
 # Keep upstream AppRun, resources, private libraries and environment helper intact.

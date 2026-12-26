@@ -19,6 +19,7 @@ temp layout).
 import importlib.util
 import io
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -1928,8 +1929,8 @@ class PrintGuardBumpTests(unittest.TestCase):
         plan.apply(root)
         updated_pin = bump.parse_printguard((root / bump.PRINTGUARD_FILE).read_text(encoding="utf-8"))
         self.assertEqual(updated_pin, bump.PrintGuardPin("3.2.0", new_commit, expected_sha, len(new_weights)))
-        self.assertIn(f"ADD --checksum=sha256:{expected_sha}", (root / "Dockerfile").read_text(encoding="utf-8"))
-        self.assertIn(model_url, (root / "Dockerfile").read_text(encoding="utf-8"))
+        self.assertRegex((root / "Dockerfile").read_text(encoding="utf-8"),
+                         rf"fetch-verified \\\n\s+{re.escape(model_url)} \\\n\s+{expected_sha} \\\n")
         self.assertIn(f"`3.2.0`, commit `{new_commit[:8]}…`", (root / bump.DOC_COMPONENTS).read_text(encoding="utf-8"))
         self.assertIn(expected_sha, (root / bump.DOC_SETTINGS).read_text(encoding="utf-8"))
         self.assertIn(f"release v3.2.0, commit {new_commit}", (root / "NOTICE").read_text(encoding="utf-8"))

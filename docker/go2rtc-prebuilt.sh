@@ -24,9 +24,9 @@ case "$arch" in
 esac
 mkdir -p /work/go2rtc-prebuilt /out/usr/local/bin
 cd /work/go2rtc-prebuilt
-curl --fail --location --retry 3 --output "$asset" \
-  "https://github.com/AlexxIT/go2rtc/releases/download/v${version}/${asset}"
-printf '%s  %s\n' "$sha256" "$asset" | sha256sum --check --strict -
+sh /usr/local/bin/fetch-verified \
+  "https://github.com/AlexxIT/go2rtc/releases/download/v${version}/${asset}" \
+  "$sha256" "$asset"
 install -m 0755 "$asset" /out/usr/local/bin/go2rtc
 chmod -R a+rX /out/usr/local/bin/go2rtc
 printf '%s\n' "$revision" > /out/go2rtc-source-revision

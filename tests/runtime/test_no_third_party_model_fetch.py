@@ -39,14 +39,10 @@ def test_model_url_is_pinned_to_an_immutable_printguard_commit():
 
 def test_dockerfile_bundles_the_pinned_model():
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
-    add = re.search(
-        r"ADD --checksum=sha256:([0-9a-f]{64})\s*\\\s*\n\s*(\S+)\s*\\\s*\n\s*(\S+)",
-        dockerfile,
-    )
-    assert add, "the Dockerfile must ADD the detector model with a pinned --checksum"
-    checksum, source, _dest = add.groups()
-    assert checksum == lv.MODEL_SHA256
-    assert source == lv.MODEL_URL
+    stage = dockerfile.split(" AS vision-model\n", 1)[1].split("\nFROM ", 1)[0]
+    # docker/fetch-verified.sh URL SHA256 OUTPUT (tests/test_fetch_verified.py).
+    fetches = re.findall(r"sh /usr/local/bin/fetch-verified \\\n\s+(\S+) \\\n\s+(\S+) \\\n\s+(\S+)\n", stage)
+    assert fetches == [(lv.MODEL_URL, lv.MODEL_SHA256, "/printguard-standard.onnx")]
     assert f"/opt/print-handy/models/{lv.MODEL_FILENAME}" in dockerfile
     assert lv.DEFAULT_BUNDLED_MODEL_PATH == f"/opt/print-handy/models/{lv.MODEL_FILENAME}"
 
