@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generated_at": "2026-12-25T16:42:01Z",
+ "generated_at": "2026-12-27T16:22:05Z",
  "source": "https://github.com/catduckgnaf/print-handy",
  "firmware": [
   {
@@ -115,9 +115,9 @@
    "audited": null,
    "stale": false,
    "latest_develop": {
-    "version": "2.2.0-paxx12-develop-750ff7f",
+    "version": "2.2.0-paxx12-develop-cf0fc0d",
     "tag": "rolling",
-    "published_at": "2026-12-24T09:02:55Z",
+    "published_at": "2026-12-27T15:54:53Z",
     "url": "https://github.com/paxx12-snapmaker-u1/SnapmakerU1-Extended-Firmware/releases/tag/rolling"
    }
   },
