@@ -10,6 +10,12 @@ from .common import _confirm, _control_gate, _pkw, _printer_label, _routed_print
 logger = logging.getLogger(__name__)
 
 
+_NAMED_LOADED = re.compile(
+    r"(?:please\s+)?(?:what|which)\s+(?:colou?rs?|filaments?|spools?)\s+"
+    r"(?:is|are)\s+(?:in|on|loaded\s+(?:in|on))\s+(?:the\s+)?"
+    r"(?P<printer>[\w][\w -]*?)(?:\s+printer)?\s*[.!?]?", re.I)
+
+
 _LOADED_NL_RES = (
     re.compile(r"(?:please\s+)?(?:what|which)(?:'s|\s+is|\s+are)?\s+(?:the\s+)?(?:colou?rs?|filaments?|spools?)\s+(?:is\s+|are\s+)?loaded\s*[.!?]?", re.I),
     re.compile(r"(?:please\s+)?(?:what|which)(?:'s|\s+is)\s+loaded\s*[.!?]?", re.I),
@@ -183,7 +189,8 @@ async def loaded_spools_dispatch(event, gateway, **kwargs):
         message = await asyncio.to_thread(slot_answer, precise, source, gateway)
         await adapter.send(chat_id=source.chat_id, metadata=metadata, content=message)
         return {'action': 'skip', 'reason': 'loaded slot lookup handled'}
-    exact = (folded in ('/print-spools', '/print-colors', '/spool loaded')
+    named = _NAMED_LOADED.fullmatch(folded) if not folded.startswith('/') else None
+    exact = (named is not None or folded in ('/print-spools', '/print-colors', '/spool loaded')
              or folded.startswith('/print-spools ')
              or bool(_loaded_spools_intent(text)))
     if not exact and not _loaded_spools_fuzzy(text):
@@ -210,7 +217,30 @@ async def loaded_spools_dispatch(event, gateway, **kwargs):
     pid = _routed_printer_id(source, gateway)
     candidates = _undecided_printer_ids(source, gateway) if not pid else None
     try:
-        if candidates:
+        if named:
+            from print_handy import settings
+            from print_handy.runtime import _config
+            from .common import _channel_printer_id
+            entries = settings.printers(_config.cfg())
+            allowed = candidates or [_channel_printer_id(source, gateway)]
+            wanted = named.group('printer').strip().casefold()
+            matches = []
+            for entry in entries:
+                entry_id = str(entry['id'])
+                name = str(entry.get('name') or entry_id)
+                # A complete name or a whole-word suffix ("U1" for
+                # "Snapmaker U1") is safe only when unique in this channel.
+                names = (entry_id.casefold(), name.casefold())
+                if entry_id in allowed and any(n == wanted or n.endswith(' ' + wanted) for n in names):
+                    matches.append((entry_id, name))
+            if len(matches) != 1:
+                message = (f'I could not uniquely identify the printer "{named.group("printer").strip()}" '
+                           'in this channel. Please use its full configured name.')
+            else:
+                selected, label = matches[0]
+                body = await asyncio.to_thread(spool_sync.loaded_text, printer_id=selected)
+                message = f'**{label}**\n{body}'
+        elif candidates:
             # A shared channel (#536) decides no printer: like /spool list,
             # the read-only view names each printer's loaded filament.
             sections = []
