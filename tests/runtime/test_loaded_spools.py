@@ -211,6 +211,60 @@ def test_loaded_dispatch_shared_channel_sections_each_printer():
     assert "Printer garage" in adapter.sent[-1] and "loaded for workshop" in adapter.sent[-1]
 
 
+@pytest.mark.parametrize("platform", ["discord", "telegram", "matrix", "webui"])
+@pytest.mark.parametrize("names,question", [
+    (["Snapmaker U1", "Second U1"], "What colors are in the U1 printer?"),
+    (["Snapmaker U1", "Other"], "What colors are in the Unknown printer?"),
+])
+def test_named_loaded_spools_never_guesses(platform, names, question):
+    from print_handy import settings
+    from print_handy.bot.handlers import loaded_spools
+
+    adapter = FakeAdapter()
+    event = _event(question, shared_printer_ids=["one", "two"])
+    event.source.platform.value = platform
+    roster = [{"id": "one", "name": names[0]}, {"id": "two", "name": names[1]}]
+    with mock.patch.object(settings, "printers", return_value=roster), \
+            mock.patch.object(loaded_spools, "_routed_printer_id", return_value=None), \
+            mock.patch.object(spool_sync, "loaded_text") as loaded:
+        out = asyncio.run(loaded_spools.loaded_spools_dispatch(event, _gateway(adapter)))
+    assert out["reason"] == "loaded spools view handled"
+    assert "could not uniquely identify" in adapter.sent[-1]
+    loaded.assert_not_called()
+
+
+@pytest.mark.parametrize("question", [
+    "Which spools are on the shelf?",
+    "What colors are in stock?",
+    "What filaments are in my inventory?",
+    "What colors are in this model?",
+    "What colors are in the picture?",
+    "What color is in slot 2?",
+    "What color is loaded in slot 2?",
+    "What filament is on sale?",
+])
+def test_unrelated_questions_are_not_taken_for_a_printer_name(question):
+    from print_handy.bot.handlers import loaded_spools
+
+    # The typo suggestion is a separate path with its own tests.
+    with mock.patch.object(loaded_spools, "_loaded_spools_fuzzy", return_value=False):
+        out, adapter, seen = _run_loaded(question)
+    assert out is None and adapter.sent == [] and seen == []
+
+
+def test_the_shelf_is_not_a_printer_whose_name_ends_in_shelf():
+    from print_handy import settings
+    from print_handy.bot.handlers import loaded_spools
+
+    roster = [{"id": "one", "name": "Basement Shelf"}]
+    with mock.patch.object(settings, "printers", return_value=roster), \
+            mock.patch.object(loaded_spools, "_loaded_spools_fuzzy", return_value=False):
+        out, _, seen = _run_loaded("Which spools are on the shelf?")
+        assert out is None and seen == []
+        out, _, _ = _run_loaded("Which spools are on the Basement Shelf?")
+        assert out["reason"] == "loaded spools view handled"
+
+
 def test_loaded_dispatch_failure_is_a_plain_answer_not_a_crash():
     adapter = FakeAdapter()
     with mock.patch.object(spool_sync, "loaded_text", side_effect=RuntimeError("boom")):

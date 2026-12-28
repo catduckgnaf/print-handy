@@ -172,7 +172,10 @@ Required environment: `DISCORD_BOT_TOKEN`, `PRINT_HANDY__DISCORD__CHAT_ID`,
   left and percent left where the spool's starting weight is recorded. `/spool loaded`, a bare
   `/print-colors` (no JOB.json; the archived-job form is unchanged), and plain asks ("what
   colors are loaded", "current spools", "how much filament is left") answer the same way, with
-  no LLM configured. A clear typo of one of those asks ("currant spools", "what colours are <!-- us-spelling: allow colours -->
+  no LLM configured. Name a printer ("what colors are in the U1 printer") to get only that
+  printer's loaded filament; its full name, id or unique last words work, and a name that is
+  unknown, ambiguous or not served by the channel gets a list to choose from, never a guess.
+  A clear typo of one of those asks ("currant spools", "what colours are <!-- us-spelling: allow colours -->
   loded") gets a "Did you mean?" prompt first; the view is shown only on a yes, never on a
   fuzzy match alone. The full inventory, shelf included, stays on `/spool list`. If Spoolman
   does not answer, locations and spools are still reported from the record, with amounts

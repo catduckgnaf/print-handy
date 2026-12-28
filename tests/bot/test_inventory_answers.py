@@ -42,6 +42,42 @@ def core(cfg, monkeypatch):
     return discord, runtime.BotCore(discord.client, cfg, llm_opener=forbidden_opener)
 
 
+@pytest.mark.parametrize("phrase", [
+    "What colors are in the U1 printer?",
+    "Which colours are loaded on the Snapmaker U1?",
+    "what spools are on the u1!",
+])
+def test_named_loaded_colors_through_discord(core, monkeypatch, phrase):
+    from print_handy import settings
+    from print_handy.bot.handlers import loaded_spools
+    from print_handy.runtime import spool_sync
+
+    discord, bot = core
+    roster = [{"id": "u1", "name": "Snapmaker U1"}, {"id": "other", "name": "Other printer"}]
+    monkeypatch.setattr(settings, "printers", lambda *args: roster)
+    monkeypatch.setattr(loaded_spools, "_undecided_printer_ids", lambda *args: ["u1", "other"])
+    monkeypatch.setattr(loaded_spools, "_routed_printer_id", lambda *args: None)
+    calls = []
+
+    def read_loaded(*, printer_id):
+        calls.append(printer_id)
+        return "Toolhead 1: blue PLA" if printer_id == "u1" else "Slot 1: red PETG"
+
+    monkeypatch.setattr(spool_sync, "loaded_text", read_loaded)
+    run(bot.handle_message(discord.message(phrase)))
+    assert calls == ["u1"]
+    assert any("Snapmaker U1" in text and "blue PLA" in text for text in discord.sent), discord.sent
+    assert not any("red PETG" in text or "/print-help" in text for text in discord.sent)
+
+
+def test_shelf_question_is_not_taken_for_a_printer_name(core):
+    discord, bot = core
+    run(bot.handle_message(discord.message("Which spools are on the shelf?")))
+    text = "\n".join(discord.sent)
+    assert "Polymaker" in text and "(shelf)" in text, discord.sent
+    assert "uniquely identify" not in text and "#7 " not in text
+
+
 def test_unmentioned_inventory_question_gets_the_verified_aggregate(core):
     discord, bot = core
     run(bot.handle_message(discord.message("How much purple PLA do I have?")))
