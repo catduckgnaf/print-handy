@@ -97,7 +97,10 @@ A bed-clear approval starts one print. `print-now` itself refuses without the op
   recorded (percent named unknown, never estimated). Reached by `/print-spools`, `/spool loaded`,
   a bare `/print-colors` (the `<JOB.json>` form is unchanged), and anchored plain asks ("what
   colors are loaded", "current spools", "how much filament is left") with no LLM involved, on
-  every platform. The fuzzy extension scores near misses of those asks against rival spool
+  every platform. A question that names a printer ("what colors are in the U1 printer") reads
+  only that printer, resolved by complete name or id, then unique whole-word suffix, among the
+  printers the channel serves; otherwise it asks and reads none.
+  The fuzzy extension scores near misses of those asks against rival spool
   intents with the shared scorer: only a clear, uncontested match earns a did-you-mean prompt,
   and the view shows only on a yes. The scorer's canonical fold also equates the color
   spellings (colour/color, grey/gray), so a "Silk Grey" spool matches a "gray" ask everywhere <!-- us-spelling: allow colour -->

@@ -70,6 +70,14 @@ def test_named_loaded_colors_through_discord(core, monkeypatch, phrase):
     assert not any("red PETG" in text or "/print-help" in text for text in discord.sent)
 
 
+def test_shelf_question_is_not_taken_for_a_printer_name(core):
+    discord, bot = core
+    run(bot.handle_message(discord.message("Which spools are on the shelf?")))
+    text = "\n".join(discord.sent)
+    assert "Polymaker" in text and "(shelf)" in text, discord.sent
+    assert "uniquely identify" not in text and "#7 " not in text
+
+
 def test_unmentioned_inventory_question_gets_the_verified_aggregate(core):
     discord, bot = core
     run(bot.handle_message(discord.message("How much purple PLA do I have?")))

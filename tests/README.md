@@ -13,6 +13,7 @@ this file when a suite is added, moved, or starts/stops pinning an area.
 | AI is for designing models (#1376): chat AI and AI camera checks off by default on every platform, `/print-design` still reaching its model, the vision gate and its local routes | `tests/bot/test_ai_design_only_defaults.py` |
 | Bot startup retry / transient classification (#364) | `tests/bot/test_startup_retry.py` |
 | Platform adapters (Discord / Matrix / Telegram), access control | `tests/bot/test_platform.py`, `test_matrix.py`, `test_telegram.py`, `test_access.py`, `test_routing.py` |
+| Loaded filament of a printer named in the question (#2363), on every chat transport | `tests/bot/test_named_loaded_spools.py`, `tests/runtime/test_loaded_spools.py` |
 | Guided setup | `tests/bot/test_guided.py`, `test_guided_multi.py`, `tests/test_setup_wizard.py` |
 | Bot health / heartbeat / listener transport | `tests/bot/test_health_and_transport.py`, `tests/test_listener_health.py`, `tests/test_listener_gate.py` |
 | (removed) Hermes profile platform switch (#384) | the reader, its doctor/bot-check rows and its tests were deleted with the Hermes install and runtime mode |

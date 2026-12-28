@@ -233,6 +233,38 @@ def test_named_loaded_spools_never_guesses(platform, names, question):
     loaded.assert_not_called()
 
 
+@pytest.mark.parametrize("question", [
+    "Which spools are on the shelf?",
+    "What colors are in stock?",
+    "What filaments are in my inventory?",
+    "What colors are in this model?",
+    "What colors are in the picture?",
+    "What color is in slot 2?",
+    "What color is loaded in slot 2?",
+    "What filament is on sale?",
+])
+def test_unrelated_questions_are_not_taken_for_a_printer_name(question):
+    from print_handy.bot.handlers import loaded_spools
+
+    # The typo suggestion is a separate path with its own tests.
+    with mock.patch.object(loaded_spools, "_loaded_spools_fuzzy", return_value=False):
+        out, adapter, seen = _run_loaded(question)
+    assert out is None and adapter.sent == [] and seen == []
+
+
+def test_the_shelf_is_not_a_printer_whose_name_ends_in_shelf():
+    from print_handy import settings
+    from print_handy.bot.handlers import loaded_spools
+
+    roster = [{"id": "one", "name": "Basement Shelf"}]
+    with mock.patch.object(settings, "printers", return_value=roster), \
+            mock.patch.object(loaded_spools, "_loaded_spools_fuzzy", return_value=False):
+        out, _, seen = _run_loaded("Which spools are on the shelf?")
+        assert out is None and seen == []
+        out, _, _ = _run_loaded("Which spools are on the Basement Shelf?")
+        assert out["reason"] == "loaded spools view handled"
+
+
 def test_loaded_dispatch_failure_is_a_plain_answer_not_a_crash():
     adapter = FakeAdapter()
     with mock.patch.object(spool_sync, "loaded_text", side_effect=RuntimeError("boom")):

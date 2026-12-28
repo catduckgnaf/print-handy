@@ -10,10 +10,93 @@ from .common import _confirm, _control_gate, _pkw, _printer_label, _routed_print
 logger = logging.getLogger(__name__)
 
 
+# "What colors are in the U1 printer?" (#2363). The whole tail is captured,
+# a trailing "printer" included: it may be part of the configured name.
 _NAMED_LOADED = re.compile(
-    r"(?:please\s+)?(?:what|which)\s+(?:colou?rs?|filaments?|spools?)\s+"
-    r"(?:is|are)\s+(?:in|on|loaded\s+(?:in|on))\s+(?:the\s+)?"
-    r"(?P<printer>[\w][\w -]*?)(?:\s+printer)?\s*[.!?]?", re.I)
+    r"(?:please\s+)?(?:what|which)\s+(?:colou?rs?|filaments?|spools?)\s+(?:is|are)\s+"
+    r"(?P<loaded>loaded\s+)?(?:in|on)\s+(?:(?:the|my|our)\s+)?"
+    r"(?P<printer>\w[\w '.+()&#-]*?)\s*[.!?]*", re.I)
+_ANY_PRINTER = frozenset({'printer', 'printers', 'this printer'})
+# Tails that name a place or a thing, not a printer: these questions keep
+# the owner they had (the shelf inventory, a slot, a model's colors).
+_NOT_A_PRINTER = re.compile(
+    r"(?:ams|ifs|slots?|lanes?|tool(?:head)?s?|extruders?|nozzles?|shelf|shelves|stock|"
+    r"inventory|storage|spoolman|this|that|these|those)\b", re.I)
+
+
+def _name_key(name):
+    key = ' '.join(str(name).split()).casefold()
+    return key.removeprefix('the ')
+
+
+def _named_printers(wanted, entries):
+    """The roster entries a typed printer name means: the best kind of match only.
+
+    A complete name or id wins, then the same with a trailing "printer"
+    ignored on both sides, then a whole-word suffix ("U1" for "Snapmaker
+    U1"). More than one entry back means the name is ambiguous.
+    """
+    full = _name_key(wanted)
+    short = full.removesuffix(' printer')
+    keyed = [(entry, {_name_key(entry['id']), _name_key(entry.get('name') or entry['id'])})
+             for entry in entries]
+    for hit in (lambda key: key == full,
+                lambda key: key.removesuffix(' printer') == short,
+                lambda key: key.removesuffix(' printer').endswith(' ' + short)):
+        matches = [entry for entry, keys in keyed if any(hit(key) for key in keys)]
+        if matches:
+            return matches
+    return []
+
+
+def _asks_named_printer(asked):
+    """Whether a _NAMED_LOADED match is about a printer, so this handler owns it.
+
+    Naming a configured printer is enough, except that a place word needs the
+    complete name: "on the shelf" is not a printer called "Basement Shelf".
+    An unknown name is claimed (and
+    answered with a clarification) only when the wording says it is a
+    printer; "what colors are in stock" is somebody else's question.
+    """
+    from print_handy import settings
+    from print_handy.runtime import _config
+    wanted = asked.group('printer')
+    place = _NOT_A_PRINTER.match(wanted) is not None
+    try:
+        matches = _named_printers(wanted, settings.printers(_config.cfg()))
+        if place:
+            matches = [entry for entry in matches
+                       if _name_key(wanted) in (_name_key(entry['id']), _name_key(entry.get('name') or ''))]
+        if matches:
+            return True
+    except Exception:
+        logger.debug('printer roster unavailable for a named loaded question', exc_info=True)
+    if place:
+        return False
+    return bool(asked.group('loaded')) or _name_key(wanted).endswith(' printer')
+
+
+def _named_loaded_text(wanted, source, gateway, candidates):
+    """The loaded view of the one printer named, or a clarification; never a guess."""
+    from print_handy import settings
+    from print_handy.runtime import _config, spool_sync
+    from .common import _channel_printer_id
+    entries = settings.printers(_config.cfg())
+    allowed = candidates or [_channel_printer_id(source, gateway)]
+    # Matched on the whole roster first, so a printer another channel owns is
+    # never swapped for a similar name here.
+    matches = [entry for entry in _named_printers(wanted, entries) if str(entry['id']) in allowed]
+    if len(matches) == 1:
+        entry = matches[0]
+        body = spool_sync.loaded_text(printer_id=str(entry['id']))
+        return f"**{entry.get('name') or entry['id']}**\n{body}"
+    here = [entry for entry in entries if str(entry['id']) in allowed]
+    names = [str(entry.get('name') or entry['id']) for entry in here]
+    # Two printers of one model can share a name; only the id tells them apart.
+    choices = [f"{name} (`{entry['id']}`)" if names.count(name) > 1 else name
+               for entry, name in zip(here, names, strict=True)]
+    message = f'I could not uniquely identify the printer "{wanted}" in this channel.'
+    return message + (f" Ask again with one of: {', '.join(choices)}." if choices else '')
 
 
 _LOADED_NL_RES = (
@@ -189,8 +272,11 @@ async def loaded_spools_dispatch(event, gateway, **kwargs):
         message = await asyncio.to_thread(slot_answer, precise, source, gateway)
         await adapter.send(chat_id=source.chat_id, metadata=metadata, content=message)
         return {'action': 'skip', 'reason': 'loaded slot lookup handled'}
-    named = _NAMED_LOADED.fullmatch(folded) if not folded.startswith('/') else None
-    exact = (named is not None or folded in ('/print-spools', '/print-colors', '/spool loaded')
+    asked = _NAMED_LOADED.fullmatch(folded)
+    # "in the printer" names none: the ordinary loaded view answers it.
+    any_printer = asked is not None and _name_key(asked.group('printer')) in _ANY_PRINTER
+    named = asked.group('printer') if asked and not any_printer and _asks_named_printer(asked) else None
+    exact = (any_printer or named is not None or folded in ('/print-spools', '/print-colors', '/spool loaded')
              or folded.startswith('/print-spools ')
              or bool(_loaded_spools_intent(text)))
     if not exact and not _loaded_spools_fuzzy(text):
@@ -217,29 +303,8 @@ async def loaded_spools_dispatch(event, gateway, **kwargs):
     pid = _routed_printer_id(source, gateway)
     candidates = _undecided_printer_ids(source, gateway) if not pid else None
     try:
-        if named:
-            from print_handy import settings
-            from print_handy.runtime import _config
-            from .common import _channel_printer_id
-            entries = settings.printers(_config.cfg())
-            allowed = candidates or [_channel_printer_id(source, gateway)]
-            wanted = named.group('printer').strip().casefold()
-            matches = []
-            for entry in entries:
-                entry_id = str(entry['id'])
-                name = str(entry.get('name') or entry_id)
-                # A complete name or a whole-word suffix ("U1" for
-                # "Snapmaker U1") is safe only when unique in this channel.
-                names = (entry_id.casefold(), name.casefold())
-                if entry_id in allowed and any(n == wanted or n.endswith(' ' + wanted) for n in names):
-                    matches.append((entry_id, name))
-            if len(matches) != 1:
-                message = (f'I could not uniquely identify the printer "{named.group("printer").strip()}" '
-                           'in this channel. Please use its full configured name.')
-            else:
-                selected, label = matches[0]
-                body = await asyncio.to_thread(spool_sync.loaded_text, printer_id=selected)
-                message = f'**{label}**\n{body}'
+        if named is not None:
+            message = await asyncio.to_thread(_named_loaded_text, named, source, gateway, candidates)
         elif candidates:
             # A shared channel (#536) decides no printer: like /spool list,
             # the read-only view names each printer's loaded filament.
