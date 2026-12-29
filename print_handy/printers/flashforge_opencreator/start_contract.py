@@ -30,7 +30,10 @@ The synthesis, as the fork specifies it:
   ``activate_chamber_temp_control`` is on, from the config block.
 - USED_TOOLS: every slot with filament used greater than 0. Per-tool
   temperatures for the other used tools come from the same config list;
-  IDLE values come from ``idle_temperature`` entries greater than 0.
+  PRINT_TEMP values, for every used tool, come from ``nozzle_temperature``
+  (the temperature after the first layer; added to the dispatcher after
+  0.1.9, read for the 0.2.0 audit); IDLE values come from
+  ``idle_temperature`` entries greater than 0.
 - Per-slot config lists are read from the footer first, then the
   header, taking the last occurrence in the first source that contains
   the key. When the file is longer than the header window, the
@@ -73,6 +76,7 @@ class SynthesizedStart:
     used_tools: tuple = ()
     hotends: dict = field(default_factory=dict)
     idles: dict = field(default_factory=dict)
+    print_temps: dict = field(default_factory=dict)
     args: dict = field(default_factory=dict)
     first_layer_height: float | None = None
     materials: tuple = ("UNKNOWN", "UNKNOWN", "UNKNOWN", "UNKNOWN")
@@ -200,6 +204,9 @@ def synthesize_start(text):
         chamber = max(candidates) if candidates and max(candidates) > 0 else None
     hotends = {i: temps[i] for i in used_tools
                if i != tool and i < len(temps) and temps[i] > 0}
+    later_temps = _config_values(config_header, footer, "nozzle_temperature")
+    print_temps = {i: later_temps[i] for i in used_tools
+                   if i < len(later_temps) and later_temps[i] > 0}
     idle_values = _config_values(config_header, footer, "idle_temperature")
     idles = {i: idle_values[i] for i in range(min(4, len(idle_values)))
              if idle_values[i] > 0}
@@ -207,7 +214,7 @@ def synthesize_start(text):
     materials = _materials(footer, config_header)
     return SynthesizedStart(
         explicit=False, tool=tool, hotend=hotend, bed=bed, chamber=chamber,
-        used_tools=used_tools, hotends=hotends, idles=idles,
+        used_tools=used_tools, hotends=hotends, idles=idles, print_temps=print_temps,
         first_layer_height=first_layer_height, materials=materials)
 
 
@@ -266,8 +273,10 @@ def explicit_start_line(text, overrides):
     firmware fills in nothing for it. The line therefore carries everything
     the dispatcher would have synthesized from this same file (TOOL, HOTEND,
     BED, FIRST_LAYER_HEIGHT, MATERIAL0..3, USED_TOOLS, the other used tools'
-    HOTENDn, IDLEn and CHAMBER, in the dispatcher's order), and the
-    overrides after them, as upstream's own slicer plugin writes it.
+    HOTENDn, every used tool's PRINT_TEMPn, IDLEn and CHAMBER, in the
+    dispatcher's order), and the overrides after them, as upstream's own
+    slicer plugin writes it. Firmware from before PRINT_TEMPn was synthesized
+    either reads the parameter already (0.1.9) or ignores it.
 
     None when there are no overrides (leave the file to the firmware).
     Raises ValueError for a file that already has an explicit line, or
@@ -289,6 +298,7 @@ def explicit_start_line(text, overrides):
     if start.used_tools:
         parts.append("USED_TOOLS=" + ",".join(str(i) for i in start.used_tools))
     parts.extend(f"HOTEND{i}={t:g}" for i, t in sorted(start.hotends.items()))
+    parts.extend(f"PRINT_TEMP{i}={t:g}" for i, t in sorted(start.print_temps.items()))
     parts.extend(f"IDLE{i}={t:g}" for i, t in sorted(start.idles.items()))
     if start.chamber is not None and start.chamber > 0:
         parts.append(f"CHAMBER={start.chamber:g}")

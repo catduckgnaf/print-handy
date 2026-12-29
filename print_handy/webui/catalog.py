@@ -470,7 +470,7 @@ CATALOG = (
     _field("printer", "opencreator_flow_calibration", "OpenCreator: Flow calibration", "picker",
            "OpenCreator printers only. printer leaves flow (pressure advance) calibration at print start to the printer's own switch; "
            "on or off overrides it for every print Print Handy slices, by writing the full "
-           "C5_PRINT_START line into the file.",
+           "C5_PRINT_START line into the file. OpenCreator 0.1.11 and later ignore this setting.",
            choices=("printer", "on", "off"), validator="settings opencreator override check", level="advanced"),
     _field("printer", "opencreator_purge", "OpenCreator: Bucket purge", "picker",
            "OpenCreator printers only. printer leaves purging each prepared tool into the bucket to the printer's own switch; "

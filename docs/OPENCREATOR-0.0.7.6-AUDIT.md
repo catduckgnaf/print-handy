@@ -101,3 +101,87 @@ Hardware-unverified: no OpenCreator printer was updated or actuated for
 this audit. The 460800-baud MCU link, the `a55a2a146` firmware, resume
 heating order, and 401 behavior from a non-private client were read from
 source and config, not observed.
+
+## OpenCreator 0.1.10 through 0.2.1 addendum
+
+Audited for #2368 on 2026-12-29. The release is tagged `0.2.0` on the
+documentation repository (commit `587a5870eb`, published 2026-12-25) and
+titled "Beta 0.2.0 / 0.2.1": its install files are 0.2.1, so the audit runs
+to `opencreator-fs` 0.2.1. Evidence read: the release notes, the
+`opencreator-fs` 0.1.9...0.2.1 compare (78 commits, 80 files) and the
+`kalico` compare from `a55a2a146` to `f0665968f`, the board firmware 0.2.1
+ships (48 files). `opencreator-fs` 0.2.0 itself ships board firmware
+`0e7985bd2`; 0.2.1 changes only the board firmware and the plugin list.
+
+| fs tag | Change | Print Handy contract |
+| --- | --- | --- |
+| 0.1.10 | Moonraker also trusts the printer's own /24 when it is not a private range | None: already documented |
+| 0.1.11 | Flow calibration removed from print start, first setup and the `C5_MISC` macros | **Changed**, see below |
+| 0.1.12 | `updates.conf` (`auto` by default) and `OC_UPDATE`; vendored AFC 1.3.0 | None: updates stay report only; documented |
+| 0.1.13 to 0.1.15 | Lower memory use in the updater; notower retract and pad wipe | None |
+| 0.1.16 | `runout_delay` switch; `M109 Tn` keeps working when the line has a comment | None: runout prompt commands unchanged |
+| 0.1.17 | MPC hotend control is opt-in, hotends default to PID; adaptive mesh through `mask_mesh` | Documentation, see below |
+| 0.1.18 | `dock_on_cancel` switch; chamber wait and bed soak earlier in print start; Z homed again before the mesh; notower purge speed (`FLOWn`) | None: firmware-owned motion |
+| 0.2.0 | `gentle_toolchange` switch, HappyScreen, cold pull menu, heater board 24 V off on a board shutdown | None |
+| 0.2.1 | Board firmware `f0665968f` | None |
+
+Changed for Print Handy:
+
+- **Print start synthesis.** The dispatcher now adds `PRINT_TEMPn`, from
+  Orca's `nozzle_temperature`, for every used tool, after `HOTENDn`. Print
+  Handy's explicit line (written only when a per-print override is set) has
+  to carry everything the dispatcher would have written, so it now carries
+  `PRINT_TEMPn` too. The macro reads it only on notower prints (a
+  `poop=<grams>` line in the file), and has accepted the parameter since
+  0.1.0. The dispatcher also adds `RETRACTn`, with `DENSITYn` and `POOP`, on
+  notower prints; Print Handy writes no `poop` line and models none of the
+  three. The model and the dispatcher's own function were run side by side
+  on 4,000 generated files without a `poop` line (tool order, temperatures,
+  materials, idle and chamber values, with and without an identity
+  `filament_nozzle_map`): every parameter differed only by `PRINT_TEMPn`
+  before this change, and none differs after it.
+- **Flow calibration.** Since 0.1.11 `C5_PRINT_START` sets flow calibration
+  to 0 and ignores both the switch and `FLOW_CALIBRATION=`. The
+  `opencreator_flow_calibration` setting is therefore without effect on
+  those versions. The parameter is still accepted, so a file that carries
+  it prints; the setting is kept for older installs and documented.
+- **PID or MPC.** docs/OPENCREATOR.md said every OpenCreator hotend runs MPC.
+  Since 0.1.17 that is opt-in. Print Handy already decides from each
+  heater's reported `control` value, so only the page was wrong.
+
+Checked and unchanged:
+
+- **`creator5_toolchanger` status.** `active_tool`, `sensor_error`, `busy`,
+  `build_plate_detected`, `dock_positions` and `tool_measurements` keep their
+  shapes; the new fields describe the purge wipe.
+- **`power_loss_recovery`, `AFC` and `AFC_extruder` status.** `get_status` is
+  identical in both commits. `AFC_lane` adds `color_mode` and `filament_id`
+  and always reports `multi_color_hexes`; `map`, `extruder`, `load`,
+  `runout_lane` and `material` are unchanged.
+- **`lane_data` records.** Each `T<n>` record gains `colors`, `color_mode`
+  and `filament_id`. The fields Print Handy reads are unchanged.
+- **Runout prompt.** The buttons still run `_OC_RUNOUT_LOAD_CONTINUE` and
+  `_OC_RUNOUT_SWITCH TO=n`. Only the text differs when the tool is docked.
+  The new "Unload" and "Cold pull" prompts use other commands, which Print
+  Handy does not mirror as a runout.
+- **Moonraker.** `trusted_clients` still leaves out CGNAT ranges, and the
+  `opencreator` update component keeps its name. A new component only
+  postpones update checks while a print is paused.
+- **Command names.** Every OpenCreator command Print Handy names still
+  exists in 0.2.1. The macros upstream removed (`C5_MISC_FLOW_CALIBRATION_ON`
+  and `_OFF`, and three unused motor tests) are not used here.
+
+Not modeled, and older than this release: since 0.1.0 (kalico `5629044a`)
+the dispatcher maps filament slots to tools through Orca's
+`filament_nozzle_map`, or `filament_map` when that is missing. Earlier
+addenda did not record it. Print Handy's model takes slot n as tool n, which
+is what an identity map gives; a file with another map is outside the model.
+
+Past this baseline, for the next audit: `opencreator-fs` 0.2.2 and 0.2.3
+(2026-12-25) carry newer board firmware with fan speed signals and a warning
+when a fan stops.
+
+Hardware-unverified: no OpenCreator printer was updated or actuated for this
+audit. The new print start order, `gentle_toolchange`, `runout_delay`, the
+automatic update path and the `f0665968f` board firmware were read from
+source and config, not observed.
