@@ -103,6 +103,10 @@ MODEL_URL = (
 MODEL_SHA256 = "6a6c64c4179fdb6c4a9d451ccefceed09925554c3571368786b8fa5cfa30817b"
 MODEL_SIZE_BYTES = 20_779_219
 MODEL_FILENAME = "printguard-standard.onnx"
+# The name a source install downloads to. It carries the version, so an
+# upgrade that moves the pin fetches the new weights in the background
+# instead of finding, and refusing, the previous release's file.
+DOWNLOADED_MODEL_FILENAME = f"printguard-standard-{MODEL_VERSION}.onnx"
 # Where the Docker image bundles the weights (Dockerfile, vision-model
 # stage). PRINT_HANDY_BUNDLED_MODEL overrides it (tests point it away).
 DEFAULT_BUNDLED_MODEL_PATH = "/opt/print-handy/models/" + MODEL_FILENAME
@@ -208,13 +212,13 @@ def model_path(cfg=None) -> Path:
     if bundled.is_file():
         return bundled
     home = Path(os.path.expanduser(str(cfg["paths"]["state_home"])))
-    return home / "models" / MODEL_FILENAME
+    return home / "models" / DOWNLOADED_MODEL_FILENAME
 
 
 def _is_default_path(path: Path, cfg=None) -> bool:
     cfg = _config.cfg() if cfg is None else cfg
     return not str((cfg.get("vision") or {}).get("local_model_path") or "").strip() \
-        and path.name == MODEL_FILENAME
+        and path.name in (MODEL_FILENAME, DOWNLOADED_MODEL_FILENAME)
 
 
 # --- Runtime / session caches (per process; failures expire and retry) --------
