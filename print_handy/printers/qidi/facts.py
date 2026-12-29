@@ -14,6 +14,8 @@ its own stored copies. Temperature ceilings are the manufacturer's headline figu
 unverified like the Elegoo pack's; they feed only the post-slice foreign-file guard."""
 from dataclasses import dataclass
 
+from print_handy.printers.orca_identity_255 import append_255_identity
+
 ORCA = "OrcaSlicer bundled Qidi profile (pinned install)"
 QIDI = "Qidi published specification (unverified)"
 
@@ -130,3 +132,6 @@ XPLUS3 = MODELS["xplus3"]
 XPLUS4 = MODELS["xplus4"]
 XMAX3 = MODELS["xmax3"]
 XSMART3 = MODELS["xsmart3"]
+
+for _key, _facts in MODELS.items():
+    append_255_identity(_facts, "qidi", _key)

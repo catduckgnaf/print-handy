@@ -96,11 +96,11 @@ to generic Klipper execution. See [CALIBRATION.md](CALIBRATION.md).
   Creator 5 (product ID 0028) or a Creator 5 Pro (product ID 0029) on a
   supported kernel package, and stops without changing anything
   otherwise.
-- The claimed FlashForge firmware range is 1.7.8 to 2.0.0 with no
-  update or downgrade needed first. The real gate is the kernel
-  package (2.0.1 to 2.0.8): a future FlashForge release with a new
-  kernel package needs an installer update before OpenCreator can be
-  installed on it.
+- The claimed FlashForge firmware range is 1.7.8 to 2.0.2 (as of
+  OpenCreator 0.2.0) with no update or downgrade needed first. The real
+  gate is the kernel package (2.0.1 to 2.0.8): a future FlashForge
+  release with a new kernel package needs an installer update before
+  OpenCreator can be installed on it.
 - The installer backs everything up before changing anything, and
   offers a full rollback to stock. Keep the backup: this is alpha
   software, and rollback is the recovery path.
@@ -188,6 +188,11 @@ firmware's per-tool material, used-tools and idle-temperature filling,
 so Print Handy never writes one. The form above is the Pro's: the base
 Creator 5 has no chamber heater, so its start form omits the `M191`
 line entirely and Print Handy never writes a chamber command for it.
+OpenCreator's own slicer page shortened its example during 0.2.0 to the
+first three lines and `M106 S0`. The longer form stays valid: the lines
+it dropped set the Pro's `P2` and `P3` fans to off (ignored on a base
+Creator 5) and select the absolute moves and relative extrusion the file
+uses anyway.
 The file header G-code is empty, because the FlashForge profile's
 header time estimate otherwise hides the real estimate in Fluidd and
 Mainsail.
@@ -268,22 +273,27 @@ printer shows as unknown.
 
 ## Persistent feature switches (the Misc switches)
 
-OpenCreator keeps 13 virtual Misc switches that persist across
-restarts, settable from Fluidd, Mainsail or `SET_PIN`, and listed by
+OpenCreator keeps virtual Misc switches that persist across restarts,
+settable from Fluidd, Mainsail or `SET_PIN`; most are listed by
 `C5_MISC`. Per-print `C5_PRINT_START` parameters win over the switches
 for that print only. Defaults, from the shipped config:
 
 | Switch | Default | What it controls |
 | --- | --- | --- |
-| `flow_calibration` | On | Flow (pressure advance) calibration at print start; the upstream toggle page calls it known to be extremely inaccurate and recommends it off on first setup |
+| `flow_calibration` | Ignored since 0.1.11 | Flow (pressure advance) calibration at print start. From 0.1.11 print start never runs it, whatever the switch or the file says; before that it was on by default |
 | `purge` | On | Purge each prepared tool into the bucket at print start |
 | `purge_line` | On | The purge line in front of the print, separate from the bucket purge |
 | `purge_line_all_tools` | Off | Every used tool draws its own purge line |
 | `bed_leveling` | On | A fresh adaptive mesh before each print; off loads the saved default mesh |
-| `bed_soak` | Off | Wait at bed temperature before a fresh mesh (2 minutes when on; skipped below 45 C) |
+| `bed_soak` | Off | Wait at bed temperature during print start (2 minutes when on; skipped below 45 C); since 0.1.18 also when no fresh mesh is made |
 | `clog_detection` | Off | Pause when a tool's filament motion sensor stops while filament is loaded |
 | `lower_bed_on_end` | Off | Lower the bed to the bottom after the print |
-| `chamber_wait` | Off | On: `M191` blocks until the chamber reaches target. Off: it sets the target and printing continues |
+| `park_carriage_on_end` | Off | Park the empty carriage after docking at print end (0.1.0 and later) |
+| `purge_wipe` | Off | Wipe the nozzle on a pad after a purge (0.1.0 and later) |
+| `dock_on_cancel` | On | Dock the attached tool when a print is cancelled; off leaves it on the carriage (0.1.18 and later) |
+| `runout_delay` | Off | On a runout, print on the filament past the tool's sensor and wait for the refill with the tool docked (0.1.16 and later) |
+| `gentle_toolchange` | Off | Softer tool changes, about a second longer each (0.2.0 and later) |
+| `chamber_wait` | Off | On: `M191` blocks until the chamber reaches target, and since 0.1.18 print start also waits for the chamber before homing. Off: it sets the target and printing continues |
 | `door_notify` | Off | Pop-up and beep when a door opens during a print, or a print starts with one open |
 | `quiet_mode` | Off | Silences the buzzer |
 | `chamber_heat_fan_full` | Off (Pro only) | Chamber heater fan at 90 percent while heating instead of slowing near target |
@@ -304,6 +314,11 @@ is `printer` (the default: send nothing, the switch decides), `on` or
 `off`. A seventh, `opencreator_buildplate_check`, is `printer` (the
 default) or `off`, which skips the firmware's build plate check.
 
+`opencreator_flow_calibration` has no effect on OpenCreator 0.1.11 and
+later: print start ignores `FLOW_CALIBRATION` there. Print Handy still
+sends it when the setting is `on` or `off`, for printers on an older
+version, and a newer one accepts the line without calibrating.
+
 With every setting at its default, the sliced file is left exactly as
 before and the firmware synthesizes its own start. As soon as one
 override is set, Print Handy writes one explicit `C5_PRINT_START` line
@@ -312,7 +327,8 @@ synthesis, and the firmware then fills in nothing for it, so the line
 carries everything the dispatcher would have synthesized from that same
 file, in the dispatcher's order (`TOOL`, `HOTEND`, `BED`,
 `FIRST_LAYER_HEIGHT`, `MATERIAL0` to `MATERIAL3`, `USED_TOOLS`, the other
-used tools' `HOTENDn`, `IDLEn`, and `CHAMBER` when there is one),
+used tools' `HOTENDn`, every used tool's `PRINT_TEMPn`, `IDLEn`, and
+`CHAMBER` when there is one),
 followed by the overrides, for example `PURGE_LINE=0 BED_LEVELING=0`.
 The line then passes the same start verification as any explicit line:
 its `HOTEND`, `BED` and `TOOL` must match the job, and a Pro's chamber
@@ -525,17 +541,23 @@ read from the printer, with the reason and the manual path.
   or `opencreator-updater` on the SBC edition) is shown as the git
   describe string Moonraker reports, verbatim, and how many commits
   behind it is. Since public beta 0.1.0 the `opencreator-fs` repository
-  tags numbered releases (`0.1.x`), but no capture yet shows how
+  tags numbered releases (`0.1.x`, then `0.2.x`), but no capture yet shows how
   Moonraker renders a tagged checkout, so the report neither claims nor
   parses a release number. When Moonraker marks the checkout
   not valid, or does not say how far behind it is, the report says the
   state is unknown. It never says up to date on a guess.
+- **The printer may update itself:** since 0.1.12 OpenCreator's own updater
+  reads `updates.conf` on the printer. Its default, `mode: auto`, installs an
+  update as soon as Fluidd or Mainsail has downloaded it, board firmware
+  included, while the printer is idle. `manual` waits for `OC_UPDATE` at the
+  printer. Print Handy neither reads nor changes that file, and never sends
+  `OC_UPDATE`.
 - **Release notices:** a new OpenCreator release is announced in chat
   through the firmware feed, with no Update button (see
   [FIRMWARE-UPDATE.md](FIRMWARE-UPDATE.md)).
 - **Audited version:** the weekly firmware watch compares each OpenCreator
   release with the release these contracts were last checked against
-  (0.1.9, in `docs/firmware-baselines.toml`; see
+  (0.2.0, in `docs/firmware-baselines.toml`; see
   [the audit record](OPENCREATOR-0.0.7.6-AUDIT.md)) and opens a maintainer issue
   when a newer one appears, so the contracts are re-checked release by
   release.
@@ -574,17 +596,18 @@ mid-print remap is later work.
 
 Guidance from Cartrigger (OpenCreator) on #1490.
 
-### Hotend control: MPC, not PID
+### Hotend control: PID or MPC, read from the printer
 
-All four hotends on OpenCreator run Kalico's MPC (model predictive
-control) with per-material parameters the firmware applies at print
-start from the file's material parameters. There are no PID gains to
-tune on the hotends, so Print Handy offers no PID calibration for
-them, even though the config sections also carry PID terms; the
-firmware's own tuning path is its `C5_MPC_CALIBRATE` command, with
-`C5_PID_CALIBRATE` also present upstream. PID-shaped assumptions
-(heat-up prediction from PID terms, PID tuning offers) do not apply
-to this firmware's hotends. The bed stays on conventional control.
+Earlier OpenCreator releases enabled Kalico's MPC (model predictive
+control) on all four hotends. Since 0.1.17 MPC is opt-in: the hotends stay
+on PID until the owner uncomments the MPC blocks in `printer.mpc.cfg` and
+runs `C5_MPC_CALIBRATE`, because Kalico refuses to heat an uncalibrated
+MPC hotend. Print Handy assumes neither. It reads each heater's `control`
+value from the printer's own config: an `mpc` hotend is shown as MPC with
+no PID calibration offered, and a `pid` one is shown as PID. Either way
+the tuning is guide only here: the firmware's `C5_PID_CALIBRATE` and
+`C5_MPC_CALIBRATE` run at the printer. The bed stays on conventional
+control.
 
 ## What is not supported yet
 

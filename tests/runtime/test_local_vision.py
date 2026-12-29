@@ -7,7 +7,7 @@ fixtures/build_tiny_detector.py) that speaks PrintGuard Standard's I/O
 contract — input [1, 3, H, H] ImageNet-normalized NCHW, output prob [1]
 in [0, 1] — with probability driven by frame brightness, so each verdict
 band is reachable with a solid-color frame. Downloads are faked at the
-urlopen seam; no test touches the network or the real ~13.6 MB model.
+urlopen seam; no test touches the network or the real ~20.8 MB model.
 """
 import contextlib
 import copy
@@ -434,13 +434,40 @@ def test_prefetch_only_when_the_watch_uses_the_detector(monkeypatch, tmp_path):
 
 def test_preexisting_default_model_must_match_the_pinned_checksum(monkeypatch, tmp_path):
     home = tmp_path / "home"
-    target = home / "models" / lv.MODEL_FILENAME
+    target = home / "models" / lv.DOWNLOADED_MODEL_FILENAME
     target.parent.mkdir(parents=True)
     target.write_bytes(FIXTURE.read_bytes())  # a valid model, but not the pinned one
     cfg = {"vision": {"local_detector_enabled": True, "local_model_path": ""},
            "paths": {"state_home": home}}
     with pytest.raises(lv.LocalVisionError, match="does not match the pinned"):
         lv.local_verdict(frame(235), cfg)
+
+
+def test_upgrade_downloads_the_new_pin_beside_the_previous_model(monkeypatch, tmp_path):
+    """A source install upgraded across a pin change still has the previous
+    release's weights in its models folder. The new pin must download in the
+    background; the old file must not read as ready and then be refused."""
+    home = tmp_path / "home"
+    previous = home / "models" / "printguard-standard.onnx"  # the name used up to v3.1.1
+    previous.parent.mkdir(parents=True)
+    previous.write_bytes(b"the previous release's weights")
+    calls = []
+
+    def fake_urlopen(request, timeout=None):
+        calls.append(request.full_url)
+        return _FakeResponse(FIXTURE.read_bytes())
+
+    monkeypatch.setattr(lv, "MODEL_SHA256", FIXTURE_SHA256)
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    cfg = {"vision": {"local_detector_enabled": True, "local_model_path": ""},
+           "paths": {"state_home": str(home)}}
+    assert lv.detector_status(cfg)[0] == "unavailable"
+    assert lv.prefetch_model(cfg, wait=True) is True
+    assert calls == [lv.MODEL_URL]
+    assert lv.detector_status(cfg)[0] == "ready"
+    assert lv.local_verdict(frame(235), cfg)[0] == "spaghetti"
+    assert lv.MODEL_VERSION in lv.model_path(cfg).name  # the next pin gets its own name too
+    assert previous.read_bytes() == b"the previous release's weights"
 
 
 # --------------------------------------------------------------- detector status

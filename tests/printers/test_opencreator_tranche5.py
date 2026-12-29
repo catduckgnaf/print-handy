@@ -70,6 +70,21 @@ def test_one_override_writes_exactly_one_full_line_in_dispatcher_order():
     assert out[len(first) + 1:] == TWO_TOOL
 
 
+def test_the_line_carries_each_used_tools_print_temperature():
+    """OpenCreator 0.2.0's dispatcher adds PRINT_TEMPn, the temperature after
+    the first layer, for every used tool, the first one included (#2368)."""
+    text = TWO_TOOL + "; nozzle_temperature = 205,210,225,0\n"
+    line = sc.explicit_start_line(text, {"PURGE_LINE": 0})
+    assert line.endswith("USED_TOOLS=1,2 HOTEND2=230 PRINT_TEMP1=210 PRINT_TEMP2=225 IDLE2=170 PURGE_LINE=0")
+    assert "PRINT_TEMP0" not in line  # slot 0 is not used by this file
+    # A tool with no temperature in the file is left out, as the firmware does.
+    text = TWO_TOOL + "; nozzle_temperature = 205,210,0,0\n"
+    assert "PRINT_TEMP2" not in sc.explicit_start_line(text, {"PURGE_LINE": 0})
+    # The checks still read the first-layer values, not these.
+    out = sc.with_overrides(TWO_TOOL + "; nozzle_temperature = 205,210,225,0\n", {"PURGE_LINE": 0})
+    assert sc.start_problems(out, bed=65, hotend=215) == []
+
+
 def test_one_override_still_passes_the_start_check():
     out = sc.with_overrides(TWO_TOOL, sc.override_params({"opencreator_bed_leveling": "on"}))
     start = sc.synthesize_start(out)

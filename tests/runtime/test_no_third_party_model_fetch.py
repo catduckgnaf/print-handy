@@ -100,4 +100,4 @@ def test_operator_model_path_still_wins_over_the_bundled_copy(monkeypatch, tmp_p
 def test_without_a_bundled_copy_the_model_goes_to_the_state_folder(monkeypatch, tmp_path):
     monkeypatch.setenv("PRINT_HANDY_BUNDLED_MODEL", str(tmp_path / "absent" / lv.MODEL_FILENAME))
     cfg = {"paths": {"state_home": str(tmp_path)}, "vision": {}}
-    assert lv.model_path(cfg) == tmp_path / "models" / lv.MODEL_FILENAME
+    assert lv.model_path(cfg) == tmp_path / "models" / lv.DOWNLOADED_MODEL_FILENAME

@@ -390,12 +390,12 @@ class OrcaPrebuiltTests(unittest.TestCase):
     def test_the_single_channel_is_a_pinned_prebuilt(self):
         helper = (ROOT / "docker" / "orca-prebuilt.sh").read_text()
         blocks = dict(re.findall(r"(stable)\)\n(.*?)\n        ;;", helper, re.S))
-        # The one bundled build pins OrcaSlicer v2.5.4.
-        for pin in ("version=2.5.4", "revision=74449c731fb5ebcbb13dd950aa2016feef83a76c",
-                    "sha256_amd64=aea86c5739040cec064a9e39b60ed3ac2eaa9e8955d2f5a72a2dc021cb91f594",
-                    "asset_amd64=OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.4.AppImage",
-                    "sha256_arm64=e776090e702561546c2efb37f87de89622e966005c461285238417a09b072ec1",
-                    "asset_arm64=OrcaSlicer_Linux_AppImage_Ubuntu2404_aarch64_V2.5.4.AppImage"):
+        # The one bundled build pins OrcaSlicer v2.5.5.
+        for pin in ("version=2.5.5", "revision=3c88cf761ea11187b6b7fb48b2e0dd85ddf8a49a",
+                    "sha256_amd64=9b54233d2d9bea7f670a5a80db4b4c27c8368e9f07950832caf476ea811586d6",
+                    "asset_amd64=OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.5.AppImage",
+                    "sha256_arm64=7ab490c9a528a418dfbc894c34e933bf6d0678f3277bfc2f313d81507b1c1367",
+                    "asset_arm64=OrcaSlicer_Linux_AppImage_Ubuntu2404_aarch64_V2.5.5.AppImage"):
             with self.subTest(channel="stable", pin=pin):
                 self.assertIn(pin, blocks["stable"])
         self.assertNotIn("2.5.0-beta", helper)
@@ -419,11 +419,11 @@ class OrcaPrebuiltTests(unittest.TestCase):
         blocks = dict(re.findall(r"(stable)\)\n(.*?)\n        ;;", helper, re.S))
         self.assertEqual(set(blocks), {"stable"})
         expected = {
-            "stable": ("2.5.4", "74449c731fb5ebcbb13dd950aa2016feef83a76c", {
-                "amd64": ("OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.4.AppImage",
-                          "aea86c5739040cec064a9e39b60ed3ac2eaa9e8955d2f5a72a2dc021cb91f594"),
-                "arm64": ("OrcaSlicer_Linux_AppImage_Ubuntu2404_aarch64_V2.5.4.AppImage",
-                          "e776090e702561546c2efb37f87de89622e966005c461285238417a09b072ec1"),
+            "stable": ("2.5.5", "3c88cf761ea11187b6b7fb48b2e0dd85ddf8a49a", {
+                "amd64": ("OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.5.AppImage",
+                          "9b54233d2d9bea7f670a5a80db4b4c27c8368e9f07950832caf476ea811586d6"),
+                "arm64": ("OrcaSlicer_Linux_AppImage_Ubuntu2404_aarch64_V2.5.5.AppImage",
+                          "7ab490c9a528a418dfbc894c34e933bf6d0678f3277bfc2f313d81507b1c1367"),
             }),
         }
         for channel, (version, revision, arches) in expected.items():

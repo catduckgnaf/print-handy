@@ -22,6 +22,8 @@ pack's; they feed only the post-slice foreign-file guard."""
 from dataclasses import dataclass
 from typing import cast
 
+from print_handy.printers.orca_identity_255 import append_255_identity
+
 ORCA = "OrcaSlicer bundled Creality profile (pinned install)"
 CREALITY = "Creality published specification (unverified)"
 
@@ -175,3 +177,6 @@ ENDER3V3PLUS = MODELS["ender3v3plus"]
 K1 = MODELS["k1"]
 K1C = MODELS["k1c"]
 K1MAX = MODELS["k1max"]
+
+for _key, _facts in MODELS.items():
+    append_255_identity(_facts, "creality", _key)

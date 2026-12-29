@@ -19,17 +19,17 @@ Model provenance (pinned by upstream release, commit SHA and SHA-256;
 bundled in the Docker image at build time and verified offline, #1844,
 #1899):
 
-* PrintGuard Standard failure-detection model (ConvNeXt-Atto, distilled
+* PrintGuard Standard failure-detection model (TinyViT-5M, a
   binary classifier producing a calibrated failure probability in [0, 1]),
   from https://github.com/oliverbravery/PrintGuard (``models/standard/model.onnx``,
-  pinned release ``v3.1.1``, commit ``f7dd456c82339549a518c0ea171fedeec3602a87``).
+  pinned release ``v3.2.0``, commit ``a88106d8f0a2779e5267d6d9718d855b3e7b5352``).
 * The Docker image bundles the unmodified weights file at
   :data:`DEFAULT_BUNDLED_MODEL_PATH`, verified by SHA-256 at build time,
   so a container never downloads it. A source install without the
   bundled file downloads it once from :data:`MODEL_URL` into the model
   directory and verifies the pinned SHA-256.
-* SHA-256: 9265f8fdf80fb07302ff03d0adaa7a3fdb4eda9c21d0f38546870d1ef395e889
-* Size: 13,563,144 bytes (~13 MB).
+* SHA-256: 6a6c64c4179fdb6c4a9d451ccefceed09925554c3571368786b8fa5cfa30817b
+* Size: 20,779,219 bytes (~21 MB).
 * License: used under AGPL-3.0-only. From v3.1.0 the Standard and Light
   weights are dual licensed ``AGPL-3.0-only OR LicenseRef-PrintGuard-Commercial``
   (upstream ``models/LICENSE.md``, copied verbatim to
@@ -93,22 +93,26 @@ MODEL_NAME = "PrintGuard Standard failure-detection model"
 MODEL_LICENSE = "AGPL-3.0-only"
 MODEL_AUTHOR = "Oliver Bravery"
 MODEL_UPSTREAM_REPO = "oliverbravery/PrintGuard"
-MODEL_VERSION = "3.1.1"
-MODEL_REVISION = "f7dd456c82339549a518c0ea171fedeec3602a87"
+MODEL_VERSION = "3.2.0"
+MODEL_REVISION = "a88106d8f0a2779e5267d6d9718d855b3e7b5352"
 MODEL_UPSTREAM_PATH = "models/standard/model.onnx"
 MODEL_URL = (
     f"https://raw.githubusercontent.com/{MODEL_UPSTREAM_REPO}/"
     f"{MODEL_REVISION}/{MODEL_UPSTREAM_PATH}"
 )
-MODEL_SHA256 = "9265f8fdf80fb07302ff03d0adaa7a3fdb4eda9c21d0f38546870d1ef395e889"
-MODEL_SIZE_BYTES = 13_563_144
+MODEL_SHA256 = "6a6c64c4179fdb6c4a9d451ccefceed09925554c3571368786b8fa5cfa30817b"
+MODEL_SIZE_BYTES = 20_779_219
 MODEL_FILENAME = "printguard-standard.onnx"
+# The name a source install downloads to. It carries the version, so an
+# upgrade that moves the pin fetches the new weights in the background
+# instead of finding, and refusing, the previous release's file.
+DOWNLOADED_MODEL_FILENAME = f"printguard-standard-{MODEL_VERSION}.onnx"
 # Where the Docker image bundles the weights (Dockerfile, vision-model
 # stage). PRINT_HANDY_BUNDLED_MODEL overrides it (tests point it away).
 DEFAULT_BUNDLED_MODEL_PATH = "/opt/print-handy/models/" + MODEL_FILENAME
 
 # --- Preprocessing contract (from PrintGuard Standard metadata.json) ---------
-# Standard ConvNeXt-Atto takes NCHW float32 RGB squares of 224x224,
+# Standard (TinyViT-5M) takes NCHW float32 RGB squares of 224x224,
 # produced by bilinear shortest-edge resize to 256 px, centered 224 px
 # crop, and ImageNet channel normalization. Wide camera frames (such as
 # 16:9 webcams) are tiled along the long edge into overlapping squares
@@ -151,7 +155,7 @@ STREAK_CAP = 100
 
 DOWNLOAD_TIMEOUT_S = 180
 # The whole download, not one read: a slow-drip server cannot hold it open
-# forever. ~13.6 MB in 5 minutes needs about 45 KB/s.
+# forever. ~20.8 MB in 5 minutes needs about 70 KB/s.
 DOWNLOAD_DEADLINE_S = 300
 # A remembered failure is retried after this long, doubling per repeat.
 FAILURE_RETRY_BASE_S = 60.0
@@ -208,13 +212,13 @@ def model_path(cfg=None) -> Path:
     if bundled.is_file():
         return bundled
     home = Path(os.path.expanduser(str(cfg["paths"]["state_home"])))
-    return home / "models" / MODEL_FILENAME
+    return home / "models" / DOWNLOADED_MODEL_FILENAME
 
 
 def _is_default_path(path: Path, cfg=None) -> bool:
     cfg = _config.cfg() if cfg is None else cfg
     return not str((cfg.get("vision") or {}).get("local_model_path") or "").strip() \
-        and path.name == MODEL_FILENAME
+        and path.name in (MODEL_FILENAME, DOWNLOADED_MODEL_FILENAME)
 
 
 # --- Runtime / session caches (per process; failures expire and retry) --------

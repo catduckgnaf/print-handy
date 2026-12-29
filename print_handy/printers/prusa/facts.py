@@ -23,6 +23,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import cast
 
+from print_handy.printers.orca_identity_255 import append_255_identity
+
 
 @dataclass(frozen=True)
 class Fact:
@@ -234,3 +236,6 @@ for _key, _packagings in _ORCA_254_IDENTITIES.items():
              "vendor_version": "02.04.00.24", "sha256": hashes}
             for suffix, hashes in zip(("", ", packed cache"), _packagings, strict=True)),
         _current.source, _current.verified)
+
+for _key, _facts in _PRINTER_FACTS.items():
+    append_255_identity(_facts, "prusa", _key)

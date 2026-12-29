@@ -1571,7 +1571,8 @@ def stage_packed_profiles(resources, dest):
 _ORCA_SWEEP_DRIVER = '''\
 """Identity sweep driver, written to a temp file by bump_upstream.py.
 
-For every identity-checked model of the six Orca vendors, flatten
+For every identity-checked model of the six Orca vendors (the
+Elegoo Centauri Carbon has its own package, elegoo_sdcp), flatten
 the model's profiles from each resources variant with the repo's
 own pipeline (print_handy.printers.bambulab.profiles - the same
 flatten the scripts/*-templates.py --check mode verifies with)
@@ -1600,6 +1601,7 @@ VENDORS = {
     "anycubic": "Anycubic",
     "creality": "Creality",
     "elegoo": "Elegoo",
+    "elegoo_sdcp": "Elegoo",
     "prusa": "Prusa",
     "qidi": "Qidi",
 }

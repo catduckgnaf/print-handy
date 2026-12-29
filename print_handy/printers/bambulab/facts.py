@@ -16,6 +16,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from print_handy.printers.orca_identity_255 import append_255_identity
+
 
 @dataclass(frozen=True)
 class Fact:
@@ -26,7 +28,7 @@ class Fact:
 
 # OrcaSlicer release whose BBL vendor profiles were checked: (tag, commit). A provenance reference only; the
 # profiles (AGPL-3.0) are not in this repository. See docs/BAMBU-LAB.md "Provenance and licence".
-ORCA_RELEASE = ("v2.5.4", "74449c731fb5ebcbb13dd950aa2016feef83a76c")
+ORCA_RELEASE = ("v2.5.5", "3c88cf761ea11187b6b7fb48b2e0dd85ddf8a49a")
 ORCA_PROFILE_ROOT = "resources/profiles/BBL"
 # Print Handy's only changes to the flattened vendor profiles, by kind. The shared post-slice guard allows only
 # Normal Lift and no arc fitting; settings IDs let it match the effective settings Orca writes back.
@@ -877,3 +879,21 @@ H3C = {
     "ams": Fact(("AMS 3H", 9), "BAMBU", False),
     "enclosed": Fact(True, "BAMBU", False),
 }
+
+for _key, _facts in {
+    "a1": A1,
+    "a1mini": A1MINI,
+    "a2l": A2L,
+    "h2c": H2C,
+    "h2d": H2D,
+    "h2dpro": H2DPRO,
+    "h2s": H2S,
+    "p1p": P1P,
+    "p1s": P1S,
+    "p2s": P2S,
+    "x1": X1,
+    "x1c": X1C,
+    "x1e": X1E,
+    "x2d": X2D,
+}.items():
+    append_255_identity(_facts, "bambulab", _key)
