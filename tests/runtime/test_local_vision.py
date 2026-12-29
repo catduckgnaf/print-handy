@@ -7,7 +7,7 @@ fixtures/build_tiny_detector.py) that speaks PrintGuard Standard's I/O
 contract — input [1, 3, H, H] ImageNet-normalized NCHW, output prob [1]
 in [0, 1] — with probability driven by frame brightness, so each verdict
 band is reachable with a solid-color frame. Downloads are faked at the
-urlopen seam; no test touches the network or the real ~13.6 MB model.
+urlopen seam; no test touches the network or the real ~20.8 MB model.
 """
 import contextlib
 import copy

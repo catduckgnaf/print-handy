@@ -10,6 +10,7 @@ _VENDOR_NAMES = {
     "bambulab": "BBL",
     "creality": "Creality",
     "elegoo": "Elegoo",
+    "elegoo_sdcp": "Elegoo",
     "prusa": "Prusa",
     "qidi": "Qidi",
 }

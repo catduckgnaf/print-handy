@@ -390,7 +390,7 @@ class OrcaPrebuiltTests(unittest.TestCase):
     def test_the_single_channel_is_a_pinned_prebuilt(self):
         helper = (ROOT / "docker" / "orca-prebuilt.sh").read_text()
         blocks = dict(re.findall(r"(stable)\)\n(.*?)\n        ;;", helper, re.S))
-        # The one bundled build pins OrcaSlicer v2.5.4.
+        # The one bundled build pins OrcaSlicer v2.5.5.
         for pin in ("version=2.5.5", "revision=3c88cf761ea11187b6b7fb48b2e0dd85ddf8a49a",
                     "sha256_amd64=9b54233d2d9bea7f670a5a80db4b4c27c8368e9f07950832caf476ea811586d6",
                     "asset_amd64=OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.5.AppImage",

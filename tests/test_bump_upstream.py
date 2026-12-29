@@ -16,6 +16,7 @@ HMS tests do run the repo's real generator script, in a staged
 temp layout).
 """
 
+import ast
 import importlib.util
 import io
 import json
@@ -1120,6 +1121,18 @@ MODELS = {"mini": {
     def facts_path(self, root):
         return root / "print_handy" / "printers" / "creality" / "facts.py"
 
+    def test_driver_sweeps_every_vendor_package_with_generated_templates(self):
+        # The Centauri Carbon has its own package (elegoo_sdcp); a sweep that skips it
+        # reports full coverage while its profiles match no recorded identity.
+        from print_handy import printers
+
+        tree = ast.parse(bump._ORCA_SWEEP_DRIVER)
+        swept = next(ast.literal_eval(node.value) for node in tree.body
+                     if isinstance(node, ast.Assign) and node.targets[0].id == "VENDORS")
+        generated = {model.vendor_key for model in printers.MODELS.values() if model.generated_templates}
+        self.assertEqual(generated - set(swept), set())
+        self.assertLessEqual(set(swept.values()), set(bump.ORCA_VENDORS.values()))
+
     def test_driver_enumerates_flattens_and_matches(self):
         with tempfile.TemporaryDirectory() as tmp:
             root, tree, packed = self.build(tmp)
@@ -1844,6 +1857,8 @@ class OrcaProfileDatabase(unittest.TestCase):
 
 
 class PrintGuardBumpTests(unittest.TestCase):
+    # The tree under test copies the real pin, so the fake release must stay newer than any real one.
+    NEXT_VERSION = "999.0.0"
     VALID_META = {
         "name": "Standard",
         "license": "AGPL-3.0-only OR LicenseRef-PrintGuard-Commercial",
@@ -1890,11 +1905,12 @@ class PrintGuardBumpTests(unittest.TestCase):
         return root
 
     def _printguard_api(self, new_commit, new_weights, meta, licence):
+        next_version = self.NEXT_VERSION
         base = f"https://raw.githubusercontent.com/{bump.PRINTGUARD_REPO}/{new_commit}/"
 
         class FakeApi:
             def get_latest_release(self, repo):
-                return make_release("3.2.0", age_days=10)
+                return make_release(next_version, age_days=10)
 
             def resolve_tag_commit(self, repo, tag):
                 return new_commit
@@ -1928,12 +1944,12 @@ class PrintGuardBumpTests(unittest.TestCase):
         self.assertTrue(any(line.startswith("License verified: AGPL-3.0-only OR ") for line in plan.provenance))
         plan.apply(root)
         updated_pin = bump.parse_printguard((root / bump.PRINTGUARD_FILE).read_text(encoding="utf-8"))
-        self.assertEqual(updated_pin, bump.PrintGuardPin("3.2.0", new_commit, expected_sha, len(new_weights)))
+        self.assertEqual(updated_pin, bump.PrintGuardPin(self.NEXT_VERSION, new_commit, expected_sha, len(new_weights)))
         self.assertRegex((root / "Dockerfile").read_text(encoding="utf-8"),
                          rf"fetch-verified \\\n\s+{re.escape(model_url)} \\\n\s+{expected_sha} \\\n")
-        self.assertIn(f"`3.2.0`, commit `{new_commit[:8]}…`", (root / bump.DOC_COMPONENTS).read_text(encoding="utf-8"))
+        self.assertIn(f"`{self.NEXT_VERSION}`, commit `{new_commit[:8]}…`", (root / bump.DOC_COMPONENTS).read_text(encoding="utf-8"))
         self.assertIn(expected_sha, (root / bump.DOC_SETTINGS).read_text(encoding="utf-8"))
-        self.assertIn(f"release v3.2.0, commit {new_commit}", (root / "NOTICE").read_text(encoding="utf-8"))
+        self.assertIn(f"release v{self.NEXT_VERSION}, commit {new_commit}", (root / "NOTICE").read_text(encoding="utf-8"))
 
     def test_printguard_license_missing_changed_or_conflicting_stops_for_review(self):
         # #1965: the weights are redistributed under AGPL-3.0-only only while

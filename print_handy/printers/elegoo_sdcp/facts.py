@@ -8,6 +8,7 @@ exclusion rectangle at the front-right of the bed, and the ORCA values are recor
 from __future__ import annotations
 
 from ..elegoo.facts import Fact
+from ..orca_identity_255 import append_255_identity
 
 _IDENTITY_LABEL = "OrcaSlicer 2.4.2 (Elegoo vendor profiles 02.04.00.06)"
 _IDENTITY_LABEL_25A = "OrcaSlicer 2.5.0-alpha (Elegoo vendor profiles 02.04.00.11)"
@@ -93,3 +94,5 @@ CENTAURI_CARBON = {
     "enclosed": Fact(True, "ELEGOO", False),
     "marketed_bed_mm": Fact((260, 260), "ELEGOO", False),
 }
+
+append_255_identity(CENTAURI_CARBON, "elegoo_sdcp", "centauricarbon")

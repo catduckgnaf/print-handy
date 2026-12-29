@@ -11,7 +11,7 @@ With no arguments it replays the shipped fixture set with the local
 detector as the process configuration has it; on the synthetic format
 fixtures the point is the accounting, not accuracy.
 
-``--model`` points the detector at an ONNX file (the real ~13.6 MB
+``--model`` points the detector at an ONNX file (the real ~20.8 MB
 ``printguard-standard.onnx``, or any file with its output contract)
 and enables it for this run only; nothing is downloaded. ``--frames``
 replays a plain folder of saved camera frames (``.jpg``/``.png``, in

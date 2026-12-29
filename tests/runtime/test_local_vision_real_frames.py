@@ -6,7 +6,7 @@ the session must produce no *posted* alert under the weak-detection rules
 (camera_watch.weak_noted): a lone weak box is noted, not posted.
 
 * The real-weights check is opt-in: set ``PRINT_HANDY_REAL_DETECTOR`` to
-  the path of the real ~13.6 MB ``printguard-standard.onnx``. Without it
+  the path of the real ~20.8 MB ``printguard-standard.onnx``. Without it
   the test skips; nothing is ever downloaded.
 * The plumbing (a plain frame folder as a session, the posted-alert
   accounting, the ``python -m tests.runtime.vision_eval`` entry point) runs
