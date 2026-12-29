@@ -1,9 +1,9 @@
 {
  "meta": {
-  "filament_presets": 7730,
+  "filament_presets": 8165,
   "format": 1,
-  "orca_revision": "74449c731fb5ebcbb13dd950aa2016feef83a76c",
-  "orca_version": "2.5.4",
+  "orca_revision": "3c88cf761ea11187b6b7fb48b2e0dd85ddf8a49a",
+  "orca_version": "2.5.5",
   "own_brands": {
    "Afinia": "Afinia",
    "Anker": "AnkerMake",
@@ -22,6 +22,7 @@
    "InfiMech": "InfiMech",
    "LH": "LH Stinger",
    "Meltingplot": "Meltingplot",
+   "Namma": "Namma",
    "OrcaArena": "Orca Arena",
    "Peopoly": "Peopoly",
    "Pragostroj": "Pragostroj",
@@ -37,8 +38,8 @@
    "iQ": "iQ Materials",
    "re3D": "re3D"
   },
-  "printer_presets": 1201,
-  "source_digest": "6d5ac4bc01c5bcc642738dfaae982f95abadeebaedf925639310f4ca6e20a9e1",
+  "printer_presets": 1248,
+  "source_digest": "8e37b0e86c5ce7197dd2e4b6f3696d0c241ccf7ae2d78a901111bf7598ad29b3",
   "vendors": [
    "Afinia",
    "Anker",
@@ -71,6 +72,7 @@
    "M3D",
    "MagicMaker",
    "Meltingplot",
+   "Namma",
    "OrcaArena",
    "OrcaFilamentLibrary",
    "Peopoly",
@@ -4598,6 +4600,335 @@
    "printer_model": "Generic ToolChanger Printer",
    "variant": "0.8",
    "vendor": "Custom"
+  },
+  "Namma ANA 300 HT 0.4 nozzle": {
+   "extruders": 2,
+   "nozzle_diameter": 0.4,
+   "printer_model": "Namma ANA 300 HT",
+   "variant": "0.4",
+   "vendor": "Namma"
+  },
+  "Namma ANA 300 HT 0.6 nozzle": {
+   "extruders": 2,
+   "nozzle_diameter": 0.6,
+   "printer_model": "Namma ANA 300 HT",
+   "variant": "0.6",
+   "vendor": "Namma"
+  },
+  "Namma ANA 300 HT 0.8 nozzle": {
+   "extruders": 2,
+   "nozzle_diameter": 0.8,
+   "printer_model": "Namma ANA 300 HT",
+   "variant": "0.8",
+   "vendor": "Namma"
+  },
+  "Namma ANA 300G 0.4 nozzle": {
+   "extruders": 2,
+   "nozzle_diameter": 0.4,
+   "printer_model": "Namma ANA 300G",
+   "variant": "0.4",
+   "vendor": "Namma"
+  },
+  "Namma ANA 300G 0.6 nozzle": {
+   "extruders": 2,
+   "nozzle_diameter": 0.6,
+   "printer_model": "Namma ANA 300G",
+   "variant": "0.6",
+   "vendor": "Namma"
+  },
+  "Namma ANA 300G 0.8 nozzle": {
+   "extruders": 2,
+   "nozzle_diameter": 0.8,
+   "printer_model": "Namma ANA 300G",
+   "variant": "0.8",
+   "vendor": "Namma"
+  },
+  "Namma ANA 300X 0.4 nozzle": {
+   "extruders": 2,
+   "nozzle_diameter": 0.4,
+   "printer_model": "Namma ANA 300X",
+   "variant": "0.4",
+   "vendor": "Namma"
+  },
+  "Namma ANA 300X 0.4 nozzle - COPY MODE": {
+   "extruders": 1,
+   "nozzle_diameter": 0.4,
+   "printer_model": "Namma ANA 300X COPY MODE",
+   "variant": "0.4",
+   "vendor": "Namma"
+  },
+  "Namma ANA 300X 0.4 nozzle - MIRROR MODE": {
+   "extruders": 1,
+   "nozzle_diameter": 0.4,
+   "printer_model": "Namma ANA 300X MIRROR MODE",
+   "variant": "0.4",
+   "vendor": "Namma"
+  },
+  "Namma ANA 300X 0.6 nozzle": {
+   "extruders": 2,
+   "nozzle_diameter": 0.6,
+   "printer_model": "Namma ANA 300X",
+   "variant": "0.6",
+   "vendor": "Namma"
+  },
+  "Namma ANA 300X 0.6 nozzle - COPY MODE": {
+   "extruders": 1,
+   "nozzle_diameter": 0.6,
+   "printer_model": "Namma ANA 300X COPY MODE",
+   "variant": "0.6",
+   "vendor": "Namma"
+  },
+  "Namma ANA 300X 0.6 nozzle - MIRROR MODE": {
+   "extruders": 1,
+   "nozzle_diameter": 0.6,
+   "printer_model": "Namma ANA 300X MIRROR MODE",
+   "variant": "0.6",
+   "vendor": "Namma"
+  },
+  "Namma ANA 300X 0.8 nozzle": {
+   "extruders": 2,
+   "nozzle_diameter": 0.8,
+   "printer_model": "Namma ANA 300X",
+   "variant": "0.8",
+   "vendor": "Namma"
+  },
+  "Namma ANA 300X V2 0.4 nozzle": {
+   "extruders": 2,
+   "nozzle_diameter": 0.4,
+   "printer_model": "Namma ANA 300X V2",
+   "variant": "0.4",
+   "vendor": "Namma"
+  },
+  "Namma ANA 300X V2 0.4 nozzle - COPY MODE": {
+   "extruders": 1,
+   "nozzle_diameter": 0.4,
+   "printer_model": "Namma ANA 300X V2 COPY MODE",
+   "variant": "0.4",
+   "vendor": "Namma"
+  },
+  "Namma ANA 300X V2 0.4 nozzle - MIRROR MODE": {
+   "extruders": 1,
+   "nozzle_diameter": 0.4,
+   "printer_model": "Namma ANA 300X V2 MIRROR MODE",
+   "variant": "0.4",
+   "vendor": "Namma"
+  },
+  "Namma ANA 300X V2 0.6 nozzle": {
+   "extruders": 2,
+   "nozzle_diameter": 0.6,
+   "printer_model": "Namma ANA 300X V2",
+   "variant": "0.6",
+   "vendor": "Namma"
+  },
+  "Namma ANA 300X V2 0.6 nozzle - COPY MODE": {
+   "extruders": 1,
+   "nozzle_diameter": 0.6,
+   "printer_model": "Namma ANA 300X V2 COPY MODE",
+   "variant": "0.6",
+   "vendor": "Namma"
+  },
+  "Namma ANA 300X V2 0.6 nozzle - MIRROR MODE": {
+   "extruders": 1,
+   "nozzle_diameter": 0.6,
+   "printer_model": "Namma ANA 300X V2 MIRROR MODE",
+   "variant": "0.6",
+   "vendor": "Namma"
+  },
+  "Namma ANA 300X V2 0.8 nozzle": {
+   "extruders": 2,
+   "nozzle_diameter": 0.8,
+   "printer_model": "Namma ANA 300X V2",
+   "variant": "0.8",
+   "vendor": "Namma"
+  },
+  "Namma ANA 600X 0.4 nozzle": {
+   "extruders": 2,
+   "nozzle_diameter": 0.4,
+   "printer_model": "Namma ANA 600X",
+   "variant": "0.4",
+   "vendor": "Namma"
+  },
+  "Namma ANA 600X 0.4 nozzle - COPY MODE": {
+   "extruders": 1,
+   "nozzle_diameter": 0.4,
+   "printer_model": "Namma ANA 600X COPY MODE",
+   "variant": "0.4",
+   "vendor": "Namma"
+  },
+  "Namma ANA 600X 0.4 nozzle - MIRROR MODE": {
+   "extruders": 1,
+   "nozzle_diameter": 0.4,
+   "printer_model": "Namma ANA 600X MIRROR MODE",
+   "variant": "0.4",
+   "vendor": "Namma"
+  },
+  "Namma ANA 600X 0.6 nozzle": {
+   "extruders": 2,
+   "nozzle_diameter": 0.6,
+   "printer_model": "Namma ANA 600X",
+   "variant": "0.6",
+   "vendor": "Namma"
+  },
+  "Namma ANA 600X 0.6 nozzle - COPY MODE": {
+   "extruders": 1,
+   "nozzle_diameter": 0.6,
+   "printer_model": "Namma ANA 600X COPY MODE",
+   "variant": "0.6",
+   "vendor": "Namma"
+  },
+  "Namma ANA 600X 0.6 nozzle - MIRROR MODE": {
+   "extruders": 1,
+   "nozzle_diameter": 0.6,
+   "printer_model": "Namma ANA 600X MIRROR MODE",
+   "variant": "0.6",
+   "vendor": "Namma"
+  },
+  "Namma ANA 600X 0.8 nozzle": {
+   "extruders": 2,
+   "nozzle_diameter": 0.8,
+   "printer_model": "Namma ANA 600X",
+   "variant": "0.8",
+   "vendor": "Namma"
+  },
+  "Namma ANA 600X 0.8 nozzle - COPY MODE": {
+   "extruders": 1,
+   "nozzle_diameter": 0.8,
+   "printer_model": "Namma ANA 600X COPY MODE",
+   "variant": "0.8",
+   "vendor": "Namma"
+  },
+  "Namma ANA 600X 0.8 nozzle - MIRROR MODE": {
+   "extruders": 1,
+   "nozzle_diameter": 0.8,
+   "printer_model": "Namma ANA 600X MIRROR MODE",
+   "variant": "0.8",
+   "vendor": "Namma"
+  },
+  "Namma ANA 600X 1.0 nozzle": {
+   "extruders": 2,
+   "nozzle_diameter": 1.0,
+   "printer_model": "Namma ANA 600X",
+   "variant": "1.0",
+   "vendor": "Namma"
+  },
+  "Namma ANA 600X 1.0 nozzle - COPY MODE": {
+   "extruders": 1,
+   "nozzle_diameter": 1.0,
+   "printer_model": "Namma ANA 600X COPY MODE",
+   "variant": "1.0",
+   "vendor": "Namma"
+  },
+  "Namma ANA 600X 1.0 nozzle - MIRROR MODE": {
+   "extruders": 1,
+   "nozzle_diameter": 1.0,
+   "printer_model": "Namma ANA 600X MIRROR MODE",
+   "variant": "1.0",
+   "vendor": "Namma"
+  },
+  "Namma EVA 1000 - 3DF05 - 0.4 nozzle": {
+   "extruders": 2,
+   "nozzle_diameter": 0.4,
+   "printer_model": "Namma EVA 1000 - 3DF05",
+   "variant": "0.4",
+   "vendor": "Namma"
+  },
+  "Namma EVA 1000 - 3DF05 - 0.6 nozzle": {
+   "extruders": 2,
+   "nozzle_diameter": 0.6,
+   "printer_model": "Namma EVA 1000 - 3DF05",
+   "variant": "0.6",
+   "vendor": "Namma"
+  },
+  "Namma EVA 1000 - 3DF05 - 0.8 nozzle": {
+   "extruders": 2,
+   "nozzle_diameter": 0.8,
+   "printer_model": "Namma EVA 1000 - 3DF05",
+   "variant": "0.8",
+   "vendor": "Namma"
+  },
+  "Namma EVA 1000 - 3DF09 - 1.2 nozzle": {
+   "extruders": 1,
+   "nozzle_diameter": 1.2,
+   "printer_model": "Namma EVA 1000 - 3DF09",
+   "variant": "1.2",
+   "vendor": "Namma"
+  },
+  "Namma EVA 1000 - 3DF09 - 2.5 nozzle": {
+   "extruders": 1,
+   "nozzle_diameter": 2.5,
+   "printer_model": "Namma EVA 1000 - 3DF09",
+   "variant": "2.5",
+   "vendor": "Namma"
+  },
+  "Namma EVA 1000 - 3DP25 - 3.0 nozzle": {
+   "extruders": 1,
+   "nozzle_diameter": 3.0,
+   "printer_model": "Namma EVA 1000 - 3DP25",
+   "variant": "3.0",
+   "vendor": "Namma"
+  },
+  "Namma EVA 500 - 3DF05 - 0.4 nozzle": {
+   "extruders": 2,
+   "nozzle_diameter": 0.4,
+   "printer_model": "Namma EVA 500 - 3DF05",
+   "variant": "0.4",
+   "vendor": "Namma"
+  },
+  "Namma EVA 500 - 3DF05 - 0.6 nozzle": {
+   "extruders": 2,
+   "nozzle_diameter": 0.6,
+   "printer_model": "Namma EVA 500 - 3DF05",
+   "variant": "0.6",
+   "vendor": "Namma"
+  },
+  "Namma EVA 500 - 3DF05 - 0.8 nozzle": {
+   "extruders": 2,
+   "nozzle_diameter": 0.8,
+   "printer_model": "Namma EVA 500 - 3DF05",
+   "variant": "0.8",
+   "vendor": "Namma"
+  },
+  "Namma EVA 500 - 3DF09 - 1.2 nozzle": {
+   "extruders": 1,
+   "nozzle_diameter": 1.2,
+   "printer_model": "Namma EVA 500 - 3DF09",
+   "variant": "1.2",
+   "vendor": "Namma"
+  },
+  "Namma EVA 500 - 3DF09 - 2.5 nozzle": {
+   "extruders": 1,
+   "nozzle_diameter": 2.5,
+   "printer_model": "Namma EVA 500 - 3DF09",
+   "variant": "2.5",
+   "vendor": "Namma"
+  },
+  "Namma EVA 500 - 3DP25 - 3.0 nozzle": {
+   "extruders": 1,
+   "nozzle_diameter": 3.0,
+   "printer_model": "Namma EVA 500 - 3DP25",
+   "variant": "3.0",
+   "vendor": "Namma"
+  },
+  "Namma Lucy 300Y 0.4 nozzle": {
+   "extruders": 1,
+   "nozzle_diameter": 0.4,
+   "printer_model": "Namma Lucy 300Y",
+   "variant": "0.4",
+   "vendor": "Namma"
+  },
+  "Namma Lucy 300Y 0.6 nozzle": {
+   "extruders": 1,
+   "nozzle_diameter": 0.6,
+   "printer_model": "Namma Lucy 300Y",
+   "variant": "0.6",
+   "vendor": "Namma"
+  },
+  "Namma Lucy 300Y 0.8 nozzle": {
+   "extruders": 1,
+   "nozzle_diameter": 0.8,
+   "printer_model": "Namma Lucy 300Y",
+   "variant": "0.8",
+   "vendor": "Namma"
   },
   "OpenEYE Peacock V2 0.2 nozzle": {
    "extruders": 1,

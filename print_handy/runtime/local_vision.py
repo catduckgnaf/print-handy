@@ -22,14 +22,14 @@ bundled in the Docker image at build time and verified offline, #1844,
 * PrintGuard Standard failure-detection model (ConvNeXt-Atto, distilled
   binary classifier producing a calibrated failure probability in [0, 1]),
   from https://github.com/oliverbravery/PrintGuard (``models/standard/model.onnx``,
-  pinned release ``v3.1.1``, commit ``f7dd456c82339549a518c0ea171fedeec3602a87``).
+  pinned release ``v3.2.0``, commit ``a88106d8f0a2779e5267d6d9718d855b3e7b5352``).
 * The Docker image bundles the unmodified weights file at
   :data:`DEFAULT_BUNDLED_MODEL_PATH`, verified by SHA-256 at build time,
   so a container never downloads it. A source install without the
   bundled file downloads it once from :data:`MODEL_URL` into the model
   directory and verifies the pinned SHA-256.
-* SHA-256: 9265f8fdf80fb07302ff03d0adaa7a3fdb4eda9c21d0f38546870d1ef395e889
-* Size: 13,563,144 bytes (~13 MB).
+* SHA-256: 6a6c64c4179fdb6c4a9d451ccefceed09925554c3571368786b8fa5cfa30817b
+* Size: 20,779,219 bytes (~13 MB).
 * License: used under AGPL-3.0-only. From v3.1.0 the Standard and Light
   weights are dual licensed ``AGPL-3.0-only OR LicenseRef-PrintGuard-Commercial``
   (upstream ``models/LICENSE.md``, copied verbatim to
@@ -93,15 +93,15 @@ MODEL_NAME = "PrintGuard Standard failure-detection model"
 MODEL_LICENSE = "AGPL-3.0-only"
 MODEL_AUTHOR = "Oliver Bravery"
 MODEL_UPSTREAM_REPO = "oliverbravery/PrintGuard"
-MODEL_VERSION = "3.1.1"
-MODEL_REVISION = "f7dd456c82339549a518c0ea171fedeec3602a87"
+MODEL_VERSION = "3.2.0"
+MODEL_REVISION = "a88106d8f0a2779e5267d6d9718d855b3e7b5352"
 MODEL_UPSTREAM_PATH = "models/standard/model.onnx"
 MODEL_URL = (
     f"https://raw.githubusercontent.com/{MODEL_UPSTREAM_REPO}/"
     f"{MODEL_REVISION}/{MODEL_UPSTREAM_PATH}"
 )
-MODEL_SHA256 = "9265f8fdf80fb07302ff03d0adaa7a3fdb4eda9c21d0f38546870d1ef395e889"
-MODEL_SIZE_BYTES = 13_563_144
+MODEL_SHA256 = "6a6c64c4179fdb6c4a9d451ccefceed09925554c3571368786b8fa5cfa30817b"
+MODEL_SIZE_BYTES = 20_779_219
 MODEL_FILENAME = "printguard-standard.onnx"
 # Where the Docker image bundles the weights (Dockerfile, vision-model
 # stage). PRINT_HANDY_BUNDLED_MODEL overrides it (tests point it away).

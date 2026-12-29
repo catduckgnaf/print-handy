@@ -236,7 +236,7 @@ def test_retained_242_folder_still_resolves_its_pla_name(p1s_profiles, monkeypat
 
 
 def test_profile_defaults_reference_orca_profile_names_and_sources(p1s_profiles):
-    assert facts.ORCA_RELEASE == ("v2.5.4", "74449c731fb5ebcbb13dd950aa2016feef83a76c")
+    assert facts.ORCA_RELEASE == ("v2.5.5", "3c88cf761ea11187b6b7fb48b2e0dd85ddf8a49a")
     assert all(fact.source in {"ORCA", "BAMBU", "DERIVED"} for fact in facts.P1S.values())
 
 

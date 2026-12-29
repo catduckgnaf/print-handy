@@ -18,7 +18,7 @@ Bed sizes are the pinned Orca profiles' printable areas; the values slicing enfo
 
 ## Set up the profiles
 
-Print Handy ships no Elegoo slicer profiles (OrcaSlicer's Elegoo profiles are AGPL-3.0). Generate them from your own OrcaSlicer v2.5.4 installation (the shipped slicer; its Elegoo profiles are unchanged from v2.5.3, so the checked vendor profile identity remains 02.04.00.15):
+Print Handy ships no Elegoo slicer profiles (OrcaSlicer's Elegoo profiles are AGPL-3.0). Generate them from your own OrcaSlicer v2.5.5 installation (the shipped slicer; its Elegoo profiles changed from v2.5.3 to vendor version 02.04.00.17):
 
 ```bash
 python3 scripts/elegoo-templates.py --printer neptune4 --resources <OrcaSlicer resources folder>

@@ -362,11 +362,11 @@ class DockerReleaseContract(unittest.TestCase):
         self.assertIn("openscad", runtime)
         self.assertIn("--no-install-recommends", runtime)
         prebuilt = (ROOT / "docker" / "orca-prebuilt.sh").read_text()
-        for pin in ("OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.4.AppImage",
-                    "aea86c5739040cec064a9e39b60ed3ac2eaa9e8955d2f5a72a2dc021cb91f594",
-                    "74449c731fb5ebcbb13dd950aa2016feef83a76c",
-                    "OrcaSlicer_Linux_AppImage_Ubuntu2404_aarch64_V2.5.4.AppImage",
-                    "e776090e702561546c2efb37f87de89622e966005c461285238417a09b072ec1"):
+        for pin in ("OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.5.AppImage",
+                    "9b54233d2d9bea7f670a5a80db4b4c27c8368e9f07950832caf476ea811586d6",
+                    "3c88cf761ea11187b6b7fb48b2e0dd85ddf8a49a",
+                    "OrcaSlicer_Linux_AppImage_Ubuntu2404_aarch64_V2.5.5.AppImage",
+                    "7ab490c9a528a418dfbc894c34e933bf6d0678f3277bfc2f313d81507b1c1367"):
             with self.subTest(pin=pin):
                 self.assertIn(pin, prebuilt)
         # The shared download helper checks the digest and is the only way to the file.

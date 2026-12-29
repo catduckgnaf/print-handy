@@ -24,6 +24,8 @@ Anycubic's published store specifications (nozzle 260 C throughout; bed 110 C on
 they feed only the post-slice foreign-file guard."""
 from dataclasses import dataclass
 
+from print_handy.printers.orca_identity_255 import append_255_identity
+
 ORCA = "OrcaSlicer bundled Anycubic profile (pinned install)"
 ANYCUBIC = "Anycubic published specification (unverified)"
 
@@ -136,3 +138,6 @@ KOBRA2NEO = MODELS["kobra2neo"]
 KOBRA2PRO = MODELS["kobra2pro"]
 KOBRA2PLUS = MODELS["kobra2plus"]
 KOBRA2MAX = MODELS["kobra2max"]
+
+for _key, _facts in MODELS.items():
+    append_255_identity(_facts, "anycubic", _key)

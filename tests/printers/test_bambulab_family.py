@@ -82,7 +82,7 @@ def test_recorded_identity_is_a_real_pin(key):
     entries = f["orca_identity"].value
     # One pin per checked packaging (#356): OrcaSlicer 2.4.2's JSON tree, then
     # 2.5.0-alpha's and 2.5.0-beta's tree and packed preset cache, which flatten differently.
-    assert [known["vendor_version"] for known in entries] == ["02.01.00.19", "02.08.00.15", "02.08.00.15", "02.08.00.16", "02.08.00.16"]
+    assert [known["vendor_version"] for known in entries] == ["02.01.00.19", "02.08.00.15", "02.08.00.15", "02.08.00.16", "02.08.00.16", "02.08.00.17", "02.08.00.17"]
     assert "packed cache" in entries[2]["label"] and "packed" not in entries[1]["label"]
     for known in entries:
         assert set(known["sha256"]) == {"machine", "process", "filament"}
@@ -175,7 +175,7 @@ def test_356_recorded_identity_is_a_real_pin(key):
     f = facts_356(key)
     entries = f["orca_identity"].value
     # No 2.4.2 identity exists for these models: the 2.5 line's tree and packed cache only (alpha, then beta).
-    assert [known["vendor_version"] for known in entries] == ["02.08.00.15", "02.08.00.15", "02.08.00.16", "02.08.00.16"]
+    assert [known["vendor_version"] for known in entries] == ["02.08.00.15", "02.08.00.15", "02.08.00.16", "02.08.00.16", "02.08.00.17", "02.08.00.17"]
     assert "packed cache" in entries[1]["label"] and "packed" not in entries[0]["label"]
     for known in entries:
         assert set(known["sha256"]) == {"machine", "process", "filament"}

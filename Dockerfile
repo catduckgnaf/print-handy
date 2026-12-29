@@ -176,8 +176,8 @@ COPY docker/fetch-verified.sh /usr/local/bin/fetch-verified
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && \
     rm -rf /var/lib/apt/lists/* && \
     sh /usr/local/bin/fetch-verified \
-      https://raw.githubusercontent.com/oliverbravery/PrintGuard/f7dd456c82339549a518c0ea171fedeec3602a87/models/standard/model.onnx \
-      9265f8fdf80fb07302ff03d0adaa7a3fdb4eda9c21d0f38546870d1ef395e889 \
+      https://raw.githubusercontent.com/oliverbravery/PrintGuard/a88106d8f0a2779e5267d6d9718d855b3e7b5352/models/standard/model.onnx \
+      6a6c64c4179fdb6c4a9d451ccefceed09925554c3571368786b8fa5cfa30817b \
       /printguard-standard.onnx
 
 FROM debian:13-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS runtime

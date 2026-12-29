@@ -27,12 +27,12 @@ case "$channel" in
         # reads its packed preset caches (profiles/<Vendor>.opc) directly.
         # The exact build this one channel pins is recorded in this file
         # and in the build-info file only.
-        version=2.5.4
-        revision=74449c731fb5ebcbb13dd950aa2016feef83a76c
-        sha256_amd64=aea86c5739040cec064a9e39b60ed3ac2eaa9e8955d2f5a72a2dc021cb91f594
-        sha256_arm64=e776090e702561546c2efb37f87de89622e966005c461285238417a09b072ec1
-        asset_amd64=OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.4.AppImage
-        asset_arm64=OrcaSlicer_Linux_AppImage_Ubuntu2404_aarch64_V2.5.4.AppImage
+        version=2.5.5
+        revision=3c88cf761ea11187b6b7fb48b2e0dd85ddf8a49a
+        sha256_amd64=9b54233d2d9bea7f670a5a80db4b4c27c8368e9f07950832caf476ea811586d6
+        sha256_arm64=7ab490c9a528a418dfbc894c34e933bf6d0678f3277bfc2f313d81507b1c1367
+        asset_amd64=OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.5.AppImage
+        asset_arm64=OrcaSlicer_Linux_AppImage_Ubuntu2404_aarch64_V2.5.5.AppImage
         ;;
     *) echo 'usage: orca-prebuilt.sh stable amd64|arm64' >&2; exit 2 ;;
 esac

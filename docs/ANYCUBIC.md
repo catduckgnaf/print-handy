@@ -22,7 +22,7 @@ Bed sizes are the pinned Orca profiles' printable areas, the values slicing enfo
 
 ## Set up the profiles
 
-Print Handy ships no Anycubic slicer profiles (OrcaSlicer's Anycubic profiles are AGPL-3.0). Generate them from your own OrcaSlicer v2.5.4 installation (the shipped slicer; its Anycubic profiles are unchanged from v2.5.3, so the checked vendor profile identity remains 02.04.00.11):
+Print Handy ships no Anycubic slicer profiles (OrcaSlicer's Anycubic profiles are AGPL-3.0). Generate them from your own OrcaSlicer v2.5.5 installation (the shipped slicer; its Anycubic profiles changed from v2.5.3 to vendor version 02.04.00.13):
 
 ```bash
 python3 scripts/anycubic-templates.py --printer kobra2 --resources <OrcaSlicer resources folder>
