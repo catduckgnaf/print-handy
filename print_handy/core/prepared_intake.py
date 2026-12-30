@@ -718,7 +718,7 @@ def support_coverage_text(cov_failure, resliced=False):
 # the question says it once, so the buttons have room for the
 # recommendation. Pressing a print button is still the bed-clear
 # confirmation, exactly as before.
-BED_CLEAR_NOTE = 'Pressing a Slice and print button confirms the bed is clear.'
+BED_CLEAR_NOTE = 'Pressing a print button confirms the bed is clear.'
 SUPPORTS_RECOMMENDED_LABEL = 'Slice and print with supports (recommended)'
 NO_SUPPORTS_LABEL = 'Slice and print without supports'
 SUPPORTS_NOT_RECOMMENDED_LABEL = 'Slice and print with supports (not recommended)'
@@ -2875,13 +2875,6 @@ async def _refresh_posed_clearance(job, path):
     return report
 
 
-def _gcode_head(path, lines=4000):
-    """The first ``lines`` lines of a G-code file, as text (never the whole file)."""
-    import itertools
-    with open(path, errors='replace') as handle:
-        return ''.join(itertools.islice(handle, lines))
-
-
 def _variant_estimate_str(job_data, result):
     if not result or not job_data:
         return 'slicing...'
@@ -3004,10 +2997,12 @@ async def prepare_link(event, adapter, state, root, timeout=None, reuse=None, pr
 
 
 # Bed preheat while the first slice runs. The Ready question waits for that slice (#1373); an
-# operator who says the bed is clear has the bed heat during the wait instead of after it.
+# operator who says the bed is clear has the bed heat during the wait instead of after it. It is
+# offered with that wait, after the color and copy questions: above them it asked about the bed before
+# the operator had chosen what to print.
 # print_handy.launch.preheat owns every safety rule; the intake only offers, hands off and settles.
 _PREHEAT = contextvars.ContextVar('intake_bed_preheat', default=None)
-PREHEAT_LABEL = 'Bed is clear: heat it while slicing'
+PREHEAT_LABEL = 'Bed is clear, warm it up'
 PREHEAT_OFFER_CLOSE_S = 20.0
 
 
@@ -3057,6 +3052,16 @@ async def _release_preheat(session, reason):
 
 PREHEAT_HANDOFF_TRIES = 3
 PREHEAT_HANDOFF_RETRY_S = 2.0
+
+
+async def _target_temperatures(gcodes):
+    """'Target temperatures: nozzle 220 °C, bed 60 °C' of the sliced files, or ''. Never raises."""
+    from ..runtime.print_control import target_temperatures_line
+    try:
+        return await owned_worker.in_thread(target_temperatures_line, gcodes)
+    except Exception:
+        logger.debug("could not read the target temperatures from the G-code", exc_info=True)
+        return ''
 
 
 async def _start_after_preheat(target):
@@ -3119,8 +3124,8 @@ async def _offer_preheat(adapter, source, key, metadata, printer_id, job, state,
         return  # the slice finished while the printer was being checked: nothing to overlap
     cm = _prompts()
     cid = uuid.uuid4().hex
-    question = (f"Is the bed clear and do you plan to print? I can heat the bed to {session.target_c:g} °C "
-                "now, while you answer and I slice. It turns off again if you don't print.")
+    question = (f"While I slice, I can warm the bed to {session.target_c:g} °C so the print starts sooner. "
+                "Is the bed clear? The heat turns off again if you don't print.")
     cm.register(cid, key, question, [PREHEAT_LABEL], approval=True)
     holder['cid'] = cid
     try:
@@ -3136,6 +3141,7 @@ async def _offer_preheat(adapter, source, key, metadata, printer_id, job, state,
     if not getattr(sent, 'success', True):
         cm.resolve_gateway_clarify(cid, cm.CANCELLED)
         return
+    holder.update(message_id=getattr(sent, 'message_id', None), chat_id=str(source.chat_id), metadata=metadata)
     answer = await _prompt_wait.await_answer(cid, 3600, registry=cm)
     if answer != PREHEAT_LABEL:
         return
@@ -3165,11 +3171,11 @@ PREHEAT_OFFER_POST_WAIT_S = 10.0
 
 
 async def _open_preheat_offer(adapter, source, key, metadata, printer_id, job, state):
-    """Post the bed preheat offer once per intake, before whatever question comes next.
+    """Post the bed preheat offer once per intake, before the slicing step's own message.
 
     The offer still runs beside the intake (its answer may come at any time), but the next
-    question waits until the offer is posted, or known not to be: posted together, the offer
-    and the color question raced and landed in either order (2026-12-19).
+    message waits until the offer is posted, or known not to be: posted together, two messages
+    raced and landed in either order (2026-12-19).
     """
     box = _PREHEAT.get()
     if box is None or box.get('offer') is not None or box.get('offer_closed'):
@@ -3188,7 +3194,7 @@ async def _open_preheat_offer(adapter, source, key, metadata, printer_id, job, s
 
 
 async def _close_box_offer(adapter, box=None):
-    """Retire this intake's preheat offer for good (Ready answered, or the intake ended)."""
+    """Retire this intake's preheat offer for good (the slice is done, or the intake ended)."""
     box = box if box is not None else _PREHEAT.get()
     if not box or box.get('offer_closed'):
         return
@@ -3204,19 +3210,34 @@ async def _close_preheat_offer(adapter, offer, holder):
     cm = _prompts()
     holder['closed'] = True
     cid = holder.get('cid')
-    if cid and cm.resolve_gateway_clarify(cid, cm.CANCELLED):
-        retire = getattr(adapter, 'retire_prompt', None)
-        if retire is not None:
-            try:
-                await retire(cid)
-            except Exception:
-                logger.debug("could not retire the bed preheat offer", exc_info=True)
+    unanswered = bool(cid and cm.resolve_gateway_clarify(cid, cm.CANCELLED))
     try:
         await asyncio.wait_for(asyncio.shield(offer), PREHEAT_OFFER_CLOSE_S)
     except asyncio.TimeoutError:
         offer.cancel()
     except Exception:
         logger.debug("bed preheat offer ended with an error", exc_info=True)
+    if unanswered:
+        # After the offer task ended, so a post still on its way out is known by its message id.
+        await _remove_preheat_offer(adapter, cid, holder)
+
+
+async def _remove_preheat_offer(adapter, cid, holder):
+    """Take an unanswered offer out of the chat, so it never sits above the Ready question. Never raises.
+
+    Its buttons are retired first; a chat that cannot delete the message says what became of it.
+    """
+    retire, close = getattr(adapter, 'retire_prompt', None), getattr(adapter, 'close_prompt', None)
+    delete = getattr(adapter, 'delete_message', None)
+    try:
+        if retire is not None:
+            await retire(cid)
+        deleted = bool(holder.get('message_id') and delete is not None
+                       and await delete(holder.get('chat_id'), holder['message_id'], metadata=holder.get('metadata')))
+        if not deleted and retire is None and close is not None:
+            await close(cid, 'Not needed any more. The bed was not heated.')
+    except Exception:
+        logger.debug("could not retire the bed preheat offer", exc_info=True)
 
 
 async def _settle_preheat_to_slice(result):
@@ -3387,9 +3408,11 @@ async def _print_gcode_file_intake(event, adapter, root, path, timeout=None, pri
         return {'action': 'skip', 'reason': 'sliced G-code from a non-approver'}
     presser = Presser()
     if not explicit_yolo:
+        file_targets = await _target_temperatures(path)
         pick = await _ask(adapter, source, key,
                           f'{name} is already-sliced G-code, so it would print exactly as sent: no '
-                          'slicing for this printer and no checks (yolo). Is the bed clear?',
+                          'slicing for this printer and no checks (yolo).'
+                          + (f'\n{file_targets}.\n' if file_targets else ' ') + 'Is the bed clear?',
                           [YOLO_GCODE_LABEL, print_next.CANCEL_LABEL], timeout, approval=True, presser=presser)
         if pick != 0:
             await adapter.send(chat_id=source.chat_id, metadata=metadata,
@@ -4235,12 +4258,6 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
         layered = bool(manifest.get('layer_changes'))
         layer_single_choice = None
         color_plan = None  # #1473: set when a proposed/remembered mapping was offered
-        # Timing decision (#2209): offer once at the earliest safe point, after printer choice
-        # and before color questions, not a second time at slicing. This overlaps both the
-        # operator's answers and the slice; the offer retires when Ready is answered. The U1
-        # bed takes about two minutes to reach 55 C, longer than the slice alone.
-        if delivery.PRINTER in delivery.methods():
-            await _open_preheat_offer(adapter, source, key, metadata, printer_id or job.get('printer_id'), job, state)
         if saved_decisions:
             decisions = saved_decisions
         elif layered and not manifest['painted'] and getattr(job_adapter, 'color_system', None) == 'single':
@@ -4278,12 +4295,16 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                                          for row in families)
                     options[0] = f'Choose colors ({together} share one color)'[:80]
                     options.append('Choose every part individually')
+                    grouped_note = f' With Choose colors, {together} share one color.'
+                else:
+                    grouped_note = ''
                 count = len(manifest['parts'])
                 found = f"Inspected {count} part{'s' if count != 1 else ''}: {names}."
                 prompt = (f'{found} Keep distinct source regions or explicitly use one color for everything? '
                           'Keeping painted regions prints each painted area in the color you pick for it.'
+                          f'{grouped_note}'
                           if manifest['painted'] else
-                          f'{found} Choose colors for these parts or one color for everything?')
+                          f'{found} Choose colors for these parts or one color for everything?{grouped_note}')
                 if layered and not manifest['painted'] and len(manifest['parts']) <= 1:
                     # Nothing but the height changes makes this multicolor: ask
                     # about them by name, not about "these parts".
@@ -5026,7 +5047,10 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 and not any(isinstance(task, asyncio.Future) and not task.done()
                             for task in (getattr(early, 'supports_task', None), getattr(early, 'nosup_finish', None))))
             if waiting and getattr(early, 'release', None) is not None and early.release.is_set():
-                # Still unoffered (no color question was asked): offer while the first slice runs.
+                # Timing decision (#2209, changed 2026-12-30): offer once, here, where the wait it fills
+                # starts and the colors are known. Before the color questions it overlapped the answers
+                # too, about a minute more heating on the U1 run in #2197, but it asked about the bed
+                # before anything else and operators read it as out of place.
                 if can_print:
                     await _open_preheat_offer(adapter, source, key, metadata, printer_id or latest.get('printer_id'),
                                         latest, state)
@@ -5041,6 +5065,10 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                     raise
             else:
                 await _wait_ready_slices()
+            # The slice is done: an offer nobody pressed would now sit above the Ready question, which
+            # asks about the bed itself. An answered one finishes heating first.
+            if (_PREHEAT.get() or {}).get('offer') is not None:
+                await _close_box_offer(adapter)
             await _settle_preheat_to_slice(getattr(early, 'result', None))
             from . import support_clearance, modeled_supports
             clearance = latest.get('support_clearance')
@@ -5229,11 +5257,14 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
             estimate_text = '' if estimate_s is None else f"~{jobs_store.human_dur(estimate_s + 300)}"
             if chosen_quantity and chosen_quantity != 1:
                 estimate_text = ' · '.join(x for x in (f"{chosen_quantity} copies", estimate_text) if x)
+            # What the sliced files heat to: the press below is the confirmation that starts them.
+            ready_targets = await _target_temperatures(getattr(early, 'result', None))
             picked = await _ask(adapter, source, key,
                 ' · '.join(x for x in ('Ready to slice', names, estimate_text) if x)
                 + summary_extra
                 + ('\n' + spool_text if spool_text else '')
                 + ('\n' + scale_note if scale_note else '') + caveat
+                + (f'\n{ready_targets}.' if ready_targets else '')
                 + ('\n' + BED_CLEAR_NOTE if can_print else ''),
                 first_labels, timeout,
                 on_shown=early.release.set, approval=True, timing_stage='ready_question_posted', presser=presser)
@@ -6905,6 +6936,9 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
                 question = breakdown + '\n' + question
             if slot_lines:
                 question = slot_lines + '\n' + question
+            start_targets = await _target_temperatures(first)
+            if start_targets:
+                question = f'{start_targets}.\n{question}'
             # An explicit Slice and Download is a request for the file itself (#1443): the menu
             # offers the chat download whenever the vendor profile offers it at all,
             # not only when [delivery] methods kept it — a default Flashforge install
@@ -6949,14 +6983,8 @@ async def _prepare_link(event, adapter, state, root, timeout=None, reuse=None, p
         except Exception:
             logger.debug("could not look up the previous print number for this job", exc_info=True)
         # Just the status: the estimate and slot mapping were on the confirmation the operator just answered.
-        # The targets the uploaded file heats to, so a wrong temperature is caught before warmup.
-        targets = ''
-        try:
-            from ..runtime.print_control import start_targets_text
-            # gcode_start_targets reads only the first 4000 lines: read just those, off the loop.
-            targets = await owned_worker.in_thread(lambda: start_targets_text(_gcode_head(first)))
-        except Exception:
-            logger.debug("could not read the start targets from the G-code", exc_info=True)
+        # The targets the uploaded file prints at, so a wrong temperature is caught before warmup.
+        targets = await _target_temperatures(first)
         bed_details = []
         try:
             bed_details = (print_summary.preparation_bed_details(exact_job, first)

@@ -11,6 +11,7 @@ import textwrap
 
 from print_handy.core import prepared_intake
 from print_handy.runtime import discord_print_summary as dps
+from print_handy.runtime import print_control
 
 PLATE = textwrap.dedent("""\
     ; HEADER
@@ -50,10 +51,16 @@ def test_missing_file_is_empty_and_not_memoized(tmp_path):
     assert not dps._EXTRUSION_MEMO
 
 
-def test_gcode_head_reads_only_the_first_lines(tmp_path):
+def test_target_temperatures_read_only_the_top_and_the_end_of_a_large_plate(tmp_path, monkeypatch):
+    """The slicer's own targets stand after the last command, so the end is read too, never the middle."""
     plate = tmp_path / "plate_1.gcode"
-    plate.write_text("".join(f"G1 X{i}\n" for i in range(10)))
-    assert prepared_intake._gcode_head(plate, 3) == "G1 X0\nG1 X1\nG1 X2\n"
+    plate.write_text("M140 S55\nM104 S140\nG1 Z1\nM109 S220\n;LAYER_CHANGE\n" + "G1 X1 E1\n" * 400_000
+                     + "; nozzle_temperature_initial_layer = 220\n")
+    seen = []
+    real = print_control.start_targets_text
+    monkeypatch.setattr(print_control, "start_targets_text", lambda text: seen.append(len(text)) or real(text))
+    assert print_control.file_targets_text(plate) == "nozzle 220 °C, bed 55 °C"
+    assert seen[0] < plate.stat().st_size / 10
 
 
 def _sync_calls(func, names):
@@ -80,6 +87,6 @@ def _sync_calls(func, names):
 
 def test_large_gcode_work_is_threaded_in_the_intake_flow():
     heavy = {"_sliced_spool_manifest", "format_estimate_breakdown", "gcode_estimate_s",
-             "start_targets_text", "_variant_estimate_str", "embedded_mapping"}
+             "target_temperatures_line", "_variant_estimate_str", "embedded_mapping"}
     assert _sync_calls(prepared_intake._spool_projection_text, heavy) == []
     assert _sync_calls(prepared_intake._prepare_link, heavy) == []

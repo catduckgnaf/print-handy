@@ -49,6 +49,10 @@ def test_resolves_exact_next_plate(tmp_path):
     assert target['gcode'] == rows[1]['gcode']
     assert target['label'] == 'Tail' and target['reprint'] is False
     assert 'Run 2, Plate 2' in print_next.question_text(target)
+    assert 'Target temperatures' not in print_next.question_text(target)  # this file names none
+    heated = {**target, 'temperatures': 'Target temperatures: nozzle 220 °C, bed 60 °C'}
+    assert ('.\nTarget temperatures: nozzle 220 °C, bed 60 °C.\nStarting uploads and prints immediately. '
+            'Confirm the bed is clear.') in print_next.question_text(heated)
 
 
 @pytest.mark.parametrize('bad', [

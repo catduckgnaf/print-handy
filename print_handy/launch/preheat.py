@@ -1,4 +1,4 @@
-"""Heat the bed during the intake questions and the first slice, only after the operator says the bed is clear.
+"""Heat the bed during the first slice, only after the operator says the bed is clear.
 
 The Ready question waits for the first slice (#1373), so on a large plate the operator watched
 "Slicing" for a minute and only then confirmed the bed and started a cold printer (Snapmaker U1,
@@ -96,6 +96,9 @@ def materials_of(job: dict | None, state: dict | None = None) -> list[str]:
         for choice in choices.values():
             if isinstance(choice, dict) and choice.get("material"):
                 found.append(str(choice["material"]))
+    selection = decisions.get("selection") if isinstance(decisions, dict) else None
+    if not found and isinstance(selection, dict) and selection.get("material"):
+        found.append(str(selection["material"]))  # one color for everything
     if not found:
         # Before the color questions are answered: every loaded slot, so the lowest bed any
         # of them could ask for is the target (settle_to_slice lowers it further, never raises).

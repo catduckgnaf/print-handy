@@ -21,9 +21,11 @@ The Ready question keeps the time and filament estimates for both options. When 
 
 If you pick supports anyway, the post-slice gate that follows (low gap still open, or the coverage check failed) shows the same repair buttons next to **Print anyway** and **Cancel**, in the same intake. A repair writes a copy of the model (the original is kept), keeps your selected filament and source, re-slices the copy, and runs the clearance and support coverage checks again. It does not waive a separate coverage failure, does not grant approval, and does not start anything: the ordinary start question still follows, and Print anyway stays the only waiver. Over another part, on a turned job, or on a job built from several files, no repair is offered and the gate is unchanged.
 
-When the only evidence is a low-clearance underside (no slicer floating-region finding), supports cannot reach the gap, so the with-supports option is labeled "not recommended" (its button reads "Slice and print with supports (not recommended)") and the without-supports option is listed first instead.
+When the only evidence is a low-clearance underside (no slicer floating-region finding), supports cannot reach the gap, so the with-supports option is labeled "not recommended" (its button reads "Print with supports (not recommended)") and the without-supports option is listed first instead.
 
-The question ends with "Pressing a Slice and print button confirms the bed is clear." The buttons no longer each say "(bed is clear)", so a recommendation fits on the button itself: **Slice and print with supports (recommended)**. Pressing any Slice and print button is still the bed-clear confirmation.
+The question ends with the target nozzle and bed temperatures, read from the sliced file, and "Pressing a print button confirms the bed is clear." The buttons no longer each say "(bed is clear)", so a recommendation fits on the button itself: **Print with supports (recommended)**. Pressing any print button is still the bed-clear confirmation.
+
+Discord and Telegram buttons show a short form of the longest choices, so a phone shows them whole: **Print now** is "Slice and print now", **One color for all** is "One color for everything". Matrix and web chat show the full text, and a typed answer may use either.
 
 Both slice variants run speculatively in the background when flagged. Because the operator makes the choice and confirms the bed is clear in one press, the print starts immediately with the chosen slice and no second question interrupts the start. The post-slice dialog remains only as a fallback for un-prechecked cache misses and never asks twice for the same recipe.
 

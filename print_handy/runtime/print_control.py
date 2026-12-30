@@ -15,6 +15,7 @@ Rules learned the hard way (2026-10-10 desk stand):
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -1586,7 +1587,13 @@ def again_question(target: dict[str, Any]) -> str:
 
         on = f" on {print_name.chat_safe(_printer_name(target['printer_id']))}"
     return (f"Print {_shown(target['title'], print_number=target.get('index'))} again from the start{on}?"
-            f"{note}{many}{figures}\nConfirm the bed is clear.")
+            f"{note}{many}{figures}{_targets_clause(target)}\nConfirm the bed is clear.")
+
+
+def _targets_clause(target: dict[str, Any]) -> str:
+    """The target temperatures on their own line of a start confirmation, or ''."""
+    line = target_temperatures_line(target.get("gcode"))
+    return f"\n{line}." if line else ""
 
 
 def next_copy_question(target: dict[str, Any]) -> str:
@@ -1598,7 +1605,7 @@ def next_copy_question(target: dict[str, Any]) -> str:
         per = _per_copy_clause(*_copy_figures(target.get("gcode")))
         if per:
             question += f"\nThis plate: {per}."
-        return question + "\nConfirm the bed is clear."
+        return question + _targets_clause(target) + "\nConfirm the bed is clear."
     n, total = int(target["copy_number"]), int(target["copies"])
     question = f"Print copy {n} of {total} of {_shown(target['title'])}?"
     seconds, grams = _copy_figures(target.get("gcode"))
@@ -1613,45 +1620,146 @@ def next_copy_question(target: dict[str, Any]) -> str:
             sentences.append(totals + ".")
     if sentences:
         question += "\n" + " ".join(sentences)
-    return question + "\nConfirm the bed is clear."
+    return question + _targets_clause(target) + "\nConfirm the bed is clear."
 
 
-def gcode_start_targets(text: str) -> dict[str, float]:
-    """Nozzle and bed targets the G-code's start sequence sets, read from the file that is uploaded.
+# The G-code read for the target temperatures: the start sequence at the top, and the slicer's own
+# settings, which OrcaSlicer writes after the last command (Bambu Studio at the top).
+START_LINES = 4000
+_CONFIG_TAIL_BYTES = 256 * 1024
+_FIRST_LAYER = re.compile(r";\s*(?:LAYER_CHANGE|CHANGE_LAYER|BEFORE_LAYER_CHANGE|LAYER:0)\b")
+# First-layer nozzle targets, one per filament: OrcaSlicer and Bambu Studio, then PrusaSlicer.
+_NOZZLE_SETTINGS = ("nozzle_temperature_initial_layer", "nozzle_temperature",
+                    "first_layer_temperature", "temperature")
 
-    START_PRINT/PRINT_START arguments win; otherwise the first M104/M109 and M140/M190 S values.
-    Missing values are left out, never guessed.
+
+def _setting_numbers(text: str, key: str, separator: str = ",") -> list[float]:
+    """The numbers of the slicer's own ``; key = 220,215`` line, or [] when absent or not numbers."""
+    match = re.search(rf"^; {re.escape(key)} = (.+)$", text, re.M)
+    try:
+        return [float(piece) for piece in match.group(1).split(separator)] if match else []
+    except ValueError:
+        return []
+
+
+def _sliced_nozzle_targets(text: str) -> list[float]:
+    """The first-layer nozzle targets of the filaments this file prints with, in tool order."""
+    listed = next((values for key in _NOZZLE_SETTINGS if (values := _setting_numbers(text, key))), [])
+    if len(listed) > 1:
+        grams = _setting_numbers(text, "filament used [g]")
+        used = {i for i, value in enumerate(grams) if value > 0} if len(grams) == len(listed) else set()
+        used = used or {int(n) for n in re.findall(r"^[ \t]*T(\d+)\b", text, re.M)}
+        listed = [value for i, value in enumerate(listed) if i in used] or listed
+    return list(dict.fromkeys(value for value in listed if value > 0))
+
+
+def gcode_nozzle_targets(text: str) -> list[float]:
+    """The nozzle temperatures the first layer prints at, read from the G-code; [] when it sets none.
+
+    Never the first heater command: a start sequence can warm the nozzle in steps before it prints. The
+    Snapmaker U1's begins with ``M104 S140``, and "Nozzle 140 °C" was posted for prints at 220 °C.
+    START_PRINT/PRINT_START arguments win. Otherwise the slicer's own first-layer targets are used, when
+    the start sequence really sets one of them, else the last target set before the first layer.
     """
-    targets: dict[str, float] = {}
-    for line in str(text or "").splitlines()[:4000]:
+    commanded: list[float] = []
+    for line in str(text or "").splitlines()[:START_LINES]:
+        if _FIRST_LAYER.match(line):
+            break
         line = line.split(";", 1)[0].strip()
         if not line:
             continue
         word = line.split()[0].upper()
         if word in ("START_PRINT", "PRINT_START"):
-            for key, names in (("nozzle", ("EXTRUDER_TEMP", "HOTEND", "EXTRUDER")), ("bed", ("BED_TEMP", "BED"))):
-                for name in names:
-                    m = re.search(rf"\b{name}=(\d+(?:\.\d+)?)", line, re.I)
-                    if m and float(m.group(1)) > 0:
-                        targets[key] = float(m.group(1))
-                        break
-            if len(targets) == 2:
-                break
+            for name in ("EXTRUDER_TEMP", "HOTEND", "EXTRUDER"):
+                m = re.search(rf"\b{name}=(\d+(?:\.\d+)?)", line, re.I)
+                if m and float(m.group(1)) > 0:
+                    return [float(m.group(1))]
+        elif word in ("M104", "M109"):
+            m = re.search(r"\b[SR](\d+(?:\.\d+)?)", line)
+            if m and float(m.group(1)) > 0:
+                commanded.append(float(m.group(1)))
+    sliced = _sliced_nozzle_targets(str(text or ""))
+    if sliced and (not commanded or set(sliced) & set(commanded)):
+        return sliced
+    return commanded[-1:]
+
+
+def gcode_start_targets(text: str) -> dict[str, float]:
+    """Nozzle and bed targets of the G-code's first layer, read from the file that is uploaded.
+
+    The nozzle is the first of ``gcode_nozzle_targets``. For the bed, START_PRINT/PRINT_START arguments
+    win; otherwise the first M140/M190 S value. Missing values are left out, never guessed.
+    """
+    targets: dict[str, float] = {}
+    nozzles = gcode_nozzle_targets(text)
+    if nozzles:
+        targets["nozzle"] = nozzles[0]
+    heated = False
+    for line in str(text or "").splitlines()[:START_LINES]:
+        line = line.split(";", 1)[0].strip()
+        if not line:
+            continue
+        word = line.split()[0].upper()
+        if word in ("START_PRINT", "PRINT_START"):
+            heated = heated or bool(re.search(r"\b(?:EXTRUDER_TEMP|HOTEND|EXTRUDER)=\d*[1-9]", line, re.I))
+            for name in ("BED_TEMP", "BED"):
+                m = re.search(rf"\b{name}=(\d+(?:\.\d+)?)", line, re.I)
+                if m and float(m.group(1)) > 0:
+                    targets["bed"] = float(m.group(1))
+                    return targets
         elif word in ("M104", "M109", "M140", "M190"):
-            key = "nozzle" if word in ("M104", "M109") else "bed"
             m = re.search(r"\bS(\d+(?:\.\d+)?)", line)
-            if key not in targets and m and float(m.group(1)) > 0:
-                targets[key] = float(m.group(1))
-        elif word.startswith("G1") and targets:
+            if m and float(m.group(1)) > 0:
+                heated = True
+                if word in ("M140", "M190"):
+                    targets.setdefault("bed", float(m.group(1)))
+        elif word.startswith("G1") and heated:
             break
     return targets
 
 
 def start_targets_text(text: str) -> str:
-    """'Nozzle 220 °C · Bed 60 °C' for the Preparing to start post, or '' when the file sets neither."""
-    targets = gcode_start_targets(text)
-    parts = [f"{label} {targets[key]:g} °C" for key, label in (("nozzle", "Nozzle"), ("bed", "Bed")) if key in targets]
-    return " · ".join(parts)
+    """'nozzle 220 °C, bed 60 °C' for G-code text, or '' when the file sets neither.
+
+    Tools that print at different temperatures are all named: 'nozzle 220 / 250 °C, bed 60 °C'.
+    """
+    nozzles, bed = gcode_nozzle_targets(text), gcode_start_targets(text).get("bed")
+    parts = [f"nozzle {' / '.join(f'{value:g}' for value in nozzles)} °C"] if nozzles else []
+    return ", ".join(parts + ([f"bed {bed:g} °C"] if bed is not None else []))
+
+
+def file_targets_text(gcode: Any) -> str:
+    """``start_targets_text`` of a G-code file, from its top and its end only; '' when unreadable."""
+    try:
+        with open(gcode, "rb") as handle:
+            head = b"".join(itertools.islice(handle, START_LINES))
+            at = handle.tell()
+            size = handle.seek(0, os.SEEK_END)
+            handle.seek(max(at, size - _CONFIG_TAIL_BYTES))
+            tail = handle.read()
+    except (OSError, TypeError, ValueError):
+        return ""
+    return start_targets_text((head + b"\n" + tail).decode("utf-8", "replace"))
+
+
+def target_temperatures_line(gcodes: Any) -> str:
+    """'Target temperatures: nozzle 220 °C, bed 60 °C' for the file or files a confirmation starts.
+
+    Plates sliced at different temperatures are listed per plate; '' when no file names a target.
+    """
+    paths = [gcodes] if isinstance(gcodes, (str, Path)) else [p for p in gcodes or () if isinstance(p, (str, Path))]
+    plates: dict[str, list[int]] = {}
+    for number, path in enumerate(paths, 1):
+        text = file_targets_text(path)
+        if text:
+            plates.setdefault(text, []).append(number)
+    if not plates:
+        return ""
+    if len(plates) == 1 and len(next(iter(plates.values()))) == len(paths):
+        return f"Target temperatures: {next(iter(plates))}"
+    return "Target temperatures: " + "; ".join(
+        f"{'plate' if len(numbers) == 1 else 'plates'} {', '.join(map(str, numbers))}: {text}"
+        for text, numbers in plates.items())
 
 
 def start_estimate_text(target: dict[str, Any], seconds, grams) -> str:

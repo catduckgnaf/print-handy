@@ -58,6 +58,9 @@ def test_materials_come_from_the_color_decisions_else_the_loaded_spool():
                                            "part:2": {"slot": 2, "material": "PETG"}}}}
     assert sorted(preheat.materials_of(job)) == ["PETG", "PLA"]
     assert preheat.materials_of({}, {"spool": {"material": "PLA"}}) == ["PLA"]
+    # One color for everything: that spool's material, not every loaded slot's.
+    one = {"color_decisions": {"mode": "single_color", "selection": {"slot": 2, "material": "PETG"}}}
+    assert preheat.materials_of(one, {"filament_slots": {"1": {"material": "PLA"}}}) == ["PETG"]
     assert preheat.materials_of({}, {}) == []
 
 
@@ -445,7 +448,7 @@ class _Session:
 
 class _Adapter:
     def __init__(self):
-        self.clarify, self.sent, self.retired = [], [], []
+        self.clarify, self.sent, self.retired, self.deleted = [], [], [], []
 
     async def send_clarify(self, **kw):
         self.clarify.append(kw)
@@ -456,6 +459,10 @@ class _Adapter:
 
     async def retire_prompt(self, cid):
         self.retired.append(cid)
+
+    async def delete_message(self, chat_id, message_id, metadata=None):
+        self.deleted.append((chat_id, message_id))
+        return True
 
 
 def _run_offer(monkeypatch, press):
@@ -497,6 +504,32 @@ def test_unanswered_offer_retires_when_the_ready_question_is_answered(monkeypatc
     assert session.heated == 0 and box["session"] is None
     assert adapter.retired == [cid]
     assert adapter.clarify[0]["choices"] == [prepared_intake.PREHEAT_LABEL]
+    # Taken out of the chat, so it does not sit above the Ready question's own bed-clear line.
+    assert adapter.deleted == [("c", "m1")]
+
+
+@pytest.mark.parametrize("can_delete", [True, False])
+def test_an_unanswered_offer_without_retirable_buttons_is_deleted_or_explained(can_delete):
+    """Telegram, Matrix and web chat have no retire_prompt: their offer used to stay with live-looking buttons."""
+    done = []
+
+    class Chat:
+        async def delete_message(self, chat_id, message_id, metadata=None):
+            done.append(("delete", message_id))
+            return can_delete
+
+        async def close_prompt(self, cid, note):
+            done.append(("close", note))
+
+    asyncio.run(prepared_intake._remove_preheat_offer(Chat(), "cid", {"message_id": "m1", "chat_id": "c"}))
+    assert done == [("delete", "m1")] + ([] if can_delete else [("close", "Not needed any more. The bed was not heated.")])
+
+
+def test_the_offer_still_asks_for_the_bed_and_says_what_heats(monkeypatch):
+    _session_, adapter, _box, _cid = _run_offer(monkeypatch, press=False)
+    question = adapter.clarify[0]["question"]
+    assert "Is the bed clear?" in question and "warm the bed to 60 °C" in question
+    assert "turns off again if you don't print" in question and "nozzle" not in question
 
 
 def test_pressing_the_offer_heats_and_hands_the_session_to_the_intake(monkeypatch):
@@ -504,7 +537,7 @@ def test_pressing_the_offer_heats_and_hands_the_session_to_the_intake(monkeypatc
     assert session.heated == 1 and box["session"] is session
     # Its answer line says so; a separate "Bed heating" post landed under the next question.
     assert adapter.sent == []
-    assert adapter.retired == []  # an answered prompt is not retired again
+    assert adapter.retired == [] and adapter.deleted == []  # an answered prompt stays as answered
 
 
 def _start_calls(func):

@@ -27,6 +27,13 @@ MAX_BUTTONS = 25
 LABEL_LIMIT = 80
 PHONE_LABEL_LIMIT = 20
 DISCORD_ROWS = 5
+DISCORD_ROW_BUTTONS = 5
+# How much one row holds before a phone cuts its labels, in characters: each button costs its label, its
+# padding and, with a color swatch, the emoji. Estimated from the labels the phones in #2199 cut and from
+# Discord's button padding; not measured on a device. A computer always has room for such a row.
+PHONE_ROW_WIDTH = 40
+_BUTTON_PADDING = 4
+_EMOJI_WIDTH = 3
 SELECT_LABEL_LIMIT = 100
 # The first index that cannot be a button; batch selects keep their existing label values.
 _INDEXED_SELECT = MAX_BUTTONS
@@ -39,9 +46,11 @@ def _phone_button_labels(choices):
 
     A spool picker label shows its color and material ('Black Matte PETG HS') and leaves the spool
     number and grams to the question; when two spools would then read the same, each keeps its number
-    ('Olive Green PLA #21'). Every other label is shown whole. The choices themselves never change:
-    a press or a typed answer still resolves to the full label.
+    ('Olive Green PLA #21'). The intake's own long choices show their short form
+    (core.button_labels); every other label is shown whole. The choices themselves never change: a press
+    or a typed answer still resolves to the full label.
     """
+    from ..core.button_labels import short_label
     labels = [str(choice) for choice in choices]
     shown, ids = [], []
     for label in labels:
@@ -50,7 +59,7 @@ def _phone_button_labels(choices):
             shown.append(" ".join(match["head"].replace(" · ", " ").replace(", ", " ").split()))
             ids.append(match["id"])
         else:
-            shown.append(label)
+            shown.append(short_label(label))
             ids.append(None)
     seen = {}
     for text in shown:
@@ -63,24 +72,35 @@ def _phone_button_labels(choices):
     return shown
 
 
-def _discord_rows(labels, limit=PHONE_LABEL_LIMIT, per_row=2):
-    """Discord row per button (#2199): short labels two to a row, a longer one alone on its row.
+def _discord_rows(labels, emojis=None):
+    """Discord row per button: as many to a row as a phone shows whole, in the order given.
 
-    None when that needs more than Discord's five rows; the caller then uses a select for
-    mixed/long choices or lets Discord pack an all-short set.
+    A label too wide to share gets a row of its own (#2199). None when that needs more than Discord's five
+    rows; the caller then uses a select for mixed/long choices or lets Discord pack an all-short set.
     """
-    rows, row, used = [], 0, 0
-    for label in labels:
-        if len(label) > limit or used == per_row:
-            if used:
-                row, used = row + 1, 0
+    rows, row, used, width = [], 0, 0, 0
+    for index, label in enumerate(labels):
+        cost = len(label) + _BUTTON_PADDING + (_EMOJI_WIDTH if emojis and emojis[index] else 0)
+        if used and (used == DISCORD_ROW_BUTTONS or width + cost > PHONE_ROW_WIDTH):
+            row, used, width = row + 1, 0, 0
         rows.append(row)
-        used += 1
-        if len(label) > limit:
-            row, used = row + 1, 0
+        used, width = used + 1, width + cost
     if rows and max(rows) >= DISCORD_ROWS:
         return None
     return rows
+
+
+def _primary_choice(labels, pickers):
+    """The index of the one button shown in blue, or None.
+
+    The first choice is the one the question leads with (the recommended one on the Ready question). A row
+    of blue buttons points at nothing, so the others are gray. Nothing is blue when the choices are equals
+    (spools and colors, ``pickers``), or when the first one cancels, keeps or accepts a risk.
+    """
+    first = str(labels[0]).casefold() if labels else ""
+    if not first or any(pickers) or _is_cancel(first):
+        return None
+    return None if any(word in first for word in ("anyway", "accept the risk", "as-is")) else 0
 
 
 def library_status():
@@ -244,8 +264,10 @@ class StandaloneAdapter(BasePlatformAdapter):
             from ..core.filament_color import color_emoji_for_label
             color_prompt = re.search(r"\b(?:color|colour|filament|spool)\b", str(question), re.I)
             shown = _phone_button_labels(labels)
-            rows = _discord_rows(shown)
             emojis = [color_emoji_for_label(label) if color_prompt else None for label in labels]
+            rows = _discord_rows(shown, emojis)
+            primary = _primary_choice(labels, [emoji or _SPOOL_DETAIL.match(label.strip())
+                                               for label, emoji in zip(labels, emojis, strict=True)])
             if rows is None and any(len(text) > PHONE_LABEL_LIMIT for text in shown):
                 view.add_item(discord.ui.Select(
                     placeholder="Choose one",
@@ -253,9 +275,8 @@ class StandaloneAdapter(BasePlatformAdapter):
                              for index, (text, emoji) in enumerate(zip(shown, emojis, strict=True))],
                     custom_id=custom_id(clarify_id, _INDEXED_SELECT), row=0))
             else:
-                for index, (label, text, emoji) in enumerate(zip(labels, shown, emojis, strict=True)):
-                    style = (discord.ButtonStyle.secondary if _is_cancel(label)
-                             else discord.ButtonStyle.primary)
+                for index, (text, emoji) in enumerate(zip(shown, emojis, strict=True)):
+                    style = discord.ButtonStyle.primary if index == primary else discord.ButtonStyle.secondary
                     view.add_item(discord.ui.Button(label=text[:LABEL_LIMIT], style=style, emoji=emoji,
                                                     custom_id=custom_id(clarify_id, index),
                                                     row=rows[index] if rows else None))

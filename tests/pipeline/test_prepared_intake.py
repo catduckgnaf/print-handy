@@ -1130,39 +1130,58 @@ def test_start_refused_posts_no_roast(env, monkeypatch, tmp_path):
     assert not any('Roast that must not appear' in m for m in adapter.sent)
 
 
-def test_preheat_offer_is_opened_before_color_answers_in_real_link_intake(env, monkeypatch):
-    """#2209: choose the early offer, not a second offer at the slicing step.
+def _free_running_slice(env, monkeypatch, start_lines, hold):
+    """Let the first slice run while the intake waits for it, as in production; ``hold`` keeps it running."""
+    from print_handy.core import background_slice
+    held_init = background_slice.BackgroundSlice.__init__
+
+    def running_init(self):
+        held_init(self)
+        self.release.set()
+    monkeypatch.setattr(background_slice.BackgroundSlice, '__init__', running_init)
+    fake_slice = jobs_slice.slice_job
+
+    def slice_job(*args, **kwargs):
+        assert hold.wait(20), 'the intake never reached its slicing wait'
+        result = fake_slice(*args, **kwargs)
+        result[0].write_text(start_lines + result[0].read_text())
+        return result
+    setattr_bound(monkeypatch, jobs_slice, 'slice_job', slice_job)
+
+
+def test_preheat_offer_comes_with_the_slicing_wait_and_ready_shows_the_target_temperatures(env, monkeypatch):
+    """2026-12-30: "Is the bed clear" stood above the color question, before anything was chosen.
 
     Exercise prepare_link, not just the offer helper. The scripted adapter does
     not send a heater command; the offer helper's separate tests cover its
     button, retirement, and handoff behavior with a fake Moonraker.
     """
-    opened = []
+    import threading
+    hold = threading.Event()
+    _free_running_slice(env, monkeypatch, 'M140 S60\nM104 T0 S140\nG28\nM109 S220\n', hold)
     started = []
-    original = prepared_intake._open_preheat_offer
     original_offer = prepared_intake._offer_preheat
 
-    def track_open(adapter, *args):
-        opened.append(len(adapter.questions))
-        return original(adapter, *args)
-
     def track_offer(adapter, *args):
-        started.append(len(adapter.questions))
+        started.append((len(adapter.questions), args[4].get('color_decisions')))
+        hold.set()
         return original_offer(adapter, *args)
 
-    monkeypatch.setattr(prepared_intake, '_open_preheat_offer', track_open)
     monkeypatch.setattr(prepared_intake, '_offer_preheat', track_offer)
     adapter, _result, receipt = run_flow(env, [2, 0, 0], mid='preheat-timing')
     assert receipt['status'] == 'STARTED'
-    assert opened, 'link intake never opened the preheat offer'
-    # This fixture has a multi-part color choice. The offer must be opened
-    # while that question is still ahead, rather than waiting for slicing.
-    color_questions = [i for i, q in enumerate(adapter.questions)
-                       if 'color' in q['question'].lower()]
-    assert color_questions and opened[0] <= color_questions[0]
-    # The slicing step may ask again for an intake that was never offered, but
-    # this one was: exactly one offer is started, and it is the early one.
-    assert started == opened[:1]
+    questions = [q['question'] for q in adapter.questions]
+    colors = [i for i, q in enumerate(questions) if 'color' in q.lower() and not q.startswith('Ready to slice')]
+    ready = next(i for i, q in enumerate(questions) if q.startswith('Ready to slice'))
+    # Exactly one offer, after every color answer and before the Ready question, with the colors known.
+    (asked, decisions), = started
+    assert colors and max(colors) < asked == ready
+    assert decisions
+    # The confirmation that starts the print names what it heats to, right above the bed-clear line.
+    target = 'Target temperatures: nozzle 220 °C, bed 60 °C'
+    assert questions[ready].endswith(f'\n{target}.\n{prepared_intake.BED_CLEAR_NOTE}')
+    preparing = next(msg for msg in adapter.log if msg.startswith('Preparing to start'))
+    assert target in preparing and '140' not in preparing
 
 
 def test_preparation_metadata_mismatch_never_blocks_start(env, monkeypatch):

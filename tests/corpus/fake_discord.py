@@ -234,6 +234,18 @@ class FakeDiscord:
     def prompt_buttons(self, message):
         return [(label, cid) for label, cid in message.buttons() if str(cid).startswith("pbq:")]
 
+    @staticmethod
+    def full_choices(labels, custom_ids):
+        """The whole choice each button or option stands for: a button shows a short form of a long
+        one (print_handy.core.button_labels), and the click rules name the choice, as on every other chat."""
+        from print_handy.bot.platform import parse_custom_id
+        from print_handy.core import prompts
+        whole = []
+        for label, (cid, index) in zip(labels, custom_ids, strict=True):
+            choices = prompts.choices(parse_custom_id(cid)[0]) or []
+            whole.append(str(choices[index]) if 0 <= index < len(choices) else label)
+        return whole
+
     def display_text(self, message):
         """What a reader sees: the content, or the embed's title and
         description for a job card message (#1472), whose text lives in
@@ -318,7 +330,9 @@ class FakeDiscord:
         self._answer_buttons(message, buttons)
 
     def _answer_buttons(self, message, buttons):
-        labels = [label for label, _ in buttons]
+        from print_handy.bot.platform import parse_custom_id
+        labels = self.full_choices([label for label, _ in buttons],
+                                   [(cid, parse_custom_id(cid)[1]) for _, cid in buttons])
         text = self.display_text(message)
         if getattr(message, "embed", None) is not None and "**Waiting:**" in text:
             # A job card's embed accumulates answered lines and notes
@@ -356,6 +370,7 @@ class FakeDiscord:
         return cid, labels, values
 
     def _answer_indexed_select(self, message, cid, labels, values):
+        labels = self.full_choices(labels, [(cid, int(value)) for value in values])
         text = self.display_text(message)
         self.events.append(("prompt", text))
         if not self.auto:
