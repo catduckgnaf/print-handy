@@ -530,9 +530,63 @@ def test_next_copy_question_and_prompt_show_remaining_figures(tmp_path):
 
 def test_start_targets_text_reads_the_uploaded_gcode():
     gcode = "; h\nM190 S60\nM104 S210 T0\nSTART_PRINT BED_TEMP=60 EXTRUDER_TEMP=220 MESH=auto\nG1 X1\n"
-    assert print_control.start_targets_text(gcode) == "Nozzle 220 °C · Bed 60 °C"
-    assert print_control.start_targets_text("M140 S65\nM104 S235\nG28\nG1 X1\n") == "Nozzle 235 °C · Bed 65 °C"
+    assert print_control.start_targets_text(gcode) == "nozzle 220 °C, bed 60 °C"
+    assert print_control.start_targets_text("M140 S65\nM104 S235\nG28\nG1 X1\n") == "nozzle 235 °C, bed 65 °C"
     assert print_control.start_targets_text("G28\nG1 X1\n") == ""
+
+
+@pytest.mark.parametrize("name, expected", [
+    ("benchy_t1_orca251", "nozzle 220 °C, bed 55 °C"),
+    ("four_tool_pla_orca242", "nozzle 220 °C, bed 55 °C"),
+    ("petg_t0_orca242", "nozzle 255 °C, bed 80 °C"),
+])
+def test_u1_targets_are_the_print_temperatures_not_the_first_warm_up_step(name, expected):
+    """2026-12-30: a U1 start warms the nozzle to 140 °C before anything else, and the start post said
+    "Nozzle 140 °C" for a print at 220. Real OrcaSlicer U1 files."""
+    from pathlib import Path
+    path = Path(__file__).parents[1] / "printers/fixtures/u1_native" / f"{name}.gcode"
+    assert "S140" in path.read_text()
+    assert print_control.start_targets_text(path.read_text()) == expected
+    assert print_control.file_targets_text(path) == expected
+    assert print_control.target_temperatures_line(path) == f"Target temperatures: {expected}"
+
+
+def test_nozzle_targets_without_the_slicers_settings_are_the_last_before_the_first_layer():
+    start = "M140 S60\nM104 S140\nG28\nG1 Z5\nM109 S250\nM109 S215\n;LAYER_CHANGE\nM104 S205\n"
+    assert print_control.gcode_nozzle_targets(start) == [215.0]
+    # The slicer's settings name a target the start never sets: what the file commands is shown.
+    assert print_control.gcode_nozzle_targets(start + "; nozzle_temperature_initial_layer = 230\n") == [215.0]
+    assert print_control.gcode_nozzle_targets(start + "; first_layer_temperature = 215\n") == [215.0]
+
+
+def test_targets_name_every_used_tool_and_no_unused_one():
+    text = ("M140 S60\nM104 T0 S220\nT0\n;LAYER_CHANGE\nT2\nM109 S240 T2\n; filament used [g] = 3.0, 0.00, 1.5\n"
+            "; nozzle_temperature_initial_layer = 220,255,240\n")
+    assert print_control.start_targets_text(text) == "nozzle 220 / 240 °C, bed 60 °C"
+    # Without per-tool grams the tools the file selects decide.
+    assert print_control.gcode_nozzle_targets(text.replace("; filament used", "; other")) == [220.0, 240.0]
+
+
+def test_target_line_groups_plates_and_stays_empty_when_unknown(tmp_path):
+    plates = []
+    for number, temp in enumerate((220, 220, 250), 1):
+        plate = tmp_path / f"plate_{number}.gcode"
+        plate.write_text(f"M140 S60\nM104 S{temp}\nG28\nG1 X1\n")
+        plates.append(plate)
+    assert print_control.target_temperatures_line(plates[:2]) == "Target temperatures: nozzle 220 °C, bed 60 °C"
+    assert print_control.target_temperatures_line(plates) == (
+        "Target temperatures: plates 1, 2: nozzle 220 °C, bed 60 °C; plate 3: nozzle 250 °C, bed 60 °C")
+    for unknown in (None, [], tmp_path / "gone.gcode", {"result": 1}):
+        assert print_control.target_temperatures_line(unknown) == ""
+
+
+def test_reprint_confirmations_show_the_target_temperatures(tmp_path):
+    gcode = tmp_path / "plate_1.gcode"
+    gcode.write_text("M140 S60\nM104 S140\nM109 S220\nG28\nG1 X1\n")
+    line = "\nTarget temperatures: nozzle 220 °C, bed 60 °C.\nConfirm the bed is clear."
+    target = {"title": "Hook", "gcode": str(gcode), "copies": 1, "resliced": False}
+    assert print_control.again_question(target) == "Print Hook again from the start?" + line
+    assert print_control.next_copy_question({**target, "copy_number": 2, "copies": 3}).endswith(line)
 
 
 def test_reprint_queues_are_isolated_per_printer(tmp_path, monkeypatch):

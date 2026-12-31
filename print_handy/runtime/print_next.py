@@ -285,7 +285,19 @@ def resolve_next(plan: Mapping[str, Any], archive: Path | None = None, part_id: 
             "job_json": str(job_path), "gcode": str(gcode), "gcode_sha256": sha,
             # The printer this approval is asked for (#2230 P19): start() refuses when the job has
             # since moved to another printer, whose bed nobody confirmed.
-            "printer_id": job_printer_id(job)}
+            "printer_id": job_printer_id(job),
+            # Read here, off the event loop like the hash above, for the confirmation question.
+            "temperatures": _target_temperatures(gcode)}
+
+
+def _target_temperatures(gcode: Path) -> str:
+    """'Target temperatures: nozzle 220 °C, bed 60 °C' of the plate's file, or '' when it names none."""
+    from .print_control import target_temperatures_line
+    try:
+        return target_temperatures_line(gcode)
+    except Exception:
+        logging.getLogger(__name__).debug("could not read the target temperatures from the G-code", exc_info=True)
+        return ""
 
 
 def describe_plate(part: Mapping[str, Any]) -> dict[str, Any]:
@@ -781,6 +793,7 @@ def question_text(target: Mapping[str, Any]) -> str:
     on = f" on {print_name.chat_safe(_printer_name(printer_id))}" if printer_id else ""
     return (f"Next plate for {print_name.chat_label(target['title'])}: "
             f"{print_name.chat_safe(target['label'])}{copy}{where}{on}.\n"
+            + (f"{target['temperatures']}.\n" if target.get("temperatures") else "") +
             "Starting uploads and prints immediately. Confirm the bed is clear.")
 
 

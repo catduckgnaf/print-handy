@@ -145,16 +145,92 @@ def test_spools_that_read_alike_keep_their_numbers():
     assert _phone_button_labels(["Black PLA · #23 · grams unknown", "Black PLA"]) == ["Black PLA #23", "Black PLA"]
 
 
-def test_color_plan_and_ready_choices_stay_whole_on_their_own_rows():
+def _render(question, labels, cid):
+    """The Discord rows ``send_clarify`` posts: [[(button text, style), ...], ...], and its adapter."""
+    async def flow():
+        channel = _Channel()
+        adapter = StandaloneAdapter(_Client(channel), ["1"])
+        prompts.register(cid, "flow", question, labels)
+        result = await adapter.send_clarify(CHAT, question, labels, cid, "flow")
+        assert result.success
+        rows = channel.sent[-1]["view"].to_components()
+        return [[(b["label"], int(b["style"])) for b in row["components"]] for row in rows], adapter
+    return run(flow())
+
+
+BLUE, GRAY = 1, 2
+
+
+def test_color_plan_buttons_sit_in_even_rows_with_one_blue_button():
+    """The reported screen (2026-12-30): four buttons, each on a line of its own, three of them blue."""
+    choices = ["Choose colors (all 5 smalls share one color)", "One color for everything",
+               "Choose every part individually", "Cancel"]
+    rows, adapter = _render("Choose colors for these parts or one color for everything?", choices, "plan-rows")
+    assert rows == [[("Choose colors", BLUE), ("One color for all", GRAY)],
+                    [("Pick part by part", GRAY), ("Cancel", GRAY)]]
+    assert adapter._prompts["plan-rows"]["choices"] == choices  # a press still means the whole choice
+
+
+def test_ready_buttons_fit_a_phone_row_and_lead_with_the_recommended_one():
+    rows, _ = _render("Ready to slice", ["Slice and print now", "Slice and Download", "Scale the model",
+                                         "Cancel print request"], "ready-rows")
+    assert rows == [[("Print now", BLUE), ("Slice and Download", GRAY)],
+                    [("Scale the model", GRAY), ("Cancel print", GRAY)]]
+    rows, _ = _render("Ready to slice", ["Slice and print without supports",
+                                         "Slice and print with supports (not recommended)",
+                                         "Slice and Download", "Scale the model", "Cancel print request"], "ready-sup")
+    assert rows[0] == [("Print without supports", BLUE)]
+    assert rows[1] == [("Print with supports (not recommended)", GRAY)]
+
+
+def test_no_button_is_blue_when_the_choices_are_equals_or_the_first_takes_a_risk():
+    spools = ["Black, PLA · #23 · 800 g left", "Coffee, PLA+ · #24 · 500 g left", "Cancel"]
+    for question, choices in (("Choose a spool for this color", spools),
+                              ("Is the bed clear?", ["Print it as-is (yolo)", "Cancel"]),
+                              ("The gap is too small", ["Slice anyway (accept the risk)", "Reorient", "Cancel"]),
+                              ("Cancel this print?", ["Keep printing", "Stop"])):
+        rows, _ = _render(question, choices, f"equals-{len(question)}")
+        assert {style for row in rows for _label, style in row} == {GRAY}, question
+
+
+def test_every_discord_row_stays_inside_the_phone_width():
+    """No row may hold more than a phone shows whole, unless one long label has the row to itself (#2199)."""
+    from print_handy.bot import adapter as discord_adapter
+
+    for labels in (["1 copy", "2 copies", "3 copies", "4 copies", "Other", "Cancel"],
+                   ["Yes, print it", "No, cancel"],
+                   ["Olive Green PLA", "Matte White PLA+", "Black PLA", "Coffee PLA+", "Cancel"],
+                   ["x" * 60, "short", "y" * 40, "Cancel"]):
+        for emojis in (None, ["🟩"] * len(labels)):
+            rows = discord_adapter._discord_rows(labels, emojis)
+            assert rows == sorted(rows) and max(rows) < discord_adapter.DISCORD_ROWS
+            for row in set(rows):
+                held = [label for label, at in zip(labels, rows, strict=True) if at == row]
+                each = discord_adapter._BUTTON_PADDING + (discord_adapter._EMOJI_WIDTH if emojis else 0)
+                assert len(held) == 1 or (sum(map(len, held)) + each * len(held) <= discord_adapter.PHONE_ROW_WIDTH
+                                          and len(held) <= 5)
+
+
+def test_a_short_button_text_typed_as_an_answer_picks_its_choice():
+    from print_handy.core.button_labels import short_label
+    from print_handy.core.link_intake import _typed_choice
+
+    choices = ["Choose colors (all 5 smalls share one color)", "One color for everything",
+               "Choose every part individually"]
+    assert [_typed_choice(short_label(choice), choices) for choice in choices] == [0, 1, 2]
+    assert _typed_choice("one color  FOR ALL", choices) == 1
+    # Two choices that read alike are never guessed between.
+    assert _typed_choice("Choose colors", [choices[0], "Choose colors for these parts"]) is None
+
+
+def test_long_choices_without_a_short_form_stay_whole_on_their_own_rows():
     """Labels that are not spools are never cut; a long one gets a Discord row of its own."""
     async def flow():
         channel = _Channel()
         adapter = StandaloneAdapter(_Client(channel), ["1"])
-        plan = ["Choose colors (Shoe shares one color)", "One color for everything", "Choose every part individually"]
-        ready = ["Slice and print now", "Slice and Download", "Scale the model", "Cancel print request"]
+        plan = ["Pause at each color change (swap filament by hand)", "Use these and pick the rest", "Cancel"]
         cases = [
             ("Choose a color plan", plan, [[label] for label in plan]),
-            ("Ready to slice", ready, [ready[:2], ready[2:]]),  # Cancel is exactly 20 characters.
         ]
         for i, (question, labels, expected) in enumerate(cases):
             result = await adapter.send_clarify(CHAT, question, labels, f"plan-ready-{i}", "flow")

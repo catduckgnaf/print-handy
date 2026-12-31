@@ -259,6 +259,10 @@ def _typed_choice(text, choices):
     value = ' '.join(TYPO_FORMS.get(word, word) for word in str(text or '').strip().casefold().split())
     if not value:
         return None
+    from .button_labels import typed_short_label
+    shown = typed_short_label(text, choices)  # the words on the button, typed instead of pressed
+    if shown is not None:
+        return shown
     if value in CANCEL_WORDS:
         terms = ('cancel', "don't print", 'stop')
     elif re.fullmatch(r'\d+', value):

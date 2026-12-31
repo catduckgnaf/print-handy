@@ -32,6 +32,12 @@ Before slicing, every installed nozzle is checked, not only the ones a job uses.
 
 The adapter has an unwired helper (`spool_remain_g`) that reads `filament_remaining_g` or `spool_remain_g` from a toolhead object in a status sample when one carries it. Nothing in the status, intake or low-filament paths calls it yet, so Print Handy does not currently report or act on U1 spool remain. A missing field would not be treated as an empty spool. Those field names are guesses and the U1's real object names have not been confirmed.
 
+## Temperatures and warming the bed
+
+The start confirmation and the **Preparing to start** message show the temperatures the first layer prints at, for example `Target temperatures: nozzle 220 °C, bed 55 °C`. The printer's screen shows other nozzle temperatures first: the start G-code warms the nozzle to 140 °C, then cools and reheats it in steps while it homes and cleans, before the target.
+
+While the first slice runs, Print Handy offers to warm the bed: "While I slice, I can warm the bed to 55 °C so the print starts sooner. Is the bed clear?" **Bed is clear, warm it up** heats the bed only, and only on an idle printer. Nothing heats without that press, the heat turns off again if the print does not start, and an offer nobody pressed is removed when the slice is done. The start confirmation still asks about the bed. This offer is for Moonraker printers without their own screen control, like the U1; the AD5X does not get it.
+
 ## Start, end and head-change G-code
 
 The U1's start, end and head change follow OrcaSlicer's own profile, `Snapmaker U1 (0.4 nozzle)`:

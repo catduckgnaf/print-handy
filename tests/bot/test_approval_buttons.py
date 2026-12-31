@@ -114,7 +114,7 @@ def test_discord_approval_button_refuses_a_member_and_takes_the_approver(cfg):
             await asyncio.sleep(0.01)
         assert message is not None
         label, custom_id = next((text, cid) for text, cid in discord.prompt_buttons(message)
-                                if "print now" in text)
+                                if text == "Print now")
         member = fake_discord.FakeUser(int(MEMBER), "member")
         clicked = await discord.press(message, custom_id, user=member)
         assert clicked.replies == [{"content": "Not allowed. Nothing changed.", "ephemeral": True}]
